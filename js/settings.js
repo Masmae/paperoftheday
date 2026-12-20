@@ -1,27 +1,38 @@
 // Settings: connect this device to GitHub so watch rules and learning progress
-// are saved to data/me.json, where the daily run reads them.
-import { h, masthead, kids } from "./dom.js";
+// are saved to data/me.json, where the daily run reads them; and how the daily run is doing
+// (data/status.json, written by each run).
+import { h, masthead, kids, getJSON, fmtShort, loading } from "./dom.js";
 
-export function showSettings({ view, sync }) {
+const SYNC = {
+  synced: "Synced: your watch rules and learning progress are saved to GitHub.",
+  saving: "Saving to GitHub…",
+  local: "Saved on this device only.",
+};
+
+export function showSettings(ctx) {
+  const { view, sync } = ctx;
   const st = sync.getStatus();
   const hasToken = !!sync.getToken();
-  const input = h("input", { type: "password", class: "field", placeholder: "github_pat_…", autocomplete: "off", spellcheck: "false", "aria-label": "GitHub token" });
-  const msg = h("p", { class: "note" });
+  const input = h("input", { id: "token", type: "password", class: "field", placeholder: "github_pat_…", autocomplete: "off", spellcheck: "false" });
+  const msg = h("p", { class: "note", role: "status" });
   const save = h("button", { class: "btn primary", onclick: async () => {
     save.disabled = true; msg.textContent = "Checking…";
     const ok = await sync.setToken(input.value);
     save.disabled = false;
     msg.textContent = ok ? "Connected. Your watch rules and progress now save to GitHub." : `Didn't work: ${sync.getStatus().message}. Check the token's repository and permission.`;
-    if (ok) setTimeout(() => showSettings({ view, sync }), 900);
+    if (ok) setTimeout(() => { if (ctx.alive()) showSettings(ctx); }, 900);
   } }, "Connect");
+  const pipeline = h("div", {}, loading());
   view.replaceChildren(...kids(
     masthead("Settings", "", st, { href: "#/", label: "Back" }),
-    h("div", { class: "section-title" }, "Sync to GitHub"),
+    h("h2", { class: "section-title" }, "Sync to GitHub"),
+    h("p", { class: st.state === "error" ? "warn" : "" }, st.state === "error" ? `⚠ Not saved to GitHub: ${st.message}.` : SYNC[st.state] ?? ""),
     h("p", {}, hasToken
-      ? `Connected${st.state === "error" ? `, but the last save failed: ${st.message}.` : "."} Watch rules and learning progress are saved to data/me.json, which the daily run uses.`
+      ? "Watch rules and learning progress are saved to data/me.json, which the daily run uses."
       : "Right now your watch rules and learning progress stay on this device. Connect a GitHub token so they're saved to the repo, where the daily run uses them to fill Watching and write your next lessons."),
     hasToken
-      ? h("div", { class: "actions" }, h("button", { class: "btn", onclick: async () => { await sync.setToken(""); showSettings({ view, sync }); } }, "Disconnect this device"))
+      ? [h("p", { class: "note" }, "Fine-grained tokens expire on the date you chose when you made yours. When saving starts failing with “token rejected”, make a new one with the same steps and paste it here."),
+        h("div", { class: "actions" }, h("button", { class: "btn", onclick: async () => { await sync.setToken(""); if (ctx.alive()) showSettings(ctx); } }, "Disconnect this device"))]
       : h("div", {},
         h("ol", { class: "steps" },
           h("li", {}, "Open ", h("a", { href: "https://github.com/settings/personal-access-tokens/new", target: "_blank", rel: "noopener noreferrer" }, "GitHub → new fine-grained token"), "."),
@@ -29,7 +40,34 @@ export function showSettings({ view, sync }) {
           h("li", {}, "Repository access: ", h("b", {}, "Only select repositories"), " → ", h("b", {}, "paperoftheday"), "."),
           h("li", {}, "Permissions → Repository → ", h("b", {}, "Contents: Read and write"), ". Nothing else."),
           h("li", {}, "Generate, copy, and paste it here.")),
+        h("label", { class: "label", for: "token" }, "GitHub token"),
         h("div", { class: "row" }, input, save), msg,
         h("p", { class: "note" }, "The token is stored only in this browser. It can edit only this one repo, and you can revoke it on GitHub anytime.")),
-  ));
+    h("p", { class: "note" }, "data/me.json is public, like the rest of the repo and the site. Saved papers and your review history stay in this browser."),
+    h("h2", { class: "section-title" }, "Daily run"),
+    pipeline));
+  getJSON("data/status.json").then((s) => { if (ctx.alive()) pipeline.replaceChildren(...pipelineRows(s)); })
+    .catch(() => { if (ctx.alive()) pipeline.replaceChildren(h("p", { class: "note" }, "No report yet. It appears after the next daily run.")); });
+}
+
+/** What the last daily run did: when, whether the AI curator and summaries worked, and the sources. */
+function pipelineRows(s) {
+  const when = (iso) => new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
+  const rows = [];
+  const row = (k, ...v) => rows.push(h("dt", {}, k), h("dd", {}, ...v));
+  if (s.run) row("Last update", `${when(s.run.at)}${s.run.picked?.length ? ` · picked ${s.run.picked.map(fmtShort).join(", ")}` : ""}${s.run.error ? ` · ⚠ ${s.run.error}` : ""}`);
+  const c = s.curator, ai = s.ai ?? {};
+  if (!ai.configured) row("AI curator", "Off: the repo has no OPENCODE_API_KEY secret, so papers are picked by relevance score and get no AI summary.");
+  else if (c?.ok && ai.state !== "denied") row("AI curator", `Working (${c.model}).`);
+  else row("AI curator", h("span", { class: "bad" }, "⚠ Not answering"),
+    `${c?.downSince ? ` since ${fmtShort(c.downSince)}` : ""}: ${ai.state === "denied" ? ai.error : c?.error ?? ai.error ?? "unknown error"}.`,
+    c?.lastOk ? ` Last AI pick: ${fmtShort(c.lastOk)}.` : "");
+  if (ai.state === "limited") row("AI usage", `⚠ ${ai.error}.`);
+  if (s.summaries) {
+    const sm = s.summaries, total = sm.ok + sm.nofulltext + sm.failed + (sm.nokey ?? 0) + (sm.unchecked ?? 0);
+    row("AI summaries", `${sm.ok} of ${total} papers on ${fmtShort(sm.date)}${sm.nofulltext ? ` (${sm.nofulltext} without free full text)` : ""}.`);
+  }
+  if (s.summariesMissing) row("Still missing", `${s.summariesMissing} summaries that failed. They're added a few each day once the AI answers again.`);
+  if (s.sources) row("Sources", Object.entries(s.sources).filter(([k]) => k !== "date").map(([k, v]) => `${k} ${v.count.toLocaleString()}${v.error ? " ⚠" : ""}`).join(" · "));
+  return [h("dl", { class: "status-list" }, rows)];
 }

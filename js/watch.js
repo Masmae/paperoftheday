@@ -1,6 +1,6 @@
 // Watching: papers matching your rules (authors, journals + title keywords, keywords),
 // collected by the daily run into data/watch.json. Rules are edited here and saved to data/me.json.
-import { h, store, getJSON, fmtShort, masthead, kids, goBack } from "./dom.js";
+import { h, store, getJSON, fmtShort, masthead, kids, goBack, loading, isSaved, toggleSaved, announce } from "./dom.js";
 import { writeControl, loadGenerated } from "./ondemand.js";
 
 /** Same rule as scripts/ondemand.mjs: the file holding a paper's on-demand summary. */
@@ -11,9 +11,13 @@ let filter = "all";
 export async function showWatching(ctx, arg) {
   const { view, sync } = ctx;
   if (arg === "edit") return editRules(ctx);
-  view.replaceChildren(...kids(masthead("Watching", "", sync.getStatus())));
-  let feed;
-  try { feed = await getJSON("data/watch.json"); } catch { feed = { items: [], rules: [] }; }
+  const wait = loading();
+  view.replaceChildren(masthead("Watching", "", sync.getStatus()), wait);
+  let feed, failed = false;
+  try { feed = await getJSON("data/watch.json"); } catch { feed = { items: [], rules: [] }; failed = true; }
+  if (!ctx.alive()) return;          // you went to another page while this loaded
+  wait.remove();
+  if (failed) { view.append(h("p", { class: "empty" }, "Couldn't load Watching. Check your connection.")); return; }
   const lastSeen = store.get("watchSeen", "");
   store.set("watchSeen", feed.updated ?? "");
   const isNew = (it) => lastSeen && (it.firstSeen ?? "") > lastSeen;
@@ -59,13 +63,19 @@ function item(it, fresh, sync) {
       kind: "summary", id: it.key, path: summaryPath(it.key), label: "AI summary from the full text",
       done: (f, since) => f && (f.status !== "failed" || (f.at ?? 0) > since),     // an old failure doesn't count
       onReady: showAI,
-    }), file?.status === "failed" ? h("p", { class: "note" }, "The last try didn't work. You can try again.") : null));
+    }), file?.status === "failed" ? h("p", { class: "note" }, `The last try didn't work${file.error ? ` (${file.error})` : ""}. You can try again.`) : null));
   };
+  const save = h("button", { class: "btn", "aria-pressed": String(isSaved(it.url)), onclick: () => {
+    const on = toggleSaved({ url: it.url, title: it.title, venue: it.venue, date: it.date ?? it.firstSeen, from: "watching" });
+    save.setAttribute("aria-pressed", String(on));
+    save.textContent = on ? "★ Saved" : "☆ Save";
+    announce(on ? "Saved. It's in Archive, under Saved." : "Removed from Saved.");
+  } }, isSaved(it.url) ? "★ Saved" : "☆ Save");
   const detail = h("div", { class: "detail", hidden: true },
     aiBox,
     it.authors?.length ? h("div", { class: "authors" }, it.authors.join(", ") + (it.authorCount > it.authors.length ? ` +${it.authorCount - it.authors.length} more` : "")) : null,
     it.abstract ? h("p", { class: "abstract" }, it.abstract) : null,
-    h("div", { class: "actions" }, h("a", { class: "btn primary", href: it.url, target: "_blank", rel: "noopener noreferrer" }, "Read the paper ↗")));
+    h("div", { class: "actions" }, h("a", { class: "btn primary", href: it.url, target: "_blank", rel: "noopener noreferrer" }, "Read the paper ↗"), save));
   const head = h("button", { class: "item-head", "aria-expanded": "false", onclick: () => {
     detail.hidden = !detail.hidden; head.setAttribute("aria-expanded", String(!detail.hidden));
     if (!detail.hidden) loadAI();
@@ -93,15 +103,15 @@ function editRules(ctx) {
   const w = structuredClone(sync.getMe().watch ?? { authors: [], journals: [], keywords: [] });
   const lines = (s) => s.split(/\n|;/).map((x) => x.trim()).filter(Boolean);
   const commas = (s) => s.split(",").map((x) => x.trim()).filter(Boolean);
-  const authors = h("textarea", { class: "field", rows: "4", placeholder: "Fabian Theis\nAviv Regev" });
+  const authors = h("textarea", { class: "field", rows: "4", placeholder: "Fabian Theis\nAviv Regev", "aria-labelledby": "w-authors" });
   authors.value = w.authors.join("\n");
-  const keywords = h("textarea", { class: "field", rows: "3", placeholder: "perturbation\nvirtual cell" });
+  const keywords = h("textarea", { class: "field", rows: "3", placeholder: "perturbation\nvirtual cell", "aria-labelledby": "w-keywords" });
   keywords.value = w.keywords.join("\n");
   const rows = h("div", {});
   const journalRow = (j) => {
     const name = h("input", { class: "field", placeholder: "Journal, e.g. Nature Methods", "aria-label": "Journal" }); name.value = j.name ?? "";
     const kws = h("input", { class: "field", placeholder: "title keywords, comma-separated (empty = all papers)", "aria-label": "Keywords" }); kws.value = (j.keywords ?? []).join(", ");
-    const row = h("div", { class: "jrow" }, name, kws, h("button", { class: "link", onclick: () => row.remove() }, "Remove"));
+    const row = h("div", { class: "jrow" }, name, kws, h("button", { class: "link", "aria-label": `Remove ${j.name || "this journal"}`, onclick: () => row.remove() }, "Remove"));
     row.read = () => ({ name: name.value.trim(), keywords: commas(kws.value) });
     return row;
   };
@@ -110,14 +120,14 @@ function editRules(ctx) {
   view.replaceChildren(...kids(
     masthead("What to watch", "", sync.getStatus(), { href: "#/watching", label: "Watching" }),
     sync.getToken() ? null : h("p", { class: "warn" }, "This device isn't connected to GitHub, so the daily run won't see these changes. Connect it in ", h("a", { href: "#/settings" }, "Settings"), "."),
-    h("div", { class: "section-title" }, "Journals + title keywords"),
+    h("h2", { class: "section-title" }, "Journals + title keywords"),
     h("p", { class: "note" }, "A paper matches if it's in the journal and its title contains any keyword. Use the journal's full name, like “Nature Biotechnology”."),
     rows,
     h("button", { class: "btn", onclick: () => rows.append(journalRow({})) }, "+ Add journal"),
-    h("div", { class: "section-title" }, "Authors and labs"),
+    h("h2", { class: "section-title", id: "w-authors" }, "Authors and labs"),
     h("p", { class: "note" }, "One per line, full name (“Fabian Theis”). Any journal or preprint."),
     authors,
-    h("div", { class: "section-title" }, "Keywords anywhere"),
+    h("h2", { class: "section-title", id: "w-keywords" }, "Keywords anywhere"),
     h("p", { class: "note" }, "One per line. Matches titles in any journal or preprint server, so keep these specific."),
     keywords,
     h("div", { class: "actions" },
@@ -126,7 +136,9 @@ function editRules(ctx) {
         msg.textContent = "Saving…";
         await sync.update((m) => { m.watch = next; }, "Update watch rules from the app");
         const st = sync.getStatus();
-        msg.textContent = st.state === "error" ? `Not saved to GitHub: ${st.message}` : "Saved. New rules are searched in the next daily run (back 60 days).";
+        msg.textContent = st.state === "error" ? `Not saved to GitHub: ${st.message}`
+          : sync.getToken() ? "Saved. New rules are searched in the next daily run (back 60 days)."
+            : "Saved on this device only. The daily run won't see these rules until you connect GitHub in Settings.";
       } }, "Save"),
       h("button", { class: "btn", onclick: () => goBack("#/watching") }, "Back")),
     msg));
