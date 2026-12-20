@@ -14,12 +14,61 @@ export const h = (tag, attrs = {}, ...kids) => {
   for (const c of kids.flat(Infinity)) if (c != null && c !== false) el.append(c instanceof Node ? c : document.createTextNode(String(c)));
   return el;
 };
-export const fmtDate = (d) => new Date(d + "T12:00:00Z").toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
+
+// ---- Dates: a day is a YYYY-MM-DD string; shown with its year ----
+const at = (d) => new Date(d + "T12:00:00Z");
+/** "Sunday, December 20, 2026" (page headers). */
+export const fmtDate = (d) => at(d).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
+/** "Dec 20, 2026" (everywhere else). */
+export const fmtShort = (d) => at(d).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+/** "December 2026" (Archive headings). */
+export const fmtMonth = (d) => at(d.slice(0, 7) + "-15").toLocaleDateString(undefined, { month: "long", year: "numeric", timeZone: "UTC" });
+/** "Feb 2025". */
+export const fmtMonthShort = (d) => at(d.slice(0, 7) + "-15").toLocaleDateString(undefined, { month: "short", year: "numeric", timeZone: "UTC" });
+/** Today on this device's calendar, as YYYY-MM-DD. */
+export const localToday = () => { const n = new Date(); return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, "0")}-${String(n.getDate()).padStart(2, "0")}`; };
+
 export const authorLine = (p) => p.authors.length ? p.authors.slice(0, 6).join(", ") + (p.authorCount > 6 ? ` +${p.authorCount - 6} more` : "") : "";
 export const getJSON = async (path) => { const r = await fetch(path, { cache: "no-cache" }); if (!r.ok) throw new Error(r.status); return r.json(); };
-
-export const fmtShort = (d) => new Date(d + "T12:00:00Z").toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
 export const paperKey = (p) => (p.doi ?? p.url ?? p.title).toLowerCase();
+
+// ---- Saved papers (this browser only) and which papers you've opened ----
+export const savedList = () => store.get("saved", []);
+export const isSaved = (url) => savedList().some((s) => s.url === url);
+/** Saves or un-saves `entry` ({ url, title, venue, date, href? }); returns whether it's saved now. */
+export function toggleSaved(entry) {
+  const list = savedList();
+  const i = list.findIndex((s) => s.url === entry.url);
+  if (i >= 0) list.splice(i, 1); else list.unshift({ ...entry, savedAt: localToday() });
+  store.set("saved", list);
+  return i < 0;
+}
+export function markRead(href) { const r = store.get("read", {}); if (!r[href]) { r[href] = 1; store.set("read", r); } }
+export const readSet = () => store.get("read", {});
+
+// ---- Screen readers: one small status region, page titles, focus on the new page ----
+export function announce(msg) {
+  const el = document.getElementById("status");
+  if (!el) return;
+  el.textContent = "";
+  setTimeout(() => { el.textContent = msg; }, 50);
+}
+
+/** Copies text; true if it worked. Uses the Clipboard API, with the old selection trick as a fallback. */
+export async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch { /* fall back */ }
+  const ta = h("textarea", { class: "sr-only", readonly: true });
+  ta.value = text;
+  document.body.append(ta);
+  ta.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch { /* not supported */ }
+  ta.remove();
+  return ok;
+}
+
+/** A row of "Loading…" while a page fetches its data. */
+export const loading = (what = "Loading…") => h("p", { class: "loading", role: "status" }, h("span", { class: "spinner", "aria-hidden": "true" }), what);
 
 // ---- Back: return to where you came from inside the app, or else to the page's parent ----
 // Each history entry we create is numbered; entry 0 is wherever the app was opened.
@@ -37,17 +86,22 @@ export function goBack(parent) {
   else { replacing = true; location.replace(parent); }
 }
 
+const SYNC_TEXT = { synced: "Synced to GitHub", saving: "Saving…", local: "Saved on this device only" };
 /**
- * Page header with a settings link; the dot shows whether your data is syncing to GitHub.
- * `back` ({ href }) adds a Back button for pages below the top level: it returns to the previous
- * page, or to `href` (the parent) if the app was opened on this page.
+ * Page header: [Back] title [settings], with the date underneath. The settings button shows a ⚠
+ * when saving to GitHub failed. `back` ({ href }) adds a Back button for pages below the top level:
+ * it returns to the previous page, or to `href` (the parent) if the app was opened on this page.
  */
 export function masthead(title, sub, status, back = null) {
-  const dot = status ? h("span", { class: `sync ${status.state}`, title: { synced: "Synced to GitHub", saving: "Saving…", error: `Not saved: ${status.message}`, local: "Saved on this device only" }[status.state] }) : null;
+  const err = status?.state === "error";
+  const label = status ? (err ? `Settings. Not saved to GitHub: ${status.message}` : `Settings. ${SYNC_TEXT[status.state] ?? ""}`) : "Settings";
   return h("header", { class: "masthead" + (back ? " sub" : "") },
-    back ? h("button", { class: "back-btn", onclick: () => goBack(back.href), "aria-label": "Back" }, "‹ Back") : null,
-    h("h1", {}, title), sub ? h("span", { class: "date" }, sub) : null,
-    h("a", { class: "gear", href: "#/settings", "aria-label": "Settings" }, dot, "⚙"));
+    back ? h("button", { class: "back-btn", onclick: () => goBack(back.href) }, h("span", { "aria-hidden": "true" }, "‹ "), "Back") : null,
+    h("h1", { tabindex: "-1" }, title),
+    h("a", { class: "gear" + (err ? " error" : ""), href: "#/settings", "aria-label": label, title: label },
+      err ? h("span", { class: "warn-mark", "aria-hidden": "true" }, "⚠") : status ? h("span", { class: `sync ${status.state}`, "aria-hidden": "true" }) : null,
+      h("span", { "aria-hidden": "true" }, "⚙")),
+    sub ? h("p", { class: "date" }, sub) : null);
 }
 
 /** Children for append/replaceChildren: flattens nested arrays and drops null/false (which would print as "null"). */

@@ -1,13 +1,78 @@
-// Offline: network-first for this site's files, cached copy when offline.
-const CACHE = "potd-v7";
-self.addEventListener("install", (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(["./", "index.html", "style.css", "app.js", "js/dom.js", "js/sync.js", "js/speech.js", "js/watch.js", "js/learn.js", "js/settings.js", "js/ondemand.js", "manifest.webmanifest", "icons/icon.svg", "icons/icon-180.png"])).then(() => self.skipWaiting())));
-self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
+// Offline and fast on a weak signal.
+// - The app's own files: from the cache at once, refreshed in the background (stale-while-revalidate).
+// - Papers, lessons and other data: from the network, but after 3 s the cached copy is used (the
+//   network answer still updates the cache). Query strings (?t=…) don't make new cache entries.
+// - Today's paper and the newest lessons are cached as soon as the index naming them is fetched.
+// - Old caches are deleted when a new version takes over; only page loads fall back to index.html.
+const SHELL = "potd-shell-v8";
+const DATA = "potd-data";
+const FILES = ["./", "index.html", "style.css", "app.js", "js/dom.js", "js/text.js", "js/sync.js", "js/speech.js", "js/watch.js", "js/learn.js",
+  "js/settings.js", "js/archive.js", "js/ondemand.js", "manifest.webmanifest", "icons/icon.svg", "icons/icon-180.png", "icons/icon-192.png"];
+
+self.addEventListener("install", (e) => e.waitUntil((async () => {
+  const cache = await caches.open(SHELL);
+  await cache.addAll(FILES.map((f) => new Request(f, { cache: "reload" })));
+  await self.skipWaiting();
+})()));
+
+self.addEventListener("activate", (e) => e.waitUntil((async () => {
+  for (const name of await caches.keys()) if (name !== SHELL && name !== DATA) await caches.delete(name);
+  await self.clients.claim();
+})()));
+
+const isData = (url) => /\/(data|learn)\//.test(url.pathname);
+
 self.addEventListener("fetch", (e) => {
   const req = e.request;
-  if (req.method !== "GET" || new URL(req.url).origin !== self.location.origin) return;
-  e.respondWith((async () => {
-    const cache = await caches.open(CACHE);
-    try { const res = await fetch(req, { cache: "no-cache" }); if (res.ok) cache.put(req, res.clone()); return res; }
-    catch { return (await cache.match(req, { ignoreSearch: true })) ?? (await cache.match("index.html")) ?? Response.error(); }
-  })());
+  const url = new URL(req.url);
+  if (req.method !== "GET" || url.origin !== self.location.origin) return;
+  e.respondWith(isData(url) ? fresh(e, url) : shell(e));
 });
+
+/** Data: network first with a 3-second limit, then the cached copy. */
+async function fresh(e, url) {
+  const cache = await caches.open(DATA);
+  const key = url.origin + url.pathname;
+  const network = fetch(e.request, { cache: "no-cache" }).then((res) => {
+    if (res.ok) e.waitUntil(cache.put(key, res.clone()).then(() => prefetch(url, res.clone())));
+    return res;
+  });
+  e.waitUntil(network.then(() => {}, () => {}));
+  const cached = await cache.match(key);
+  if (!cached) return network.catch(() => new Response("offline", { status: 504, statusText: "Offline" }));
+  const slow = new Promise((r) => setTimeout(() => r(null), 3000));
+  try { return (await Promise.race([network, slow])) ?? cached; } catch { return cached; }
+}
+
+/** After an index is fetched, cache what it names: today's paper, and the newest lessons. */
+async function prefetch(url, res) {
+  const cache = await caches.open(DATA);
+  const want = [];
+  try {
+    if (url.pathname.endsWith("/data/index.json")) {
+      const day = (await res.json()).days?.[0]?.date;
+      if (day) want.push(new URL(`${day}.json`, url).href);
+    } else if (url.pathname.endsWith("/data/learn/index.json")) {
+      const lessons = Object.entries((await res.json()).lessons ?? {}).sort((a, b) => String(b[1]).localeCompare(String(a[1]))).slice(0, 8);
+      for (const [id] of lessons) want.push(new URL(`${id}.json`, url).href);
+    }
+  } catch { return; }
+  for (const href of want) {
+    if (await cache.match(href)) continue;
+    try { const r = await fetch(href); if (r.ok) await cache.put(href, r); } catch { /* offline: try next time */ }
+  }
+}
+
+/** App files: cached copy at once, refreshed in the background. Page loads fall back to index.html. */
+async function shell(e) {
+  const req = e.request;
+  const cache = await caches.open(SHELL);
+  const page = req.mode === "navigate";
+  const cached = await cache.match(page ? "index.html" : req, { ignoreSearch: true });
+  const network = fetch(req).then((res) => {
+    if (res.ok && res.type === "basic") e.waitUntil(cache.put(page ? "index.html" : req, res.clone()));
+    return res;
+  });
+  if (cached) { e.waitUntil(network.then(() => {}, () => {})); return cached; }
+  return network.catch(async () => (page && (await cache.match("index.html"))) || new Response("offline", { status: 504, statusText: "Offline" }));
+}

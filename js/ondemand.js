@@ -5,10 +5,15 @@ import { h, store, getJSON, kids } from "./dom.js";
 const MAX_WAIT = 12 * 60 * 1000;          // give up waiting after this
 const POLL_MS = 8000;
 
-/** The published file, or (if just written and the site hasn't redeployed yet) the repo copy. */
+/**
+ * The published file, or (if just written and the site hasn't redeployed yet) the repo copy. A
+ * published failure note is checked against the repo too, in case a later try worked.
+ */
 export async function loadGenerated(sync, path) {
-  try { return await getJSON(path); } catch { /* not published (yet) */ }
-  try { return await sync.repoJSON(path); } catch { return null; }
+  let published = null;
+  try { published = await getJSON(path); } catch { /* not published (yet) */ }
+  if (published && published.status !== "failed") return published;
+  try { return (await sync.repoJSON(path)) ?? published; } catch { return published; }
 }
 
 const pending = () => store.get("pending", {});
