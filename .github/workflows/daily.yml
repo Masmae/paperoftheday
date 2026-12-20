@@ -3,9 +3,19 @@ name: Paper of the Day
 
 on:
   schedule:
-    - cron: "0 13 * * *"     # 13:00 UTC = 6 AM Pacific (5 AM in winter)
+    # GitHub starts scheduled runs late (often by hours) and drops some when it's busy, worst at the
+    # top of the hour. So: three off-peak tries a day. The first normally publishes the day's paper
+    # by about 1:30 AM Pacific; the later ones fill a day that was missed and are quick otherwise.
+    - cron: "17 8 * * *"      # 08:17 UTC = 12:17 AM Pacific (1:17 AM in summer)
+    - cron: "47 11 * * *"     # 11:47 UTC
+    - cron: "23 16 * * *"     # 16:23 UTC
   workflow_dispatch:          # "Run workflow" button on the Actions tab
     inputs:
+      date:
+        description: "Pick for a past day that has no paper (YYYY-MM-DD). Leave empty for today."
+        type: string
+        required: false
+        default: ""
       backfill:
         description: "Only add missing full-text AI summaries to already-published days"
         type: boolean
@@ -22,20 +32,29 @@ concurrency:
 jobs:
   pick:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Tests (scoring, dedupe, parsing)
+        run: npm test
       - name: Install pdftotext (reads PDFs when there is no XML full text)
         run: command -v pdftotext || (sudo apt-get update -q && sudo apt-get install -y -q poppler-utils)
-      - name: ${{ inputs.backfill && 'Backfill AI summaries' || 'Pick today''s paper' }}
+      - name: ${{ inputs.backfill && 'Backfill AI summaries' || 'Pick the paper' }}
+        id: pick
         env:
           # Optional: an OPENCODE_API_KEY repository secret lets a model from the
           # OpenCode Go plan choose the most interesting paper and write "why it matters".
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
-        run: node scripts/fetch-papers.mjs ${{ inputs.backfill && '--backfill' || '' }}
+          BACKFILL: ${{ inputs.backfill }}
+          DATE_INPUT: ${{ inputs.date }}
+        run: |
+          args=()
+          if [ "$BACKFILL" = "true" ]; then args+=(--backfill); fi
+          if [ -n "$DATE_INPUT" ]; then args+=(--date "$DATE_INPUT"); fi
+          node scripts/fetch-papers.mjs "${args[@]}"
       - name: Watching (journals, authors, keywords)
         if: ${{ !inputs.backfill && !cancelled() }}
         continue-on-error: true
@@ -49,12 +68,14 @@ jobs:
         run: node scripts/learn.mjs
       - name: Commit
         if: ${{ !cancelled() }}
+        env:
+          MESSAGE: ${{ steps.pick.outputs.message || 'Daily run' }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data
           if git diff --cached --quiet; then echo "no changes"; exit 0; fi
-          git commit -m "${{ inputs.backfill && 'Backfill AI summaries' || 'Paper of the Day' }}: $(date -u +%F)"
+          git commit -m "$MESSAGE"
           for i in 1 2 3; do git pull --rebase -q origin main && git push && exit 0; sleep 5; done
           exit 1
       - name: Redeploy GitHub Pages
