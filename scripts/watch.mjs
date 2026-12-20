@@ -1,6 +1,9 @@
 // Watching: new papers matching the rules in data/me.json → data/watch.json.
 //
-//   node scripts/watch.mjs [--dry-run]
+//   node scripts/watch.mjs [--dry-run] [--force]
+//
+// Runs once a day: later runs the same day (the daily workflow fires more than once) skip unless
+// the rules changed or --force is given.
 //
 // Rules (edited in the app's Watching tab):
 //   authors:  ["Fabian Theis", ...]                        any venue, preprints included
@@ -11,6 +14,7 @@ import { readFileSync, writeFileSync, existsSync } from "node:fs";
 
 const DATA = new URL("../data/", import.meta.url);
 const DRY = process.argv.includes("--dry-run");
+const FORCE = process.argv.includes("--force");
 const LOOKBACK_DAYS = 14;        // search window each run (catches late indexing)
 const KEEP_DAYS = 60;            // how long a match stays in the feed
 const MAX_ITEMS = 500;
@@ -47,7 +51,7 @@ async function search(query, dates) {
   const url = `https://www.ebi.ac.uk/europepmc/webservices/rest/search?format=json&resultType=core&pageSize=100&sort=P_PDATE_D%20desc&query=${encodeURIComponent(`(${query}) AND ${dates}`)}`;
   for (let i = 0; i < 3; i++) {
     try {
-      const res = await fetch(url, { headers: { "User-Agent": "paperoftheday (github.com/Masmae/paperoftheday)" } });
+      const res = await fetch(url, { headers: { "User-Agent": "paperoftheday (github.com/Masmae/paperoftheday)" }, signal: AbortSignal.timeout(30000) });
       if (res.ok) return (await res.json()).resultList?.result ?? [];
       if (res.status < 500 && res.status !== 429) throw new Error(`${res.status}`);
     } catch (e) { if (i === 2) throw e; }
@@ -76,6 +80,11 @@ function toItem(r) {
 
 const feedUrl = new URL("watch.json", DATA);
 const feed = existsSync(feedUrl) ? JSON.parse(readFileSync(feedUrl, "utf8")) : { items: [] };
+const rulesKey = JSON.stringify(rules.map((r) => r.query));
+if (feed.updated === today && feed.rulesKey === rulesKey && !FORCE && !DRY) {
+  console.log("watch: already updated today with these rules");
+  process.exit(0);
+}
 const byKey = new Map(feed.items.map((it) => [it.key, it]));
 // First run (or new rules): look back over the whole feed window so the tab isn't empty.
 const known = new Set(feed.rules?.map((r) => r.label) ?? []);
@@ -102,4 +111,4 @@ const items = [...byKey.values()].filter((it) => (it.firstSeen ?? it.date) >= cu
   .sort((a, b) => (b.firstSeen ?? "").localeCompare(a.firstSeen ?? "") || (b.date ?? "").localeCompare(a.date ?? ""))
   .slice(0, MAX_ITEMS);
 console.log(`watch: ${rules.length} rules, ${fresh} new, ${items.length} in feed`);
-if (!DRY) writeFileSync(feedUrl, JSON.stringify({ updated: today, rules: rules.map((r) => ({ label: r.label, kind: r.kind })), items }));
+if (!DRY) writeFileSync(feedUrl, JSON.stringify({ updated: today, rulesKey, rules: rules.map((r) => ({ label: r.label, kind: r.kind })), items }));

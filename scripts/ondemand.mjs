@@ -2,7 +2,8 @@
 //
 //   node scripts/ondemand.mjs summary "<paper key from data/watch.json>"
 //
-// Writes data/summaries/<safe key>.json with { status: "ok" | "nofulltext" | "failed", ... }.
+// Writes data/summaries/<safe key>.json with { status: "ok" | "nofulltext" | "failed", ... }; a failure
+// also records why and exits non-zero (after writing), so the app can say so and the run turns red.
 // Summaries come only from open full text (never the abstract). Lessons on demand use
 // scripts/learn.mjs --only <id>.
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
@@ -30,6 +31,12 @@ if (!ft || ft.text.length < 5000) {
   console.log(`no open full text: ${item.title}`);
   process.exit(0);
 }
-const summary = await summarize(item, ft).catch((e) => { console.warn(e.message); return null; });
-writeFileSync(out, JSON.stringify(summary ? { ...base, status: "ok", summary } : { ...base, status: "failed" }));
-console.log(summary ? `summarized from ${summary.source}: ${item.title}` : `summary failed: ${item.title}`);
+const r = await summarize(item, ft).catch((e) => ({ status: "failed", error: e.message }));
+if (r.status === "ok") {
+  writeFileSync(out, JSON.stringify({ ...base, status: "ok", summary: r.summary }));
+  console.log(`summarized from ${r.summary.source}: ${item.title}`);
+} else {
+  writeFileSync(out, JSON.stringify({ ...base, status: "failed", error: r.error ?? r.status }));
+  console.log(`::error title=Summary failed::${String(r.error ?? r.status).replace(/\r?\n/g, " ")}`);
+  process.exitCode = 1;
+}

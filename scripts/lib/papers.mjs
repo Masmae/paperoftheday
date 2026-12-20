@@ -1,27 +1,96 @@
 // Shared by the daily pick (fetch-papers.mjs) and on-demand summaries (ondemand.mjs):
-// fetching, open full text (bioRxiv/medRxiv XML or PDF, arXiv HTML or PDF, Europe PMC open
-// access) and the structured AI summary (only ever from full text).
+// fetching with timeouts, open full text (bioRxiv/medRxiv XML or PDF, arXiv HTML or PDF, Europe PMC
+// open access), the OpenCode Go plan (chat, key check) and the structured AI summary (only ever
+// from full text).
 import { writeFileSync, mkdtempSync, rmSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { validSummary, trimForSummary } from "./pick.mjs";
 
 export const OPENCODE_URL = "https://opencode.ai/inference/go/openai/v1/chat/completions";
+const GO_USAGE_URL = "https://opencode.ai/inference/go/v1/usage";
 export const CURATOR_MODELS = ["glm-5.3-flash", "qwen3.8-flash"];   // first that answers wins
+const UA = "paperoftheday/1.0 (+https://github.com/Masmae/paperoftheday)";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const why = (e) => (e.name === "TimeoutError" ? "timed out" : e.cause?.code ?? e.message);
 
-export async function getText(url, tries = 3) {
-  for (let i = 0; i < tries; i++) {
+/** GET a URL as text: a timeout per try, retries on 5xx/429/network errors, fails at once on other 4xx. */
+export async function getText(url, { tries = 3, timeout = 30000 } = {}) {
+  for (let i = 1; ; i++) {
+    let res;
     try {
-      const res = await fetch(url, { headers: { "User-Agent": "paperoftheday (github.com/Masmae/paperoftheday)" } });
+      res = await fetch(url, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(timeout) });
       if (res.ok) return await res.text();
-      if (res.status < 500 && res.status !== 429) throw new Error(`${res.status} ${url}`);
     } catch (e) {
-      if (i === tries - 1) throw e;
+      if (i >= tries) throw new Error(`${why(e)} ${url}`);
+      await sleep(2000 * i);
+      continue;
     }
-    await sleep(2000 * (i + 1));
+    if ((res.status < 500 && res.status !== 429) || i >= tries) throw new Error(`${res.status} ${url}`);
+    await sleep(2000 * i);
   }
-  throw new Error("unreachable");
+}
+
+/** Runs `fn` over `items`, `limit` at a time; a failed item yields `fallback` and is counted. */
+export async function mapLimit(items, limit, fn, fallback = null) {
+  const out = new Array(items.length);
+  let next = 0, failed = 0, firstError = null;
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const i = next++;
+      try { out[i] = await fn(items[i]); } catch (e) { out[i] = fallback; failed++; firstError ??= e.message; }
+    }
+  }));
+  return { results: out, failed, firstError };
+}
+
+// ---------------------------------------------------------------- OpenCode Go
+
+const goHeaders = (key, session) => ({
+  Authorization: `Bearer ${key}`, "Content-Type": "application/json", "User-Agent": UA,
+  ...(session ? { "x-opencode-session": session } : {}),
+});
+
+/** One chat completion. Throws with the API's own message (e.g. "403 OpenCode Go subscription required."). */
+export async function chat(model, messages, { maxTokens = 8000, timeout = 4 * 60 * 1000, session = "paperoftheday-daily-curator" } = {}) {
+  const key = process.env.OPENCODE_API_KEY;
+  if (!key) throw new Error("OPENCODE_API_KEY isn't set");
+  let res;
+  try {
+    res = await fetch(OPENCODE_URL, {
+      method: "POST", headers: goHeaders(key, session),
+      body: JSON.stringify({ model, max_tokens: maxTokens, messages }), signal: AbortSignal.timeout(timeout),
+    });
+  } catch (e) { throw new Error(`request failed: ${why(e)}`); }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(`${res.status} ${data.error?.message ?? data.message ?? res.statusText ?? ""}`.trim());
+  const text = data.choices?.[0]?.message?.content ?? "";
+  if (!text.includes("{")) throw new Error(`no answer (finish: ${data.choices?.[0]?.finish_reason ?? "?"}, ${text.length} chars)`);
+  return { text, usage: data.usage };
+}
+
+/** The JSON object inside a model's reply. */
+export const parseJSON = (text) => JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
+
+/**
+ * What the Go plan says about the key before we spend time on it: { ok, state, error?, usage? }.
+ * 401/403 (bad key, no active subscription) stop all AI work for the run; anything else is only noted.
+ */
+export async function checkGo() {
+  const key = process.env.OPENCODE_API_KEY;
+  if (!key) return { ok: false, state: "nokey", error: "no OPENCODE_API_KEY secret" };
+  try {
+    const res = await fetch(GO_USAGE_URL, { headers: goHeaders(key), signal: AbortSignal.timeout(20000) });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 401 || res.status === 403) return { ok: false, state: "denied", error: `${res.status} ${data.error?.message ?? data.message ?? "key not accepted"}`.trim() };
+    if (!res.ok) return { ok: true, state: "unknown", error: `usage check answered ${res.status}` };
+    const limited = Object.entries(data.usage ?? {}).filter(([, m]) => m?.status === "rate-limited");
+    return {
+      ok: true, state: limited.length ? "limited" : "ok", usage: data.usage ?? null,
+      ...(limited.length ? { error: limited.map(([name, m]) => `${name} limit used up until ${m.resetsAt}`).join(", ") } : {}),
+    };
+  } catch (e) { return { ok: true, state: "unknown", error: `usage check failed: ${why(e)}` }; }
 }
 
 // ---------------------------------------------------------------- full text + AI summary
@@ -35,7 +104,7 @@ const enough = (t) => (t && t.length >= MIN_TEXT ? t : null);
 /** Body text of a JATS XML file, or null (missing body, error page, metadata only). */
 async function jatsText(url) {
   try {
-    const xml = await getText(url);
+    const xml = await getText(url, { tries: 2 });
     if (!/<article[\s>]/.test(xml)) return null;          // an HTML "not found" page
     const body = xml.match(/<body[\s\S]*<\/body>/i)?.[0];
     return body ? enough(stripXml(body)) : null;
@@ -46,14 +115,14 @@ async function jatsText(url) {
 async function pdfText(url) {
   let dir;
   try {
-    const res = await fetch(url, { headers: { "User-Agent": "paperoftheday (github.com/Masmae/paperoftheday)" } });
+    const res = await fetch(url, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(60000) });
     if (!res.ok || !/pdf/i.test(res.headers.get("content-type") ?? "")) return null;
     dir = mkdtempSync(join(tmpdir(), "potd-"));
     const file = join(dir, "paper.pdf");
     writeFileSync(file, Buffer.from(await res.arrayBuffer()));
-    const text = execFileSync("pdftotext", ["-q", "-enc", "UTF-8", file, "-"], { maxBuffer: 128 * 1024 * 1024 }).toString();
+    const text = execFileSync("pdftotext", ["-q", "-enc", "UTF-8", file, "-"], { maxBuffer: 128 * 1024 * 1024, timeout: 60000 }).toString();
     return enough(text.replace(/\s+/g, " ").trim());
-  } catch (e) { console.warn(`pdf: ${e.message}`); return null; }
+  } catch (e) { console.warn(`pdf: ${why(e)}`); return null; }
   finally { if (dir) rmSync(dir, { recursive: true, force: true }); }
 }
 
@@ -64,7 +133,7 @@ export async function fullText(p) {
     if (p.jatsxml || (p.doi && (/^10\.(1101|64898)\//.test(p.doi) || /^(bio|med)rxiv$/i.test(p.venue ?? "")))) {
       if (p.jatsxml) { const t = await jatsText(p.jatsxml); if (t) return { text: t, source: "bioRxiv full text" }; }
       for (const server of p.doi ? ["biorxiv", "medrxiv"] : []) {
-        const versions = await getText(`https://api.biorxiv.org/details/${server}/${p.doi}`).then((x) => JSON.parse(x).collection ?? []).catch(() => []);
+        const versions = await getText(`https://api.biorxiv.org/details/${server}/${p.doi}`, { tries: 2 }).then((x) => JSON.parse(x).collection ?? []).catch(() => []);
         if (!versions.length) continue;
         const name = server === "medrxiv" ? "medRxiv" : "bioRxiv";
         const latest = versions.at(-1);
@@ -83,7 +152,7 @@ export async function fullText(p) {
     // arXiv: from the abs URL, or a DataCite arXiv DOI (10.48550/arXiv.<id>, as Europe PMC lists them).
     const arxivId = p.url?.match(/arxiv\.org\/abs\/([^?#]+)/)?.[1] ?? p.doi?.match(/^10\.48550\/arxiv\.(.+)$/i)?.[1];
     if (arxivId) {
-      const html = await getText(`https://arxiv.org/html/${arxivId}`).catch(() => "");
+      const html = await getText(`https://arxiv.org/html/${arxivId}`, { tries: 2 }).catch(() => "");
       const t = enough(stripXml(html.match(/<article[\s\S]*<\/article>/i)?.[0] ?? html));
       if (t) return { text: t, source: "arXiv full text" };
       const pdf = await pdfText(`https://arxiv.org/pdf/${arxivId}`);
@@ -95,21 +164,23 @@ export async function fullText(p) {
       if (hit?.pmcid && hit.isOpenAccess === "Y") {
         const xml = await getText(`https://www.ebi.ac.uk/europepmc/webservices/rest/${hit.pmcid}/fullTextXML`);
         const body = xml.match(/<body[\s\S]*<\/body>/i)?.[0] ?? xml;
-        return { text: stripXml(body), source: "open-access full text" };
+        const t = enough(stripXml(body));
+        if (t) return { text: t, source: "open-access full text" };
       }
     }
   } catch (e) { console.warn(`full text: ${e.message}`); }
   return null;
 }
 
-/** Structured AI summary from the paper's open full text. No full text → no summary (an abstract summary adds nothing). */
+/**
+ * Structured AI summary from the paper's open full text (an abstract summary adds nothing).
+ * Returns { status: "ok", summary } or { status: "nofulltext" | "nokey" | "failed", error? },
+ * so the page can say why a paper has no summary. Pass `ft` when the full text is already known.
+ */
 export async function summarize(p, ft = undefined) {
-  const key = process.env.OPENCODE_API_KEY;
-  if (!key) return null;
+  if (!process.env.OPENCODE_API_KEY) return { status: "nokey", error: "no OPENCODE_API_KEY secret" };
   if (ft === undefined) ft = await fullText(p);
-  if (!ft || ft.text.length < 5000) { console.log(`no open full text: ${p.title.slice(0, 70)}`); return null; }
-  const body = ft.text.slice(0, 60000);
-  const source = ft.source;
+  if (!ft || ft.text.length < MIN_TEXT) { console.log(`no open full text: ${p.title.slice(0, 70)}`); return { status: "nofulltext" }; }
   const prompt = `Summarize this paper for a researcher who works on AI for transcriptomics and multiomics, so they can understand it without reading it. Be concrete: name the model/method, data, scale, and the main numbers. Plain language, no hype. About 300-400 words in total.
 
 Title: ${p.title}
@@ -117,30 +188,20 @@ Venue: ${p.venue}${p.classic ? ` (${p.year}, ${p.citations} citations)` : ""}
 Abstract: ${p.abstract}
 
 Full text (may be truncated):
-${body}
+${trimForSummary(ft.text)}
 
 Reply with JSON only, no other text:
 {"tldr": "<one sentence>", "background": "<2 sentences: the problem and why it is hard>", "approach": "<2-4 sentences: what they built or did>", "findings": ["<3-5 key results, each one sentence, with numbers where given>"], "why": "<2 sentences: why it matters for the field / for this reader>", "limitations": "<1-2 sentences: caveats or open questions>"}`;
+  const errors = [];
   for (const model of CURATOR_MODELS) {
     try {
-      const res = await fetch(OPENCODE_URL, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${key}`, "Content-Type": "application/json",
-          "User-Agent": "paperoftheday/1.0 (+https://github.com/Masmae/paperoftheday)",
-          "x-opencode-session": "paperoftheday-daily-curator",
-        },
-        body: JSON.stringify({ model, max_tokens: 4000, messages: [{ role: "user", content: prompt }] }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) { console.warn(`summary ${model}: ${res.status} ${data.error?.message ?? ""}`); continue; }
-      const text = data.choices?.[0]?.message?.content ?? "";
-      const out = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
-      if (!out.tldr || !Array.isArray(out.findings)) throw new Error("incomplete summary");
-      console.log(`summary: ${model} from ${source} (${data.usage?.total_tokens ?? "?"} tokens)`);
-      return { ...out, source, model, chars: ft.text.length };
-    } catch (e) { console.warn(`summary ${model}: ${e.message}`); }
+      const { text, usage } = await chat(model, [{ role: "user", content: prompt }]);
+      const out = parseJSON(text);
+      if (!validSummary(out)) throw new Error("incomplete summary (a field was missing)");
+      console.log(`summary: ${model} from ${ft.source} (${usage?.total_tokens ?? "?"} tokens)`);
+      const { tldr, background, approach, findings, why: matters, limitations } = out;
+      return { status: "ok", summary: { tldr, background, approach, findings, why: matters, limitations, source: ft.source, model, chars: ft.text.length } };
+    } catch (e) { errors.push(`${model}: ${e.message}`); console.warn(`summary ${model}: ${e.message}`); }
   }
-  return null;
+  return { status: "failed", error: errors.join("; ") };
 }
-
