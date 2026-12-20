@@ -5,7 +5,11 @@
 //   node scripts/learn.mjs --extend bio-u05      add 3 more advanced lessons (outlines) to a unit
 //
 // Uses a cheap model from the OpenCode Go plan (OPENCODE_API_KEY). Each lesson ≈ 6–9K tokens.
+// The daily run also rewrites up to 2 older quizzes whose right answers give themselves away by length.
+// On-demand runs that fail say so in the file the app is waiting for (data/learn/<id>.json with
+// status "failed", or extras.json → failures), then exit non-zero.
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
+import { quizBalanced, shuffleQuiz } from "./lib/quiz.mjs";
 
 const ROOT = new URL("../", import.meta.url);
 const OUT = new URL("data/learn/", ROOT);
@@ -15,6 +19,7 @@ const ONLY = args.includes("--only") ? args[args.indexOf("--only") + 1] : null;
 const EXTEND = args.includes("--extend") ? args[args.indexOf("--extend") + 1] : null;
 const AHEAD = 3;                 // lessons ready beyond your furthest finished one
 const MAX_PER_RUN = 4;           // per track, so a long break doesn't burn tokens in one go
+const REQUIZ_PER_RUN = 2;        // older quizzes rebalanced per daily run
 const OPENCODE_URL = "https://opencode.ai/inference/go/openai/v1/chat/completions";
 const MODELS = ["glm-5.3-flash", "qwen3.8-flash", "kimi-k3"];   // first that writes a complete lesson wins
 // Thinking models can spend the whole budget "thinking" (drafting the lesson in their head) and
@@ -38,9 +43,13 @@ const indexUrl = new URL("index.json", OUT);
 const index = { lessons: {} };
 for (const f of readdirSync(OUT)) {
   const m = f.match(/^((?:bio|ml)-(?:\d{3}|u\d{2}-x\d{2}))\.json$/);
-  if (m) { try { index.lessons[m[1]] = JSON.parse(readFileSync(new URL(f, OUT), "utf8")).created ?? ""; } catch { /* skip a broken file */ } }
+  if (!m) continue;
+  try {
+    const l = JSON.parse(readFileSync(new URL(f, OUT), "utf8"));
+    if (l.status !== "failed") index.lessons[m[1]] = l.created ?? "";    // a failed on-demand try isn't a lesson
+  } catch { /* skip a broken file */ }
 }
-if (!ONLY && !EXTEND) writeFileSync(indexUrl, JSON.stringify(index, null, 1));
+if (!ONLY && !EXTEND && !DRY) writeFileSync(indexUrl, JSON.stringify(index, null, 1));
 
 const LEARNER = `The learner has a computer science degree and has passed advanced CS and machine-learning courses (linear algebra, probability, optimization, classic ML, deep learning). They have worked for a few years in bioinformatics, applying AI to transcriptomics and multiomics, so they know biology concepts loosely but never studied biology systematically.`;
 const STYLE = {
@@ -64,6 +73,8 @@ Accuracy matters more than anything: state only well-established facts; if somet
 
 Body text format: paragraphs separated by blank lines; "- " for bullet points; **bold** for key terms on first use; \`backticks\` for formulas, gene names or code. No headings inside a section body, no tables, no LaTeX.
 
+${QUIZ_RULES}
+
 Reply with JSON only, no other text:
 {"summary": "<2 sentences: what this lesson teaches and why it matters>",
  "sections": [{"heading": "<short>", "body": "<text>"}, ... 3-6 sections],
@@ -72,11 +83,14 @@ Reply with JSON only, no other text:
  "quiz": [{"q": "<question testing understanding, not recall of trivia>", "options": ["<4 options>"], "answer": <index 0-3>, "explain": "<1-2 sentences why>"}, ... 4 questions]}`;
 }
 
+const QUIZ_RULES = `Quiz options: give all 4 options a similar length (within a few words of each other) and make them equally specific and plausible; the right one must not be the longest or the most detailed. Put the right answers in different positions.`;
+
+const validQuiz = (quiz) => Array.isArray(quiz) && quiz.length >= 3
+  && quiz.every((q) => q.q && Array.isArray(q.options) && q.options.length >= 3 && Number.isInteger(q.answer) && q.answer >= 0 && q.answer < q.options.length);
 function valid(o) {
   return o && typeof o.summary === "string" && Array.isArray(o.sections) && o.sections.length >= 2
     && o.sections.every((s) => s.heading && typeof s.body === "string" && s.body.length > 150)
-    && Array.isArray(o.keyIdeas) && Array.isArray(o.quiz) && o.quiz.length >= 3
-    && o.quiz.every((q) => q.q && Array.isArray(q.options) && q.options.length >= 3 && Number.isInteger(q.answer) && q.answer >= 0 && q.answer < q.options.length);
+    && Array.isArray(o.keyIdeas) && validQuiz(o.quiz);
 }
 
 /**
@@ -123,11 +137,14 @@ const skip = new Set();      // "model" or "model|variant"
 
 /**
  * Ask the models (cheapest first, thinking off when the API allows it) until one returns JSON that
- * passes `ok`. Returns { out, model, info } or null.
+ * passes `ok` and, if possible, `prefer` (an answer that only passes `ok` is kept as a fallback while
+ * the next model tries). Returns { out, model, info }; throws with every model's error if none worked.
  */
-async function ask(tag, content, ok) {
+async function ask(tag, content, ok, prefer = () => true) {
   const key = process.env.OPENCODE_API_KEY;
-  if (!key) throw new Error("OPENCODE_API_KEY not set");
+  if (!key) throw new Error("no OPENCODE_API_KEY secret");
+  let fallback = null;
+  const errors = [];
   for (const model of MODELS) {
     if (skip.has(model)) continue;
     for (const variant of VARIANTS) {
@@ -142,10 +159,16 @@ async function ask(tag, content, ok) {
         try { out = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)); }
         catch { throw new Error(`answer wasn't complete JSON (${info})`); }
         if (!ok(out)) throw new Error(`incomplete answer (${info})`);
+        if (!prefer(out)) {
+          console.warn(`${label}: kept as a fallback, the quiz's right answers stand out by length (${info})`);
+          fallback ??= { out, model, info };
+          break;
+        }
         console.log(`${label} — ${info}`);
         return { out, model, info };
       } catch (e) {
         console.warn(`${label}: ${e.message}${e.cause ? ` (${e.cause.code ?? e.cause.message})` : ""}`);
+        errors.push(`${model}: ${e.message}`);
         // A 400 usually means the API didn't accept the thinking fields: try the plain request.
         // Anything else (ran out of room, bad JSON) won't be fixed by the plain request either, so try the next model.
         if (variant.label === "thinking off" && /^400\b/.test(e.message)) { skip.add(`${model}|${variant.label}`); continue; }
@@ -154,14 +177,32 @@ async function ask(tag, content, ok) {
       }
     }
   }
-  return null;
+  if (fallback) return fallback;
+  throw new Error(errors.join("; ") || "no model available");
 }
 
 async function write(track, unit, lesson, prev, next) {
-  const r = await ask(lesson.id, prompt(track, unit, lesson, prev, next), valid);
-  if (!r) return null;
+  const r = await ask(lesson.id, prompt(track, unit, lesson, prev, next), valid, (o) => quizBalanced(o.quiz));
   console.log(`  ${lesson.title}`);
-  return { id: lesson.id, track: track.id, unit: unit.id, title: lesson.title, model: r.model, created: new Date().toISOString().slice(0, 10), ...r.out };
+  return { id: lesson.id, track: track.id, unit: unit.id, title: lesson.title, model: r.model, created: new Date().toISOString().slice(0, 10), ...r.out, quiz: shuffleQuiz(r.out.quiz) };
+}
+
+/** A new quiz for a written lesson whose right answers give themselves away by length. */
+async function requiz(track, L) {
+  const text = L.sections.map((s) => `${s.heading}\n${s.body}`).join("\n\n");
+  const content = `${LEARNER}
+
+Here is a lesson from the course "${track.title}", titled "${L.title}":
+${L.summary}
+
+${text}
+
+Write a new 4-question multiple-choice quiz on this lesson that tests understanding, not recall of trivia. ${QUIZ_RULES}
+
+Reply with JSON only, no other text:
+{"quiz": [{"q": "<question>", "options": ["<4 options>"], "answer": <index 0-3>, "explain": "<1-2 sentences why>"}, ... 4 questions]}`;
+  const r = await ask(`${L.id} quiz`, content, (o) => validQuiz(o.quiz) && quizBalanced(o.quiz));
+  return { ...L, quiz: shuffleQuiz(r.out.quiz), requizzed: new Date().toISOString().slice(0, 10) };
 }
 
 // ---- "+ Add more advanced lessons": outlines for 3 new lessons at the end of a unit ----
@@ -178,8 +219,17 @@ Propose exactly 3 NEW lessons for the end of this unit that go deeper and are mo
 
 Reply with JSON only, no other text:
 {"lessons": [{"title": "<short title>", "focus": "<1-2 sentences telling a lesson writer exactly what to cover>"}, ... 3 items]}`;
-  const r = DRY ? null : await ask(`extend ${unit.id}`, content, (o) => Array.isArray(o.lessons) && o.lessons.length >= 1 && o.lessons.every((l) => l.title && l.focus));
-  if (!r) { if (!DRY) console.error("couldn't extend"); process.exit(DRY ? 0 : 1); }
+  if (DRY) process.exit(0);
+  let r;
+  try { r = await ask(`extend ${unit.id}`, content, (o) => Array.isArray(o.lessons) && o.lessons.length >= 1 && o.lessons.every((l) => l.title && l.focus)); }
+  catch (e) {
+    // Tell the app (it polls extras.json) instead of leaving it waiting.
+    extras.failures = { ...extras.failures, [unit.id]: { at: Date.now(), error: e.message.slice(0, 300) } };
+    writeFileSync(extrasUrl, JSON.stringify(extras, null, 1));
+    console.log(`::error title=Couldn't add lessons::${e.message.replace(/\r?\n/g, " ")}`);
+    process.exit(1);
+  }
+  if (extras.failures) delete extras.failures[unit.id];
   const list = extras.units[unit.id] ?? [];
   const today = new Date().toISOString().slice(0, 10);
   for (const l of r.out.lessons.slice(0, 3)) {
@@ -204,10 +254,36 @@ for (const track of curriculum.tracks) {
     if (DRY) { console.log(`  would write ${lesson.id}: ${lesson.title}`); continue; }
     const i = flat.findIndex((x) => x.lesson.id === lesson.id);
     const prev = flat.slice(Math.max(0, i - 6), i).map((x) => x.lesson.title);
-    const out = await write(track, unit, lesson, prev, flat[i + 1]?.lesson.title);
-    if (!out) continue;
+    let out;
+    try { out = await write(track, unit, lesson, prev, flat[i + 1]?.lesson.title); }
+    catch (e) {
+      console.warn(`${lesson.id}: not written (${e.message})`);
+      if (ONLY) {
+        // The app is waiting for this file: say it failed (and why) instead of leaving it waiting.
+        writeFileSync(new URL(`${lesson.id}.json`, OUT), JSON.stringify({ id: lesson.id, status: "failed", error: e.message.slice(0, 300), at: Date.now() }));
+        console.log(`::error title=Lesson not written::${e.message.replace(/\r?\n/g, " ")}`);
+        process.exitCode = 1;
+      }
+      continue;
+    }
     writeFileSync(new URL(`${lesson.id}.json`, OUT), JSON.stringify(out, null, 1));
     index.lessons[lesson.id] = out.created;
     if (!ONLY) writeFileSync(indexUrl, JSON.stringify(index, null, 1));
+  }
+}
+
+// Older quizzes written before the length rule: rewrite a couple per daily run.
+if (!ONLY && !DRY) {
+  let left = REQUIZ_PER_RUN;
+  for (const track of curriculum.tracks) {
+    for (const id of Object.keys(index.lessons).filter((x) => x.startsWith(`${track.id}-`)).sort()) {
+      if (left <= 0) break;
+      const url = new URL(`${id}.json`, OUT);
+      const L = JSON.parse(readFileSync(url, "utf8"));
+      if (L.requizzed || quizBalanced(L.quiz)) continue;
+      left--;
+      try { writeFileSync(url, JSON.stringify(await requiz(track, L), null, 1)); console.log(`${id}: new quiz`); }
+      catch (e) { console.warn(`${id}: quiz not rewritten (${e.message})`); left = 0; }
+    }
   }
 }
