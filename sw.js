@@ -4,11 +4,21 @@
 //   network answer still updates the cache). Query strings (?t=…) don't make new cache entries.
 // - Today's paper and the newest lessons are cached as soon as the index naming them is fetched.
 // - Old caches are deleted when a new version takes over; only page loads fall back to index.html.
-const SHELL = "potd-shell-v10";
+// - A new version installs at once and takes over open pages, which then reload into it (js/update.js).
+//   Bump SHELL with every change to the app's files: that changes this file, which is how the app
+//   (checking on launch and on every return to the screen) learns there's a new version.
+const SHELL = "potd-shell-v11";
 const DATA = "potd-data";
+const KATEX_FONTS = ["AMS-Regular", "Caligraphic-Bold", "Caligraphic-Regular", "Fraktur-Bold", "Fraktur-Regular", "Main-Bold", "Main-BoldItalic", "Main-Italic",
+  "Main-Regular", "Math-BoldItalic", "Math-Italic", "SansSerif-Bold", "SansSerif-Italic", "SansSerif-Regular", "Script-Regular", "Size1-Regular", "Size2-Regular",
+  "Size3-Regular", "Size4-Regular", "Typewriter-Regular"].map((f) => `vendor/katex/fonts/KaTeX_${f}.woff2`);
 const FILES = ["./", "index.html", "style.css", "app.js", "js/theme-boot.js", "js/dom.js", "js/look.js", "js/art.js", "js/text.js", "js/sync.js", "js/speech.js",
-  "js/watch.js", "js/learn.js", "js/settings.js", "js/library.js", "js/reader.js", "js/topics.js", "js/cite.js", "js/srs.js", "js/backup.js", "js/ondemand.js", "manifest.webmanifest", "icons/icon.svg", "icons/icon-180.png", "icons/icon-192.png",
-  "fonts/bricolage.woff2", "fonts/literata.woff2", "fonts/literata-italic.woff2", "fonts/atkinson-mono.woff2"];
+  "js/watch.js", "js/learn.js", "js/settings.js", "js/library.js", "js/reader.js", "js/topics.js", "js/cite.js", "js/srs.js", "js/backup.js", "js/ondemand.js",
+  "js/math.js", "js/update.js", "manifest.webmanifest", "icons/icon.svg", "icons/icon-180.png", "icons/icon-192.png",
+  "fonts/bricolage.woff2", "fonts/literata.woff2", "fonts/literata-italic.woff2", "fonts/atkinson-mono.woff2",
+  "vendor/katex/katex.min.js", "vendor/katex/katex.min.css", ...KATEX_FONTS];
+// Versions before v11 had no reload on takeover, so pages still running one are reloaded from here.
+const NO_SELF_RELOAD = 11;
 
 self.addEventListener("install", (e) => e.waitUntil((async () => {
   const cache = await caches.open(SHELL);
@@ -17,8 +27,16 @@ self.addEventListener("install", (e) => e.waitUntil((async () => {
 })()));
 
 self.addEventListener("activate", (e) => e.waitUntil((async () => {
-  for (const name of await caches.keys()) if (name !== SHELL && name !== DATA) await caches.delete(name);
+  const names = await caches.keys();
+  const fromOld = names.some((n) => Number(/^potd-shell-v(\d+)$/.exec(n)?.[1] ?? NO_SELF_RELOAD) < NO_SELF_RELOAD);
+  for (const name of names) if (name !== SHELL && name !== DATA) await caches.delete(name);
   await self.clients.claim();
+  // A changed query makes it a real page load (the same address with a #fragment would only scroll).
+  if (fromOld) for (const c of await self.clients.matchAll({ type: "window" })) {
+    const url = new URL(c.url);
+    url.searchParams.set("v", String(NO_SELF_RELOAD));
+    c.navigate(url.href).catch(() => {});
+  }
 })()));
 
 const isData = (url) => /\/(data|learn)\//.test(url.pathname);

@@ -11,6 +11,7 @@ import { showLearn, learnHook } from "./js/learn.js";
 import { showSettings } from "./js/settings.js";
 import { showLibrary } from "./js/library.js";
 import { readerView } from "./js/reader.js";
+import { keepFresh } from "./js/update.js";
 
 const view = document.getElementById("view");
 const SITE = "Paper of the Day";
@@ -182,4 +183,4 @@ sync.onChange(() => {
 const meReady = sync.load();
 window.addEventListener("hashchange", route);
 route();
-if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) navigator.serviceWorker.register("sw.js").catch(() => {});
+if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) keepFresh();

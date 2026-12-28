@@ -97,5 +97,6 @@ The web app (`index.html`, `app.js`, `style.css`) has no build step. Its only ou
 - **Share:** Share sends the title, the takeaway, a link to the paper's page in the app and the paper's DOI. Where sharing isn't available, **Copy link** copies the same.
 - **Your data stays in your browser:** saved papers, reading history, notes, highlights and review questions are never published. **⚙ Settings → Data and backup** exports them to a file and restores (merges) them on another device. `data/me.json` (watch rules and lesson progress, only with a GitHub connection) is public.
 - **Offline:** the app's files open from the cache at once and update in the background; papers and lessons come from the network, or from the cache after 3 seconds.
+- **Updates:** the app checks for a new version when it opens and each time you switch back to it, then reloads into it. If you're partway through a quiz or typing a note, it waits and shows **Update ready** instead. Bump `SHELL` in `sw.js` with every change to the app's files, because that's how the app notices a new version.
 
 **Listen** reads either the **AI summary** or the **abstract** aloud with your device's built-in voice. It's free and works offline, and nothing runs unless you tap it. An AI voice would need the API key inside this public web page, where anyone could take it.
