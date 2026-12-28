@@ -38,8 +38,14 @@ export const worstCase = (model, promptChars, maxTokens) => (Math.ceil(promptCha
 
 export class Budget extends Error {}
 
-export const budgetUSD = () => Number(process.env.AI_MONTHLY_BUDGET_USD || 8);
-export const paperReserveUSD = () => Number(process.env.AI_PAPER_RESERVE_USD || 3);
+/** A dollar amount from the environment. A malformed one is an error: NaN would switch the guard off. */
+function usdFrom(name, fallback) {
+  const v = Number(process.env[name] || fallback);
+  if (!Number.isFinite(v) || v < 0) throw new Error(`${name} must be a plain number of dollars, like 8.00`);
+  return v;
+}
+export const budgetUSD = () => usdFrom("AI_MONTHLY_BUDGET_USD", 8);
+export const paperReserveUSD = () => usdFrom("AI_PAPER_RESERVE_USD", 3);
 /** The daily paper (curator and summaries) may use the whole budget; everything else only what the paper's reserve leaves. */
 export const poolOf = (task) => (task === "daily" || task === "summary" ? "paper" : "lessons");
 export const monthOf = (t = new Date()) => t.toISOString().slice(0, 7);

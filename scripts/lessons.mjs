@@ -349,6 +349,9 @@ async function stage(w, name, run) {
     const r = await run();
     w.stages[name] = { at: new Date().toISOString(), model: r.model, tokens: r.tokens, usd: round(ledger.mine().usd - before), out: r.out };
     return w.stages[name];
+  } catch (e) {
+    if (e instanceof Budget) w.attempts[name]--;     // waiting for budget isn't a failed attempt
+    throw e;
   } finally {
     // Failed attempts cost money too: the lesson's total counts every call made for it.
     w.usd = round((w.usd ?? 0) + ledger.mine().usd - before);
@@ -356,7 +359,7 @@ async function stage(w, name, run) {
   }
 }
 const round = (x) => Math.round(x * 1e4) / 1e4;
-const reviewCall = (spec, label, prompt) => ask(label, prompt, reviewersFor(spec), { maxTokens: 20000, effort: "high" })
+const reviewCall = (spec, label, prompt) => ask(label, prompt, reviewersFor(spec), { maxTokens: 24000, effort: "medium" })
   .catch((e) => { throw /quota|skipped/i.test(e.message) && !/ 503 /.test(e.message) ? new Budget(`no reviewer left (${e.message.slice(0, 300)})`) : e; });
 
 /**
@@ -374,10 +377,11 @@ async function writeLesson(spec, { writers = WRITERS, workId = spec.id, path = `
   const prev = readJSON(path, null);
   const w = loadWork(workId, spec.id, digest({ id: spec.id, title: spec.title, focus: spec.focus, b, writers, v: 3 }));
   w.usd = round((w.usd ?? 0) + ledger.mine().usd - beforeBrief);
+  // Effort applies to Gemini writers only: thinking is billed as output and counts towards the limit.
   // One OpenCode session per lesson (its cache and usage are grouped by it).
   const session = `paperoftheday-lesson-${workId.replace(/\//g, "-")}`;
-  const write = (label, prompt, maxTokens, effort = "medium") => ask(`${spec.id} ${label}`, prompt, writers, { maxTokens, effort, session });
-  const draft = await stage(w, "draft", () => write("draft", draftPrompt(spec, b), 32000, "high"));
+  const write = (label, prompt, maxTokens, effort = "low") => ask(`${spec.id} ${label}`, prompt, writers, { maxTokens, effort, session });
+  const draft = await stage(w, "draft", () => write("draft", draftPrompt(spec, b), 28000, "medium"));
   const assess = await stage(w, "assess", () => write("assess", assessPrompt(spec, draft.out), 16000));
   let C = citeInWords(assemble(spec, { ...draft.out, ...assess.out }, prev));
   let p = problemsOf(C);
@@ -389,11 +393,11 @@ async function writeLesson(spec, { writers = WRITERS, workId = spec.id, path = `
   // The bake-off keeps a held chapter too, marked, so all writers can be compared.
   const held = (why) => (bakeoff ? finish(w, C, p, crit.out, path, redact(why)) : hold(w, why));
   const issues = [...p.errors.map((e) => ({ severity: "required", problem: e })), ...serious, ...(crit.out.issues ?? []).filter((i) => i.severity === "minor")];
-  const rep = await stage(w, "repair", () => write("repair", repairPrompt(spec, contentOf(C), issues, b), 32000));
+  const rep = await stage(w, "repair", () => write("repair", repairPrompt(spec, contentOf(C), issues, b), 28000));
   C = citeInWords(assemble(spec, rep.out, prev));
   p = problemsOf(C);
   if (p.errors.length) {
-    const rep2 = await stage(w, "repair2", () => write("repair 2", repairPrompt(spec, contentOf(C), p.errors.map((e) => ({ severity: "required", problem: e })), b), 32000));
+    const rep2 = await stage(w, "repair2", () => write("repair 2", repairPrompt(spec, contentOf(C), p.errors.map((e) => ({ severity: "required", problem: e })), b), 28000));
     C = citeInWords(assemble(spec, rep2.out, prev));
     p = problemsOf(C);
   }

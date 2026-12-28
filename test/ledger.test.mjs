@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { openLedger, spentIn, costOf, worstCase, Budget } from "../scripts/lib/ledger.mjs";
+import { openLedger, budgetUSD, spentIn, costOf, worstCase, Budget } from "../scripts/lib/ledger.mjs";
 import { chat } from "../scripts/lib/papers.mjs";
 
 const dirs = [];
@@ -105,21 +105,37 @@ test("OpenCode Go: $0 and unguarded even with the budget used, a session header 
   t.after(() => { process.env = env; globalThis.fetch = realFetch; });
   process.env.OPENCODE_API_KEY = "go-test";
   const seen = [];
-  let used = false;
+  let used = false, finish = "stop";
   globalThis.fetch = async (url, init) => {
     seen.push({ url, session: init.headers["x-opencode-session"], model: JSON.parse(init.body).model });
     if (used) return new Response(JSON.stringify({ error: { message: "allowance" } }), { status: 429 });
-    return new Response(JSON.stringify({ choices: [{ message: { content: "{}" } }], usage: { prompt_tokens: 1e6, total_tokens: 2e6 } }), { status: 200 });
+    const events = [{ choices: [{ delta: { content: "{\"a\": \"é" } }] }, { choices: [{ delta: { content: "\"}" }, finish_reason: finish }] }, { choices: [], usage: { prompt_tokens: 1e6, total_tokens: 2e6 } }];
+    const bytes = new TextEncoder().encode(events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join("") + "data: [DONE]\n\n");
+    // One byte at a time: events and characters split across chunks must still be read whole.
+    return new Response(new ReadableStream({ start(c) { for (const b of bytes) c.enqueue(new Uint8Array([b])); c.close(); } }), { status: 200 });
   };
   const ledger = openLedger("lessons", { dir: ledgerDir([["2026-12-01-lessons-7-1.json", { task: "lessons", usd: 8 }]]), now: DEC, budget: 8, reserve: 3 });
   const msg = [{ role: "user", content: "x" }];
-  assert.equal((await chat("opencode/glm-5.3", msg, { session: "paperoftheday-lesson-ml-042" })).usd, 0);
+  const answer = await chat("opencode/glm-5.3", msg, { session: "paperoftheday-lesson-ml-042" });
+  assert.deepEqual([answer.usd, answer.text], [0, '{"a": "é"}']);
   assert.equal(seen[0].session, "paperoftheday-lesson-ml-042");
   assert.equal(seen[0].model, "glm-5.3");
   assert.match(seen[0].url, /^https:\/\/opencode\.ai\/inference\/go\/openai\/v1\/chat\/completions$/);
   assert.deepEqual([ledger.mine().usd, ledger.mine().go], [0, 1]);
+  finish = "length";
+  await assert.rejects(chat("opencode/glm-5.3", msg), /cut off/);
+  seen.pop();
   used = true;
   await assert.rejects(chat("opencode/glm-5.3", msg), /429/);
   await assert.rejects(chat("opencode/kimi-k3.1-pro", msg), /used up earlier/);
   assert.equal(seen.length, 2, "no request after the 429");
+});
+
+test("a malformed budget is an error, never an unlimited budget", (t) => {
+  const was = process.env.AI_MONTHLY_BUDGET_USD;
+  t.after(() => { if (was === undefined) delete process.env.AI_MONTHLY_BUDGET_USD; else process.env.AI_MONTHLY_BUDGET_USD = was; });
+  process.env.AI_MONTHLY_BUDGET_USD = "$8";
+  assert.throws(() => budgetUSD(), /plain number/);
+  process.env.AI_MONTHLY_BUDGET_USD = "";
+  assert.equal(budgetUSD(), 8);
 });

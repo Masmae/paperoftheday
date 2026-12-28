@@ -135,9 +135,39 @@ export async function chat(model, messages, opts = {}) {
   }
 }
 
+// Reasoning counts towards max_tokens, and GLM thinks at length: Go calls (a fixed allowance, no
+// per-token price) get room for it. They are streamed, because Node's fetch gives up when no
+// headers arrive within 5 minutes.
+const GO_MAX_TOKENS = 80000;
+const GO_TIMEOUT = 15 * 60 * 1000;
+
+/** A streamed chat completion (server-sent events) gathered into the shape of a plain one. */
+export async function readStream(res) {
+  const decoder = new TextDecoder();
+  let buf = "", content = "", finish = null, usage;
+  const line = (l) => {
+    if (!l.startsWith("data:") || l.slice(5).trim() === "[DONE]") return;
+    const d = JSON.parse(l.slice(5));
+    if (d.error) throw new Error(apiError(d) || "error in the stream");
+    if (d.usage) usage = d.usage;
+    content += d.choices?.[0]?.delta?.content ?? "";
+    finish = d.choices?.[0]?.finish_reason ?? finish;
+  };
+  for await (const chunk of res.body) {
+    buf += decoder.decode(chunk, { stream: true });
+    const lines = buf.split("\n");
+    buf = lines.pop();
+    lines.forEach(line);
+  }
+  if (buf.trim()) line(buf);
+  if (!finish) throw new Error("the stream ended early");
+  return { choices: [{ message: { content }, finish_reason: finish }], usage };
+}
+
 async function send(model, free, messages, { maxTokens = 8000, timeout = 4 * 60 * 1000, effort = "low", session } = {}) {
   const pv = providerFor(model, { free, session });
   const go = !pv.gemini, billed = !free && !go;
+  if (go) { maxTokens = Math.max(maxTokens, GO_MAX_TOKENS); timeout = GO_TIMEOUT; }
   const key = `${free ? "free" : "paid"}:${model}`;
   if (!pv.key) throw new Error(`${pv.keyName} isn't set`);
   if (go && goDropped) throw new Error("skipped: OpenCode Go's allowance was used up earlier in this run (429)");
@@ -151,16 +181,17 @@ async function send(model, free, messages, { maxTokens = 8000, timeout = 4 * 60 
     try {
       res = await fetch(pv.url, {
         method: "POST", headers: { ...aiHeaders(pv.key), ...pv.headers },
-        body: JSON.stringify({ model: pv.model, max_tokens: maxTokens, ...(pv.gemini ? { reasoning_effort: effort, response_format: { type: "json_object" } } : {}), messages }),
+        body: JSON.stringify({ model: pv.model, max_tokens: maxTokens, ...(pv.gemini ? { reasoning_effort: effort, response_format: { type: "json_object" } } : { stream: true, stream_options: { include_usage: true } }), messages }),
         signal: AbortSignal.timeout(timeout),
       });
+      if (go && res.ok) data = await readStream(res);
     } catch (e) {
       // No answer: the request may still have run (and been billed), so it is charged at its worst case.
       ledger.record(model, estimate, { free, go });
       if (e.name === "TimeoutError") deadModels.add(key);
       throw new Error(redact(`request failed: ${why(e)}`));
     }
-    data = await res.json().catch(() => ({}));
+    if (!(go && res.ok)) data = await res.json().catch(() => ({}));
     if (go && res.status === 429) { goDropped = true; throw new Error("429 OpenCode Go's allowance is used up; no more Go calls in this run"); }
     // 429: a per-minute limit passes within a minute, so wait and retry; a per-day limit lasts until
     // midnight Pacific, so the model is skipped for the rest of the run. "High demand" (503) is common
@@ -180,6 +211,8 @@ async function send(model, free, messages, { maxTokens = 8000, timeout = 4 * 60 
   const usd = !billed ? 0 : data.usage ? costOf(model, data.usage) : estimate;
   ledger.record(model, usd, { free, go, usage: data.usage });
   const text = data.choices?.[0]?.message?.content ?? "";
+  // Cut off at the limit: asking the same model again would only spend the same again.
+  if (data.choices?.[0]?.finish_reason === "length") throw new Error(`cut off at ${maxTokens} tokens (${text.length} chars of answer; the rest was thinking)`);
   if (!text.includes("{")) throw new Error(`no answer (finish: ${data.choices?.[0]?.finish_reason ?? "?"}, ${text.length} chars)`);
   return { text, usage: data.usage, usd, free };
 }
