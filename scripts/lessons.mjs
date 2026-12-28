@@ -43,7 +43,8 @@ const DRY = args.includes("--dry-run");
 const REINDEX = args.includes("--reindex");
 
 // Flash-Lite first for drafting and repairs (the largest daily allowance).
-const LITE = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.6-flash"];
+// Drafting and repairs use Flash-Lite only: the stronger models' small daily quotas are kept for the critique.
+const LITE = ["gemini-3.5-flash-lite"];
 // The critique is the scientific check, so only the stronger Flash models review. When both are out of
 // quota for the day, the run stops (drafts are kept) and the next run, after midnight Pacific, resumes.
 const CRITIC = ["gemini-3.6-flash", "gemini-3.5-flash"];
