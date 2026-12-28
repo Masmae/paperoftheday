@@ -33,7 +33,7 @@ import {
 const args = process.argv.slice(2);
 const argVal = (n) => { const i = args.indexOf(n); return i < 0 ? null : args[i + 1]; };
 const DRY = args.includes("--dry-run");
-if (!DRY) openLedger("daily");          // counts every Gemini request in data/ledger/ (shared with the lesson writer)
+const ledger = DRY ? null : openLedger("daily");   // prices and guards every Gemini call (data/ledger/, shared with the lesson writer)
 const FORCE = args.includes("--force");
 const BACKFILL = args.includes("--backfill");
 const REINDEX = args.includes("--reindex");
@@ -461,6 +461,8 @@ status.run = {
   picked: picks.map((r) => r.rec.date), ...(pickErrors.length ? { error: pickErrors.join("; ") } : {}),
 };
 status.ai = { configured: !!aiKey(), provider: "Gemini", state: ai.state, ...(ai.error ? { error: ai.error } : {}) };
+const spend = ledger.spent();
+status.spend = { month: spend.month, usd: +spend.usd.toFixed(2), budget: spend.budget, paper: +spend.paper.toFixed(2), lessons: +spend.lessons.toFixed(2), at: status.updated };
 if (latest) {
   status.curator = {
     date: latest.rec.date, ok: latest.curated.ok, ...(latest.curated.ok ? { model: latest.curated.model } : { error: latest.curated.error }),
@@ -483,6 +485,7 @@ if (latest) report.push(`**Sources:** ${Object.entries(latest.sources).map(([n, 
 if (backfilled?.tried) report.push(`**Backfill:** ${backfilled.ok} of ${backfilled.tried} summaries added`);
 if (enriched?.tried) report.push(`**Brought up to date:** ${enriched.ok} summaries and ${enriched.figures} key figures (${enriched.tried} papers)`);
 if (missing) report.push(`**Summaries still missing:** ${missing}`);
+report.push(`**${ledger.report()}**`);
 if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, redact(report.join("\n\n")) + "\n");
 if (process.env.GITHUB_OUTPUT) {
   const message = ENRICH ? `Bring summaries up to date: ${enriched?.ok ?? 0} summaries, ${enriched?.figures ?? 0} figures`

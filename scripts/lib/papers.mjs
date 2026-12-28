@@ -12,40 +12,54 @@ import { redact } from "../../js/redact.js";
 export { redact };
 import { jatsSections, htmlSections } from "./listen.mjs";
 import { jatsFigures, jatsLicense, biorxivImage, pmcImage, arxivFigures, arxivLicense, licenseFrom, chooseFigure, figureRecord } from "./figure.mjs";
+import { currentLedger, costOf, worstCase, Budget } from "./ledger.mjs";
 
 // Gemini through its OpenAI-compatible endpoint, with a key from Google AI Studio (GEMINI_API_KEY).
+// That key is paid: every call to it is priced and guarded by the cost ledger (ledger.mjs). An
+// optional free-tier key (GEMINI_FREE_KEY) serves the Flash, Flash-Lite, Helium and Hydrogen models
+// at no cost; when it fails, the same call goes to the paid key under the guard. A model named
+// "free:<model>" uses only the free key (the lessons' low-budget review).
 export const AI_KEY_NAME = "GEMINI_API_KEY";
+export const FREE_KEY_NAME = "GEMINI_FREE_KEY";
 export const aiKey = () => process.env[AI_KEY_NAME];
+/** Models the free-tier key serves (Carbon and Neon always use the paid key). */
+export const freeTier = (model) => /^gemini-.*(flash|helium|hydrogen)/.test(model);
 export const AI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
 const AI_MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models";
 // First that answers wins. The curator is one request a day, so it gets the stronger Flash;
-// summaries (up to ~15 a day) go to Flash-Lite first, which has the larger daily allowance.
-export const CURATOR_MODELS = ["gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite"];
+// summaries go to Flash-Lite first, the cheapest.
+export const CURATOR_MODELS = ["gemini-3.6-flash", "gemini-3.5-flash-lite"];
 export const SUMMARY_MODELS = ["gemini-3.5-flash-lite", "gemini-3.6-flash"];
-// The strongest models first (newest free-tier Gemini models, then the Flash models). Used for the
-// lessons' scientific review and for drafting important lessons; Flash-Lite does the bulk work.
-export const STRONG_MODELS = ["gemini-helium", "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash"];
-export const LITE_MODELS = ["gemini-3.5-flash-lite"];
-// Bulk work (briefs, assessment, repairs): Flash-Lite, and when it is busy the newest models, which have their own quotas.
-export const BULK_MODELS = ["gemini-3.5-flash-lite", "gemini-4-hydrogen", "gemini-helium"];
-// OpenCode Go (optional, OPENCODE_API_KEY): models named "opencode/<model>", e.g. "opencode/glm-5.3",
-// "opencode/kimi-k3.1-pro", "opencode/gemini-4-argon". Listed in OPENCODE_MODELS (comma-separated)
-// they join the end of the strong list.
+// Bulk work (briefs, drafts, assessment, repairs): Flash-Lite, and when it is busy 3.6 Flash.
+export const BULK_MODELS = ["gemini-3.5-flash-lite", "gemini-3.6-flash"];
+// OpenCode Go (optional, OPENCODE_API_KEY): models named "opencode/<model>" (e.g. --draft-model
+// opencode/glm-5.3). The ledger prices them as Carbon, like any model it doesn't know.
 export const OPENCODE_KEY_NAME = "OPENCODE_API_KEY";
-export const opencodeModels = () => (process.env[OPENCODE_KEY_NAME] ? (process.env.OPENCODE_MODELS ?? "opencode/glm-5.3,opencode/kimi-k3.1-pro,opencode/gemini-4-argon").split(",").map((x) => x.trim()).filter(Boolean) : []);
 const SESSION = `potd-${process.env.GITHUB_RUN_ID ?? Date.now().toString(36)}`;
 
 /**
  * Where a model is served: an OpenAI-compatible chat endpoint, its key and extra headers. Gemini
- * models go to Google's endpoint with GEMINI_API_KEY; "opencode/…" models to OpenCode
- * (OPENCODE_BASE_URL, default https://opencode.ai/zen/go/v1) with OPENCODE_API_KEY and the session header.
+ * models go to Google's endpoint with GEMINI_API_KEY (or GEMINI_FREE_KEY when `free`); "opencode/…"
+ * models to OpenCode (OPENCODE_BASE_URL, default https://opencode.ai/zen/go/v1) with OPENCODE_API_KEY
+ * and the session header.
  */
-export function providerFor(model) {
+export function providerFor(model, { free = false } = {}) {
   if (model.startsWith("opencode/")) {
     return { url: `${(process.env.OPENCODE_BASE_URL || "https://opencode.ai/zen/go/v1").replace(/\/$/, "")}/chat/completions`, key: process.env[OPENCODE_KEY_NAME], keyName: OPENCODE_KEY_NAME,
       model: model.slice("opencode/".length), headers: { "x-opencode-session": SESSION }, gemini: false };
   }
-  return { url: AI_URL, key: aiKey(), keyName: AI_KEY_NAME, model, headers: {}, gemini: true };
+  const keyName = free ? FREE_KEY_NAME : AI_KEY_NAME;
+  return { url: AI_URL, key: process.env[keyName], keyName, model, headers: {}, gemini: true };
+}
+
+/** The keys to try for a model, in order: the free-tier key when set and the model is on it, then the paid key (never for "free:"). */
+export function routesFor(model) {
+  const freeOnly = model.startsWith("free:");
+  const name = freeOnly ? model.slice(5) : model;
+  const routes = [];
+  if (process.env[FREE_KEY_NAME] && freeTier(name)) routes.push("free");
+  if (!freeOnly) routes.push("paid");
+  return { name, routes };
 }
 const UA = "paperoftheday/1.0 (+https://github.com/Masmae/paperoftheday)";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -87,27 +101,45 @@ export const aiHeaders = (key) => ({ Authorization: `Bearer ${key}`, "Content-Ty
 /** Gemini errors come as { error } or [{ error }]. */
 export const apiError = (data) => redact((Array.isArray(data) ? data[0] : data)?.error?.message ?? data?.message ?? "");
 
-// Models that timed out, don't exist or are out of quota in this run: later calls skip them
-// instead of waiting minutes for the same failure.
+// Models (per key) that timed out, don't exist or are out of quota in this run: later calls skip
+// them instead of waiting minutes for the same failure.
 const deadModels = new Set();
-// Models still "high demand" (503) after the retries: skipped for 10 minutes instead of costing minutes per call.
+// Models (per key) still "high demand" (503) after the retries: skipped for 10 minutes instead of costing minutes per call.
 const busyUntil = new Map();
 /** Forget which models were busy (before trying a list again after a pause). */
 export const clearBusy = () => busyUntil.clear();
 
-// Called once per request actually sent (retries included), so the daily ledger (lib/ledger.mjs) counts attempts.
-let onRequest = null;
-export const setRequestHook = (fn) => { onRequest = fn; };
+/**
+ * One chat completion: through the free-tier key first when it serves the model, else (or when the
+ * free key fails) through the paid key, after the ledger's guard. Returns { text, usage, usd, free }.
+ * Throws Budget when the paid call would exceed the month's budget, else the API's own message.
+ */
+export async function chat(model, messages, opts = {}) {
+  const { name, routes } = routesFor(model);
+  if (!routes.length) throw new Error(`${FREE_KEY_NAME} isn't set${freeTier(name) ? "" : ` (and ${name} isn't on the free tier)`}`);
+  let firstError = null;
+  for (const route of routes) {
+    try { return await send(name, route === "free", messages, opts); }
+    catch (e) {
+      if (route === "paid" || e instanceof Budget) throw firstError && !(e instanceof Budget) ? new Error(`${firstError.message}; paid key: ${e.message}`) : e;
+      firstError = new Error(`free key: ${e.message}`);
+      if (routes.includes("paid")) console.warn(`${name}: free key: ${e.message}; trying the paid key`);
+      else throw firstError;
+    }
+  }
+}
 
-/** One chat completion. Throws with the API's own message (e.g. "429 Resource has been exhausted"). */
-export async function chat(model, messages, { maxTokens = 8000, timeout = 4 * 60 * 1000, effort = "low" } = {}) {
-  const pv = providerFor(model);
+async function send(model, free, messages, { maxTokens = 8000, timeout = 4 * 60 * 1000, effort = "low" } = {}) {
+  const pv = providerFor(model, { free });
+  const key = `${free ? "free" : "paid"}:${model}`;
   if (!pv.key) throw new Error(`${pv.keyName} isn't set`);
-  if (deadModels.has(model)) throw new Error("skipped: it failed earlier in this run");
-  if ((busyUntil.get(model) ?? 0) > Date.now()) throw new Error("503 skipped: busy (high demand) a few minutes ago");
+  if (deadModels.has(key)) throw new Error("skipped: it failed earlier in this run");
+  if ((busyUntil.get(key) ?? 0) > Date.now()) throw new Error("503 skipped: busy (high demand) a few minutes ago");
+  const ledger = currentLedger();
+  const estimate = free ? 0 : worstCase(model, messages.reduce((n, m) => n + m.content.length, 0), maxTokens);
   let res, data;
   for (let attempt = 1; ; attempt++) {
-    onRequest?.(model);
+    if (!free) ledger.guard(model, estimate);
     try {
       res = await fetch(pv.url, {
         method: "POST", headers: { ...aiHeaders(pv.key), ...pv.headers },
@@ -115,7 +147,9 @@ export async function chat(model, messages, { maxTokens = 8000, timeout = 4 * 60
         signal: AbortSignal.timeout(timeout),
       });
     } catch (e) {
-      if (e.name === "TimeoutError") deadModels.add(model);
+      // No answer: the request may still have run (and been billed), so it is charged at its worst case.
+      ledger.record(model, estimate, { free });
+      if (e.name === "TimeoutError") deadModels.add(key);
       throw new Error(redact(`request failed: ${why(e)}`));
     }
     data = await res.json().catch(() => ({}));
@@ -128,14 +162,17 @@ export async function chat(model, messages, { maxTokens = 8000, timeout = 4 * 60
     break;
   }
   if (!res.ok) {
-    if ([402, 403, 404, 429].includes(res.status)) deadModels.add(model);
-    if (res.status === 503) busyUntil.set(model, Date.now() + 10 * 60 * 1000);
+    if ([402, 403, 404, 429].includes(res.status)) deadModels.add(key);
+    if (res.status === 503) busyUntil.set(key, Date.now() + 10 * 60 * 1000);
     if (res.status === 429 && /PerDay/i.test(JSON.stringify(data))) throw new Error(`429 daily quota used up for ${model}`);
     throw new Error(redact(`${res.status} ${apiError(data) || res.statusText || ""}`.trim()));
   }
+  // A call that answered is billed (an unreadable answer too); without usage, at its worst case.
+  const usd = free ? 0 : data.usage ? costOf(model, data.usage) : estimate;
+  ledger.record(model, usd, { free, usage: data.usage });
   const text = data.choices?.[0]?.message?.content ?? "";
   if (!text.includes("{")) throw new Error(`no answer (finish: ${data.choices?.[0]?.finish_reason ?? "?"}, ${text.length} chars)`);
-  return { text, usage: data.usage };
+  return { text, usage: data.usage, usd, free };
 }
 
 /** The JSON object inside a model's reply. */

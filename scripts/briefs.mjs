@@ -6,9 +6,9 @@
 //   node scripts/briefs.mjs [--count 30] [--only bio-012,ml-034] [--batch 3] [--redo]
 //   (lessons.mjs also calls writeBriefs for a lesson that has none.)
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
-import { ask, setLedger, Budget } from "./lib/ask.mjs";
+import { ask } from "./lib/ask.mjs";
 import { BULK_MODELS, aiKey, AI_KEY_NAME } from "./lib/papers.mjs";
-import { openLedger } from "./lib/ledger.mjs";
+import { openLedger, Budget } from "./lib/ledger.mjs";
 import { verifyRef, addToCatalog } from "./lib/verify.mjs";
 import { LEARNER, BIO_DEPTH, ML_DEPTH, bookLine } from "./lib/guide.mjs";
 import { withExtras, lessonMap, writingOrder } from "../js/curriculum.js";
@@ -111,9 +111,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const count = Number(arg("--count", "30")) || 30;
   const redo = args.includes("--redo");
   if (!aiKey()) { console.error(`${AI_KEY_NAME} isn't set`); process.exit(1); }
-  setLedger(openLedger("briefs"));
+  const ledger = openLedger("briefs");
   const ids = only.length ? only : writingOrder(curriculum(), readJSON("learn/pilot.json", { ids: [] }).ids).filter((id) => redo || !existsSync(P(briefPath(id)))).slice(0, count);
   console.log(`briefs: ${ids.length} to write`);
   try { await writeBriefs(ids.filter((id) => redo || only.length || !existsSync(P(briefPath(id)))), { batch: Number(arg("--batch", "3")) || 3 }); }
   catch (e) { if (e instanceof Budget) console.log(`stopping: ${e.message}`); else throw e; }
+  finally { console.log(ledger.report()); }
 }

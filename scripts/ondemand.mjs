@@ -7,10 +7,12 @@
 // Summaries come only from open full text (never the abstract).
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { fullText, summarize, redact } from "./lib/papers.mjs";
+import { openLedger } from "./lib/ledger.mjs";
 
 const [kind, key] = process.argv.slice(2);
 if (kind !== "summary" || !key) { console.error("usage: ondemand.mjs summary <key>"); process.exit(2); }
 
+openLedger("summary");          // prices and guards the call (data/ledger/); summaries share the daily paper's budget
 const DATA = new URL("../data/", import.meta.url);
 const OUT = new URL("summaries/", DATA);
 mkdirSync(OUT, { recursive: true });

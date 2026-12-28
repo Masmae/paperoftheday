@@ -1,61 +1,113 @@
-// The daily Gemini request ledger, shared by every workflow run. Each run writes its own small file,
-// data/ledger/<day>-<task>-<run>.json, so two runs committing at once never conflict; a day's total
-// is the sum of that day's files. The day is Pacific time, when Gemini's daily allowance resets.
-// Every request actually sent counts, retries and rejected answers included (lib/papers.mjs calls
-// the hook per attempt). Files older than 30 days are removed.
+// The Gemini cost ledger, shared by every workflow run. GEMINI_API_KEY is a paid key: every call is
+// billed, so every call to it is priced from its usage tokens and refused beforehand when its worst
+// case (the prompt plus max_tokens of output, all at the model's prices) could take the month over
+// the budget (AI_MONTHLY_BUDGET_USD, default $8). $3 of it (AI_PAPER_RESERVE_USD) is kept for the
+// daily paper: the lesson writers stop at budget − reserve. Calls through the optional free-tier key
+// (GEMINI_FREE_KEY) cost nothing and are only counted.
+//
+// Each run writes its own small file, data/ledger/<UTC day>-<task>-<run>.json, after every call, so
+// two runs committing at once never conflict and a run that dies still leaves its spend. A month's
+// spend is the sum of that month's files (UTC; it starts again on the 1st). Older files are removed.
 import { readdirSync, readFileSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
-import { setRequestHook } from "./papers.mjs";
 
 const DIR = new URL("../../data/ledger/", import.meta.url);
-export const DAILY_CAP = Number(process.env.GEMINI_DAILY_CAP || 900);       // stop below this many requests a day
-export const pacificDay = (t = new Date()) => t.toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
 
-/** Requests already counted for `day` by all runs' files: { total, models, tasks }. */
-export function usedOn(day, dir = DIR) {
-  const out = { total: 0, models: {}, tasks: {} };
+// USD per million tokens. Thinking is billed as output. Any model not listed is priced as Carbon.
+export const PRICES = {
+  "gemini-4-carbon": { in: 4.0, out: 20.0 },
+  "gemini-4-neon": { in: 3.0, out: 15.0 },
+  "gemini-helium": { in: 1.5, out: 7.5 },
+  "gemini-4-hydrogen": { in: 1.5, out: 7.5 },
+  "gemini-3.8-flash": { in: 0.75, out: 3.75 },
+  "gemini-3.6-flash": { in: 0.75, out: 3.75 },
+  "gemini-3.5-flash-lite": { in: 0.3, out: 2.5 },
+};
+export const priceOf = (model) => PRICES[model] ?? PRICES["gemini-4-carbon"];
+
+/** The cost of a call from its usage; output is everything beyond the prompt (answer and thinking). */
+export function costOf(model, usage) {
+  const p = priceOf(model);
+  const input = usage?.prompt_tokens ?? 0;
+  const output = Math.max((usage?.total_tokens ?? 0) - input, usage?.completion_tokens ?? 0);
+  return (input * p.in + output * p.out) / 1e6;
+}
+
+/** The most a call can cost: the prompt at ~3 characters a token (an overestimate) and the full max_tokens as output. */
+export const worstCase = (model, promptChars, maxTokens) => (Math.ceil(promptChars / 3) * priceOf(model).in + maxTokens * priceOf(model).out) / 1e6;
+
+export class Budget extends Error {}
+
+export const budgetUSD = () => Number(process.env.AI_MONTHLY_BUDGET_USD || 8);
+export const paperReserveUSD = () => Number(process.env.AI_PAPER_RESERVE_USD || 3);
+/** The daily paper (curator and summaries) may use the whole budget; everything else only what the paper's reserve leaves. */
+export const poolOf = (task) => (task === "daily" || task === "summary" ? "paper" : "lessons");
+export const monthOf = (t = new Date()) => t.toISOString().slice(0, 7);
+const money = (x) => `$${x.toFixed(2)}`;
+
+/** Spend already recorded for `month` (YYYY-MM) by all runs' files: { usd, calls, pools, models }. */
+export function spentIn(month, dir = DIR) {
+  const out = { usd: 0, calls: 0, pools: { paper: 0, lessons: 0 }, models: {} };
   let files = [];
-  try { files = readdirSync(dir).filter((f) => f.startsWith(`${day}-`) && f.endsWith(".json")); } catch { return out; }
+  try { files = readdirSync(dir).filter((f) => f.startsWith(`${month}-`) && f.endsWith(".json")); } catch { return out; }
   for (const f of files) {
     try {
       const r = JSON.parse(readFileSync(new URL(f, dir), "utf8"));
-      out.total += r.total ?? 0;
-      out.tasks[r.task] = (out.tasks[r.task] ?? 0) + (r.total ?? 0);
-      for (const [m, n] of Object.entries(r.models ?? {})) out.models[m] = (out.models[m] ?? 0) + n;
+      const usd = r.usd ?? 0;
+      out.usd += usd;
+      out.calls += r.calls ?? r.total ?? 0;
+      out.pools[r.pool ?? poolOf(r.task)] += usd;
+      for (const [m, v] of Object.entries(r.models ?? {})) if (typeof v === "object") out.models[m] = (out.models[m] ?? 0) + (v.usd ?? 0);
     } catch { /* a broken file counts as nothing */ }
   }
   return out;
 }
 
+let active = null;
+/** The ledger chat() charges: the run's, or (if a script opened none) one for task "other" in the lessons pool. */
+export const currentLedger = () => (active ??= openLedger("other"));
+
 /**
- * Starts counting this run's requests under `task` ("daily", "lessons", "club"…). The run's file is
- * written after every request, so a run that dies still leaves its count. Returns
- * { count, used(), left(reserve) }: used() is today's total including this run.
+ * Starts this run's ledger under `task` ("daily", "summary", "lessons", "briefs", "outline"…) and
+ * makes it the one chat() charges. Returns { guard, record, spent, mine, report }.
  */
-export function openLedger(task, dir = DIR) {
-  const day = pacificDay();
-  const run = process.env.GITHUB_RUN_ID ? `${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT ?? 1}` : `local-${Date.now()}`;
+export function openLedger(task, { dir = DIR, now = new Date(), budget = budgetUSD(), reserve = paperReserveUSD() } = {}) {
+  const month = monthOf(now), day = now.toISOString().slice(0, 10), pool = poolOf(task);
+  const run = process.env.GITHUB_RUN_ID ? `${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT ?? 1}` : `local-${now.getTime()}`;
   const file = new URL(`${day}-${task}-${run}.json`, dir);
-  const prior = usedOn(day, dir);
-  const before = prior.total;
-  const mine = { day, task, run, total: 0, models: {} };
+  const prior = spentIn(month, dir);
+  const mine = { day, month, task, pool, run, usd: 0, calls: 0, models: {} };
+  const total = () => prior.usd + mine.usd;
+  const poolSpent = () => prior.pools[pool] + mine.usd;
+  const cap = pool === "paper" ? budget : budget - reserve;
   mkdirSync(dir, { recursive: true });
-  const save = () => writeFileSync(file, JSON.stringify(mine) + "\n");
-  const count = (model) => { mine.total++; mine.models[model] = (mine.models[model] ?? 0) + 1; save(); };
-  setRequestHook(count);
-  prune(dir, day);
-  return {
-    count,
-    used: () => before + mine.total,
-    left: (reserve = 0) => DAILY_CAP - reserve - before - mine.total,
-    /** Today's requests to one model, by every run (for the per-model caps). */
-    usedBy: (model) => (prior.models[model] ?? 0) + (mine.models[model] ?? 0),
+  prune(dir, now);
+  const ledger = {
+    task, pool, budget, cap,
+    /** Throws Budget unless a paid call that may cost `estimate` keeps the month within the budget (and lessons within theirs). */
+    guard(model, estimate) {
+      if (total() + estimate > budget) throw new Budget(`the month's AI budget is used: ${money(total())} of ${money(budget)} spent, and ${model} could cost up to ${money(estimate)}`);
+      if (pool !== "paper" && poolSpent() + estimate > cap) throw new Budget(`the lessons' share of the month's AI budget is used: ${money(poolSpent())} of ${money(cap)} (${money(reserve)} kept for the daily paper), and ${model} could cost up to ${money(estimate)}`);
+    },
+    /** Counts one call; `usd` is 0 for the free-tier key. */
+    record(model, usd, { free = false, usage = null } = {}) {
+      const m = (mine.models[model] ??= { calls: 0, free: 0, usd: 0, in: 0, out: 0 });
+      m.calls++; if (free) m.free++;
+      m.usd += usd; m.in += usage?.prompt_tokens ?? 0; m.out += Math.max(0, (usage?.total_tokens ?? 0) - (usage?.prompt_tokens ?? 0));
+      mine.calls++; mine.usd += usd;
+      writeFileSync(file, JSON.stringify(mine) + "\n");
+    },
+    /** This month's spend by all runs, this one included. */
+    spent: () => ({ month, usd: total(), budget, paper: prior.pools.paper + (pool === "paper" ? mine.usd : 0), lessons: prior.pools.lessons + (pool === "lessons" ? mine.usd : 0) }),
     mine: () => ({ ...mine }),
+    /** One line for logs and the run summary. */
+    report: () => `AI spend this month: ${money(total())} of ${money(budget)} (this run ${money(mine.usd)}, ${mine.calls} calls; lessons ${money(prior.pools.lessons + (pool === "lessons" ? mine.usd : 0))} of ${money(budget - reserve)})`,
   };
+  active = ledger;
+  return ledger;
 }
 
-function prune(dir, day) {
-  const cutoff = new Date(`${day}T12:00:00Z`);
-  cutoff.setUTCDate(cutoff.getUTCDate() - 30);
-  const keep = cutoff.toISOString().slice(0, 10);
-  try { for (const f of readdirSync(dir)) if (/^\d{4}-\d{2}-\d{2}-/.test(f) && f.slice(0, 10) < keep) rmSync(new URL(f, dir)); } catch { /* nothing to prune */ }
+/** Keeps this month's and last month's files. */
+function prune(dir, now) {
+  const keep = monthOf(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1)));
+  try { for (const f of readdirSync(dir)) if (/^\d{4}-\d{2}-\d{2}-/.test(f) && f.slice(0, 7) < keep) rmSync(new URL(f, dir)); } catch { /* nothing to prune */ }
 }

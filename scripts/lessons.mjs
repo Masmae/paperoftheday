@@ -2,27 +2,30 @@
 // validateChapter), in resumable stages saved to data/lessons/work/<id>.json:
 //
 //   brief      learn/briefs/<id>.json: key points, misconceptions, verified sources (briefs.mjs; Flash-Lite)
-//   draft      the chapter: hook, narrative, landmark experiment, checks, models, ideas (strongest model available)
+//   draft      the chapter: hook, narrative, landmark experiment, checks, models, ideas (Flash-Lite)
 //   assess     recap, quiz and spaced-review prompts, written independently (Flash-Lite)
 //   checks     deterministic: the validator (structure, lengths, sources, answer formats, math)
-//   critique   scientific review by a strong model (gemini-helium → 4-hydrogen → 3.8 → 3.6 → 3.5 Flash; never Lite)
+//   critique   scientific review: Gemini 4 Carbon for the hard units (HARD_UNITS: theory, algebraic
+//              statistics, causal inference), Gemini Helium for the rest; when the month's budget
+//              can't afford them, 3.8/3.6 Flash on the free-tier key; never unreviewed
 //   repair     fixes the review's issues and any failed checks (Flash-Lite), revalidated
-//   recheck    a second strong review when the first found a critical error
+//   recheck    a second review (same reviewers) when the first found a critical or major error
 //
 // Only a chapter that passes the checks and has no unresolved critical or major issue is published
-// (data/lessons/<id>.json). When the strong models are out of quota the run stops, keeps its work,
-// and the next run (after midnight Pacific) resumes.
+// (data/lessons/<id>.json), with what it cost in meta.cost. Every call is priced and guarded by the
+// cost ledger (lib/ledger.mjs); when the lessons' share of the month's budget is used, the run stops
+// and keeps its work, and a later run resumes.
 //
 //   node scripts/lessons.mjs [--count 8] [--only bio-012,ml-034] [--redo draft|assess|critique] [--draft-model gemini-3.6-flash]
 //   node scripts/lessons.mjs --outline bio-u03     propose three advanced lessons for a unit (data/learn/proposals/)
 //   node scripts/lessons.mjs --reindex             rebuild data/lessons/index.json, items.json, glossary.json
 //   node scripts/lessons.mjs --print-prompt <id>   show a lesson's draft prompt
 //   --dry-run prints the plan.
-import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
+import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { aiKey, AI_KEY_NAME, STRONG_MODELS, LITE_MODELS, BULK_MODELS, opencodeModels, redact } from "./lib/papers.mjs";
-import { openLedger } from "./lib/ledger.mjs";
-import { ask, setLedger, Budget } from "./lib/ask.mjs";
+import { aiKey, AI_KEY_NAME, BULK_MODELS, redact } from "./lib/papers.mjs";
+import { openLedger, Budget } from "./lib/ledger.mjs";
+import { ask } from "./lib/ask.mjs";
 import { LEARNER, BIO_DEPTH, ML_DEPTH, MATH, bookLine } from "./lib/guide.mjs";
 import { writeBriefs, briefPath, curriculum as loadCurriculum } from "./briefs.mjs";
 import { validateChapter, validateLesson, validateReference, validateClub, chapterMinutes, setSourceIds, KINDS } from "../js/schema.js";
@@ -42,10 +45,15 @@ const ONLY = (arg("--only", "") ?? "").split(",").map((s) => s.trim()).filter(Bo
 const REDO = arg("--redo", null);
 const DRY = args.includes("--dry-run");
 
-const STRONG = [...STRONG_MODELS, ...opencodeModels()];
-// Drafting: the newest strong models when they answer (they write markedly better chapters), then Flash-Lite.
-// --draft-model forces one model (the pilot compares them).
-const DRAFT = arg("--draft-model") ? [arg("--draft-model")] : ["gemini-helium", "gemini-4-hydrogen", ...LITE_MODELS];
+// Drafting: Flash-Lite (--draft-model forces another model).
+const DRAFT = arg("--draft-model") ? [arg("--draft-model")] : BULK_MODELS;
+// The units whose lessons get the strongest reviewer: deep-learning and learning theory, the
+// geometry of data, causal inference, and algebraic statistics.
+const HARD_UNITS = new Set(["ml-u01", "ml-u02", "ml-u21", "ml-u22", "ml-u11", "ml-u23"]);
+// When the budget can't afford the paid reviewers, Flash on the free-tier key reviews ("free:" never
+// falls back to the paid key); when that fails too, the run stops and the lesson waits, unpublished.
+const FREE_REVIEW = ["free:gemini-3.8-flash", "free:gemini-3.6-flash"];
+const reviewersFor = (spec) => [...(HARD_UNITS.has(spec.unit.id) ? ["gemini-4-carbon", "gemini-4-neon"] : ["gemini-helium", "gemini-4-hydrogen"]), ...FREE_REVIEW];
 const MAX_ATTEMPTS = 3;
 
 const cur = loadCurriculum();
@@ -319,16 +327,24 @@ async function stage(w, name, run) {
   if ((w.attempts[name] ?? 0) >= MAX_ATTEMPTS) throw new Error(`${name} failed ${MAX_ATTEMPTS} times; redo with --redo ${name}`);
   w.attempts[name] = (w.attempts[name] ?? 0) + 1;
   saveWork(w);
-  const r = await run();
-  w.stages[name] = { at: new Date().toISOString(), model: r.model, tokens: r.tokens, out: r.out };
-  saveWork(w);
-  return w.stages[name];
+  const before = ledger.mine().usd;
+  try {
+    const r = await run();
+    w.stages[name] = { at: new Date().toISOString(), model: r.model, tokens: r.tokens, usd: round(ledger.mine().usd - before), out: r.out };
+    return w.stages[name];
+  } finally {
+    // Failed attempts cost money too: the lesson's total counts every call made for it.
+    w.usd = round((w.usd ?? 0) + ledger.mine().usd - before);
+    saveWork(w);
+  }
 }
-const strongCall = (label, prompt, avoid) => ask(label, prompt, [...STRONG.filter((m) => m !== avoid), ...STRONG.filter((m) => m === avoid)], { maxTokens: 20000, effort: "high" })
-  .catch((e) => { throw /quota|skipped|cap/i.test(e.message) && !/ 503 /.test(e.message) ? new Budget(`no strong reviewer left today (${e.message.slice(0, 160)})`) : e; });
+const round = (x) => Math.round(x * 1e4) / 1e4;
+const reviewCall = (spec, label, prompt) => ask(label, prompt, reviewersFor(spec), { maxTokens: 20000, effort: "high" })
+  .catch((e) => { throw /quota|skipped/i.test(e.message) && !/ 503 /.test(e.message) ? new Budget(`no reviewer left (${e.message.slice(0, 300)})`) : e; });
 
 async function writeLesson(spec) {
   let b = brief(spec.id);
+  const beforeBrief = ledger.mine().usd;
   if (!b) {
     await writeBriefs([spec.id], { batch: 1 });
     CATALOG = catalog(); setSourceIds(CATALOG.keys());
@@ -337,11 +353,12 @@ async function writeLesson(spec) {
   const path = `data/lessons/${spec.id}.json`;
   const prev = readJSON(path, null);
   const w = loadWork(spec.id, digest({ id: spec.id, title: spec.title, focus: spec.focus, b, v: 2 }));
+  w.usd = round((w.usd ?? 0) + ledger.mine().usd - beforeBrief);
   const draft = await stage(w, "draft", () => ask(`${spec.id} draft`, draftPrompt(spec, b), DRAFT, { maxTokens: 32000, effort: "high" }));
   const assess = await stage(w, "assess", () => ask(`${spec.id} assess`, assessPrompt(spec, draft.out), BULK_MODELS, { maxTokens: 16000 }));
   let C = citeInWords(assemble(spec, { ...draft.out, ...assess.out }, prev));
   let p = problemsOf(C);
-  const crit = await stage(w, "critique", () => strongCall(`${spec.id} critique`, critiquePrompt(spec, contentOf(C), [...p.errors, ...p.warnings.map((x) => `(warning) ${x}`)], b), draft.model));
+  const crit = await stage(w, "critique", () => reviewCall(spec, `${spec.id} critique`, critiquePrompt(spec, contentOf(C), [...p.errors, ...p.warnings.map((x) => `(warning) ${x}`)], b)));
   for (const i of crit.out.issues ?? []) console.log(`    critique [${i.severity}] ${i.where ?? ""}: ${String(i.problem ?? "").slice(0, 300)}`);
   const serious = (crit.out.issues ?? []).filter((i) => i.severity === "critical" || i.severity === "major");
   const critical = serious.filter((i) => i.severity === "critical");
@@ -358,7 +375,7 @@ async function writeLesson(spec) {
   if (p.errors.length) return hold(w, `${p.errors.length} problems after repair: ${p.errors.slice(0, 6).join("; ")}`);
   if (serious.length) {
     // A substantive correction gets a second strong review before anything is published.
-    const re = await stage(w, "recheck", () => strongCall(`${spec.id} recheck`, recheckPrompt(spec, contentOf(C), serious), rep.model));
+    const re = await stage(w, "recheck", () => reviewCall(spec, `${spec.id} recheck`, recheckPrompt(spec, contentOf(C), serious)));
     const left = (re.out.issues ?? []).filter((i) => i.severity === "critical" || (critical.length && i.severity === "major"));
     for (const i of re.out.issues ?? []) console.log(`    recheck [${i.severity}] ${i.where ?? ""}: ${String(i.problem ?? "").slice(0, 300)}`);
     if (left.length) return hold(w, `the second review still finds: ${left.map((i) => i.problem).join("; ").slice(0, 400)}`);
@@ -377,6 +394,8 @@ function finish(w, C, p, critique, path) {
   const models = Object.fromEntries(Object.entries(w.stages).map(([k, v]) => [k, v.model]));
   C.meta = {
     created: today(), models,
+    // USD, every call made for the lesson (its brief and failed attempts included); stages: the successful calls.
+    cost: { usd: w.usd ?? 0, stages: Object.fromEntries(Object.entries(w.stages).map(([k, v]) => [k, v.usd ?? null])) },
     critique: { model: w.stages.critique?.model ?? null, verdict: critique.verdict, summary: critique.summary ?? null, repaired: !!w.stages.repair, rechecked: w.stages.recheck?.model ?? null,
       findings: (critique.issues ?? []).map((i) => ({ severity: i.severity, where: i.where ?? null, problem: String(i.problem ?? "").slice(0, 300) })) },
     warnings: p.warnings,
@@ -418,12 +437,12 @@ const todo = (ONLY.length ? ONLY : writingOrder(cur, pilot.ids).filter((id) => !
   .map((id) => specs.get(id)).filter(Boolean);
 
 if (!DRY && !aiKey()) { console.error(`${AI_KEY_NAME} isn't set`); process.exit(1); }
-const ledger = DRY ? { left: () => Infinity, used: () => 0, usedBy: () => 0 } : openLedger("lessons");
-setLedger(ledger);
+const ledger = DRY ? null : openLedger(arg("--outline") ? "outline" : "lessons");
 
-if (arg("--outline")) { await outline(arg("--outline")); process.exit(0); }
+if (arg("--outline")) { await outline(arg("--outline")); console.log(ledger.report()); process.exit(0); }
 
-console.log(`lessons: ${todo.length} to write${DRY ? " (dry run)" : `; ${ledger.used()} requests used today`}: ${todo.map((s) => s.id).join(", ")}`);
+console.log(`lessons: ${todo.length} to write${DRY ? " (dry run)" : `; ${ledger.report()}`}: ${todo.map((s) => s.id).join(", ")}`);
+const costs = [];
 let failed = 0;
 // A time budget, so a slow run stops between lessons and its work is still committed (WRITE_MINUTES, default 55).
 const deadline = Date.now() + Number(process.env.WRITE_MINUTES || 55) * 60_000;
@@ -431,12 +450,22 @@ for (const spec of todo) {
   if (!DRY && Date.now() > deadline) { console.log(`stopping: time budget used; ${spec.id} and later wait for the next run`); break; }
   console.log(`${spec.id}: ${spec.title}`);
   if (DRY) continue;
-  try { if (!(await writeLesson(spec))) failed++; }
+  const before = ledger.mine().usd;
+  let outcome;
+  try { outcome = (await writeLesson(spec)) ? "published" : "held"; if (outcome === "held") failed++; }
   catch (e) {
-    if (e instanceof Budget) { console.log(`stopping: ${e.message}`); break; }
-    failed++;
-    console.warn(`  ${spec.id}: ${redact(e.message)}`);
+    outcome = e instanceof Budget ? "stopped (budget)" : "failed";
+    if (e instanceof Budget) console.log(`stopping: ${e.message}`);
+    else { failed++; console.warn(`  ${spec.id}: ${redact(e.message)}`); }
   }
+  const usd = ledger.mine().usd - before;
+  costs.push(`| ${spec.id} | ${spec.title} | ${outcome} | $${usd.toFixed(4)} |`);
+  console.log(`  ${spec.id}: $${usd.toFixed(4)} in this run`);
+  if (outcome === "stopped (budget)") break;
 }
-if (!DRY) { reindex(); console.log(`requests today: ${ledger.used()}`); }
+if (!DRY) {
+  reindex();
+  console.log(ledger.report());
+  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Lessons\n\n${costs.length ? `| Lesson | Title | Outcome | Cost in this run |\n|---|---|---|---|\n${costs.join("\n")}\n\n` : ""}**${ledger.report()}**\n`);
+}
 if (failed) console.log(`::warning title=Lessons::${failed} not published (see data/lessons/work/)`);

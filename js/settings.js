@@ -120,6 +120,11 @@ function pipelineRows(raw) {
     `${c?.downSince ? ` since ${fmtShort(c.downSince)}` : ""}: ${ai.state === "denied" ? ai.error : c?.error ?? ai.error ?? "unknown error"}.`,
     c?.lastOk ? ` Last AI pick: ${fmtShort(c.lastOk)}.` : "");
   if (ai.state === "limited") row("AI usage", `⚠ ${ai.error}.`);
+  if (s.spend) {
+    // The ledger's total when the daily run last wrote it (UTC month; it starts again on the 1st).
+    const thisMonth = new Date().toISOString().slice(0, 7) === s.spend.month;
+    row("AI spend this month", `$${(thisMonth ? s.spend.usd : 0).toFixed(2)} of $${s.spend.budget.toFixed(2)}${thisMonth ? ` (lessons $${s.spend.lessons.toFixed(2)}; as of ${fmtShort(s.spend.at.slice(0, 10))})` : ""}.`);
+  }
   if (s.summaries) {
     const sm = s.summaries, total = sm.ok + sm.nofulltext + sm.failed + (sm.nokey ?? 0) + (sm.unchecked ?? 0);
     row("AI summaries", `${sm.ok} of ${total} papers on ${fmtShort(sm.date)}${sm.nofulltext ? ` (${sm.nofulltext} without free full text)` : ""}.`);
