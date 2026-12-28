@@ -4,10 +4,11 @@
 //   network answer still updates the cache). Query strings (?t=…) don't make new cache entries.
 // - Today's paper and the newest lessons are cached as soon as the index naming them is fetched.
 // - Old caches are deleted when a new version takes over; only page loads fall back to index.html.
-const SHELL = "potd-shell-v8";
+const SHELL = "potd-shell-v9";
 const DATA = "potd-data";
-const FILES = ["./", "index.html", "style.css", "app.js", "js/dom.js", "js/text.js", "js/sync.js", "js/speech.js", "js/watch.js", "js/learn.js",
-  "js/settings.js", "js/archive.js", "js/ondemand.js", "manifest.webmanifest", "icons/icon.svg", "icons/icon-180.png", "icons/icon-192.png"];
+const FILES = ["./", "index.html", "style.css", "app.js", "js/theme-boot.js", "js/dom.js", "js/look.js", "js/art.js", "js/text.js", "js/sync.js", "js/speech.js",
+  "js/watch.js", "js/learn.js", "js/settings.js", "js/archive.js", "js/ondemand.js", "manifest.webmanifest", "icons/icon.svg", "icons/icon-180.png", "icons/icon-192.png",
+  "fonts/bricolage.woff2", "fonts/literata.woff2", "fonts/literata-italic.woff2", "fonts/atkinson-mono.woff2"];
 
 self.addEventListener("install", (e) => e.waitUntil((async () => {
   const cache = await caches.open(SHELL);

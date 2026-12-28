@@ -1,6 +1,7 @@
 // Watching: papers matching your rules (authors, journals + title keywords, keywords),
 // collected by the daily run into data/watch.json. Rules are edited here and saved to data/me.json.
-import { h, store, getJSON, fmtShort, masthead, kids, goBack, loading, isSaved, toggleSaved, announce } from "./dom.js";
+import { h, store, getJSON, fmtShort, masthead, kids, goBack, loading, isSaved, toggleSaved, announce, saveLabel, icon } from "./dom.js";
+import { viridis } from "./look.js";
 import { writeControl, loadGenerated } from "./ondemand.js";
 
 /** Same rule as scripts/ondemand.mjs: the file holding a paper's on-demand summary. */
@@ -27,16 +28,19 @@ export async function showWatching(ctx, arg) {
   const labels = (feed.rules ?? []).map((r) => r.label).filter((l) => counts[l]);
   if (filter !== "all" && !counts[filter]) filter = "all";
 
+  // Each rule gets a colour, like a series in a plot's legend.
+  const all = (feed.rules ?? []).map((r) => r.label);
+  const colour = (label) => viridis(all.length > 1 ? Math.max(0, all.indexOf(label)) / (all.length - 1) * 0.85 : 0.4);
   const list = h("div", {});
   const draw = () => {
     const items = feed.items.filter((it) => filter === "all" || it.rules.includes(filter));
-    list.replaceChildren(...(items.length ? items.map((it) => item(it, isNew(it), sync))
+    list.replaceChildren(...(items.length ? items.map((it) => item(it, isNew(it), sync, colour))
       : [h("p", { class: "empty" }, feed.items.length ? "Nothing for this rule yet." : "No matches yet. They arrive with the next daily run.")]));
   };
   const chips = h("div", { class: "chips filter" });
   const drawChips = () => chips.replaceChildren(
     ...[["all", `All ${feed.items.length}`], ...labels.map((l) => [l, `${l} ${counts[l]}`])].map(([key, text]) =>
-      h("button", { class: "chip" + (filter === key ? " on" : ""), onclick: () => { filter = key; drawChips(); draw(); } }, text)));
+      h("button", { class: "chip" + (filter === key ? " on" : ""), onclick: () => { filter = key; drawChips(); draw(); } }, key === "all" ? null : key_(colour(key)), text)));
   drawChips(); draw();
 
   const fresh = feed.items.filter(isNew).length;
@@ -47,7 +51,10 @@ export async function showWatching(ctx, arg) {
     list));
 }
 
-function item(it, fresh, sync) {
+/** A legend key: a small dot in a rule's colour. */
+function key_(color) { const k = h("span", { class: "key", "aria-hidden": "true" }); k.style.background = color; return k; }
+
+function item(it, fresh, sync, colour) {
   const aiBox = h("div", { class: "ai-box" });
   let aiLoaded = false;
   const loadAI = async () => {
@@ -68,34 +75,34 @@ function item(it, fresh, sync) {
   const save = h("button", { class: "btn", "aria-pressed": String(isSaved(it.url)), onclick: () => {
     const on = toggleSaved({ url: it.url, title: it.title, venue: it.venue, date: it.date ?? it.firstSeen, from: "watching" });
     save.setAttribute("aria-pressed", String(on));
-    save.textContent = on ? "★ Saved" : "☆ Save";
+    save.replaceChildren(...saveLabel(on));
     announce(on ? "Saved. It's in Archive, under Saved." : "Removed from Saved.");
-  } }, isSaved(it.url) ? "★ Saved" : "☆ Save");
+  } }, saveLabel(isSaved(it.url)));
   const detail = h("div", { class: "detail", hidden: true },
     aiBox,
     it.authors?.length ? h("div", { class: "authors" }, it.authors.join(", ") + (it.authorCount > it.authors.length ? ` +${it.authorCount - it.authors.length} more` : "")) : null,
     it.abstract ? h("p", { class: "abstract" }, it.abstract) : null,
-    h("div", { class: "actions" }, h("a", { class: "btn primary", href: it.url, target: "_blank", rel: "noopener noreferrer" }, "Read the paper ↗"), save));
+    h("div", { class: "actions" }, h("a", { class: "btn primary", href: it.url, target: "_blank", rel: "noopener noreferrer" }, "Read the paper", icon("out")), save));
   const head = h("button", { class: "item-head", "aria-expanded": "false", onclick: () => {
     detail.hidden = !detail.hidden; head.setAttribute("aria-expanded", String(!detail.hidden));
     if (!detail.hidden) loadAI();
   } },
     h("div", { class: "t" }, fresh ? h("span", { class: "new" }, "New") : null, it.title),
     h("div", { class: "m" }, [it.venue, it.preprint && it.venue !== "Preprint" ? "preprint" : null, it.date ? fmtShort(it.date) : null].filter(Boolean).join(" · ")),
-    h("div", { class: "rules" }, it.rules.map((r) => h("span", { class: "rule" }, r))));
+    h("div", { class: "rules" }, it.rules.map((r) => h("span", { class: "rule" }, key_(colour(r)), r))));
   return h("div", { class: "item watch" }, head, detail);
 }
 
 /** The structured summary (same parts as Paper of the Day's). */
 function summaryEl(sm) {
-  return h("section", { class: "summary" },
-    h("div", { class: "summary-head" }, h("b", {}, "AI summary"), h("span", { class: "src" }, `from the ${sm.source}`)),
-    h("p", { class: "tldr" }, sm.tldr),
-    h("h4", {}, "Background"), h("p", {}, sm.background),
-    h("h4", {}, "What they did"), h("p", {}, sm.approach),
-    h("h4", {}, "Key findings"), h("ul", {}, (sm.findings ?? []).map((f) => h("li", {}, f))),
-    h("h4", {}, "Why it matters"), h("p", {}, sm.why),
-    h("h4", {}, "Limitations"), h("p", {}, sm.limitations));
+  const part = (title, body) => h("div", { class: "panel" }, h("h4", {}, title), body);
+  return h("section", { class: "summary panels" },
+    h("div", { class: "panel lead" }, h("div", { class: "panel-head" }, h("b", {}, "AI summary"), h("span", { class: "src" }, `from the ${sm.source}`)), h("p", { class: "tldr" }, sm.tldr)),
+    part("Background", h("p", {}, sm.background)),
+    part("What they did", h("p", {}, sm.approach)),
+    part("Key findings", h("ul", {}, (sm.findings ?? []).map((f) => h("li", {}, f)))),
+    part("Why it matters", h("p", {}, sm.why)),
+    part("Limitations", h("p", {}, sm.limitations)));
 }
 
 function editRules(ctx) {

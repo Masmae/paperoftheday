@@ -1,13 +1,31 @@
 // Settings: connect this device to GitHub so watch rules and learning progress
 // are saved to data/me.json, where the daily run reads them; and how the daily run is doing
 // (data/status.json, written by each run).
-import { h, masthead, kids, getJSON, fmtShort, loading } from "./dom.js";
+import { h, masthead, kids, getJSON, fmtShort, loading, store, announce } from "./dom.js";
 
 const SYNC = {
   synced: "Synced: your watch rules and learning progress are saved to GitHub.",
   saving: "Saving to GitHub…",
   local: "Saved on this device only.",
 };
+
+const THEMES = [["auto", "Automatic"], ["light", "Light"], ["dark", "Dark"]];
+/** Appearance: follow the system, or always light or dark. Saved in this browser (potd.theme). */
+function appearance() {
+  const group = h("div", { class: "segmented", role: "group", "aria-labelledby": "appearance-h" });
+  const draw = () => {
+    const now = store.get("theme", "auto");
+    group.replaceChildren(...THEMES.map(([key, label]) => h("button", { class: "seg", "aria-pressed": String(now === key), onclick: () => {
+      store.set("theme", key);
+      window.potdTheme?.apply();
+      draw();
+      announce(`Appearance: ${label}.`);
+    } }, label)));
+  };
+  draw();
+  return [h("h2", { class: "section-title", id: "appearance-h" }, "Appearance"), group,
+    h("p", { class: "note" }, "Automatic follows your device's light or dark setting.")];
+}
 
 export function showSettings(ctx) {
   const { view, sync } = ctx;
@@ -44,6 +62,7 @@ export function showSettings(ctx) {
         h("div", { class: "row" }, input, save), msg,
         h("p", { class: "note" }, "The token is stored only in this browser. It can edit only this one repo, and you can revoke it on GitHub anytime.")),
     h("p", { class: "note" }, "data/me.json is public, like the rest of the repo and the site. Saved papers and your review history stay in this browser."),
+    appearance(),
     h("h2", { class: "section-title" }, "Daily run"),
     pipeline));
   getJSON("data/status.json").then((s) => { if (ctx.alive()) pipeline.replaceChildren(...pipelineRows(s)); })
@@ -68,6 +87,15 @@ function pipelineRows(s) {
     row("AI summaries", `${sm.ok} of ${total} papers on ${fmtShort(sm.date)}${sm.nofulltext ? ` (${sm.nofulltext} without free full text)` : ""}.`);
   }
   if (s.summariesMissing) row("Still missing", `${s.summariesMissing} summaries that failed. They're added a few each day once the AI answers again.`);
-  if (s.sources) row("Sources", Object.entries(s.sources).filter(([k]) => k !== "date").map(([k, v]) => `${k} ${v.count.toLocaleString()}${v.error ? " ⚠" : ""}`).join(" · "));
+  if (s.sources) {
+    // The sources as a small bar chart: one bar per source, scaled to the biggest.
+    const src = Object.entries(s.sources).filter(([k]) => k !== "date");
+    const max = Math.max(1, ...src.map(([, v]) => v.count));
+    row("Sources", h("ul", { class: "bars" }, src.map(([k, v]) => {
+      const bar = h("i", { "aria-hidden": "true" });
+      bar.style.width = `${Math.max(2, (100 * v.count) / max)}%`;
+      return h("li", {}, h("span", { class: "k" }, k), h("span", { class: "track" }, bar), h("span", { class: "v" }, `${v.count.toLocaleString()}${v.error ? " ⚠" : ""}`));
+    })));
+  }
   return [h("dl", { class: "status-list" }, rows)];
 }

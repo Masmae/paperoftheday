@@ -4,6 +4,8 @@ One genuinely interesting paper every morning: AI for transcriptomics and multio
 
 **Read it:** https://masmae.github.io/paperoftheday/. On iPhone, open it in Safari, then tap Share → Add to Home Screen.
 
+**The look:** each day is a new issue with its own cover colour (one per weekday) and an issue number, and the Archive lists the back issues. A paper's summary reads like a figure, with lettered panels, and Learn is a tray of teaching slides. Light and dark follow your device, or pick one in **⚙ Settings → Appearance**. The design system is in [DESIGN.md](DESIGN.md).
+
 ## How it works
 
 - **When:** [`.github/workflows/daily.yml`](.github/workflows/daily.yml) runs on GitHub's machines three times a day, off the top of the hour (08:17, 11:47 and 16:23 UTC). GitHub often starts scheduled runs hours late or skips them, so the first run normally publishes the day's paper by about 1:30 AM Pacific, and the later ones are quick catch-ups.
@@ -45,7 +47,7 @@ Both keep your data in **`data/me.json`**: watch rules, and which lessons you've
   - Without a token, everything still works, but it stays on that device and the daily run can't see it.
 - **Watching** (`scripts/watch.mjs`): new papers from the last 60 days that match your rules: a journal plus title keywords, authors or labs, or keywords in any venue.
   - It uses the free Europe PMC API, which covers journals and preprints. No AI and no tokens. It searches once a day (again only if the rules changed).
-  - Edit the rules in the app with **Edit what to watch**. Open a paper to save it (☆ Save); saved papers are in **Archive → Saved**.
+  - Edit the rules in the app with **Edit what to watch**. Open a paper to save it (Save, with the star); saved papers are in **Archive → Saved**.
 - **Learn** (`scripts/learn.mjs`): two tracks.
   - **Biology:** systematic, from the foundations up to omics technologies.
   - **AI/ML:** research level.

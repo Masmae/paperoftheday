@@ -1,6 +1,16 @@
 // Archive: every day's pick and its runner-ups (data/archive.json, written by the daily run), by
 // month, with search and filters; "Saved" lists the papers you saved in this browser.
-import { h, kids, masthead, fmtShort, fmtMonth, getJSON, loading, savedList, toggleSaved, readSet, store, localToday, announce } from "./dom.js";
+import { h, kids, masthead, fmtShort, fmtMonth, getJSON, loading, savedList, toggleSaved, readSet, store, localToday, announce, icon } from "./dom.js";
+import { dayInk, issueNumbers } from "./look.js";
+
+/** A back issue's small cover: the weekday's ink and the issue number (a runner-up gets an outline). */
+function miniCover(date, issue, also) {
+  const ink = dayInk(date);
+  const el = h("span", { class: "mini" + (also ? " also" : "") + (ink.inkText ? " ink-text" : ""), "aria-hidden": "true" },
+    h("b", {}, issue ? String(issue) : ""), h("span", {}, new Date(`${date}T12:00:00Z`).toLocaleDateString(undefined, { weekday: "short", timeZone: "UTC" })));
+  el.style.setProperty("--cover", ink.cover);
+  return el;
+}
 
 const FILTERS = [["", "Picks"], ["all", "All papers"], ["summary", "AI summary"], ["classic", "Classic"], ["saved", "Saved"]];
 let query = "";             // kept while you move around the app
@@ -29,6 +39,7 @@ export async function showArchive(ctx, filter = "", index = null) {
 
   // Unread dots: papers from the day you first opened this version on, until you open them.
   const since = store.get("readSince", null) ?? (store.set("readSince", localToday()), localToday());
+  const issues = issueNumbers((papers ?? []).filter((p) => p.also == null).map((p) => p.date));
   const read = readSet();
 
   const input = h("input", { id: "archive-q", class: "field search", type: "search", placeholder: "Search titles, journals, topics", autocomplete: "off", value: query });
@@ -55,7 +66,7 @@ export async function showArchive(ctx, filter = "", index = null) {
       if (p.date.slice(0, 7) !== month) { month = p.date.slice(0, 7); out.push(h("h2", { class: "section-title month" }, fmtMonth(p.date))); }
       const href = hrefOf(p);
       const unread = p.date >= since && !read[href];
-      out.push(h("a", { class: "item", href },
+      out.push(h("a", { class: "item issue-row", href }, miniCover(p.date, issues.get(p.date), p.also != null),
         h("div", { class: "t" }, unread ? h("span", { class: "dot", role: "img", "aria-label": "Not opened yet" }) : null, p.title),
         h("div", { class: "m" }, [fmtShort(p.date), p.venue, p.also != null ? "Also worth a look" : null, p.classic ? "Classic" : null, p.summary ? "AI summary" : null].filter(Boolean).join(" · "))));
     }
@@ -71,9 +82,9 @@ export async function showArchive(ctx, filter = "", index = null) {
       const remove = h("button", { class: "link remove", "aria-label": `Remove “${s.title}” from Saved`, onclick: () => {
         toggleSaved(s); announce("Removed from Saved."); drawChips(); draw();
       } }, "Remove");
-      return h("div", { class: "item saved-row" },
+      return h("div", { class: "item saved-row" }, h("span", { class: "mini saved", "aria-hidden": "true" }, icon("starOn")),
         h("a", { class: "saved-link", href: external ? s.url : s.href ?? `#/day/${s.date}`, ...(external ? { target: "_blank", rel: "noopener noreferrer" } : {}) },
-          h("div", { class: "t" }, s.title, external ? " ↗" : ""),
+          h("div", { class: "t" }, s.title, external ? icon("out") : null),
           h("div", { class: "m" }, [s.from === "watching" ? "From Watching" : null, s.venue, s.date ? fmtShort(s.date) : null].filter(Boolean).join(" · "))),
         remove);
     }));

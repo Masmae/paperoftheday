@@ -2,7 +2,9 @@
 // your progress by the daily run (data/learn/<id>.json). Finishing a lesson's quiz marks it
 // done (saved to data/me.json, so the next lessons get written); missed and answered questions
 // come back for review on a spaced schedule (kept on this device).
-import { h, store, getJSON, masthead, kids, loading, localToday, announce } from "./dom.js";
+import { h, store, getJSON, masthead, kids, loading, localToday, announce, icon } from "./dom.js";
+import { specimen } from "./art.js";
+import { seedOf } from "./look.js";
 import { speech, speak, stopSpeaking, isSpeaking } from "./speech.js";
 import { readingMinutes } from "./text.js";
 import { writeControl, loadGenerated, runningSince } from "./ondemand.js";
@@ -67,8 +69,11 @@ function overview({ view, sync }) {
       const pct = Math.round((100 * done.size) / lessons.length);
       const bar = h("div", { class: "bar", role: "progressbar", "aria-label": `${t.title} progress`, "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(pct) }, h("i", {}));
       bar.firstChild.style.width = `${pct}%`;
-      return h("section", { class: "card track" },
-        h("h2", { class: "kicker" }, h("span", {}, t.title), h("span", { class: "pre" }, `${done.size}/${lessons.length} lessons`)),
+      // Each track is a teaching slide: a frosted label in the track's colour, and a stained specimen.
+      return h("section", { class: `card track slide-card ${t.id}` },
+        h("div", { class: "slide-top" },
+          h("h2", { class: "frost" }, h("span", {}, t.title), h("span", { class: "lot" }, `${done.size}/${lessons.length} lessons`)),
+          h("div", { class: "glass" }, specimen(seedOf(t.id), t.id === "bio" ? "he" : "hema"))),
         h("p", {}, t.blurb), bar,
         next ? h("div", { class: "actions" },
           written[next.id] ? h("a", { class: "btn primary", href: `#/learn/lesson/${next.id}` }, done.size ? "Continue" : "Start")
@@ -92,7 +97,7 @@ function trackPage(ctx, trackId) {
     view.append(h("details", { class: "unit", open: u === current },
       h("summary", {}, h("h3", {}, u.title), h("span", { class: "count", "aria-label": `${n} of ${u.lessons.length} done` }, `${n}/${u.lessons.length}`)),
       ...u.lessons.map((l) => h("a", { class: "item", href: `#/learn/lesson/${l.id}` },
-        h("div", { class: "t" }, done.has(l.id) ? h("span", { class: "done", "aria-label": "Done: " }, "✓ ") : null, l.title,
+        h("div", { class: "t" }, done.has(l.id) ? h("span", { class: "done" }, icon("check"), h("span", { class: "sr-only" }, "Done: ")) : null, l.title,
           l.extra ? tag("added", "accent") : null,
           written[l.id] ? null : tag(runningSince(`lesson:${l.id}`) ? "being written" : "not written")))),
       moreControl(ctx, t, u),
@@ -138,7 +143,7 @@ async function lessonPage(ctx, id) {
   if (!L || L.status === "failed") {
     // Not written yet (or the last on-demand try failed): offer to write it now (GitHub Actions, about 2 minutes).
     view.append(...kids(
-      h("p", { class: "kicker" }, h("span", {}, track.title), h("span", { class: "pre" }, lesson.unit.title)),
+      h("p", { class: "chips kicker" }, h("span", { class: "chip venue" }, track.title), h("span", { class: "chip" }, lesson.unit.title)),
       h("h2", { class: "title" }, lesson.title),
       L?.status === "failed" ? h("p", { class: "warn" }, `The last try to write this lesson didn't work${L.error ? ` (${L.error})` : ""}. You can try again.`) : null,
       writeControl(sync, {
@@ -159,8 +164,8 @@ async function lessonPage(ctx, id) {
   const text = [L.title + ".", L.summary, ...L.sections.flatMap((s) => [s.heading + ".", plain(s.body)]), "Key ideas. " + L.keyIdeas.join(" ")];
   const drawListen = () => {
     if (!speech) return listen.replaceChildren();
-    if (isSpeaking()) return listen.replaceChildren(h("button", { class: "btn on", onclick: () => { stopSpeaking(); drawListen(); } }, "■ Stop"));
-    listen.replaceChildren(h("button", { class: "btn", onclick: () => { speak(text, drawListen); drawListen(); } }, "▶ Listen to this lesson"));
+    if (isSpeaking()) return listen.replaceChildren(h("button", { class: "btn on", onclick: () => { stopSpeaking(); drawListen(); } }, icon("stop"), "Stop"));
+    listen.replaceChildren(h("button", { class: "btn", onclick: () => { speak(text, drawListen); drawListen(); } }, icon("play"), "Listen to this lesson"));
   };
   drawListen();
 
@@ -168,7 +173,7 @@ async function lessonPage(ctx, id) {
   const skip = h("button", { class: "link", onclick: () => {
     quizHead.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
     quizHead.focus({ preventScroll: true });
-  } }, "Skip to the quiz ↓");
+  } }, "Skip to the quiz", icon("down"));
 
   const quizBox = h("div", { class: "quiz" });
   const answers = new Array(L.quiz.length).fill(null);
@@ -201,9 +206,18 @@ async function lessonPage(ctx, id) {
   };
   addEventListener("scroll", onScroll, { passive: true });
 
+  // The slide masthead: the lesson's label, and its unit as a tray of slides (done ones checked).
+  const done = doneSet(sync, track.id), unit = lesson.unit.lessons, at = unit.findIndex((l) => l.id === id);
+  const mast = h("div", { class: `slide-mast ${track.id}`, "aria-hidden": "true" },
+    h("div", { class: "frost" }, h("b", {}, id.toUpperCase().replace("-", "·")), h("span", {}, `Lesson ${i + 1} of ${lessons.length}`)),
+    h("div", { class: "tray" },
+      h("div", { class: "slots" }, unit.map((l, k) => h("span", { class: "s" + (done.has(l.id) ? " done" : "") + (k === at ? " now" : "") }, k === at ? String(k + 1) : done.has(l.id) ? icon("check") : null))),
+      h("div", { class: "cap" }, h("span", {}, lesson.unit.title), h("span", {}, `${unit.filter((l) => done.has(l.id)).length}/${unit.length}`))));
+
   view.append(...kids(
     progress,
-    h("p", { class: "kicker" }, h("span", {}, track.title), h("span", { class: "pre" }, lesson.unit.title), h("span", { class: "pre" }, `${lessonMinutes(L)} min read`)),
+    mast,
+    h("p", { class: "chips kicker" }, h("span", { class: "chip venue" }, track.title), h("span", { class: "chip" }, lesson.unit.title), h("span", { class: "chip" }, `${lessonMinutes(L)} min read`)),
     h("h2", { class: "title" }, L.title),
     h("p", { class: "tldr" }, L.summary),
     h("div", { class: "lesson-tools" }, listen, skip),
@@ -212,7 +226,7 @@ async function lessonPage(ctx, id) {
     L.inYourData ? h("div", { class: "why" }, h("b", {}, "In your data"), h("p", {}, L.inYourData)) : null,
     quizHead,
     quizBox, finish,
-    lesson.unit.resources?.length ? [h("h3", { class: "section-title" }, "Read more"), h("div", { class: "resources" }, lesson.unit.resources.map((r) => h("a", { class: "item", href: r.url, target: "_blank", rel: "noopener noreferrer" }, h("div", { class: "t" }, r.title, " ↗"))))] : null,
+    lesson.unit.resources?.length ? [h("h3", { class: "section-title" }, "Read more"), h("div", { class: "resources" }, lesson.unit.resources.map((r) => h("a", { class: "item", href: r.url, target: "_blank", rel: "noopener noreferrer" }, h("div", { class: "t" }, r.title, icon("out")))))] : null,
     h("p", { class: "note" }, `Written by AI (${L.model}) from a hand-made syllabus. For anything important, check the sources above.`)));
   onScroll();
 }
@@ -237,9 +251,9 @@ function question(q, cardId, onAnswer) {
       const right = text === correct;
       for (const o of opts) {
         o.el.disabled = true;
-        if (o.text === correct) { o.el.classList.add("right"); o.mark.textContent = "✓"; }
+        if (o.text === correct) { o.el.classList.add("right"); o.mark.replaceChildren(icon("check")); }
       }
-      if (!right) { b.classList.add("wrong"); mark.textContent = "✗"; }
+      if (!right) { b.classList.add("wrong"); mark.replaceChildren(icon("cross")); }
       note.textContent = right ? "Your answer · right" : "Your answer";
       explain.hidden = false;
       grade(cardId, q, right);
@@ -287,12 +301,12 @@ export function learnHook(ctx) {
       const next = flat(t).find((l) => !done.has(l.id));
       if (!next) continue;
       const L = written[next.id] ? await loadGenerated(ctx.sync, `data/learn/${next.id}.json`) : null;
-      rows.push(h("a", { class: "hook-row", href: `#/learn/lesson/${next.id}` },
+      rows.push(h("a", { class: `hook-row ${t.id}`, href: `#/learn/lesson/${next.id}` },
         h("span", { class: "k" }, t.title), h("span", { class: "t" }, next.title),
         h("span", { class: "m" }, L?.sections ? `${lessonMinutes(L)} min` : "not written yet")));
     }
     const due = dueCards().length;
-    if (due) rows.push(h("a", { class: "hook-row", href: "#/learn/review" }, h("span", { class: "k" }, "Review"), h("span", { class: "t" }, `${due} question${due === 1 ? "" : "s"} due`), h("span", { class: "m" }, "")));
+    if (due) rows.push(h("a", { class: "hook-row review", href: "#/learn/review" }, h("span", { class: "k" }, "Review"), h("span", { class: "t" }, `${due} question${due === 1 ? "" : "s"} due`), h("span", { class: "m" }, "")));
     if (!ctx.alive() || !rows.length) return;
     box.replaceChildren(h("h3", { class: "hook-head", id: "learn-hook-h" }, "Learn · next up"), ...rows);
   })();

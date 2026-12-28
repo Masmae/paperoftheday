@@ -1,4 +1,6 @@
 // Small shared helpers for the views.
+import { icon } from "./art.js";
+export { icon };
 export const store = {
   get(k, d) { try { return JSON.parse(localStorage.getItem("potd." + k)) ?? d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem("potd." + k, JSON.stringify(v)); } catch { /* ignore */ } },
@@ -87,22 +89,31 @@ export function goBack(parent) {
 }
 
 const SYNC_TEXT = { synced: "Synced to GitHub", saving: "Saving…", local: "Saved on this device only" };
-/**
- * Page header: [Back] title [settings], with the date underneath. The settings button shows a ⚠
- * when saving to GitHub failed. `back` ({ href }) adds a Back button for pages below the top level:
- * it returns to the previous page, or to `href` (the parent) if the app was opened on this page.
- */
-export function masthead(title, sub, status, back = null) {
+/** The settings button: a gear, with a ⚠ when saving to GitHub failed or a dot for the sync state. */
+export function gearLink(status) {
   const err = status?.state === "error";
   const label = status ? (err ? `Settings. Not saved to GitHub: ${status.message}` : `Settings. ${SYNC_TEXT[status.state] ?? ""}`) : "Settings";
+  return h("a", { class: "gear" + (err ? " error" : ""), href: "#/settings", "aria-label": label, title: label },
+    err ? icon("warn", "warn-mark") : status ? h("span", { class: `sync ${status.state}`, "aria-hidden": "true" }) : null,
+    icon("gear"));
+}
+/** The Back button of a page below the top level (see goBack). */
+export const backButton = (href) => h("button", { class: "back-btn", onclick: () => goBack(href) }, icon("back"), "Back");
+/**
+ * Page header: a large title with the settings button beside it, and the date underneath. `back`
+ * ({ href }) puts a Back button above the title, for pages below the top level: it returns to the
+ * previous page, or to `href` (the parent) if the app was opened on this page.
+ */
+export function masthead(title, sub, status, back = null) {
   return h("header", { class: "masthead" + (back ? " sub" : "") },
-    back ? h("button", { class: "back-btn", onclick: () => goBack(back.href) }, h("span", { "aria-hidden": "true" }, "‹ "), "Back") : null,
+    back ? backButton(back.href) : null,
     h("h1", { tabindex: "-1" }, title),
-    h("a", { class: "gear" + (err ? " error" : ""), href: "#/settings", "aria-label": label, title: label },
-      err ? h("span", { class: "warn-mark", "aria-hidden": "true" }, "⚠") : status ? h("span", { class: `sync ${status.state}`, "aria-hidden": "true" }) : null,
-      h("span", { "aria-hidden": "true" }, "⚙")),
+    gearLink(status),
     sub ? h("p", { class: "date" }, sub) : null);
 }
+
+/** The words of a Save button, with its star. */
+export const saveLabel = (on) => [icon(on ? "starOn" : "star"), on ? "Saved" : "Save"];
 
 /** Children for append/replaceChildren: flattens nested arrays and drops null/false (which would print as "null"). */
 export const kids = (...xs) => xs.flat(3).filter((x) => x != null && x !== false);
