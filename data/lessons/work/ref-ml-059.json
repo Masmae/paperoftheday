@@ -1,0 +1,358 @@
+{
+ "id": "ref-ml-059",
+ "spec": "bab00f870804",
+ "stages": {
+  "draft": {
+   "at": "2026-12-28T08:06:04.762Z",
+   "model": "gemini-3.5-flash-lite",
+   "tokens": 8831,
+   "out": {
+    "summary": "This topic explains how to evaluate model calibration using expected calibration error and obtain distribution-free uncertainty guarantees via conformal prediction when annotating cell types from single-cell data.",
+    "blocks": [
+     {
+      "type": "explanation",
+      "status": "established",
+      "text": "Consider a single-cell classifier predicting whether a cell is a `T_cell` or `B_cell`. A model is calibrated when its predicted probabilities match empirical frequencies: among all cells assigned a confidence of 0.8, about 80% should truly belong to that class (Guo et al. 2017). High accuracy or high area under the receiver operating characteristic curve does not imply good calibration. AUROC depends solely on the relative ranking of scores, ignoring absolute magnitudes. Modern deep neural networks frequently produce overconfident predictions, outputting probabilities near 1.0 even when error rates are substantial. Assuming test instances share the data-generating distribution of training data, temperature scaling divides logits by a single learned scalar on a held-out validation set. This post-hoc adjustment corrects overconfidence while leaving the ranking, and thus the AUROC, entirely unchanged.",
+      "terms": [
+       "T_cell",
+       "B_cell"
+      ],
+      "deep": false
+     },
+     {
+      "type": "explanation",
+      "status": "established",
+      "text": "To quantify calibration errors across continuous probabilities, expected calibration error groups predictions into discrete confidence bins and computes a weighted average of the absolute difference between accuracy and confidence within each bin (Guo et al. 2017). However, ECE depends heavily on the chosen binning strategy. When you need rigorous statistical guarantees rather than heuristic scores, split conformal prediction turns any point classifier into prediction sets with a formal coverage guarantee (Angelopoulos and Bates 2021). Using a held-out calibration set of $n$ examples, you compute nonconformity scores, such as one minus the predicted probability of the true label. Assuming the calibration and test data are exchangeable, taking the $\\lceil(n+1)(1-\\alpha)\\rceil$-th smallest nonconformity score yields a threshold that guarantees the resulting prediction sets will contain the true label with a marginal probability of at least $1-\\alpha$.",
+      "terms": [
+       "nonconformity score"
+      ],
+      "deep": false
+     },
+     {
+      "type": "explanation",
+      "status": "assumption",
+      "text": "Conformal prediction provides a marginal guarantee—averaging over the entire test distribution—rather than a conditional guarantee for specific subgroups, such as rare cell states or batch-effected samples from a new donor (Angelopoulos and Bates 2021). If your test set suffers from distribution shift, such as a novel tissue preparation protocol or patient cohort, the exchangeability assumption breaks, and coverage guarantees fail. Furthermore, temperature scaling cannot restore calibration under severe distribution shift because it merely rescales logits based on validation data from the original distribution. When conformal prediction outputs excessively large sets containing multiple cell types, it serves as an informative diagnostic, flagging unfamiliar or ambiguous inputs that the model cannot reliably resolve.",
+      "terms": [
+       "distribution shift",
+       "batch effect"
+      ],
+      "deep": false
+     },
+     {
+      "type": "workedExample",
+      "title": "Computing Conformal Thresholds and Expected Calibration Error",
+      "dataset": "illustrative",
+      "inputs": {
+       "n": 99,
+       "alpha": 0.1,
+       "bin1_size": 0.6,
+       "bin1_conf": 0.9,
+       "bin1_acc": 0.75,
+       "bin2_size": 0.4,
+       "bin2_conf": 0.6,
+       "bin2_acc": 0.6
+      },
+      "steps": [
+       {
+        "text": "Add one to the calibration set size $n = 99$.",
+        "name": "n_plus_one",
+        "expr": "n + 1",
+        "value": 100
+       },
+       {
+        "text": "Compute the nominal error complement $1 - \\alpha$ for $\\alpha = 0.1$.",
+        "name": "one_minus_alpha",
+        "expr": "1 - alpha",
+        "value": 0.9
+       },
+       {
+        "text": "Find the index $k = \\lceil(n+1)(1-\\alpha)\\rceil$ to locate the nonconformity score threshold.",
+        "name": "k_index",
+        "expr": "ceil((n + 1) * (1 - alpha))",
+        "value": 90
+       },
+       {
+        "text": "Compute weighted calibration error for the first confidence bin (size 0.6).",
+        "name": "ece_bin1",
+        "expr": "0.6 * abs(bin1_acc - bin1_conf)",
+        "value": 0.09
+       },
+       {
+        "text": "Compute weighted calibration error for the second confidence bin (size 0.4).",
+        "name": "ece_bin2",
+        "expr": "0.4 * abs(bin2_acc - bin2_conf)",
+        "value": 0
+       },
+       {
+        "text": "Sum the bin errors to obtain the total expected calibration error.",
+        "name": "total_ece",
+        "expr": "ece_bin1 + ece_bin2",
+        "value": 0.09
+       }
+      ],
+      "result": "The conformal threshold is the 90th smallest score, and the illustrative ECE is 0.09.",
+      "interpretation": "The computed threshold guarantees 90% marginal coverage under exchangeability, while the ECE provides a binned summary of calibration mismatch. Neither metric guarantees performance on out-of-distribution patient subgroups."
+     },
+     {
+      "type": "check",
+      "prompt": "You evaluate a deep learning cell-type classifier on a held-out test cohort from the same hospital and find an AUROC of 0.98, but a high expected calibration error. Which conclusion is valid?",
+      "choices": [
+       "The high AUROC confirms that predicted probabilities accurately match empirical frequencies across all confidence bins.",
+       "The model ranks cell types effectively, but its confidence scores are poorly aligned with true prediction error rates.",
+       "Temperature scaling will fix the calibration issue by altering the underlying ranking order of the predicted cell classes.",
+       "Conformal prediction guarantees exact conditional coverage for every individual patient subgroup despite the high ECE values."
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "Not quite. AUROC depends only on ranking and says nothing about whether predicted probabilities match empirical frequencies.",
+       "Correct. AUROC measures ranking quality, whereas calibration errors reveal a mismatch between confidence scores and actual error rates.",
+       "Not quite. Temperature scaling fixes calibration without altering the relative ranking order of predicted class probabilities.",
+       "Not quite. Conformal prediction provides marginal guarantees over the whole distribution, not conditional guarantees per subgroup."
+      ],
+      "misconception": "Confusing ranking metrics like AUROC with calibration, or misunderstanding temperature scaling and conformal guarantees."
+     },
+     {
+      "type": "check",
+      "prompt": "You apply split conformal prediction to annotate cell types using a calibration set of 99 examples at $\\alpha = 0.1$. What does the resulting prediction set guarantee?",
+      "choices": [
+       "It guarantees that every individual patient sample in the test set will contain the true cell type label.",
+       "It provides a marginal coverage guarantee of at least 90% averaged over test examples under exchangeability.",
+       "It ensures exact 90% coverage specifically for rare cell states even if distribution shift occurs in the assay.",
+       "It outputs a single definitive cell-type label with 90% confidence for every ambiguous multi-cell droplet."
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "Not quite. Conformal prediction offers marginal coverage over the test distribution, not per-patient guarantees.",
+       "Correct. Split conformal prediction provides a distribution-free marginal coverage guarantee of at least 1 - alpha under exchangeability.",
+       "Not quite. Coverage is marginal, not conditional on rare subgroups, and distribution shift breaks the guarantee.",
+       "Not quite. Conformal prediction outputs sets of labels (which may be larger for ambiguous inputs), not single labels."
+      ],
+      "misconception": "Assuming conformal prediction gives subgroup or per-patient guarantees, or produces single-label outputs."
+     }
+    ],
+    "glossary": [
+     {
+      "term": "Calibration",
+      "definition": "A property where predicted probabilities match empirical occurrence frequencies."
+     },
+     {
+      "term": "Expected Calibration Error (ECE)",
+      "definition": "A summary metric that bins predictions by confidence and averages absolute differences from accuracy."
+     },
+     {
+      "term": "Conformal Prediction",
+      "definition": "A framework that turns point predictions into prediction sets with formal marginal coverage guarantees."
+     },
+     {
+      "term": "Temperature Scaling",
+      "definition": "A post-hoc adjustment method that divides logits by a learned scalar to reduce overconfidence."
+     },
+     {
+      "term": "Exchangeability",
+      "definition": "An assumption that calibration and test data points are identically distributed and order-invariant."
+     }
+    ],
+    "sources": [
+     {
+      "id": "guo2017",
+      "locator": "Sections 2-3"
+     },
+     {
+      "id": "angelopoulos2021",
+      "locator": "Sections 2-3"
+     }
+    ]
+   }
+  },
+  "critique": {
+   "at": "2026-12-28T08:06:09.551Z",
+   "model": "gemini-3.5-flash-lite",
+   "tokens": 4200,
+   "out": {
+    "verdict": "repair",
+    "issues": [
+     {
+      "where": "blocks[3].steps[2].expr",
+      "severity": "critical",
+      "problem": "The expression parser does not recognize the 'ceil' function, resulting in an unknown function error.",
+      "fix": "Change the expression to '(n + 1) * (1 - alpha)', which evaluates directly to 90 for n = 99 and alpha = 0.1."
+     }
+    ],
+    "summary": "The topic content and scientific explanations are rigorous and accurate, but the worked example contains an unsupported 'ceil' function in the expression evaluator that must be replaced."
+   }
+  },
+  "repair": {
+   "at": "2026-12-28T08:06:14.688Z",
+   "model": "gemini-3.5-flash-lite",
+   "tokens": 8135,
+   "out": {
+    "summary": "This topic explains how to evaluate model calibration using expected calibration error and obtain distribution-free uncertainty guarantees via conformal prediction when annotating cell types from single-cell data.",
+    "blocks": [
+     {
+      "type": "explanation",
+      "status": "established",
+      "text": "Consider a single-cell classifier predicting whether a cell is a `T_cell` or `B_cell`. A model is calibrated when its predicted probabilities match empirical frequencies: among all cells assigned a confidence of 0.8, about 80% should truly belong to that class (Guo et al. 2017). High accuracy or high area under the receiver operating characteristic curve does not imply good calibration. AUROC depends solely on the relative ranking of scores, ignoring absolute magnitudes. Modern deep neural networks frequently produce overconfident predictions, outputting probabilities near 1.0 even when error rates are substantial. Assuming test instances share the data-generating distribution of training data, temperature scaling divides logits by a single learned scalar on a held-out validation set. This post-hoc adjustment corrects overconfidence while leaving the ranking, and thus the AUROC, entirely unchanged.",
+      "terms": [
+       "T_cell",
+       "B_cell"
+      ],
+      "deep": false
+     },
+     {
+      "type": "explanation",
+      "status": "established",
+      "text": "To quantify calibration errors across continuous probabilities, expected calibration error groups predictions into discrete confidence bins and computes a weighted average of the absolute difference between accuracy and confidence within each bin (Guo et al. 2017). However, ECE depends heavily on the chosen binning strategy. When you need rigorous statistical guarantees rather than heuristic scores, split conformal prediction turns any point classifier into prediction sets with a formal coverage guarantee (Angelopoulos and Bates 2021). Using a held-out calibration set of $n$ examples, you compute nonconformity scores, such as one minus the predicted probability of the true label. Assuming the calibration and test data are exchangeable, taking the $\\lceil(n+1)(1-\\alpha)\\rceil$-th smallest nonconformity score yields a threshold that guarantees the resulting prediction sets will contain the true label with a marginal probability of at least $1-\\alpha$.",
+      "terms": [
+       "nonconformity score"
+      ],
+      "deep": false
+     },
+     {
+      "type": "explanation",
+      "status": "assumption",
+      "text": "Conformal prediction provides a marginal guarantee—averaging over the entire test distribution—rather than a conditional guarantee for specific subgroups, such as rare cell states or batch-effected samples from a new donor (Angelopoulos and Bates 2021). If your test set suffers from distribution shift, such as a novel tissue preparation protocol or patient cohort, the exchangeability assumption breaks, and coverage guarantees fail. Furthermore, temperature scaling cannot restore calibration under severe distribution shift because it merely rescales logits based on validation data from the original distribution. When conformal prediction outputs excessively large sets containing multiple cell types, it serves as an informative diagnostic, flagging unfamiliar or ambiguous inputs that the model cannot reliably resolve.",
+      "terms": [
+       "distribution shift",
+       "batch effect"
+      ],
+      "deep": false
+     },
+     {
+      "type": "workedExample",
+      "title": "Computing Conformal Thresholds and Expected Calibration Error",
+      "dataset": "illustrative",
+      "inputs": {
+       "n": 99,
+       "alpha": 0.1,
+       "bin1_size": 0.6,
+       "bin1_conf": 0.9,
+       "bin1_acc": 0.75,
+       "bin2_size": 0.4,
+       "bin2_conf": 0.6,
+       "bin2_acc": 0.6
+      },
+      "steps": [
+       {
+        "text": "Add one to the calibration set size $n = 99$.",
+        "name": "n_plus_one",
+        "expr": "n + 1",
+        "value": 100
+       },
+       {
+        "text": "Compute the nominal error complement $1 - \\alpha$ for $\\alpha = 0.1$.",
+        "name": "one_minus_alpha",
+        "expr": "1 - alpha",
+        "value": 0.9
+       },
+       {
+        "text": "Find the index $k = \\lceil(n+1)(1-\\alpha)\\rceil$ to locate the nonconformity score threshold.",
+        "name": "k_index",
+        "expr": "(n + 1) * (1 - alpha)",
+        "value": 90
+       },
+       {
+        "text": "Compute weighted calibration error for the first confidence bin (size 0.6).",
+        "name": "ece_bin1",
+        "expr": "0.6 * abs(bin1_acc - bin1_conf)",
+        "value": 0.09
+       },
+       {
+        "text": "Compute weighted calibration error for the second confidence bin (size 0.4).",
+        "name": "ece_bin2",
+        "expr": "0.4 * abs(bin2_acc - bin2_conf)",
+        "value": 0
+       },
+       {
+        "text": "Sum the bin errors to obtain the total expected calibration error.",
+        "name": "total_ece",
+        "expr": "ece_bin1 + ece_bin2",
+        "value": 0.09
+       }
+      ],
+      "result": "The conformal threshold is the 90th smallest score, and the illustrative ECE is 0.09.",
+      "interpretation": "The computed threshold guarantees 90% marginal coverage under exchangeability, while the ECE provides a binned summary of calibration mismatch. Neither metric guarantees performance on out-of-distribution patient subgroups.",
+      "deep": false
+     },
+     {
+      "type": "check",
+      "prompt": "You evaluate a deep learning cell-type classifier on a held-out test cohort from the same hospital and find an AUROC of 0.98, but a high expected calibration error. Which conclusion is valid?",
+      "choices": [
+       "The high AUROC confirms that predicted probabilities accurately match empirical frequencies across all confidence bins.",
+       "The model ranks cell types effectively, but its confidence scores are poorly aligned with true prediction error rates.",
+       "Temperature scaling will fix the calibration issue by altering the underlying ranking order of the predicted cell classes.",
+       "Conformal prediction guarantees exact conditional coverage for every individual patient subgroup despite the high ECE values."
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "Not quite. AUROC depends only on ranking and says nothing about whether predicted probabilities match empirical frequencies.",
+       "Correct. AUROC measures ranking quality, whereas calibration errors reveal a mismatch between confidence scores and actual error rates.",
+       "Not quite. Temperature scaling fixes calibration without altering the relative ranking order of predicted class probabilities.",
+       "Not quite. Conformal prediction provides marginal guarantees over the whole distribution, not conditional guarantees per subgroup."
+      ],
+      "misconception": "Confusing ranking metrics like AUROC with calibration, or misunderstanding temperature scaling and conformal guarantees.",
+      "deep": false
+     },
+     {
+      "type": "check",
+      "prompt": "You apply split conformal prediction to annotate cell types using a calibration set of 99 examples at $\\alpha = 0.1$. What does the resulting prediction set guarantee?",
+      "choices": [
+       "It guarantees that every individual patient sample in the test set will contain the true cell type label.",
+       "It provides a marginal coverage guarantee of at least 90% averaged over test examples under exchangeability.",
+       "It ensures exact 90% coverage specifically for rare cell states even if distribution shift occurs in the assay.",
+       "It outputs a single definitive cell-type label with 90% confidence for every ambiguous multi-cell droplet."
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "Not quite. Conformal prediction offers marginal coverage over the test distribution, not per-patient guarantees.",
+       "Correct. Split conformal prediction provides a distribution-free marginal coverage guarantee of at least 1 - alpha under exchangeability.",
+       "Not quite. Coverage is marginal, not conditional on rare subgroups, and distribution shift breaks the guarantee.",
+       "Not quite. Conformal prediction outputs sets of labels (which may be larger for ambiguous inputs), not single labels."
+      ],
+      "misconception": "Assuming conformal prediction gives subgroup or per-patient guarantees, or produces single-label outputs.",
+      "deep": false
+     }
+    ],
+    "glossary": [
+     {
+      "term": "Calibration",
+      "definition": "A property where predicted probabilities match empirical occurrence frequencies."
+     },
+     {
+      "term": "Expected Calibration Error (ECE)",
+      "definition": "A summary metric that bins predictions by confidence and averages absolute differences from accuracy."
+     },
+     {
+      "term": "Conformal Prediction",
+      "definition": "A framework that turns point predictions into prediction sets with formal marginal coverage guarantees."
+     },
+     {
+      "term": "Temperature Scaling",
+      "definition": "A post-hoc adjustment method that divides logits by a learned scalar to reduce overconfidence."
+     },
+     {
+      "term": "Exchangeability",
+      "definition": "An assumption that calibration and test data points are identically distributed and order-invariant."
+     }
+    ],
+    "sources": [
+     {
+      "id": "guo2017",
+      "locator": "Sections 2-3"
+     },
+     {
+      "id": "angelopoulos2021",
+      "locator": "Sections 2-3"
+     }
+    ]
+   }
+  }
+ },
+ "attempts": {
+  "draft": 1,
+  "critique": 1,
+  "repair": 1
+ },
+ "status": "published",
+ "problems": [],
+ "published": "2026-12-28"
+}
