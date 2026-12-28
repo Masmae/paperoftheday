@@ -35,7 +35,7 @@ export async function showBakeoff(ctx, arg) {
       h("dt", {}, "Length"), h("dd", {}, `${e.words.toLocaleString()} words of narrative · ${e.minutes} min`),
       h("dt", {}, "Review"), h("dd", {}, `${e.review.model ?? "none"}: ${e.held ? `held (${e.held})` : e.review.verdict === "publish" ? "publish as written" : "revised after review"}`),
       e.review.summary ? [h("dt", {}, "Reviewer's view"), h("dd", {}, e.review.summary)] : null,
-      h("dt", {}, "Cost"), h("dd", {}, e.cost == null ? "unknown" : `$${e.cost.toFixed(3)} (Gemini; OpenCode Go calls count $0)`)));
+      h("dt", {}, "Cost"), h("dd", {}, e.cost == null ? "unknown" : `$${e.cost.toFixed(3)} (Gemini calls for this version, failed attempts included; OpenCode Go calls count $0)`)));
     if (!C) { body.replaceChildren(h("p", { class: "empty" }, "Couldn't load this version.")); return; }
     const answers = {};
     const parts = chapterBody(C, { answers, onAnswer: (k, a) => { answers[k] = a; }, isCaptured: () => false, onCapture: () => {} });
@@ -48,5 +48,5 @@ export async function showBakeoff(ctx, arg) {
       goDeeper(C));
   };
   draw();
-  wait.replaceWith(h("p", { class: "note" }, "The same lesson, brief and prompt, written by each writer and checked by the same Gemini reviewer. Read them and choose the writer."), seg, stats, body);
+  wait.replaceWith(h("p", { class: "note" }, "The same lesson, brief and prompt, written by each writer and reviewed by Gemini (the model is named below). Read them and choose the writer."), seg, stats, body);
 }
