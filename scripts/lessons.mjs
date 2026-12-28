@@ -1,14 +1,15 @@
 // Writes the lessons of the syllabus (learn/curriculum.json) as short chapters (js/schema.js,
 // validateChapter), in resumable stages saved to data/lessons/work/<id>.json:
 //
-//   brief      learn/briefs/<id>.json: key points, misconceptions, verified sources (briefs.mjs; Flash-Lite)
-//   draft      the chapter: hook, narrative, landmark experiment, checks, models, ideas (Flash-Lite)
-//   assess     recap, quiz and spaced-review prompts, written independently (Flash-Lite)
+//   brief      learn/briefs/<id>.json: key points, misconceptions, verified sources (briefs.mjs; the writer)
+//   draft      the chapter: hook, narrative, landmark experiment, checks, models, ideas (the writer:
+//              GLM 5.3 on OpenCode Go, then Kimi K3.1 Pro, then Flash-Lite; WRITER_MODELS)
+//   assess     recap, quiz and spaced-review prompts, written independently (the writer)
 //   checks     deterministic: the validator (structure, lengths, sources, answer formats, math)
 //   critique   scientific review: Gemini 4 Carbon for the hard units (HARD_UNITS: theory, algebraic
 //              statistics, causal inference), Gemini Helium for the rest; when the month's budget
 //              can't afford them, 3.8/3.6 Flash on the free-tier key; never unreviewed
-//   repair     fixes the review's issues and any failed checks (Flash-Lite), revalidated
+//   repair     fixes the review's issues and any failed checks (the writer), revalidated
 //   recheck    a second review (same reviewers) when the first found a critical or major error
 //
 // Only a chapter that passes the checks and has no unresolved critical or major issue is published
@@ -18,12 +19,15 @@
 //
 //   node scripts/lessons.mjs [--count 8] [--only bio-012,ml-034] [--redo draft|assess|critique] [--draft-model gemini-3.6-flash]
 //   node scripts/lessons.mjs --outline bio-u03     propose three advanced lessons for a unit (data/learn/proposals/)
+//   node scripts/lessons.mjs --bakeoff ml-042 --writers opencode/glm-5.3,opencode/kimi-k3.1-pro,gemini-4-carbon
+//        one lesson written by each writer from the same brief and prompt, each through the whole
+//        pipeline, saved (held or not) to data/lessons/bakeoff/<id>-<writer>.json for the app's #/bakeoff
 //   node scripts/lessons.mjs --reindex             rebuild data/lessons/index.json, items.json, glossary.json
 //   node scripts/lessons.mjs --print-prompt <id>   show a lesson's draft prompt
 //   --dry-run prints the plan.
 import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { aiKey, AI_KEY_NAME, BULK_MODELS, redact } from "./lib/papers.mjs";
+import { aiKey, AI_KEY_NAME, WRITER_MODELS, redact } from "./lib/papers.mjs";
 import { openLedger, Budget } from "./lib/ledger.mjs";
 import { ask } from "./lib/ask.mjs";
 import { LEARNER, BIO_DEPTH, ML_DEPTH, MATH, bookLine } from "./lib/guide.mjs";
@@ -45,8 +49,8 @@ const ONLY = (arg("--only", "") ?? "").split(",").map((s) => s.trim()).filter(Bo
 const REDO = arg("--redo", null);
 const DRY = args.includes("--dry-run");
 
-// Drafting: Flash-Lite (--draft-model forces another model).
-const DRAFT = arg("--draft-model") ? [arg("--draft-model")] : BULK_MODELS;
+// The writer of drafts, assessments and repairs (--draft-model forces one model).
+const WRITERS = arg("--draft-model") ? [arg("--draft-model")] : WRITER_MODELS;
 // The units whose lessons get the strongest reviewer: deep-learning and learning theory, the
 // geometry of data, causal inference, and algebraic statistics.
 const HARD_UNITS = new Set(["ml-u01", "ml-u02", "ml-u21", "ml-u22", "ml-u11", "ml-u23"]);
@@ -145,9 +149,22 @@ ${(b?.packet ?? []).filter((p) => CATALOG.has(p.source)).map((p) => `- ${p.sourc
 ${ids.length ? "" : "With no sources, cite nothing and keep claims to textbook knowledge."}`;
 };
 
-const RULES = `WRITING RULES
-- A short chapter of an excellent textbook, 8–15 minutes: 1,200–2,000 words of narrative (hook, text, experiment) plus the models and ideas sections. Short paragraphs; no filler; no "In this lesson we will"; second person is fine; warm, precise, no hype.
-- Intuition first, then precision: explain why things happen (mechanism, derivation), then the exact details and quantities. Concrete before abstract.
+// Readability first: earlier lessons were accurate but dense ("quick and cheap but not much human readable").
+const READABLE = `HOW IT MUST READ (the most important part: a person reads this on a phone, for pleasure and understanding)
+- Write flowing explanatory prose, as the best textbook author or science writer would explain it to a smart colleague over coffee. Each paragraph follows from the one before; the reader always knows why they are being told something.
+- Start from something concrete: a specific example, observation, puzzle or question. Only then generalise.
+- Build intuition before formalism. Before an equation, say in words what it will say and why it must look that way; after it, read it back in words ("the first term rewards…, the second…"). Walk through a small worked case where it helps.
+- Weave definitions into the sentence where a term first appears ("…the velocity field, the direction and speed each point moves at time $t$, …"). Never stack several new terms in one sentence. The glossary repeats them; the text must not depend on it.
+- Short paragraphs (2–5 sentences), sentences of varied length, concrete nouns and active verbs, one idea per paragraph.
+- Bullets only for genuinely parallel items (steps of a procedure, a short set of options). Never bullets in place of an explanation.
+- 3–5 sections, each a real stretch of argument (several paragraphs), not a heading every two lines. A heading is a phrase that says what the section shows.
+- No jargon dumps, no filler, no throat-clearing ("In this lesson we will", "It is important to note", "Let's dive in"), no hype, no summary paragraph repeating what was just said.`;
+
+const RULES = `${READABLE}
+
+WRITING RULES
+- A short chapter of an excellent textbook, 8–15 minutes: 1,200–2,000 words of narrative (hook, text, experiment) plus the models and ideas sections. Second person is fine; warm, precise, no hype.
+- Intuition first, then precision: explain why things happen (mechanism, derivation), then the exact details and quantities.
 - Define every technical term the first time, in plain words, and list it in the glossary.
 - Exactly one defensible answer per question. Distractors are real misconceptions a smart person could hold, never absurd. Every choice of a question has about the same length, specificity and hedging (a program rejects a question whose right answer is 15% longer than every other choice). Feedback for EVERY choice names the specific reasoning behind it.
 - Attribute to a study only what its source entry says, in its strength ("found", "in their data"). Hedge what is empirical or debated; "proves", "always", "never" are almost never right. No unsupported causal claims; give numbers with their context.
@@ -159,7 +176,7 @@ ${MATH}`;
 const FORMAT = `REPLY FORMAT (JSON only):
 {"question": "<the lesson's central question, one sentence>",
  "hook": "<60–160 words: a striking phenomenon or capability that makes the question urgent>",
- "sections": [ 3–6 sections, each {"heading": "<a phrase, not a label>", "blocks": [ blocks in order ]} ],
+ "sections": [ 3–5 sections, each {"heading": "<a phrase, not a label>", "blocks": [ blocks in order ]} ],
  "models": {"process": "<…>", "biases": [{"name": "<short>", "why": "<1–3 sentences>"}, 2–5], "tools": [{"name": "<named tool or model>", "how": "<how it handles this>", "breaks": "<where and why it fails>"}, 2–4], "design": "<concrete guidance>"},
  "ideas": [{"title": "<short>", "idea": "<what to build or test>", "test": "<what data or experiment would show whether it works, and the comparison or baseline>", "risk": "<why it might fail>"}, 2–3],
  "glossary": [{"term": "…", "definition": "<1–2 plain sentences>"}, 4–10],
@@ -311,10 +328,10 @@ function citeInWords(x, key = "") {
 // ---------------------------------------------------------------- the pipeline
 
 const workPath = (id) => `data/lessons/work/${id}.json`;
-function loadWork(id, specDigest) {
+function loadWork(id, lessonId, specDigest) {
   let w = readJSON(workPath(id), null);
   if (!w || w.spec !== specDigest) w = { id, spec: specDigest, stages: {}, attempts: {}, status: "new" };
-  if (REDO && (ONLY.includes(id) || !ONLY.length)) {
+  if (REDO && (ONLY.includes(lessonId) || !ONLY.length)) {
     const order = ["draft", "assess", "critique", "repair", "repair2", "recheck"];
     for (const s of order.slice(Math.max(0, order.indexOf(REDO)))) delete w.stages[s];
     w.attempts = {};
@@ -342,7 +359,11 @@ const round = (x) => Math.round(x * 1e4) / 1e4;
 const reviewCall = (spec, label, prompt) => ask(label, prompt, reviewersFor(spec), { maxTokens: 20000, effort: "high" })
   .catch((e) => { throw /quota|skipped/i.test(e.message) && !/ 503 /.test(e.message) ? new Budget(`no reviewer left (${e.message.slice(0, 300)})`) : e; });
 
-async function writeLesson(spec) {
+/**
+ * One lesson through the pipeline. `job` (the bake-off): { writers, workId, path, bakeoff } writes
+ * with those writers only, keeps its work and output apart, and saves the chapter even when held.
+ */
+async function writeLesson(spec, { writers = WRITERS, workId = spec.id, path = `data/lessons/${spec.id}.json`, bakeoff = false } = {}) {
   let b = brief(spec.id);
   const beforeBrief = ledger.mine().usd;
   if (!b) {
@@ -350,12 +371,14 @@ async function writeLesson(spec) {
     CATALOG = catalog(); setSourceIds(CATALOG.keys());
     b = brief(spec.id);
   }
-  const path = `data/lessons/${spec.id}.json`;
   const prev = readJSON(path, null);
-  const w = loadWork(spec.id, digest({ id: spec.id, title: spec.title, focus: spec.focus, b, v: 2 }));
+  const w = loadWork(workId, spec.id, digest({ id: spec.id, title: spec.title, focus: spec.focus, b, writers, v: 3 }));
   w.usd = round((w.usd ?? 0) + ledger.mine().usd - beforeBrief);
-  const draft = await stage(w, "draft", () => ask(`${spec.id} draft`, draftPrompt(spec, b), DRAFT, { maxTokens: 32000, effort: "high" }));
-  const assess = await stage(w, "assess", () => ask(`${spec.id} assess`, assessPrompt(spec, draft.out), BULK_MODELS, { maxTokens: 16000 }));
+  // One OpenCode session per lesson (its cache and usage are grouped by it).
+  const session = `paperoftheday-lesson-${workId.replace(/\//g, "-")}`;
+  const write = (label, prompt, maxTokens, effort = "medium") => ask(`${spec.id} ${label}`, prompt, writers, { maxTokens, effort, session });
+  const draft = await stage(w, "draft", () => write("draft", draftPrompt(spec, b), 32000, "high"));
+  const assess = await stage(w, "assess", () => write("assess", assessPrompt(spec, draft.out), 16000));
   let C = citeInWords(assemble(spec, { ...draft.out, ...assess.out }, prev));
   let p = problemsOf(C);
   const crit = await stage(w, "critique", () => reviewCall(spec, `${spec.id} critique`, critiquePrompt(spec, contentOf(C), [...p.errors, ...p.warnings.map((x) => `(warning) ${x}`)], b)));
@@ -363,22 +386,24 @@ async function writeLesson(spec) {
   const serious = (crit.out.issues ?? []).filter((i) => i.severity === "critical" || i.severity === "major");
   const critical = serious.filter((i) => i.severity === "critical");
   if (crit.out.verdict === "publish" && !serious.length && !p.errors.length) return finish(w, C, p, crit.out, path);
+  // The bake-off keeps a held chapter too, marked, so all writers can be compared.
+  const held = (why) => (bakeoff ? finish(w, C, p, crit.out, path, redact(why)) : hold(w, why));
   const issues = [...p.errors.map((e) => ({ severity: "required", problem: e })), ...serious, ...(crit.out.issues ?? []).filter((i) => i.severity === "minor")];
-  const rep = await stage(w, "repair", () => ask(`${spec.id} repair`, repairPrompt(spec, contentOf(C), issues, b), BULK_MODELS, { maxTokens: 32000 }));
+  const rep = await stage(w, "repair", () => write("repair", repairPrompt(spec, contentOf(C), issues, b), 32000));
   C = citeInWords(assemble(spec, rep.out, prev));
   p = problemsOf(C);
   if (p.errors.length) {
-    const rep2 = await stage(w, "repair2", () => ask(`${spec.id} repair 2`, repairPrompt(spec, contentOf(C), p.errors.map((e) => ({ severity: "required", problem: e })), b), BULK_MODELS, { maxTokens: 32000 }));
+    const rep2 = await stage(w, "repair2", () => write("repair 2", repairPrompt(spec, contentOf(C), p.errors.map((e) => ({ severity: "required", problem: e })), b), 32000));
     C = citeInWords(assemble(spec, rep2.out, prev));
     p = problemsOf(C);
   }
-  if (p.errors.length) return hold(w, `${p.errors.length} problems after repair: ${p.errors.slice(0, 6).join("; ")}`);
+  if (p.errors.length) return held(`${p.errors.length} problems after repair: ${p.errors.slice(0, 6).join("; ")}`);
   if (serious.length) {
     // A substantive correction gets a second strong review before anything is published.
     const re = await stage(w, "recheck", () => reviewCall(spec, `${spec.id} recheck`, recheckPrompt(spec, contentOf(C), serious)));
     const left = (re.out.issues ?? []).filter((i) => i.severity === "critical" || (critical.length && i.severity === "major"));
     for (const i of re.out.issues ?? []) console.log(`    recheck [${i.severity}] ${i.where ?? ""}: ${String(i.problem ?? "").slice(0, 300)}`);
-    if (left.length) return hold(w, `the second review still finds: ${left.map((i) => i.problem).join("; ").slice(0, 400)}`);
+    if (left.length) return held(`the second review still finds: ${left.map((i) => i.problem).join("; ").slice(0, 400)}`);
   }
   return finish(w, C, p, crit.out, path);
 }
@@ -390,7 +415,7 @@ function hold(w, why) {
   return null;
 }
 
-function finish(w, C, p, critique, path) {
+function finish(w, C, p, critique, path, held = null) {
   const models = Object.fromEntries(Object.entries(w.stages).map(([k, v]) => [k, v.model]));
   C.meta = {
     created: today(), models,
@@ -398,12 +423,41 @@ function finish(w, C, p, critique, path) {
     cost: { usd: w.usd ?? 0, stages: Object.fromEntries(Object.entries(w.stages).map(([k, v]) => [k, v.usd ?? null])) },
     critique: { model: w.stages.critique?.model ?? null, verdict: critique.verdict, summary: critique.summary ?? null, repaired: !!w.stages.repair, rechecked: w.stages.recheck?.model ?? null,
       findings: (critique.issues ?? []).map((i) => ({ severity: i.severity, where: i.where ?? null, problem: String(i.problem ?? "").slice(0, 300) })) },
+    ...(w.stages.recheck ? { recheck: { model: w.stages.recheck.model, verdict: w.stages.recheck.out.verdict, summary: w.stages.recheck.out.summary ?? null,
+      findings: (w.stages.recheck.out.issues ?? []).map((i) => ({ severity: i.severity, where: i.where ?? null, problem: String(i.problem ?? "").slice(0, 300) })) } } : {}),
+    ...(held ? { held } : {}),
     warnings: p.warnings,
   };
   writeJSON(path, C);
-  w.status = "published"; w.problems = []; w.published = today(); saveWork(w);
-  console.log(`  ${w.id}: published (${C.minutes} min${p.warnings.length ? `, ${p.warnings.length} warnings` : ""})`);
-  return C;
+  w.status = held ? "needs-work" : "published"; w.problems = held ? [held] : []; if (!held) w.published = today(); saveWork(w);
+  console.log(`  ${w.id}: ${held ? `saved for the bake-off, held: ${held}` : "published"} (${C.minutes} min${p.warnings.length ? `, ${p.warnings.length} warnings` : ""})`);
+  return held ? null : C;
+}
+
+// ---------------------------------------------------------------- the bake-off
+
+/** Writes `spec` once per writer (same brief, same prompts, same reviewer) into data/lessons/bakeoff/, and indexes what's there. */
+async function bakeoff(spec, writers) {
+  const rows = [];
+  for (const model of writers) {
+    const slug = model.replace(/^opencode\//, "").replace(/[^a-z0-9.-]+/gi, "-");
+    const before = ledger.mine().usd;
+    console.log(`${spec.id} by ${model}`);
+    let outcome;
+    try { outcome = (await writeLesson(spec, { writers: [model], workId: `bakeoff/${spec.id}-${slug}`, path: `data/lessons/bakeoff/${spec.id}-${slug}.json`, bakeoff: true })) ? "passed review" : "held"; }
+    catch (e) { outcome = e instanceof Budget ? "stopped (budget)" : "failed"; console.warn(`  ${spec.id} by ${model}: ${redact(e.message)}`); }
+    rows.push(`| ${model} | ${outcome} | $${(ledger.mine().usd - before).toFixed(4)} |`);
+    if (outcome === "stopped (budget)") break;
+  }
+  const dir = "data/lessons/bakeoff/";
+  const entries = (existsSync(P(dir)) ? readdirSync(P(dir)) : []).filter((f) => /^(bio|ml)-.+\.json$/.test(f)).sort().map((f) => {
+    const C = readJSON(dir + f);
+    const words = (C.sections ?? []).flatMap((s) => s.blocks).filter((x) => x.type === "text").reduce((n, x) => n + x.text.split(/\s+/).length, (C.hook ?? "").split(/\s+/).length);
+    return { file: f, id: C.id, title: C.title, writer: C.meta?.models?.draft ?? null, minutes: C.minutes, words, held: C.meta?.held ?? null,
+      cost: C.meta?.cost?.usd ?? null, review: { model: C.meta?.critique?.model ?? null, verdict: C.meta?.critique?.verdict ?? null, summary: C.meta?.critique?.summary ?? null } };
+  });
+  writeJSON(`${dir}index.json`, { updated: new Date().toISOString(), entries });
+  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Bake-off: ${spec.id}\n\n| Writer | Outcome | Cost in this run |\n|---|---|---|\n${rows.join("\n")}\n\n`);
 }
 
 // ---------------------------------------------------------------- advanced lessons for a unit
@@ -422,7 +476,7 @@ ITS LESSONS (don't repeat them):
 ${u.lessons.map((l) => `- ${l.title}: ${l.focus}`).join("\n")}
 
 Each proposal goes deeper than the unit (current research, a harder mechanism or theory, an important case), is distinct from the others and from the unit, and would take 8–15 minutes. Reply with JSON only: {"items": [{"title": "<lesson title>", "focus": "<3–5 sentences: what it teaches, the landmark evidence, and what it means for models>"}, 3]}`;
-  const r = await ask(`outline ${unitId}`, prompt, BULK_MODELS, { maxTokens: 6000 });
+  const r = await ask(`outline ${unitId}`, prompt, WRITER_MODELS, { maxTokens: 6000, session: `paperoftheday-outline-${unitId}` });
   const items = (r.out.items ?? []).filter((x) => x?.title && x?.focus).slice(0, 3);
   writeJSON(`data/learn/proposals/${unitId}.json`, { unit: unitId, at: Date.now(), model: r.model, items });
   console.log(`proposals for ${unitId}:\n${items.map((x) => `- ${x.title}`).join("\n")}`);
@@ -440,6 +494,14 @@ if (!DRY && !aiKey()) { console.error(`${AI_KEY_NAME} isn't set`); process.exit(
 const ledger = DRY ? null : openLedger(arg("--outline") ? "outline" : "lessons");
 
 if (arg("--outline")) { await outline(arg("--outline")); console.log(ledger.report()); process.exit(0); }
+if (arg("--bakeoff")) {
+  const spec = specs.get(arg("--bakeoff"));
+  if (!spec) { console.error(`no lesson ${arg("--bakeoff")}`); process.exit(2); }
+  await bakeoff(spec, (arg("--writers") ?? WRITER_MODELS.join(",")).split(",").map((s) => s.trim()).filter(Boolean));
+  console.log(ledger.report());
+  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `**${ledger.report()}**\n`);
+  process.exit(0);
+}
 
 console.log(`lessons: ${todo.length} to write${DRY ? " (dry run)" : `; ${ledger.report()}`}: ${todo.map((s) => s.id).join(", ")}`);
 const costs = [];

@@ -3,7 +3,8 @@
 // case (the prompt plus max_tokens of output, all at the model's prices) could take the month over
 // the budget (AI_MONTHLY_BUDGET_USD, default $8). $3 of it (AI_PAPER_RESERVE_USD) is kept for the
 // daily paper: the lesson writers stop at budget − reserve. Calls through the optional free-tier key
-// (GEMINI_FREE_KEY) cost nothing and are only counted.
+// (GEMINI_FREE_KEY) and to OpenCode Go (a fixed subscription that can't charge money) cost nothing
+// here and are only counted (Go calls apart, in `go`).
 //
 // Each run writes its own small file, data/ledger/<UTC day>-<task>-<run>.json, after every call, so
 // two runs committing at once never conflict and a run that dies still leaves its spend. A month's
@@ -75,7 +76,7 @@ export function openLedger(task, { dir = DIR, now = new Date(), budget = budgetU
   const run = process.env.GITHUB_RUN_ID ? `${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT ?? 1}` : `local-${now.getTime()}`;
   const file = new URL(`${day}-${task}-${run}.json`, dir);
   const prior = spentIn(month, dir);
-  const mine = { day, month, task, pool, run, usd: 0, calls: 0, models: {} };
+  const mine = { day, month, task, pool, run, usd: 0, calls: 0, go: 0, models: {} };
   const total = () => prior.usd + mine.usd;
   const poolSpent = () => prior.pools[pool] + mine.usd;
   const cap = pool === "paper" ? budget : budget - reserve;
@@ -88,19 +89,19 @@ export function openLedger(task, { dir = DIR, now = new Date(), budget = budgetU
       if (total() + estimate > budget) throw new Budget(`the month's AI budget is used: ${money(total())} of ${money(budget)} spent, and ${model} could cost up to ${money(estimate)}`);
       if (pool !== "paper" && poolSpent() + estimate > cap) throw new Budget(`the lessons' share of the month's AI budget is used: ${money(poolSpent())} of ${money(cap)} (${money(reserve)} kept for the daily paper), and ${model} could cost up to ${money(estimate)}`);
     },
-    /** Counts one call; `usd` is 0 for the free-tier key. */
-    record(model, usd, { free = false, usage = null } = {}) {
+    /** Counts one call; `usd` is 0 for the free-tier key and OpenCode Go (`go`). */
+    record(model, usd, { free = false, go = false, usage = null } = {}) {
       const m = (mine.models[model] ??= { calls: 0, free: 0, usd: 0, in: 0, out: 0 });
       m.calls++; if (free) m.free++;
       m.usd += usd; m.in += usage?.prompt_tokens ?? 0; m.out += Math.max(0, (usage?.total_tokens ?? 0) - (usage?.prompt_tokens ?? 0));
-      mine.calls++; mine.usd += usd;
+      mine.calls++; mine.usd += usd; if (go) mine.go++;
       writeFileSync(file, JSON.stringify(mine) + "\n");
     },
     /** This month's spend by all runs, this one included. */
     spent: () => ({ month, usd: total(), budget, paper: prior.pools.paper + (pool === "paper" ? mine.usd : 0), lessons: prior.pools.lessons + (pool === "lessons" ? mine.usd : 0) }),
     mine: () => ({ ...mine }),
     /** One line for logs and the run summary. */
-    report: () => `AI spend this month: ${money(total())} of ${money(budget)} (this run ${money(mine.usd)}, ${mine.calls} calls; lessons ${money(prior.pools.lessons + (pool === "lessons" ? mine.usd : 0))} of ${money(budget - reserve)})`,
+    report: () => `AI spend this month: ${money(total())} of ${money(budget)} (this run ${money(mine.usd)}, ${mine.calls} calls${mine.go ? `, ${mine.go} of them on OpenCode Go at $0` : ""}; lessons ${money(prior.pools.lessons + (pool === "lessons" ? mine.usd : 0))} of ${money(budget - reserve)})`,
   };
   active = ledger;
   return ledger;

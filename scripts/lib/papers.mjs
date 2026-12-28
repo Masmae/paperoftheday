@@ -30,23 +30,26 @@ const AI_MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models";
 // summaries go to Flash-Lite first, the cheapest.
 export const CURATOR_MODELS = ["gemini-3.6-flash", "gemini-3.5-flash-lite"];
 export const SUMMARY_MODELS = ["gemini-3.5-flash-lite", "gemini-3.6-flash"];
-// Bulk work (briefs, drafts, assessment, repairs): Flash-Lite, and when it is busy 3.6 Flash.
-export const BULK_MODELS = ["gemini-3.5-flash-lite", "gemini-3.6-flash"];
-// OpenCode Go (optional, OPENCODE_API_KEY): models named "opencode/<model>" (e.g. --draft-model
-// opencode/glm-5.3). The ledger prices them as Carbon, like any model it doesn't know.
+// OpenCode Go (OPENCODE_API_KEY): a subscription with a fixed monthly allowance that can never
+// charge money, so its calls cost $0 against the Gemini budget (the ledger counts them apart).
+// Models are named "opencode/<model>". A 429 means the allowance is used up: the provider is
+// dropped for the rest of the run.
 export const OPENCODE_KEY_NAME = "OPENCODE_API_KEY";
-const SESSION = `potd-${process.env.GITHUB_RUN_ID ?? Date.now().toString(36)}`;
+// The lesson writer (briefs, drafts, assessment, repairs, outlines): GLM 5.3 on OpenCode Go, then Kimi K3.1
+// Pro, then Flash-Lite as the last resort.
+export const WRITER_MODELS = ["opencode/glm-5.3", "opencode/kimi-k3.1-pro", "gemini-3.5-flash-lite"];
+const SESSION = `paperoftheday-${process.env.GITHUB_RUN_ID ?? Date.now().toString(36)}`;
 
 /**
  * Where a model is served: an OpenAI-compatible chat endpoint, its key and extra headers. Gemini
  * models go to Google's endpoint with GEMINI_API_KEY (or GEMINI_FREE_KEY when `free`); "opencode/…"
- * models to OpenCode (OPENCODE_BASE_URL, default https://opencode.ai/zen/go/v1) with OPENCODE_API_KEY
- * and the session header.
+ * models to OpenCode Go (OPENCODE_BASE_URL, default https://opencode.ai/inference/go/openai/v1) with
+ * OPENCODE_API_KEY and a session header (`session`, e.g. one per lesson).
  */
-export function providerFor(model, { free = false } = {}) {
+export function providerFor(model, { free = false, session = SESSION } = {}) {
   if (model.startsWith("opencode/")) {
-    return { url: `${(process.env.OPENCODE_BASE_URL || "https://opencode.ai/zen/go/v1").replace(/\/$/, "")}/chat/completions`, key: process.env[OPENCODE_KEY_NAME], keyName: OPENCODE_KEY_NAME,
-      model: model.slice("opencode/".length), headers: { "x-opencode-session": SESSION }, gemini: false };
+    return { url: `${(process.env.OPENCODE_BASE_URL || "https://opencode.ai/inference/go/openai/v1").replace(/\/$/, "")}/chat/completions`, key: process.env[OPENCODE_KEY_NAME], keyName: OPENCODE_KEY_NAME,
+      model: model.slice("opencode/".length), headers: { "x-opencode-session": session }, gemini: false };
   }
   const keyName = free ? FREE_KEY_NAME : AI_KEY_NAME;
   return { url: AI_URL, key: process.env[keyName], keyName, model, headers: {}, gemini: true };
@@ -108,10 +111,13 @@ const deadModels = new Set();
 const busyUntil = new Map();
 /** Forget which models were busy (before trying a list again after a pause). */
 export const clearBusy = () => busyUntil.clear();
+// OpenCode Go answered 429 (its allowance is used up): no more Go calls in this run.
+let goDropped = false;
 
 /**
  * One chat completion: through the free-tier key first when it serves the model, else (or when the
- * free key fails) through the paid key, after the ledger's guard. Returns { text, usage, usd, free }.
+ * free key fails) through the paid key, after the ledger's guard; OpenCode Go models through their
+ * own key, unguarded and at $0. Returns { text, usage, usd, free }.
  * Throws Budget when the paid call would exceed the month's budget, else the API's own message.
  */
 export async function chat(model, messages, opts = {}) {
@@ -129,30 +135,33 @@ export async function chat(model, messages, opts = {}) {
   }
 }
 
-async function send(model, free, messages, { maxTokens = 8000, timeout = 4 * 60 * 1000, effort = "low" } = {}) {
-  const pv = providerFor(model, { free });
+async function send(model, free, messages, { maxTokens = 8000, timeout = 4 * 60 * 1000, effort = "low", session } = {}) {
+  const pv = providerFor(model, { free, session });
+  const go = !pv.gemini, billed = !free && !go;
   const key = `${free ? "free" : "paid"}:${model}`;
   if (!pv.key) throw new Error(`${pv.keyName} isn't set`);
+  if (go && goDropped) throw new Error("skipped: OpenCode Go's allowance was used up earlier in this run (429)");
   if (deadModels.has(key)) throw new Error("skipped: it failed earlier in this run");
   if ((busyUntil.get(key) ?? 0) > Date.now()) throw new Error("503 skipped: busy (high demand) a few minutes ago");
   const ledger = currentLedger();
-  const estimate = free ? 0 : worstCase(model, messages.reduce((n, m) => n + m.content.length, 0), maxTokens);
+  const estimate = billed ? worstCase(model, messages.reduce((n, m) => n + m.content.length, 0), maxTokens) : 0;
   let res, data;
   for (let attempt = 1; ; attempt++) {
-    if (!free) ledger.guard(model, estimate);
+    if (billed) ledger.guard(model, estimate);
     try {
       res = await fetch(pv.url, {
         method: "POST", headers: { ...aiHeaders(pv.key), ...pv.headers },
-        body: JSON.stringify({ model: pv.model, max_tokens: maxTokens, ...(pv.gemini ? { reasoning_effort: effort } : {}), response_format: { type: "json_object" }, messages }),
+        body: JSON.stringify({ model: pv.model, max_tokens: maxTokens, ...(pv.gemini ? { reasoning_effort: effort, response_format: { type: "json_object" } } : {}), messages }),
         signal: AbortSignal.timeout(timeout),
       });
     } catch (e) {
       // No answer: the request may still have run (and been billed), so it is charged at its worst case.
-      ledger.record(model, estimate, { free });
+      ledger.record(model, estimate, { free, go });
       if (e.name === "TimeoutError") deadModels.add(key);
       throw new Error(redact(`request failed: ${why(e)}`));
     }
     data = await res.json().catch(() => ({}));
+    if (go && res.status === 429) { goDropped = true; throw new Error("429 OpenCode Go's allowance is used up; no more Go calls in this run"); }
     // 429: a per-minute limit passes within a minute, so wait and retry; a per-day limit lasts until
     // midnight Pacific, so the model is skipped for the rest of the run. "High demand" (503) is common
     // on the free tier and passes within a minute or two: wait up to three times.
@@ -168,8 +177,8 @@ async function send(model, free, messages, { maxTokens = 8000, timeout = 4 * 60 
     throw new Error(redact(`${res.status} ${apiError(data) || res.statusText || ""}`.trim()));
   }
   // A call that answered is billed (an unreadable answer too); without usage, at its worst case.
-  const usd = free ? 0 : data.usage ? costOf(model, data.usage) : estimate;
-  ledger.record(model, usd, { free, usage: data.usage });
+  const usd = !billed ? 0 : data.usage ? costOf(model, data.usage) : estimate;
+  ledger.record(model, usd, { free, go, usage: data.usage });
   const text = data.choices?.[0]?.message?.content ?? "";
   if (!text.includes("{")) throw new Error(`no answer (finish: ${data.choices?.[0]?.finish_reason ?? "?"}, ${text.length} chars)`);
   return { text, usage: data.usage, usd, free };

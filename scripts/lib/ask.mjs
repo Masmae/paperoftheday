@@ -43,7 +43,7 @@ export const dollars = (v) => (typeof v === "string" ? v.replace(/\\\((.+?)\\\)/
   : Array.isArray(v) ? v.map(dollars) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, dollars(x)])) : v);
 
 /** Asks `models` in order; returns { out, model, tokens }. Throws Budget when the budget affords none of them. */
-export async function ask(label, prompt, models, { maxTokens = 32000, effort = "medium" } = {}) {
+export async function ask(label, prompt, models, { maxTokens = 32000, effort = "medium", session } = {}) {
   const errors = [];
   let budget = null;
   for (let round = 1; round <= 2; round++) {
@@ -58,7 +58,7 @@ export async function ask(label, prompt, models, { maxTokens = 32000, effort = "
       for (let tryN = 1; tryN <= 2; tryN++) {
         const t0 = Date.now();
         let text, usage, cost, free;
-        try { ({ text, usage, usd: cost, free } = await chat(model, [{ role: "user", content: prompt }], { maxTokens, effort, timeout: 7 * 60 * 1000 })); }
+        try { ({ text, usage, usd: cost, free } = await chat(model, [{ role: "user", content: prompt }], { maxTokens, effort, session, timeout: 7 * 60 * 1000 })); }
         catch (e) {
           if (e instanceof Budget) budget = e;
           const msg = redact(e.message); errors.push(`${model}: ${msg}`); console.warn(`  ${label}: ${model}: ${msg}`); break;

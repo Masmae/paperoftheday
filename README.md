@@ -69,13 +69,15 @@ Your own syllabus, expanded: two tracks, **Biology** and **AI**, in `learn/curri
 
 `scripts/lessons.mjs` and `.github/workflows/lessons.yml`, in resumable stages saved in `data/lessons/work/`:
 
-1. **Brief** (`scripts/briefs.mjs`, Flash-Lite, in batches): key points, misconceptions, the derivation, the model angle, idea seeds and references, from the lesson's focus. Every reference is checked deterministically (Crossref for DOIs, the arXiv API, a Crossref title search) and only verified ones are kept, in `learn/sources.json`.
-2. **Draft** with Flash-Lite, and an independent **assessment** pass (recap, quiz, review prompts; Flash-Lite).
+1. **Brief** (`scripts/briefs.mjs`, the writer, in batches): key points, misconceptions, the derivation, the model angle, idea seeds and references, from the lesson's focus. Every reference is checked deterministically (Crossref for DOIs, the arXiv API, a Crossref title search) and only verified ones are kept, in `learn/sources.json`.
+2. **Draft** by the writer, GLM 5.3 on OpenCode Go (then Kimi K3.1 Pro, then Flash-Lite as the last resort; `WRITER_MODELS` in `scripts/lib/papers.mjs`), told to write flowing, readable prose: a concrete start, intuition before formalism, definitions woven into the text. Then an independent **assessment** pass (recap, quiz, review prompts; the writer).
 3. **Deterministic checks:** structure, lengths, question formats (one answer, feedback for every choice, no giveaway lengths), sources from the catalogue, balanced math, no source ids in prose.
 4. **Scientific review:** Gemini 4 Carbon for the hard units (deep-learning and learning theory, geometry of data, causal inference, algebraic statistics; `HARD_UNITS` in `scripts/lessons.mjs`), Gemini Helium for the rest. When the budget can't afford them, 3.8 or 3.6 Flash on the free-tier key reviews instead; never Flash-Lite, and a lesson is never published unreviewed. Then a **repair**, and a second review when the first found a critical or major error. Anything unresolved is held, not published.
 5. Every call is priced by the cost ledger (above). A lesson records what it cost in `meta.cost`; a run stops when the lessons' share of the month's budget is used, and a later run resumes.
 
-The writing order is the pilot (`learn/pilot.json`), then two Biology lessons to one AI lesson, each track in syllabus order. The daily run starts a Lessons run of `LESSONS_PER_RUN` lessons (repository variable; 0 pauses). Models are reached through OpenAI-compatible endpoints (`providerFor` in `scripts/lib/papers.mjs`): Gemini with `GEMINI_API_KEY`, and optionally OpenCode Go models (`opencode/…`) with `OPENCODE_API_KEY`. Provider error text is redacted (no links, ids or keys) before it is stored or shown.
+The writing order is the pilot (`learn/pilot.json`), then two Biology lessons to one AI lesson, each track in syllabus order. The daily run starts a Lessons run of `LESSONS_PER_RUN` lessons (repository variable; 0 pauses). Models are reached through OpenAI-compatible endpoints (`providerFor` in `scripts/lib/papers.mjs`): Gemini with `GEMINI_API_KEY`, and OpenCode Go models (`opencode/…`) with `OPENCODE_API_KEY`. OpenCode Go is a subscription with a fixed allowance that can't charge money: its calls count $0 against the budget (the ledger counts them apart), and a 429 drops it for the rest of the run.
+
+**Writer bake-off:** `lessons.yml` with task `bakeoff` (or `node scripts/lessons.mjs --bakeoff ml-042 --writers …`) writes one lesson with each writer from the same brief and prompt into `data/lessons/bakeoff/`; the hidden page `#/bakeoff` shows them side by side. Provider error text is redacted (no links, ids or keys) before it is stored or shown.
 
 ### On demand: write it now
 

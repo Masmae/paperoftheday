@@ -7,7 +7,7 @@
 //   (lessons.mjs also calls writeBriefs for a lesson that has none.)
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { ask } from "./lib/ask.mjs";
-import { BULK_MODELS, aiKey, AI_KEY_NAME } from "./lib/papers.mjs";
+import { WRITER_MODELS, aiKey, AI_KEY_NAME } from "./lib/papers.mjs";
 import { openLedger, Budget } from "./lib/ledger.mjs";
 import { verifyRef, addToCatalog } from "./lib/verify.mjs";
 import { LEARNER, BIO_DEPTH, ML_DEPTH, bookLine } from "./lib/guide.mjs";
@@ -89,7 +89,7 @@ export async function writeBriefs(ids, { batch = 3 } = {}) {
   for (let i = 0; i < ids.length; i += batch) {
     const lessons = ids.slice(i, i + batch).map((id) => specs.get(id)).filter(Boolean);
     if (!lessons.length) continue;
-    const r = await ask(`briefs ${lessons.map((l) => l.id).join(",")}`, briefPrompt(lessons), BULK_MODELS, { maxTokens: 24000 });
+    const r = await ask(`briefs ${lessons.map((l) => l.id).join(",")}`, briefPrompt(lessons), WRITER_MODELS, { maxTokens: 24000, session: `paperoftheday-briefs-${lessons.map((l) => l.id).join("-")}` });
     for (const l of lessons) {
       const b = (r.out.briefs ?? []).find((x) => x.id === l.id);
       if (!b?.keyPoints?.length) { console.warn(`  ${l.id}: no brief in the answer`); continue; }

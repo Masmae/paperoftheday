@@ -98,3 +98,28 @@ test("free-key routing: Flash/Flash-Lite/Helium/Hydrogen go to the free key at n
   await assert.rejects(chat("gemini-4-neon", msg), Budget);
   assert.deepEqual(calls, []);
 });
+
+test("OpenCode Go: $0 and unguarded even with the budget used, a session header per lesson, and a 429 drops it for the run", async (t) => {
+  const env = { ...process.env };
+  const realFetch = globalThis.fetch;
+  t.after(() => { process.env = env; globalThis.fetch = realFetch; });
+  process.env.OPENCODE_API_KEY = "go-test";
+  const seen = [];
+  let used = false;
+  globalThis.fetch = async (url, init) => {
+    seen.push({ url, session: init.headers["x-opencode-session"], model: JSON.parse(init.body).model });
+    if (used) return new Response(JSON.stringify({ error: { message: "allowance" } }), { status: 429 });
+    return new Response(JSON.stringify({ choices: [{ message: { content: "{}" } }], usage: { prompt_tokens: 1e6, total_tokens: 2e6 } }), { status: 200 });
+  };
+  const ledger = openLedger("lessons", { dir: ledgerDir([["2026-12-01-lessons-7-1.json", { task: "lessons", usd: 8 }]]), now: DEC, budget: 8, reserve: 3 });
+  const msg = [{ role: "user", content: "x" }];
+  assert.equal((await chat("opencode/glm-5.3", msg, { session: "paperoftheday-lesson-ml-042" })).usd, 0);
+  assert.equal(seen[0].session, "paperoftheday-lesson-ml-042");
+  assert.equal(seen[0].model, "glm-5.3");
+  assert.match(seen[0].url, /^https:\/\/opencode\.ai\/inference\/go\/openai\/v1\/chat\/completions$/);
+  assert.deepEqual([ledger.mine().usd, ledger.mine().go], [0, 1]);
+  used = true;
+  await assert.rejects(chat("opencode/glm-5.3", msg), /429/);
+  await assert.rejects(chat("opencode/kimi-k3.1-pro", msg), /used up earlier/);
+  assert.equal(seen.length, 2, "no request after the 429");
+});

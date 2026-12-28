@@ -10,6 +10,7 @@ import * as sync from "./js/sync.js";
 import { showWatching } from "./js/watch.js";
 import { showLearn } from "./js/learn.js";
 import { showNotebook } from "./js/notebook.js";
+import { showBakeoff } from "./js/bakeoff.js";
 import { migrate, redirect, nextLesson, TRACKS } from "./js/curriculum.js";
 import { loadCourse } from "./js/coursedata.js";
 import { readSet, lastTrack } from "./js/progress.js";
@@ -245,7 +246,7 @@ async function route() {
   const tab = page === "day" ? (index?.days[0]?.date === arg && sub == null ? "today" : "library") : page === "watching" ? "library" : page || "today";
   document.querySelectorAll(".tabs a").forEach((a) => (a.dataset.tab === tab ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
   document.title = TITLES[page] ? `${TITLES[page]} · ${SITE}` : SITE;
-  document.body.dataset.section = page === "watching" && arg === "paper" ? "also" : page === "notebook" ? "learn" : sectionOf(page, sub);
+  document.body.dataset.section = page === "watching" && arg === "paper" ? "also" : page === "notebook" || page === "bakeoff" ? "learn" : sectionOf(page, sub);
   setInk(localToday());
   view.classList.remove("enter"); void view.offsetWidth; view.classList.add("enter");
   window.scrollTo(0, 0);
@@ -254,6 +255,7 @@ async function route() {
       : page === "settings" ? showSettings(ctx)
         : page === "library" ? showLibrary(ctx, arg ?? "", loadIndex)
           : page === "notebook" ? showNotebook(ctx, arg)
+            : page === "bakeoff" ? showBakeoff(ctx, arg)
             : page === "day" && arg ? showDay(ctx, arg, /^\d$/.test(sub ?? "") ? Number(sub) : null, true)
               : showToday(ctx);
   // Each page draws its header at once: move focus there so screen readers start on the new page.
