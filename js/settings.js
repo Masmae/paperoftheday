@@ -76,7 +76,7 @@ function pipelineRows(s) {
   const row = (k, ...v) => rows.push(h("dt", {}, k), h("dd", {}, ...v));
   if (s.run) row("Last update", `${when(s.run.at)}${s.run.picked?.length ? ` · picked ${s.run.picked.map(fmtShort).join(", ")}` : ""}${s.run.error ? ` · ⚠ ${s.run.error}` : ""}`);
   const c = s.curator, ai = s.ai ?? {};
-  if (!ai.configured) row("AI curator", "Off: the repo has no OPENCODE_API_KEY secret, so papers are picked by relevance score and get no AI summary.");
+  if (!ai.configured) row("AI curator", "Off: the repo has no GEMINI_API_KEY secret, so papers are picked by relevance score and get no AI summary.");
   else if (c?.ok && ai.state !== "denied") row("AI curator", `Working (${c.model}).`);
   else row("AI curator", h("span", { class: "bad" }, "⚠ Not answering"),
     `${c?.downSince ? ` since ${fmtShort(c.downSince)}` : ""}: ${ai.state === "denied" ? ai.error : c?.error ?? ai.error ?? "unknown error"}.`,

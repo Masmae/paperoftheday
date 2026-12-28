@@ -10,7 +10,7 @@
 // 1. Collects recent papers from bioRxiv/medRxiv (preprints), arXiv (ML + quantitative biology),
 //    PubMed (top journals) and OpenAlex (highly cited classics) — free public APIs, no keys.
 // 2. Scores them for "AI x transcriptomics / multiomics / biotech" relevance (scripts/lib/pick.mjs).
-// 3. If OPENCODE_API_KEY is set, a model from the OpenCode Go plan reads the top candidates, picks
+// 3. If GEMINI_API_KEY is set, a Gemini model reads the top candidates, picks
 //    the most interesting one and writes "why it matters"; every paper shown gets an AI summary
 //    from its open full text. Otherwise the best score wins.
 // 4. Writes data/<date>.json, data/index.json, data/archive.json and data/status.json (what worked
@@ -18,7 +18,7 @@
 // 5. Fails loudly: when the AI is set up but neither the curator nor any summary worked, it exits
 //    non-zero after saving, so the Actions run turns red and GitHub sends an email.
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, appendFileSync } from "node:fs";
-import { getText, mapLimit, fullText, summarize, chat, parseJSON, checkGo, CURATOR_MODELS } from "./lib/papers.mjs";
+import { getText, mapLimit, fullText, summarize, chat, parseJSON, checkAI, aiKey, AI_KEY_NAME, CURATOR_MODELS } from "./lib/papers.mjs";
 import {
   clean, venueName, parsePubmed, parseArxiv, parseBiorxiv, parseOpenAlex, score, keyOf, seenFrom, isSeen, addToPool, isRevised, pickOrder,
 } from "./lib/pick.mjs";
@@ -138,9 +138,8 @@ async function fromOpenAlex(date) {
 
 // ---------------------------------------------------------------- AI curator
 //
-// With an OPENCODE_API_KEY secret, a model from the OpenCode Go plan reads the shortlist, picks the
-// most interesting paper and writes "why it matters". One request a day, identified with its own
-// user agent and a stable session id as OpenCode asks. Returns { ok: true, pick, runner_ups, why,
+// With a GEMINI_API_KEY secret, a Gemini model reads the shortlist, picks the most interesting
+// paper and writes "why it matters". One request a day. Returns { ok: true, pick, runner_ups, why,
 // tldr, model } or { ok: false, error }.
 
 async function curate(candidates) {
@@ -158,7 +157,7 @@ Pick the paper with the best total (ties: prefer novelty and generality). Answer
   const errors = [];
   for (const model of CURATOR_MODELS) {
     try {
-      const { text, usage } = await chat(model, [{ role: "system", content: system }, { role: "user", content: user }]);
+      const { text, usage } = await chat(model, [{ role: "system", content: system }, { role: "user", content: user }], { effort: "medium" });
       const out = parseJSON(text);
       if (!Number.isInteger(out.pick) || !candidates[out.pick]) throw new Error("the answer had no valid pick");
       out.runner_ups = (out.runner_ups ?? []).filter((i) => Number.isInteger(i) && candidates[i] && i !== out.pick);
@@ -337,7 +336,7 @@ if (REINDEX) { writeIndex(); console.log(`index: ${records.size} days`); process
 const status = readJSON(statusUrl, {});
 const report = [];                       // lines for the GitHub run summary
 const picks = [], pickErrors = [];
-ai = DRY ? { ok: false, state: "dry run" } : await checkGo();
+ai = DRY ? { ok: false, state: "dry run" } : await checkAI();
 console.log(`AI: ${ai.state}${ai.error ? ` — ${ai.error}` : ""}`);
 
 let backfilled = null;
@@ -381,7 +380,7 @@ status.run = {
   at: status.updated, seconds: Math.round((Date.now() - STARTED) / 1000), mode: BACKFILL ? "backfill" : DATE_ARG ? "date" : "daily",
   picked: picks.map((r) => r.rec.date), ...(pickErrors.length ? { error: pickErrors.join("; ") } : {}),
 };
-status.ai = { configured: !!process.env.OPENCODE_API_KEY, state: ai.state, ...(ai.error ? { error: ai.error } : {}), ...(ai.usage ? { usage: ai.usage } : {}) };
+status.ai = { configured: !!aiKey(), provider: "Gemini", state: ai.state, ...(ai.error ? { error: ai.error } : {}) };
 if (latest) {
   status.curator = {
     date: latest.rec.date, ok: latest.curated.ok, ...(latest.curated.ok ? { model: latest.curated.model } : { error: latest.curated.error }),
@@ -397,7 +396,7 @@ if (changed) writeFileSync(statusUrl, JSON.stringify(status, null, 1) + "\n");
 const fmt = (r) => `**${r.rec.date}:** ${r.rec.paper.title} (${r.rec.paper.venue}) — picked by ${r.curated.ok ? `the AI curator (${r.curated.model})` : "relevance score"} from ${r.rec.candidates} candidates; AI summaries ${r.counts.ok} of ${r.rec.also.length + 1}`;
 report.push(`### Paper of the Day`, ...picks.map(fmt), ...pickErrors.map((e) => `**Couldn't pick** ${e}`));
 if (!picks.length && !pickErrors.length && !BACKFILL) report.push(`Today (${TODAY}) already had its paper.`);
-report.push(`**AI (OpenCode Go):** ${ai.state}${ai.error ? ` — ${ai.error}` : ""}`);
+report.push(`**AI (Gemini):** ${ai.state}${ai.error ? ` — ${ai.error}` : ""}`);
 if (latest && !latest.curated.ok) report.push(`**Curator:** ${latest.curated.error}${lastCurated ? ` (last AI pick: ${lastCurated})` : ""}`);
 if (latest) report.push(`**Sources:** ${Object.entries(latest.sources).map(([n, s]) => `${n} ${s.count}${s.error ? ` ⚠ ${s.error}` : ""}`).join(" · ")}`);
 if (backfilled?.tried) report.push(`**Backfill:** ${backfilled.ok} of ${backfilled.tried} summaries added`);
@@ -418,6 +417,6 @@ if (status.ai.configured && aiTried && !curatorOk && summariesOk === 0) {
   annotate("error", "AI curator and summaries", `Nothing from the AI worked: ${latest?.curated.error ?? ai.error ?? "every summary failed"}`);
   failed = true;
 } else if (!status.ai.configured && picks.length) {
-  annotate("warning", "AI curator off", "No OPENCODE_API_KEY secret: picked by relevance score, no AI summaries.");
+  annotate("warning", "AI curator off", `No ${AI_KEY_NAME} secret: picked by relevance score, no AI summaries.`);
 }
 process.exit(failed ? 1 : 0);

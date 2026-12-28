@@ -4,12 +4,13 @@
 //   node scripts/learn.mjs [--dry-run] [--only bio-001]
 //   node scripts/learn.mjs --extend bio-u05      add 3 more advanced lessons (outlines) to a unit
 //
-// Uses a cheap model from the OpenCode Go plan (OPENCODE_API_KEY). Each lesson ≈ 6–9K tokens.
+// Uses a Gemini Flash model (GEMINI_API_KEY). Each lesson ≈ 6–9K tokens.
 // The daily run also rewrites up to 2 older quizzes whose right answers give themselves away by length.
 // On-demand runs that fail say so in the file the app is waiting for (data/learn/<id>.json with
 // status "failed", or extras.json → failures), then exit non-zero.
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
 import { quizBalanced, shuffleQuiz } from "./lib/quiz.mjs";
+import { AI_URL, AI_KEY_NAME, aiKey, aiHeaders, apiError } from "./lib/papers.mjs";
 
 const ROOT = new URL("../", import.meta.url);
 const OUT = new URL("data/learn/", ROOT);
@@ -20,12 +21,12 @@ const EXTEND = args.includes("--extend") ? args[args.indexOf("--extend") + 1] : 
 const AHEAD = 3;                 // lessons ready beyond your furthest finished one
 const MAX_PER_RUN = 4;           // per track, so a long break doesn't burn tokens in one go
 const REQUIZ_PER_RUN = 2;        // older quizzes rebalanced per daily run
-const OPENCODE_URL = "https://opencode.ai/inference/go/openai/v1/chat/completions";
-const MODELS = ["glm-5.3-flash", "qwen3.8-flash", "kimi-k3"];   // first that writes a complete lesson wins
-// Thinking models can spend the whole budget "thinking" (drafting the lesson in their head) and
-// never answer, so ask for thinking off first; if the API rejects those fields, send a plain request.
+// First that writes a complete lesson wins: accuracy matters most here, so Flash before Flash-Lite.
+const MODELS = ["gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite"];
+// Thinking can spend the whole budget "thinking" (drafting the lesson in its head) and never
+// answer, so ask for low thinking first; if the API rejects that, send a plain request.
 const VARIANTS = [
-  { label: "thinking off", extra: { thinking: { type: "disabled" }, enable_thinking: false, reasoning_effort: "none" } },
+  { label: "low thinking", extra: { reasoning_effort: "low" } },
   { label: "plain", extra: {} },
 ];
 
@@ -98,17 +99,15 @@ function valid(o) {
  * Node's 5-minute wait-for-headers timeout; hidden "thinking" tokens are skipped.
  */
 async function complete(model, content, key, extra = {}) {
-  const res = await fetch(OPENCODE_URL, {
+  const res = await fetch(AI_URL, {
     method: "POST",
-    headers: {
-      Authorization: `Bearer ${key}`, "Content-Type": "application/json",
-      "User-Agent": "paperoftheday/1.0 (+https://github.com/Masmae/paperoftheday)",
-      "x-opencode-session": "paperoftheday-learn",
-    },
-    body: JSON.stringify({ model, max_tokens: 16000, stream: true, stream_options: { include_usage: true }, ...extra, messages: [{ role: "user", content }] }),
-    signal: AbortSignal.timeout(10 * 60 * 1000),
+    headers: aiHeaders(key),
+    // JSON mode: long lessons otherwise sometimes come back with an unescaped quote or newline.
+    body: JSON.stringify({ model, max_tokens: 16000, stream: true, stream_options: { include_usage: true }, response_format: { type: "json_object" }, ...extra, messages: [{ role: "user", content }] }),
+    // A healthy model finishes in under a minute; a stalled stream shouldn't eat the step's 25 minutes.
+    signal: AbortSignal.timeout(4 * 60 * 1000),
   });
-  if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(`${res.status} ${e.error?.message ?? ""}`); }
+  if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(`${res.status} ${apiError(e)}`.trim()); }
   let text = "", thinking = 0, finish = null, usage = null, buf = "";
   const decoder = new TextDecoder();
   for await (const chunk of res.body) {
@@ -141,8 +140,8 @@ const skip = new Set();      // "model" or "model|variant"
  * the next model tries). Returns { out, model, info }; throws with every model's error if none worked.
  */
 async function ask(tag, content, ok, prefer = () => true) {
-  const key = process.env.OPENCODE_API_KEY;
-  if (!key) throw new Error("no OPENCODE_API_KEY secret");
+  const key = aiKey();
+  if (!key) throw new Error(`no ${AI_KEY_NAME} secret`);
   let fallback = null;
   const errors = [];
   for (const model of MODELS) {
@@ -171,8 +170,9 @@ async function ask(tag, content, ok, prefer = () => true) {
         errors.push(`${model}: ${e.message}`);
         // A 400 usually means the API didn't accept the thinking fields: try the plain request.
         // Anything else (ran out of room, bad JSON) won't be fixed by the plain request either, so try the next model.
-        if (variant.label === "thinking off" && /^400\b/.test(e.message)) { skip.add(`${model}|${variant.label}`); continue; }
-        if (/no answer|wasn't complete/.test(e.message)) skip.add(model);     // runs out of room: skip it for the rest of this run
+        if (variant.label === "low thinking" && /^400\b/.test(e.message)) { skip.add(`${model}|${variant.label}`); continue; }
+        // Ran out of room, no such model, or out of quota: skip it for the rest of this run.
+        if (/no answer|wasn't complete|^40[34]\b|^429\b|^503\b|timed out|timeout/i.test(e.message)) skip.add(model);
         break;
       }
     }

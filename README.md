@@ -23,18 +23,18 @@ One genuinely interesting paper every morning: AI for transcriptomics and multio
 - **Pick:** the best-ranked paper wins. Without the AI curator, a paper must name an AI method in its title or have a strong AI angle to lead.
 - **Never twice:** a paper isn't served again under another arXiv version, as the journal version of a served preprint (or the reverse), or under the same title.
 - **Names:** authors are shown in full, and each journal has one name (PubMed's "Nat Methods" and OpenAlex's "Nature Methods" both show as Nature Methods).
-- **Optional, the AI curator:** add an `OPENCODE_API_KEY` repository secret (Settings → Secrets and variables → Actions). A model from the OpenCode Go plan then reads the top 25 candidates, picks the most interesting one and writes a short "why it matters".
+- **Optional, the AI curator:** add a `GEMINI_API_KEY` repository secret (Settings → Secrets and variables → Actions) with a key from [Google AI Studio](https://aistudio.google.com/apikey); the free tier is enough. Gemini Flash then reads the top 25 candidates, picks the most interesting one and writes a short "why it matters". Summaries use Flash-Lite first, which has the larger daily allowance.
   - **How it judges:** it scores each candidate on novelty, generality, rigor, relevance and impact.
-  - **Models:** cheap GLM-5.3-Flash, with Qwen3.8-Flash as backup. Both work with a region-restricted workspace.
+  - **Models:** Gemini 3.6 Flash, with 3.5 Flash and 3.5 Flash-Lite as backups. Lessons use the same order; summaries start with Flash-Lite.
   - **Usage:** about 12K tokens, one request a day.
 - **AI summary:** the pick and the three "Also worth a look" papers each get their own page with a structured summary of about 300–400 words: TL;DR, background, what they did, key findings, why it matters, and limitations.
   - Summaries are written **only from the open full text**, never from the abstract alone. Sources: bioRxiv/medRxiv XML, falling back to the PDF and then to older versions; arXiv HTML, falling back to the PDF; and Europe PMC open access. PDFs are read with `pdftotext`, which the workflow installs.
   - Papers with free full text are preferred. If the curator's choice has none, the next-best paper that does is picked instead. A paper with no free full text shows no summary.
   - A paper without a summary says why: no free full text, or the AI didn't answer (it's then added later).
-  - About 15K tokens per summary on the same flash model, so roughly 60–75K tokens a day in total.
+  - About 15K tokens per summary, so roughly 60–75K tokens and 15–20 requests a day in total, within the free tier.
   - **Catching up:** once the AI answers again after an outage, each run adds up to 8 of the summaries it couldn't write.
   - **Backfill:** on the Actions tab, choose **Run workflow** and tick "backfill". This adds every missing summary to days that are already published. It runs on GitHub, never on your device.
-- **When something breaks:** each run writes `data/status.json` (sources, curator, summaries) and a summary on the Actions run page; the app shows it in **⚙ Settings → Daily run**. If the AI is set up but neither the curator nor any summary worked, the run still saves the day and then fails, so it turns red and GitHub emails you. The usual cause is the OpenCode Go plan: an ended subscription or a used-up limit (see the console's **Go subscription** page).
+- **When something breaks:** each run writes `data/status.json` (sources, curator, summaries) and a summary on the Actions run page; the app shows it in **⚙ Settings → Daily run**. If the AI is set up but neither the curator nor any summary worked, the run still saves the day and then fails, so it turns red and GitHub emails you. The usual cause is the Gemini key: revoked, or a daily limit used up (see **Usage** in Google AI Studio).
 - **Publish:** it writes `data/<date>.json`, `data/index.json`, `data/archive.json` (every paper shown, for the Archive) and `data/status.json`, commits them, and redeploys Pages. Papers are never repeated.
 - **Tests:** `npm test` checks the scoring, dedupe and parsing rules (Node's built-in test runner, no packages). The daily run runs them before picking.
 
@@ -61,7 +61,7 @@ Both keep your data in **`data/me.json`**: watch rules, and which lessons you've
 - **What:** on a lesson that isn't written yet, tap **Write this lesson now**. On a Watching paper, tap **AI summary from the full text**.
 - **How it works:**
   - The app asks GitHub to run `.github/workflows/ondemand.yml`, using the token from ⚙ Settings. That token needs **Contents: Read and write**, nothing else.
-  - The job writes the file (`data/learn/<id>.json` or `data/summaries/<key>.json`) with the OpenCode key from the repo secrets.
+  - The job writes the file (`data/learn/<id>.json` or `data/summaries/<key>.json`) with the Gemini key from the repo secrets.
   - The app reads the new file straight from the repo, so it doesn't wait for the site to redeploy.
 - **Wait:** usually about 2 minutes. If writing fails (for example, the AI doesn't answer), the job says so in the file the app is waiting for, so the app shows the reason and a **Try again** button instead of waiting.
 - **Results are kept,** so each one costs tokens only once and shows on every device.
