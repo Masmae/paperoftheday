@@ -581,10 +581,14 @@ async function writeClub(date) {
   const text = trimForSummary(ft.text);
   const path = `data/club/${date}.json`;
   const prev = readJSON(path, null);
+  // Models sometimes file a check under another key ("check", "mcq"): find the object with choices.
+  const checkIn = (o) => (o?.question?.choices ? o.question : Object.values(o ?? {}).find((v) => v && typeof v === "object" && Array.isArray(v.choices)) ?? o?.question);
   const assembleClub = (c) => ({
     schema: 1, kind: "club", id: `club-${date}`, version: (prev?.version ?? 0) + 1, date, paperHref: `#/day/${date}`,
     paper: { title: p.title, venue: p.venue, doi: p.doi ?? null, url: p.url ?? null }, source: ft.source,
     ...c, conceptPrimer: { ...c.conceptPrimer, lesson: specs.has(c.conceptPrimer?.lesson) ? c.conceptPrimer.lesson : null },
+    evidence: c.evidence ? { ...c.evidence, question: checkIn(c.evidence) } : c.evidence,
+    critique: c.critique ? { ...c.critique, question: checkIn(c.critique) } : c.critique,
   });
   const clubContent = ({ schema: _s, kind: _k, id: _i, version: _v, date: _d, paperHref: _h, paper: _p, source: _so, meta: _m, ...rest }) => rest;
   return pipeline(`club-${date}`, digest({ date, title: p.title, v: 1 }), {
