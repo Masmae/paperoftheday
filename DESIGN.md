@@ -6,9 +6,9 @@ One app, three visual worlds, each used where it fits. They share the same token
 |---|---|---|
 | **Issue** | Today's cover, any day's cover, the Library | Every morning is a new issue of a journal: a full-colour cover in the weekday's ink, with an issue number. The Library lists back issues as small covers. |
 | **Figure** | The paper reader (summary, evidence, key figure, abstract), "Also worth a look", Watching papers, Settings → Daily run | The page is set like a scientific figure. The summary's parts are lettered panels (a, b, c…) with an axis bracket. A paper's key figure sits under a figure rule with its caption and credit. The day's candidates appear as a viridis strip plot. Watching rules are coloured like a plot legend. The sources are a bar chart. |
-| **Stain** | Learn: tracks, lessons, quizzes, review, concepts; and the two Learn cards on a paper (Understand this paper, Continue learning) | Lessons are teaching slides. Each track is a slide with a frosted label (Biology pink, AI/ML blue) and a stained specimen (H&E, or hematoxylin only). A lesson's header is its slide label plus the unit's tray of slides; done slides are checked and the current one is raised. |
+| **Stain** | Learn, the morning session, journal club, and Understand this paper | Learning is a teaching slide: the session card on Today carries a frosted label (the session and unit) and a stained H&E specimen. Steps are labelled in eosin mono caps; skill states are chips (Introduced saffron, Practicing pink, Understood hematoxylin wash, Retained solid hematoxylin). |
 
-The specimens are drawn per track from a seed and are decorative. The strip plot's x is the real rank and its count is the real number of candidates; the y position is jitter.
+The specimens are drawn per lesson from a seed and are decorative. Lesson diagrams are never decorative: they are hand-made templates (tappable flow, bars, tables) filled with validated data, or plots of real data from `data/datasets/` with a provenance line and a data table. The strip plot's x is the real rank and its count is the real number of candidates; the y position is jitter.
 
 ## Themes
 
@@ -77,7 +77,10 @@ All new parts are built from the tokens above and work in both themes. The paper
 | Filter chips (`.chips.facets`) | Library | Toggle chips that combine and wrap. |
 | This week row (`.week-row`) and stats (`.stat`) | Library, This week | Accent wash row; four stat tiles with an 800-weight number. No streaks. |
 | Inbox row (`.item.watch`) | Watching | The paper opens in the reader; Save (star) and Dismiss (×) are 44px icon buttons on the row; dismissed rows fade. |
-| Next line (`.next-line`) | Learn track cards | Mono label ("Next · BIO·001"), the title, the unit and readiness ("ready · 6 min"). |
+| Session card (`.session-card`) | Today | Stain slide label and specimen, the lesson's question, Start or Resume, what it contains, and the length (5/12/20). |
+| Session (`.sess-bar`, `.stage`, `.step-nav`) | #/session | A sticky progress bar with Close; one step at a time; Back and Continue (Continue waits for an answer on interactive steps). |
+| Teaching blocks (`.block`, `.wstep`, `.q`) | Sessions, lesson pages, Reference | Explanations carry a status label (Established, Modeling assumption, Empirical finding, Open question) and tappable terms; worked steps reveal one at a time; faded examples take typed numbers; code drawers show only code that ran. |
+| Reading depth (`.segmented.depth`) | Reader | Understand (1 min), Evaluate (3 min), Investigate; remembered. Evaluate adds the evidence challenge card. |
 
 ## Type
 

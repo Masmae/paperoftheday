@@ -955,6 +955,468 @@
      }
     ]
    }
+  },
+  "editorial": {
+   "at": "2026-12-28T07:59:29.122Z",
+   "model": "hand",
+   "out": {
+    "minutes": 8,
+    "opening": {
+     "scenario": "A paper reports that the top quarter of 18,132 genes reach Spearman correlation above 0.56 on held-out samples when predicting Visium HD expression from H&E.",
+     "data": null,
+     "prediction": {
+      "prompt": "Predict what this reported metric establishes about the model's performance.",
+      "choices": [
+       "Most genes are predicted accurately across all tested locations in the validation tissue samples.",
+       "About 4,500 genes are ranked well across locations, and the rest are not described by this number.",
+       "The predicted values are fully calibrated and can substitute for sequencing in the top quarter.",
+       "Cell-level transcriptomes are recovered for all 18,132 genes using the H&E image features alone."
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "Not quite. You treated the top quartile as describing the entire gene set, missing the filtering.",
+       "Correct. The top quartile describes only a fraction of genes; the remaining three quarters are uncharacterized by this metric.",
+       "Not quite. Rank correlation measures ordering, not calibration, and a high rank doesn't mean absolute values match.",
+       "Not quite. The target is a sparse measurement unit containing multiple molecules, not a recovered cell transcriptome."
+      ],
+      "misconception": "Assuming top-quartile performance applies to all genes and recovers single-cell transcriptomes."
+     }
+    },
+    "blocks": [
+     {
+      "type": "explanation",
+      "status": "established",
+      "text": "A histology-to-expression model learns to predict what a spatial assay recorded at a specific spatial location, rather than reflecting a cell's true, unobserved transcriptome. In high-resolution assays like Visium HD, initial capture squares are small, but counts per tiny square are extremely sparse. Consequently, predictions are typically aggregated into larger bins, such as 8 µm squares, or computed as parameters within a radius around a segmented cell nucleus. This spatial aggregation mixes transcripts from neighboring cells, extracellular matrix components, and local microenvironment features into a single target. A predicted expression value is therefore an estimate of a measurement unit's recorded counts, inheriting every bias of the capture chemistry, optical resolution, and spatial binning, rather than an isolated cell-intrinsic measurement.",
+      "terms": [
+       "Visium HD",
+       "aggregation radius",
+       "transcriptome"
+      ],
+      "deep": false
+     },
+     {
+      "type": "explanation",
+      "status": "empirical",
+      "text": "When expected counts per location are low, spatial expression targets are very sparse (mostly zeros), which structurally caps any evaluation metric. Even a perfect predictor correlating against Poisson counts achieves only modest Spearman correlation coefficients when mean counts are low. For example, at a mean count of 0.1 per location, a simulation incorporating true spatial variation shows a baseline Spearman correlation of 0.188, which rises to 0.587 when measurements are aggregated 16-fold. Aggregating over larger spatial areas raises this statistical ceiling because the signal-to-noise ratio improves by pooling events, but it permanently lowers cellular resolution. Without estimating this measurement-induced ceiling, it is difficult to separate genuine model prediction failure from inherent assay sparsity and capture limitations.",
+      "terms": [
+       "noise ceiling",
+       "Poisson counts",
+       "spatial resolution"
+      ],
+      "deep": false
+     },
+     {
+      "type": "diagram",
+      "template": "bars",
+      "data": {
+       "unit": "Spearman r",
+       "categories": [
+        "1 bin (mean 0.1)",
+        "4 bins (mean 0.4)",
+        "16 bins (mean 1.6)",
+        "64 bins (mean 6.4)"
+       ],
+       "series": [
+        {
+         "label": "Perfect Predictor Ceiling",
+         "values": [
+          0.19,
+          0.351,
+          0.587,
+          0.817
+         ]
+        }
+       ],
+       "illustrative": true
+      },
+      "caption": "Simulated noise ceiling for a perfect predictor under Poisson observation assumptions as spatial aggregation increases.",
+      "alt": "Bar chart showing rising Spearman correlation ceilings as bin aggregation increases mean counts per location.",
+      "deep": false
+     },
+     {
+      "type": "explanation",
+      "status": "empirical",
+      "text": "Metrics require careful interpretation because reporting top-quartile performance selects only the best-predicted genes while ignoring the uncharacterized remainder of the transcriptome. Furthermore, rank correlation evaluates relative ordering across spatial locations, not whether predicted values match absolute biological scales or calibration standards. What histology carries is also fundamentally limited to visible tissue structures: immune infiltrates, stroma, and tumor density produce robust morphological signatures, whereas molecular programs lacking structural correlates cannot be predicted directly. When models predict unmeasured molecular states, they often rely on cell composition changes rather than true cell-intrinsic reprogramming. Consequently, rigorous validation must hold out entire patients and imaging sites to prevent severe overfitting to site-specific staining artifacts.",
+      "terms": [
+       "rank correlation",
+       "morphological signature",
+       "site-specific artifact"
+      ],
+      "deep": false
+     },
+     {
+      "type": "workedExample",
+      "title": "Calculating Quartile Selection and Noise Ceilings",
+      "dataset": "simulations",
+      "inputs": {
+       "totalGenes": 18132,
+       "meanCount": 0.1
+      },
+      "steps": [
+       {
+        "text": "Calculate how many genes fall into the top quartile of the reported gene set.",
+        "name": "top_quartile_count",
+        "expr": "totalGenes / 4",
+        "value": 4533
+       },
+       {
+        "text": "Determine how many genes lie below the top quartile threshold and are uncharacterized by the headline metric.",
+        "name": "remaining_genes",
+        "expr": "totalGenes - top_quartile_count",
+        "value": 13599
+       },
+       {
+        "text": "At this mean, Poisson sampling alone leaves most locations at zero: $P(0) = e^{-0.1}$. In the simulation (simulations.noiseCeiling), a perfect predictor of the true rate then reaches a Spearman correlation of only 0.168.",
+        "name": "zero_fraction",
+        "expr": "exp(-meanCount)",
+        "value": 0.905
+       }
+      ],
+      "result": "13,599 genes fall outside the reported top quartile. At 0.1 counts per location about 90% of values are zero, and even a perfect predictor reaches a Spearman correlation of only about 0.17 in simulation.",
+      "interpretation": "Low correlation does not necessarily indicate a poor machine learning model; it can simply reflect the severe noise ceiling imposed by low-count spatial assays."
+     },
+     {
+      "type": "fadedExample",
+      "prompt": "Compute the probability of observing zero counts for an aggregated spatial bin and evaluate the resolution trade-off.",
+      "inputs": {
+       "baseMean": 0.1,
+       "bins": 16
+      },
+      "suppliedSteps": [
+       {
+        "text": "Calculate the probability of a zero count in a single unaggregated 8 µm bin assuming Poisson observations ($P(0) = e^{-\\lambda}$).",
+        "name": "p_zero_base",
+        "expr": "exp(-baseMean)",
+        "value": 0.905
+       }
+      ],
+      "missingSteps": [
+       {
+        "prompt": "Calculate the new expected mean count when aggregating 16 independent bins together.",
+        "name": "new_mean",
+        "expr": "baseMean * bins",
+        "answer": 1.6,
+        "tolerance": 0.01,
+        "unit": "counts"
+       },
+       {
+        "prompt": "Calculate the new probability of observing a zero count at this 16-bin aggregation level.",
+        "name": "p_zero_agg",
+        "expr": "exp(-new_mean)",
+        "answer": 0.202,
+        "tolerance": 0.01,
+        "unit": ""
+       }
+      ],
+      "hints": [
+       "Multiply the base mean count by the number of aggregated bins.",
+       "Evaluate the exponential of the negative new mean."
+      ],
+      "solution": "Multiplying the base mean (0.1) by 16 gives an expected mean of 1.6 counts. The Poisson probability of zero is $e^{-1.6} \\approx 0.202$, drastically reducing the zero fraction but mixing spatial regions.",
+      "followUp": {
+       "prompt": "Bulk-RNA conditioning raised median per-sample macro-averaged Pearson from 0.409 to 0.439 in recent pan-cancer evaluations. What does this show?",
+       "choices": [
+        "Bulk RNA provides sample-level context that histology images lack, improving global expression scaling.",
+        "The model learns to recover single-cell transcriptomes directly from raw sequencing read inputs.",
+        "Spatial heterogeneity is captured and fully resolved at the individual 2 µm pixel level.",
+        "The histology features are entirely redundant and can be completely discarded during inference."
+       ],
+       "answer": 0,
+       "feedbackByChoice": [
+        "Correct. Bulk RNA supplies global sample-level information that local H&E images cannot capture.",
+        "Not quite. Bulk RNA provides sample context, but does not yield single-cell resolution.",
+        "Not quite. Bulk-RNA conditioning adjusts global levels, but does not alter physical capture resolution.",
+        "Not quite. Both image features and bulk signals contribute; histology is not redundant."
+       ],
+       "misconception": "Bulk-RNA conditioning achieves single-cell resolution."
+      }
+     },
+     {
+      "type": "check",
+      "prompt": "Which validation strategy best supports deploying a histology-based expression predictor to a new hospital with different slide scanners?",
+      "choices": [
+       "Held-out patients and clinical sites from independent hospitals and preparation protocols.",
+       "A random split of image tiles sampled from the exact same training slides and scanner.",
+       "A held-out subset of genes evaluated on the same tissue sections used for model training.",
+       "Cross-validation across random spatial coordinates within the same patient tumor core."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. Holding out independent patients and sites tests robustness against staining and scanning variation.",
+       "Not quite. Random tiles from training slides share exact staining artifacts, leading to over-optimistic performance.",
+       "Not quite. Gene-level splits do not test generalization to new visual domains or staining variations.",
+       "Not quite. Spatial splits within the same core share slide-level batch effects and scanning artifacts."
+      ],
+      "misconception": "Random splits within training slides prove generalization to new hospitals."
+     }
+    ],
+    "transfer": {
+     "scenario": "A research group trains a model to predict protein abundance from mass spectrometry imaging datasets across multiple tumor tissues. They report a Pearson correlation of 0.62 for the top 10% of measured ions.",
+     "task": "Determine what this reported metric actually establishes about the model's performance.",
+     "choices": [
+      "The top ten percent of ions show robust spatial ranking across test slices, while other ions are uncharacterized.",
+      "All targeted proteins are accurately quantified at single-cell resolution across every tested tissue slide.",
+      "Absolute protein abundances are fully calibrated and replace mass spectrometry measurement workflows.",
+      "Cell-level proteomes are completely recovered for every single molecule using the optical features alone."
+     ],
+     "answer": 0,
+     "feedbackByChoice": [
+      "Correct. The metric evaluates rank ordering on a selected fraction, leaving unselected ions uncharacterized.",
+      "Not quite. Spatial imaging assays capture mixed pixels or regions, not true single-cell protein resolution.",
+      "Not quite. Correlation metrics measure relative ranking, not absolute calibration or replacement values.",
+      "Not quite. Optical imaging features reflect visible morphological patterns, not full cell-level proteomes."
+     ],
+     "explanation": "High correlation on a filtered subset of targets establishes relative ranking capabilities under assay constraints, not universal single-cell recovery or absolute calibration.",
+     "rubric": [
+      "Identifies that only a fraction of targets are evaluated by the headline metric",
+      "Recognizes that correlation reflects relative ranking rather than absolute calibration",
+      "Notes the limitation regarding spatial resolution versus cell-level recovery"
+     ]
+    },
+    "applyToWork": {
+     "prompt": "Think about your own spatial or multiomic datasets where predictions or proxy features are mapped onto tissue sections.",
+     "options": [
+      "What is the physical capture resolution or bin size of your measurement units?",
+      "What proportion of your target features suffer from heavy zero inflation or low counts?",
+      "How do morphological structures drive predictions rather than cell-intrinsic programs?"
+     ],
+     "suggestedCheck": "Calculate the percentage of zeros for your target features and estimate the Poisson noise ceiling.",
+     "expectedObservation": "If counts are very low, low correlation is expected and does not mean your model is flawed. If counts are high, failure points to modeling or feature mismatch.",
+     "caveats": [
+      "High aggregation improves correlation metrics but permanently destroys single-cell resolution.",
+      "Site-specific batch effects can inflate validation metrics if splits are not patient-aware."
+     ]
+    },
+    "teachBack": {
+     "prompt": "Explain to a computational colleague why a reported correlation of 0.6 on a spatial expression predictor does not mean the model has learned single-cell transcriptomes.",
+     "referenceAnswer": "A spatial expression predictor estimates aggregated counts within capture bins or radii, inheriting assay sparsity and optical mixing from neighboring cells. Furthermore, metrics like Spearman correlation only evaluate relative spatial ranking for a selected subset of genes, not absolute calibration or cell-intrinsic recovery. Low counts also impose a strict statistical noise ceiling, meaning high performance is mathematically impossible for sparse targets.",
+     "essentialPoints": [
+      "Predictions measure aggregated capture bins, not isolated single cells.",
+      "Correlation reflects ranking of a filtered gene subset, not absolute calibration.",
+      "Assay sparsity imposes a strict noise ceiling on evaluation metrics."
+     ]
+    },
+    "reviewItems": [
+     {
+      "skill": "indirect-prediction",
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "What does an aggregated spatial prediction actually estimate in high-resolution assays like Visium HD?",
+      "choices": [
+       "The isolated transcriptome of an individual segmented single cell without noise.",
+       "The recorded counts within a capture bin or radius, mixing local cell signals.",
+       "The absolute protein abundance across the entire tissue section uniformly.",
+       "The global RNA-sequencing profile of the whole patient sample combined."
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "Not quite. Predictions mix signals from neighboring cells and matrix elements.",
+       "Correct. Predictions estimate recorded counts in a bin, mixing local tissue sources.",
+       "Not quite. Predictions are local spatial estimates, not global uniform abundances.",
+       "Not quite. Predictions target local spatial units, not global bulk profiles."
+      ],
+      "explanation": "Spatial predictors estimate counts within a local capture area, incorporating local cell mixtures and assay capture biases.",
+      "id": "u09-07:r1"
+     },
+     {
+      "skill": "metric-selection",
+      "kind": "apply",
+      "difficulty": 2,
+      "prompt": "A researcher reports a high Spearman correlation for predicting spatial gene expression from H&E images. What does this metric evaluate?",
+      "choices": [
+       "Relative spatial ordering of expression values across tissue spots.",
+       "Absolute calibration and true molecule counts per cell volume.",
+       "Exact recovery of biological transcripts without capture errors.",
+       "Global tissue composition proportions averaged across cohorts."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. Spearman correlation evaluates rank ordering across spatial locations.",
+       "Not quite. Rank metrics do not measure absolute calibration or molecule counts.",
+       "Not quite. Rank metrics evaluate relative ordering, not exact transcript recovery.",
+       "Not quite. Rank metrics assess local spatial spots, not global cohort averages."
+      ],
+      "explanation": "Spearman correlation assesses rank-order monotonicity across locations, ignoring absolute scales and calibration.",
+      "id": "u09-07:r2"
+     },
+     {
+      "skill": "indirect-prediction",
+      "kind": "transfer",
+      "difficulty": 3,
+      "prompt": "A model predicts single-cell transcriptomes from fluorescent imaging. Validation shows low correlation for lowly expressed genes. What explains this?",
+      "choices": [
+       "Severe count sparsity imposes a strict statistical noise ceiling on metrics.",
+       "The machine learning architecture has insufficient capacity for learning.",
+       "The biological cells have stopped transcribing molecules during fixation.",
+       "The imaging hardware failed to capture any light photons from the sample."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. Low counts limit the maximum possible correlation due to Poisson noise.",
+       "Not quite. Architecture capacity does not overcome fundamental statistical noise ceilings.",
+       "Not quite. Low correlation reflects measurement sparsity, not halted transcription.",
+       "Not quite. Low correlation stems from assay sparsity, not hardware light failure."
+      ],
+      "explanation": "Low expected counts lead to high zero-inflation, capping the maximum achievable correlation even for a theoretical perfect predictor.",
+      "id": "u09-07:r3"
+     },
+     {
+      "skill": "metric-selection",
+      "kind": "critique",
+      "difficulty": 2,
+      "prompt": "A paper claims that their model successfully predicts cell-intrinsic gene expression because top-quartile genes achieve high correlation. Why is this critique-worthy?",
+      "choices": [
+       "It ignores the uncharacterized three quarters of genes and assay noise.",
+       "It uses cross-validation splits that share the exact microscope scanner.",
+       "It applies linear regression instead of deep neural network predictors.",
+       "It normalizes total expression counts incorrectly before computing values."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. Reporting only top-quartile performance ignores most genes and noise limits.",
+       "Not quite. Scanner sharing is a batch artifact issue, but not the primary claim flaw.",
+       "Not quite. The model type does not invalidate the selective reporting critique.",
+       "Not quite. Normalization is secondary to cherry-picking the top gene quartile."
+      ],
+      "explanation": "Focusing solely on top-quartile genes masks the poor performance of the majority of the transcriptome and ignores noise ceilings.",
+      "id": "u09-07:r4"
+     },
+     {
+      "skill": "indirect-prediction",
+      "kind": "diagnose",
+      "difficulty": 3,
+      "prompt": "An H&E expression predictor performs exceptionally well during random tile cross-validation within patients, but fails entirely on validation slides from a new hospital. What is the diagnosis?",
+      "choices": [
+       "Overfitting to site-specific staining artifacts without patient holdouts.",
+       "Insufficient spatial bin aggregation leading to severe Poisson zero-inflation.",
+       "Incorrect selection of Spearman correlation instead of mean squared error.",
+       "Failure to apply total-count normalization to ground truth sequencing counts."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. Random splits within slides leak batch artifacts, causing failure on new sites.",
+       "Not quite. Aggregation affects noise ceilings, not cross-hospital generalization failure.",
+       "Not quite. Metric choice does not cause domain shift failure across hospitals.",
+       "Not quite. Normalization issues do not explain sudden cross-site prediction collapse."
+      ],
+      "explanation": "Models evaluated on random splits within the same slides memorize staining artifacts rather than generalizable biological morphology.",
+      "id": "u09-07:r5"
+     },
+     {
+      "skill": "metric-selection",
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "What limitation does ranking correlation (like Spearman r) have when evaluating spatial expression predictors?",
+      "choices": [
+       "It measures relative ordering but ignores absolute calibration and scale.",
+       "It requires single-cell resolution and fails on aggregated capture bins.",
+       "It only evaluates genes with zero expression and high count sparsity.",
+       "It prevents models from utilizing H&E morphological image features."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. Rank correlation assesses relative ordering, not absolute expression levels.",
+       "Not quite. Rank correlation can be computed on any bins, aggregated or not.",
+       "Not quite. Rank correlation is used across all expression levels, not just zeros.",
+       "Not quite. Metric choice has no bearing on whether models use image features."
+      ],
+      "explanation": "Rank correlation evaluates relative positioning across locations, leaving absolute values and calibration unassessed.",
+      "id": "u09-07:r6"
+     },
+     {
+      "skill": "indirect-prediction",
+      "kind": "apply",
+      "difficulty": 2,
+      "prompt": "Why does aggregating spatial capture bins from 2 µm to 8 µm increase the maximum possible correlation score?",
+      "choices": [
+       "Higher expected counts reduce zero-inflation and improve signal-to-noise.",
+       "It completely eliminates biological variation between neighboring cells.",
+       "It converts spatial expression data into bulk RNA-sequencing counts.",
+       "It guarantees single-cell transcript resolution for every target gene."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. Aggregation raises mean counts per unit, lifting the statistical noise ceiling.",
+       "Not quite. Aggregation mixes signals from neighboring cells rather than eliminating variation.",
+       "Not quite. Aggregation increases bin size, but does not equal bulk sequencing.",
+       "Not quite. Aggregation actually lowers physical resolution to improve signal-to-noise."
+      ],
+      "explanation": "Larger bins increase mean counts per unit, reducing relative Poisson noise and raising the statistical ceiling of evaluation metrics.",
+      "id": "u09-07:r7"
+     },
+     {
+      "skill": "metric-selection",
+      "kind": "transfer",
+      "difficulty": 3,
+      "prompt": "A model predicts tissue metabolite levels from mass spectrometry images. Which validation choice best ensures generalizability?",
+      "choices": [
+       "Holding out independent patients and preparation sites to test robustness.",
+       "Using random spatial patches sampled from the same tissue section slides.",
+       "Evaluating only the top quartile of metabolites with the highest values.",
+       "Cross-validating across random pixel locations inside the tumor core."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. Patient-level and site-level holdouts prevent overfitting to batch artifacts.",
+       "Not quite. Random patches from the same slide share exact staining and scanning artifacts.",
+       "Not quite. Filtering top quartiles does not test cross-patient generalization.",
+       "Not quite. Random pixel splits within a core leak slide-level batch effects."
+      ],
+      "explanation": "Independent patient and site holdouts are required to prove a model learns generalizable biology rather than site-specific imaging artifacts.",
+      "id": "u09-07:r8"
+     }
+    ],
+    "glossary": [
+     {
+      "term": "Visium HD",
+      "definition": "A high-resolution spatial transcriptomics assay providing barcoded capture squares."
+     },
+     {
+      "term": "Noise ceiling",
+      "definition": "The maximum possible metric score achievable given measurement noise and sparsity."
+     },
+     {
+      "term": "Poisson observation",
+      "definition": "A statistical model for discrete event counts where variance equals the expected mean."
+     },
+     {
+      "term": "Rank correlation",
+      "definition": "A metric measuring the monotonic ordering of predictions rather than absolute calibration."
+     },
+     {
+      "term": "Histology signature",
+      "definition": "Visual patterns in tissue staining associated with underlying biological states."
+     }
+    ],
+    "sources": [
+     {
+      "id": "shah2026",
+      "locator": "Virtual ST predicts whole-transcriptome spatial expression from H&E and bulk RNA"
+     },
+     {
+      "id": "he2020",
+      "locator": "ST-Net predicted spatially resolved expression from H&E in breast cancer"
+     },
+     {
+      "id": "jaume2024",
+      "locator": "HEST-1k assembles paired spatial transcriptomics and whole-slide histology"
+     },
+     {
+      "id": "howard2021",
+      "locator": "Histology models learn site-specific signatures; validation should hold out sites"
+     }
+    ],
+    "paperLinks": [
+     {
+      "concept": "Target measurement definition",
+      "evidenceQuestion": "What physical capture area and assay do the predicted values correspond to?",
+      "lookFor": [
+       "Whether predictions are tied to specific spot sizes or aggregation radii",
+       "How capture sparsity and binning are handled in the evaluation"
+      ]
+     }
+    ]
+   }
   }
  },
  "attempts": {

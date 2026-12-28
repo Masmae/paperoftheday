@@ -25,10 +25,10 @@ One genuinely interesting paper every morning: AI for transcriptomics and multio
 - **Names:** authors are shown in full, and each journal has one name (PubMed's "Nat Methods" and OpenAlex's "Nature Methods" both show as Nature Methods).
 - **Optional, the AI curator:** add a `GEMINI_API_KEY` repository secret (Settings → Secrets and variables → Actions) with a key from [Google AI Studio](https://aistudio.google.com/apikey); the free tier is enough. Gemini Flash then reads the top 25 candidates, picks the most interesting one and writes a short "why it matters". Summaries use Flash-Lite first, which has the larger daily allowance.
   - **How it judges:** it scores each candidate on novelty, generality, rigor, relevance and impact.
-  - **Models:** Gemini 3.6 Flash, with 3.5 Flash and 3.5 Flash-Lite as backups. Lessons use the same order; summaries start with Flash-Lite.
+  - **Models:** Gemini 3.6 Flash, with 3.5 Flash and 3.5 Flash-Lite as backups. Summaries and lessons start with Flash-Lite.
   - **Usage:** about 12K tokens, one request a day.
 - **AI summary:** the pick and the three "Also worth a look" papers each get their own page with a structured summary of about 400–550 words: the takeaway, the strongest result, background, what they did, key findings, why it matters and limitations, plus the evidence (data and scale, what it was compared with, validation, the main metric, what it means in practice, and the biggest limitation, citing figures or tables where the paper does), one or two concepts to explain, and which figure shows the main result. All of it comes from the same single request per paper.
-  - **Topics and lessons, no AI:** each paper's topic tags (biology, data, method) and the syllabus lessons that explain it come from a fixed vocabulary in `js/topics.js`, matched against the paper and against `learn/curriculum.json`.
+  - **Topics and lessons, no AI:** each paper's topic tags (biology, data, method) and the core lessons that explain it come from a fixed vocabulary in `js/topics.js`, matched against the paper and against `learn/course.json`.
   - **Key figure (pilot):** taken only from structured full text that names each figure's image and caption: bioRxiv/medRxiv XML, Europe PMC open access, or arXiv HTML. Each keeps its label, caption, source and licence. Openly licensed figures (Creative Commons) are shown with their credit; anything else is linked, not shown. PDFs are never cropped and figures are never generated.
   - **Bringing older papers up to date:** each run updates up to 10 older papers a day (newest first, last 60 days) with the new summary fields and a key figure, one Flash-Lite request each; it carries on where it stopped. To run it by hand, choose **Run workflow** and tick "enrich", or `node scripts/fetch-papers.mjs --enrich 10`.
   - **Authors:** full author lists are kept (older papers have the first 12), so citations are complete.
@@ -52,14 +52,15 @@ Both keep your data in **`data/me.json`**: watch rules, and which lessons you've
 - **Watching** (`scripts/watch.mjs`): new papers from the last 60 days that match your rules: a journal plus title keywords, authors or labs, or keywords in any venue.
   - It uses the free Europe PMC API, which covers journals and preprints. No AI and no tokens. It searches once a day (again only if the rules changed).
   - Edit the rules in the app with **Edit what to watch**. Open a paper to save it (Save, with the star); Watching is an inbox: **New** holds what you haven't seen or dismissed, **All** holds everything; each paper opens in the same reader as the daily papers, and says which rule it matched and why ("Nature · title has “spatial”").
-- **Learn** (`scripts/learn.mjs`): two tracks.
-  - **Biology:** systematic, from the foundations up to omics technologies.
-  - **AI/ML:** research level.
-  - The syllabus is fixed, in `learn/curriculum.json`: 110 core Biology lessons and 89 AI/ML ones. Each daily run writes the next 3 lessons from your place in the course (the first unfinished one) and the 3 after each lesson you finished, at most 4 per track per run (about 7K tokens each), into `data/learn/`. Finishing a lesson far ahead, for example one opened from a paper, adds only the few after it, never the whole course before it. Lessons opened from a paper are written on demand. Each lesson has key ideas, an "In your data" section, and a 4-question quiz.
-  - Finishing the quiz marks the lesson done. Questions then come back for spaced review, kept on each device, in sessions of 5: missed and most overdue first, with how many are left, when the next review is due, and a link from each answer back to its lesson.
-  - **Learn's first screen** is about what's next: resume a lesson, a short review, and each track's next lesson with whether it's ready and how long it takes. **Explore concepts** leads from topics in your papers to their lessons and papers.
-  - Quiz options are shown in a new random order each time, so the position of the right answer gives nothing away. The writer is asked for options of similar length; a quiz whose right answers stand out by length is rejected, and the daily run rewrites up to 2 older ones a day.
-  - **On a paper**, **Understand this paper** explains one or two concepts it assumes, each with the lesson that teaches it. A lesson opened from there has **Back to the paper**, which returns to the same place on the page. Today ends with **Continue learning**: the next lesson of each track and a short review. Lessons show their reading time and a reading-progress bar, with **Skip to the quiz** at the top.
+- **Learn**: a research apprenticeship. Each morning, Today offers one session that teaches one scientific decision.
+  - **The course** (`learn/course.json`): 12 units of 8 core lessons, each a question ("Does normalization remove biology?") with an objective, skills and short prerequisites; 84 skills in 5 areas. The pilot's 8 lessons are written; the rest arrive in batches.
+  - **The morning session** (5, 12 or 20 minutes, Settings or Today): recall questions on skills that are due, a prediction, the mechanism with a diagram, checks with feedback for each choice, a worked example, a problem to finish yourself, an evidence question on today's paper (or an archived one that fits), and explaining it back. 20 minutes adds the deeper material, code, a new case and applying it to your work. Every answer is saved as you go; leaving and coming back resumes at the same step.
+  - **Skills, not completion:** each skill moves Introduced → Practicing → Understood (an unseen problem solved without hints) → Retained (a different item, unaided, at least 3 days later). Reviews schedule skills, not questions: each picks a different item (unseen first, varied kinds, a transfer question now and then), interleaving areas.
+  - **Journal club:** a paper-first session (predict, inspect the evidence, learn the missing idea, critique, verdict) for papers that are strong teaching cases, offered on Today at least weekly.
+  - **Learn tab:** your current question, the skills you're building, practice and review, the skill map, the glossary, the Reference library (every other topic of the old syllabus, shorter, written after the core) and journal clubs.
+  - **The old course:** all 199 old lessons and the added ones are mapped in `learn/manifest.json` (rewritten, merged or moved to Reference). Old links redirect; old written lessons stay readable as archived versions; your old progress and notes are kept as history.
+  - **Private:** learning progress, answers, explanations, research checks and notes stay in the browser (backed up from Settings), never in the public `data/me.json`.
+  - **Writing it** (`scripts/lessons.mjs`, `.github/workflows/lessons.yml`): hand-made briefs and a fixed source list (`learn/briefs/`, `learn/sources.json`); per lesson a draft, the practice items, a scientific critique and a repair (Flash-Lite first, one request each, resumable from `data/lessons/work/`). Only lessons that pass the schema validator and a recomputation of every worked number are published; real-data tables are checked against `data/datasets/`, and code blocks are run against small fixtures (`scripts/check_code.py`). Every Gemini request is counted in `data/ledger/` with the daily run's. The data behind the lessons (PBMC 3k and seeded simulations) is built by `scripts/datasets/build.py` on Actions, with its provenance.
 
 ### On demand: write it now
 
@@ -85,7 +86,8 @@ node scripts/fetch-papers.mjs --date 2026-10-15  # pick for a past day that has 
 node scripts/fetch-papers.mjs --reindex          # rebuild data/index.json and data/archive.json
 node scripts/fetch-papers.mjs --enrich 10        # bring up to 10 older papers up to date (key figures work without a key)
 node scripts/watch.mjs --dry-run                 # what the watch rules would find
-node scripts/learn.mjs --dry-run                 # which lessons would be written next
+node scripts/lessons.mjs --kind core --dry-run   # which lessons would be written next
+node scripts/lessons.mjs --print-prompt u04-04   # read a lesson's draft prompt
 ```
 
 The web app (`index.html`, `app.js`, `style.css`) has no build step. Its only outside requests are key-figure images, loaded from bioRxiv, medRxiv, arXiv or PubMed Central without a referrer.

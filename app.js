@@ -1,13 +1,17 @@
 // Paper of the Day — reads data/index.json and data/<date>.json (built daily by GitHub Actions).
 import {
   h, fmtDate, fmtShort, fmtMonthShort, localToday, authorLine, getJSON, masthead, trackHistory, restoreScroll, loading,
-  gearLink, backButton, icon,
+  gearLink, backButton, icon, store,
 } from "./js/dom.js";
+import { mathText } from "./js/math.js";
 import { dayInk, issueNumbers, seedOf } from "./js/look.js";
 import { stripPlot } from "./js/art.js";
 import * as sync from "./js/sync.js";
 import { showWatching } from "./js/watch.js";
-import { showLearn, learnHook } from "./js/learn.js";
+import { showLearn } from "./js/learn.js";
+import { sessionCard, clubCard, sessionPage } from "./js/session.js";
+import { migrate } from "./js/course.js";
+import { readingEstimate } from "./js/text.js";
 import { showSettings } from "./js/settings.js";
 import { showLibrary } from "./js/library.js";
 import { readerView } from "./js/reader.js";
@@ -91,7 +95,6 @@ function paperView(ctx, rec, which) {
     others: others.map(({ q, i }) => ({ title: q.title, href: href(i),
       meta: [i === null ? "Paper of the Day" : null, q.venue, q.preprint ? "preprint" : null, q.summary ? "AI summary" : null].filter(Boolean).join(" · ") })),
     tail: [
-      pick && ctx.isToday ? learnHook(ctx) : null,
       pick && (older || newer) ? h("nav", { class: "day-nav", "aria-label": "Other days" },
         older ? h("a", { class: "btn", href: `#/day/${older.date}`, "aria-label": `Previous day, ${fmtShort(older.date)}` }, icon("back"), fmtShort(older.date)) : h("span", {}),
         newer ? h("a", { class: "btn", href: `#/day/${newer.date}`, "aria-label": `Next day, ${fmtShort(newer.date)}` }, fmtShort(newer.date), icon("next")) : null) : null,
@@ -100,13 +103,52 @@ function paperView(ctx, rec, which) {
   });
 }
 
+/**
+ * Today: a small cover (the weekday's ink and the issue number), the morning session, a journal
+ * club when one is offered, and the day's paper one tap away. The full cover is on the issue's page.
+ */
+async function showToday(ctx) {
+  const wait = loading();
+  const head = masthead(SITE, fmtDate(localToday()), sync.getStatus());
+  view.replaceChildren(head, wait);
+  try { await loadIndex(); } catch {
+    if (ctx.alive()) wait.replaceWith(failed("Couldn't load the papers. Check your connection."));
+    return;
+  }
+  if (!ctx.alive()) return;
+  const date = index.days[0]?.date;
+  let rec = null;
+  if (date) { try { rec = await getJSON(`data/${date}.json`); } catch { /* the session still works */ } }
+  if (!ctx.alive()) return;
+  const ink = setInk(date ?? localToday()), issue = date ? issueOf(date) : null;
+  const small = h("header", { class: "masthead cover mini-cover" + (ink.inkText ? " ink-text" : "") },
+    issue ? h("span", { class: "numeral", "aria-hidden": "true" }, String(issue)) : null,
+    h("div", { class: "cover-bar" }, h("h1", { tabindex: "-1" }, "Paper", h("span", { class: "sr-only" }, " of the Day")), gearLink(sync.getStatus())),
+    h("p", { class: "issue" }, issue ? h("span", {}, `No. ${issue}`) : null, h("span", {}, fmtDate(localToday()))));
+  small.style.setProperty("--cover", ink.cover);
+  const hadFocus = head.contains(document.activeElement);
+  head.replaceWith(small);
+  if (hadFocus) small.querySelector("h1").focus({ preventScroll: true });
+  const p = rec?.paper;
+  const est = p ? readingEstimate(p) : null;
+  const paperCard = p ? h("a", { class: "card paper-card", href: `#/day/${date}` },
+    h("p", { class: "k" }, `Today's paper${est ? ` · ${est.minutes} min` : ""}`),
+    date < localToday() ? h("p", { class: "note" }, `No new paper yet today. This is the one from ${fmtShort(date)}.`) : null,
+    h("p", { class: "chips kicker" }, kickerParts(p, null)),
+    h("h2", { class: "title" }, p.title),
+    p.summary?.tldr ? h("p", { class: "tldr" }, mathText(p.summary.tldr)) : p.tldr ? h("p", { class: "tldr" }, p.tldr) : null,
+    h("span", { class: "link" }, "Read the paper", icon("next"))) : h("p", { class: "empty" }, "No paper yet — the first one arrives with the next daily run.");
+  const also = (rec?.also ?? []).map((q, i) => h("a", { class: "item", href: `#/day/${date}/${i}` }, h("div", { class: "t" }, q.title), h("div", { class: "m" }, [q.venue, q.preprint ? "preprint" : null, q.summary ? "AI summary" : null].filter(Boolean).join(" · "))));
+  wait.replaceWith(...[sessionCard(ctx, date), clubCard(ctx), paperCard, also.length ? [h("h2", { class: "section-title" }, "Other picks"), ...also] : null].flat().filter(Boolean));
+}
+
 /** "Couldn't load" with a Try again button. */
 const failed = (text) => h("div", { class: "empty" }, h("p", {}, text), h("button", { class: "btn", onclick: () => route() }, "Try again"));
 
 async function showDay(ctx, date, which = null, sub = false) {
   const isToday = !sub && which === null;
   // Today's page is top level; an older day goes back to the Library; a runner-up to its day.
-  const back = which !== null ? { href: `#/day/${date}` } : sub ? { href: "#/library/all" } : null;
+  const back = which !== null ? { href: `#/day/${date}` } : sub ? { href: date === index?.days[0]?.date ? "#/" : "#/library/all" } : null;
   let head = masthead(which !== null ? "Also worth a look" : SITE, date ? fmtDate(date) : "", sync.getStatus(), back);
   const wait = loading();
   view.replaceChildren(head, wait);
@@ -141,7 +183,7 @@ async function showDay(ctx, date, which = null, sub = false) {
 
 // Each navigation gets a number; a page that finishes loading after you've moved on draws nothing.
 let nav = 0, first = true;
-const TITLES = { watching: "Watching", learn: "Learn", library: "Library", settings: "Settings" };
+const TITLES = { watching: "Watching", learn: "Learn", library: "Library", settings: "Settings", session: "Morning session" };
 // Each section wears its own accent (see DESIGN.md): the day's ink, Figure teal, or Stain eosin.
 const sectionOf = (page, sub) => (page === "day" && /^\d$/.test(sub ?? "") ? "also" : page === "day" || !page ? "today" : page);
 // Old addresses (shared links, bookmarks) still work.
@@ -154,10 +196,10 @@ async function route() {
   trackHistory();
   const id = ++nav;
   const ctx = { view, sync, meReady, alive: () => id === nav };
-  const tab = page === "day" ? "library" : page || "today";
+  const tab = page === "day" ? (index?.days[0]?.date === arg && sub == null ? "today" : "library") : page === "session" ? "today" : page || "today";
   document.querySelectorAll(".tabs a").forEach((a) => (a.dataset.tab === tab ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
   document.title = TITLES[page] ? `${TITLES[page]} · ${SITE}` : SITE;
-  document.body.dataset.section = page === "watching" && arg === "paper" ? "also" : sectionOf(page, sub);
+  document.body.dataset.section = page === "watching" && arg === "paper" ? "also" : page === "session" ? "learn" : sectionOf(page, sub);
   setInk(localToday());
   view.classList.remove("enter"); void view.offsetWidth; view.classList.add("enter");
   window.scrollTo(0, 0);
@@ -166,7 +208,8 @@ async function route() {
       : page === "settings" ? showSettings(ctx)
         : page === "library" ? showLibrary(ctx, arg ?? "", loadIndex)
           : page === "day" && arg ? showDay(ctx, arg, /^\d$/.test(sub ?? "") ? Number(sub) : null, true)
-            : showDay(ctx, null);
+            : page === "session" ? sessionPage(ctx, arg, sub)
+              : showToday(ctx);
   // Each page draws its header at once: move focus there so screen readers start on the new page.
   if (!first) view.querySelector("h1")?.focus({ preventScroll: true });
   first = false;
@@ -180,6 +223,10 @@ sync.onChange(() => {
   const fresh = masthead("x", "", sync.getStatus()).querySelector(".gear");
   document.querySelectorAll(".masthead .gear").forEach((g) => g.replaceWith(fresh.cloneNode(true)));
 });
+// Moving this device's old course progress into the new one (once): keep a copy of the old
+// progress before the GitHub copy is loaded (learning progress no longer goes to the public me.json).
+if (!store.get("migrated", 0) && store.get("legacyMe", null) == null) store.set("legacyMe", { learn: store.get("me", null)?.learn ?? {} });
+getJSON("learn/manifest.json").then((manifest) => migrate(store, store.get("legacyMe", null), manifest, localToday())).catch(() => { /* next launch */ });
 const meReady = sync.load();
 window.addEventListener("hashchange", route);
 route();

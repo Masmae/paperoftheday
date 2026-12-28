@@ -1,5 +1,5 @@
-// Your data (watch rules, learning progress) lives in data/me.json in the repo, so the
-// daily run can use it. The app writes it through the GitHub API with a token you paste once;
+// Your watch rules live in data/me.json in the repo (public), so the daily run can use them.
+// Learning progress, answers and notes never go there: they stay in this browser (js/progress.js). The app writes it through the GitHub API with a token you paste once;
 // the token stays in this browser only. Without a token everything still works on this device.
 const REPO = "Masmae/paperoftheday";
 const PATH = "data/me.json";
@@ -12,7 +12,7 @@ const local = {
   del(k) { try { localStorage.removeItem(LS + k); } catch { /* ignore */ } },
 };
 
-export const EMPTY = { version: 1, watch: null, learn: {} };
+export const EMPTY = { version: 1, watch: null };
 let me = local.get("me", null);
 let status = { state: "local", message: "" };       // local | synced | saving | error
 const listeners = new Set();
@@ -35,12 +35,10 @@ async function fetchRemote(token) {
   return { data: { ...EMPTY, ...JSON.parse(b64decode(j.content)) }, sha: j.sha };
 }
 
-/** Union of two copies: finished lessons are combined; the other fields prefer `a`. */
+/** Two copies merged: fields prefer `a`. Retired fields (old votes, old lesson progress) are dropped, so they leave the public file. */
 function merge(a, b) {
-  const learn = { ...b.learn };
-  for (const [t, v] of Object.entries(a.learn ?? {})) learn[t] = { ...learn[t], ...v, done: [...new Set([...(learn[t]?.done ?? []), ...(v.done ?? [])])] };
-  const { votes: _retired, ...rest } = { ...b, ...a };
-  return { ...rest, learn, watch: a.watch ?? b.watch };
+  const { votes: _votes, learn: _learn, ...rest } = { ...b, ...a };
+  return { ...rest, watch: a.watch ?? b.watch };
 }
 
 /** Load: the repo copy (fresh via the API with a token, else the published file), merged with this device's copy. */
@@ -114,7 +112,7 @@ export async function setToken(token) {
 
 // ---- On demand: ask GitHub Actions to write something now (.github/workflows/ondemand.yml) ----
 
-/** Start a job: kind "lesson" (id bio-001…) or "summary" (id = Watching paper key). Needs the token. */
+/** Start a job: kind "summary" (id = Watching paper key). Needs the token. */
 export async function requestWrite(kind, id) {
   const token = getToken();
   if (!token) throw new Error("connect GitHub in Settings first");

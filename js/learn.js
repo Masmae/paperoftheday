@@ -1,458 +1,334 @@
-// Learn: two tracks (Biology, AI/ML) from learn/curriculum.json. Lessons are written ahead of
-// your progress by the daily run (data/learn/<id>.json). Finishing a lesson's quiz marks it
-// done (saved to data/me.json, so the next lessons get written); missed and answered questions
-// come back for review in short sessions on a spaced schedule (kept on this device).
-import { h, store, getJSON, masthead, kids, loading, localToday, announce, icon, fmtShort, goBack } from "./dom.js";
-import { specimen } from "./art.js";
-import { seedOf } from "./look.js";
-import { speech, speak, stopSpeaking, isSpeaking } from "./speech.js";
-import { readingMinutes } from "./text.js";
-import { writeControl, loadGenerated, runningSince } from "./ondemand.js";
-import { reviewSession, gradeCard, SESSION } from "./srs.js";
-import { conceptById, lessonsForConcept, topicTags, VOCAB, KIND_LABEL } from "./topics.js";
+// Learn (Stain world): your current question and skills, the skill map, practice and review, the
+// glossary, the Reference library and journal clubs; a lesson's own page and a reference topic's.
+// Old lesson links (#/learn/lesson/bio-042) redirect through learn/manifest.json; the old written
+// lessons stay readable as archived versions (#/learn/archive/<id>).
+import { h, kids, masthead, loading, localToday, fmtShort, icon, announce, getJSON, toast } from "./dom.js";
+import { skillOf, areaLabel, redirectOld, oldEntriesFor, lessonsOf } from "./course.js";
+import { loadCourse, loadLesson, loadReference, loadItems, loadGlossary, loadArchive, termLookup } from "./coursedata.js";
+import { STATE_LABEL, stateCounts } from "./mastery.js";
+import { reviewQueue, nextDue, dueSkills, pickItem, PRACTICE } from "./retrieval.js";
+import { nextLesson } from "./plan.js";
+import * as P from "./progress.js";
+import { block, reviewItem, transfer, applyToWork, teachBack, glossaryList, sourceList, inline, rich, choice } from "./blocks.js";
 import { notesBox, enableHighlights } from "./reader.js";
-import { splitMath, mathNode, glue, speakable } from "./math.js";
+import { conceptById, topicTags, KIND_LABEL } from "./topics.js";
+import { mathText as m } from "./math.js";
 
-// Review days follow this device's calendar, so "tomorrow" starts at midnight, not at UTC midnight.
-const today = localToday;
-let base = null, curriculum = null, written = null, extrasFile = null, course = null;
-
-async function loadAll(sync) {
-  base ??= await getJSON("learn/curriculum.json");
-  // Lessons added to units later ("+ Add more advanced lessons"), appended to the end of their unit.
-  extrasFile = await loadGenerated(sync, "data/learn/extras.json");
-  const extras = extrasFile?.units ?? {};
-  curriculum = { ...base, tracks: base.tracks.map((t) => ({ ...t, units: t.units.map((u) => ({ ...u, lessons: [...u.lessons, ...(extras[u.id] ?? []).map((l) => ({ ...l, extra: true }))] })) })) };
-  // Published index + lessons this device saw written on demand (before the index catches up).
-  written = { ...(await getJSON("data/learn/index.json").catch(() => ({ lessons: {} }))).lessons, ...store.get("readyLessons", {}) };
-  course = { base, curriculum, written, find: findLesson };
-  return course;
-}
-let courseLoad = null;
-/** The course for other pages (a paper's "Understand this paper"): { base, curriculum, written, find(id) }. */
-export const loadCourse = (sync) => (course ? Promise.resolve(course) : (courseLoad ??= loadAll(sync).catch((e) => { courseLoad = null; throw e; })));
-
-const flat = (track) => track.units.flatMap((u) => u.lessons.map((l) => ({ ...l, unit: u })));
-const core = (track) => flat(track).filter((l) => !l.extra);
-function findLesson(id) { for (const t of curriculum.tracks) for (const l of flat(t)) if (l.id === id) return { track: t, lesson: l }; return null; }
-const doneSet = (sync, trackId) => new Set(sync.getMe().learn?.[trackId]?.done ?? []);
-const srs = () => store.get("srs", {});
-const lessonMinutes = (L) => readingMinutes([L.summary, ...L.sections.map((s) => s.body), ...(L.keyIdeas ?? []), L.inYourData].join(" "));
-const tag = (text, cls = "") => h("span", { class: `tag ${cls}`.trim() }, text);
-const label = (id) => id.toUpperCase().replace("-", "·");
-/** The next lesson of a track: the first unfinished core lesson (lessons opened from papers don't move it). */
-const nextOf = (sync, t) => { const done = doneSet(sync, t.id); return core(t).find((l) => !done.has(l.id)) ?? flat(t).find((l) => !done.has(l.id)) ?? null; };
+const SUBS = { map: "Skill map", practice: "Practice", glossary: "Glossary", reference: "Reference", club: "Journal club", lesson: "Lesson", ref: "Reference", archive: "Archived lesson", concept: "Concept" };
 
 export async function showLearn(ctx, arg, sub) {
   const { view, sync } = ctx;
-  // Sub-pages get a Back button in the header: track, concept and review → Learn, lesson → its track.
-  const back = ["track", "review", "lesson", "concept"].includes(arg) ? { href: "#/learn" } : null;
-  const head = masthead("Learn", "", sync.getStatus(), back);
+  if (arg === "track") return location.replace("#/learn/map");
+  if (arg === "review") return location.replace("#/learn/practice");
+  const head = masthead(SUBS[arg] && arg !== "lesson" && arg !== "ref" ? SUBS[arg] : "Learn", "", sync.getStatus(), arg ? { href: "#/learn" } : null);
   const wait = loading();
   view.replaceChildren(head, wait);
-  try { await Promise.all([loadAll(sync), ctx.meReady]); } catch {
+  let data;
+  try { data = await loadCourse(); } catch {
     if (ctx.alive()) wait.replaceWith(h("p", { class: "empty" }, "Couldn't load the course. Check your connection."));
     return;
   }
   if (!ctx.alive()) return;
   wait.remove();
-  const lessonTrack = arg === "lesson" ? findLesson(sub)?.track : null;
-  if (lessonTrack) {
-    // A lesson's Back goes to its track (known once the course has loaded).
-    const fresh = masthead("Learn", "", sync.getStatus(), { href: `#/learn/track/${lessonTrack.id}` });
-    const hadFocus = head.contains(document.activeElement);
-    head.replaceWith(fresh);
-    if (hadFocus) fresh.querySelector("h1").focus({ preventScroll: true });
-  }
-  if (arg === "review") return review(ctx);
-  if (arg === "lesson" && sub) return lessonPage(ctx, sub);
-  if (arg === "track" && sub) return trackPage(ctx, sub);
-  if (arg === "concept" && sub) return conceptPage(ctx, sub);
-  return overview(ctx);
-}
-
-/** A lesson's readiness and length, for the continuation screen: "ready · 9 min" or "not written yet". */
-async function readiness(sync, id) {
-  if (!written[id]) return runningSince(`lesson:${id}`) ? "being written" : "not written yet";
-  const L = await loadGenerated(sync, `data/learn/${id}.json`);
-  return L?.sections ? `ready · ${lessonMinutes(L)} min` : "ready";
-}
-
-/** Learn's first screen: what to do next. Resume, review, then each track's next lesson; descriptions are on the track pages. */
-async function overview(ctx) {
-  const { view, sync } = ctx;
-  const { session, due } = reviewSession(srs(), today());
-  const last = store.get("lessonOpened", null);
-  const lastFound = last && findLesson(last.id);
-  const resumable = lastFound && !doneSet(sync, lastFound.track.id).has(last.id) && written[last.id]
-    && !curriculum.tracks.some((t) => nextOf(sync, t)?.id === last.id) ? lastFound : null;
-
-  const rows = [];
-  if (resumable) {
-    rows.push(h("a", { class: "card next-card resume", href: `#/learn/lesson/${last.id}` },
-      h("span", { class: "k" }, "Resume"), h("b", {}, resumable.lesson.title), h("span", { class: "m" }, `${label(last.id)} · opened ${fmtShort(last.at)}`)));
-  }
-  if (due) {
-    rows.push(h("a", { class: "card review-card", href: "#/learn/review" },
-      h("b", {}, `Review · ${session.length} question${session.length === 1 ? "" : "s"}`),
-      h("span", {}, due > session.length ? `${due} due in all; one short session at a time.` : "About two minutes.")));
-  }
-  const cards = curriculum.tracks.map((t) => {
-    const lessons = core(t), done = doneSet(sync, t.id), next = nextOf(sync, t);
-    const n = lessons.filter((l) => done.has(l.id)).length;
-    const extras = flat(t).filter((l) => l.extra).length;
-    const pct = Math.round((100 * n) / lessons.length);
-    const bar = h("div", { class: "bar", role: "progressbar", "aria-label": `${t.title} progress`, "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(pct) }, h("i", {}));
-    bar.firstChild.style.width = `${pct}%`;
-    const ready = h("span", { class: "ready" }, next && written[next.id] ? "ready" : "");
-    if (next) readiness(sync, next.id).then((r) => { ready.textContent = r; });
-    // Each track is a teaching slide: a frosted label in the track's colour, and a stained specimen.
-    return h("section", { class: `card track slide-card ${t.id}`, "aria-labelledby": `track-${t.id}` },
-      h("div", { class: "slide-top short" },
-        h("h2", { class: "frost", id: `track-${t.id}` }, h("span", {}, t.title), h("span", { class: "lot" }, `${n}/${lessons.length} core`)),
-        h("div", { class: "glass" }, specimen(seedOf(t.id), t.id === "bio" ? "he" : "hema"))),
-      bar,
-      next ? h("p", { class: "next-line" }, h("span", { class: "k" }, `Next · ${label(next.id)}`), h("b", {}, next.title), h("span", { class: "m" }, next.unit.title, " · ", ready))
-        : h("p", {}, "Track complete."),
-      h("div", { class: "actions" },
-        next ? h("a", { class: "btn primary", href: `#/learn/lesson/${next.id}` }, n ? "Continue" : "Start") : null,
-        h("a", { class: "btn", href: `#/learn/track/${t.id}` }, "All lessons")),
-      extras ? h("p", { class: "note" }, `Plus ${extras} optional advanced lesson${extras === 1 ? "" : "s"} you added.`) : null);
-  });
-  view.append(...kids(rows, cards, await exploreConcepts(),
-    sync.getToken() ? null : h("p", { class: "note" }, "Lessons are written a few ahead of your place in the course by the daily run. To have them follow your progress on every device, connect GitHub in ", h("a", { href: "#/settings" }, "Settings"), ".")));
-}
-
-/** "Explore concepts": the topics of papers you've opened, each leading to its lessons and papers. */
-async function exploreConcepts() {
-  let papers = [];
-  try { papers = (await getJSON("data/archive.json")).papers ?? []; } catch { /* offline: show the vocabulary */ }
-  const opened = store.get("reading", {});
-  const counts = new Map();
-  for (const p of papers) {
-    const href = `#/day/${p.date}${p.also == null ? "" : `/${p.also}`}`;
-    const w = opened[href] ? 3 : 1;
-    for (const id of p.tags ?? topicTags(p).map((t) => t.id)) counts.set(id, (counts.get(id) ?? 0) + w);
-  }
-  const ids = counts.size ? [...counts.keys()].sort((a, b) => counts.get(b) - counts.get(a)).slice(0, 10) : VOCAB.slice(0, 10).map((c) => c.id);
-  return h("section", { class: "explore", "aria-labelledby": "explore-h" },
-    h("h2", { class: "section-title", id: "explore-h" }, "Explore concepts"),
-    h("p", { class: "note" }, "Topics from the papers you read, each with its lessons and papers."),
-    h("div", { class: "chips wrap" }, ids.map((id) => conceptById(id)).filter(Boolean).map((c) => h("a", { class: "chip", href: `#/learn/concept/${c.id}` }, c.label))));
-}
-
-/** A concept: its definition, the lessons that teach it (with readiness), and papers about it. */
-async function conceptPage(ctx, id) {
-  const { view, sync } = ctx;
-  const c = conceptById(id);
-  if (!c) { view.append(h("p", { class: "empty" }, "There's no such concept.")); return; }
-  const lessons = lessonsForConcept(id, base, 5);
-  let papers = [];
-  try { papers = ((await getJSON("data/archive.json")).papers ?? []).filter((p) => (p.tags ?? topicTags(p).map((t) => t.id)).includes(id)).slice(0, 8); } catch { /* offline */ }
-  if (!ctx.alive()) return;
-  view.append(...kids(
-    h("p", { class: "chips kicker" }, h("span", { class: "chip venue" }, KIND_LABEL[c.kind])),
-    h("h2", { class: "title" }, c.label[0].toUpperCase() + c.label.slice(1)),
-    h("p", { class: "tldr" }, c.def),
-    h("h3", { class: "section-title" }, "Lessons"),
-    lessons.length ? lessons.map((l) => h("a", { class: "item", href: `#/learn/lesson/${l.id}` },
-      h("div", { class: "t" }, doneSet(sync, l.track).has(l.id) ? h("span", { class: "done" }, icon("check"), h("span", { class: "sr-only" }, "Done: ")) : null, l.title),
-      h("div", { class: "m" }, [label(l.id), written[l.id] ? "ready" : "not written yet"].join(" · "))))
-      : h("p", { class: "note" }, "No lesson in the course covers this one directly."),
-    h("h3", { class: "section-title" }, "Papers"),
-    papers.length ? papers.map((p) => h("a", { class: "item", href: `#/day/${p.date}${p.also == null ? "" : `/${p.also}`}` },
-      h("div", { class: "t" }, p.title), h("div", { class: "m" }, [fmtShort(p.date), p.venue].join(" · "))))
-      : h("p", { class: "note" }, "No papers on this yet.")));
-}
-
-/** The lesson list: one collapsible section per unit with its progress; the unit you're in is open. */
-function trackPage(ctx, trackId) {
-  const { view, sync } = ctx;
-  const t = curriculum.tracks.find((x) => x.id === trackId);
-  if (!t) return overview(ctx);
-  const done = doneSet(sync, t.id);
-  const next = nextOf(sync, t);
-  const current = t.units.find((u) => u.lessons.some((l) => l.id === next?.id));
-  view.append(h("h2", { class: "title" }, t.title), h("p", { class: "track-blurb" }, t.blurb));
-  for (const u of t.units) {
-    const coreLessons = u.lessons.filter((l) => !l.extra);
-    const n = coreLessons.filter((l) => done.has(l.id)).length;
-    view.append(h("details", { class: "unit", open: u === current },
-      h("summary", {}, h("h3", {}, u.title), h("span", { class: "count", "aria-label": `${n} of ${coreLessons.length} done` }, `${n}/${coreLessons.length}`)),
-      ...u.lessons.map((l) => h("a", { class: "item", href: `#/learn/lesson/${l.id}` },
-        h("div", { class: "t" }, done.has(l.id) ? h("span", { class: "done" }, icon("check"), h("span", { class: "sr-only" }, "Done: ")) : null, l.title,
-          l.extra ? tag("optional", "accent") : null,
-          written[l.id] ? null : tag(runningSince(`lesson:${l.id}`) ? "being written" : "not written")))),
-      moreControl(ctx, t, u),
-      u.resources?.length ? h("div", { class: "resources" }, "Read more: ", u.resources.map((r, i) => [i ? " · " : "", h("a", { href: r.url, target: "_blank", rel: "noopener noreferrer" }, r.title)])) : null));
-  }
-}
-
-/** "+ Add 3 more advanced lessons" for a unit (GitHub Actions writes the outlines, ~1–2 minutes). */
-function moreControl(ctx, track, unit) {
-  const before = unit.lessons.filter((l) => l.extra).length;
-  const failure = extrasFile?.failures?.[unit.id];
-  if (!ctx.sync.getToken()) return null;
-  return h("div", { class: "more-lessons" }, writeControl(ctx.sync, {
-    kind: "extend", id: unit.id, path: "data/learn/extras.json", label: "+ Add 3 optional advanced lessons",
-    done: (f, since) => (f?.units?.[unit.id]?.length ?? 0) > before || (f?.failures?.[unit.id]?.at ?? 0) > since,
-    onReady: () => { if (ctx.alive()) showLearn(ctx, "track", track.id); },
-  }), failure ? h("p", { class: "note" }, `The last try didn't work (${failure.error}). You can try again.`) : null);
-}
-
-/**
- * One line of AI text: **bold**, *italics*, `code` and $math$. The math is set aside first (as
- * private-use markers), so a * or ` inside a formula isn't read as formatting.
- */
-function inline(s) {
-  const math = [];
-  const marked = splitMath(s).map((p) => p.text ?? `\uE000${math.push(p) - 1}\uE001`).join("");
-  const withMath = (t) => glue(t.split(/\uE000(\d+)\uE001/).map((x, i) => (i % 2 ? mathNode(math[x].tex, math[x].display) : x)));
-  return marked.split(/(\*\*[^*]+\*\*|\*[^*\s](?:[^*]*[^*\s])?\*|`[^`]+`)/).filter(Boolean).map((part) =>
-    part.startsWith("**") && part.endsWith("**") ? h("b", {}, withMath(part.slice(2, -2)))
-      : part.length > 2 && part.startsWith("*") && part.endsWith("*") ? h("i", {}, withMath(part.slice(1, -1)))
-        : part.startsWith("`") && part.endsWith("`") ? h("code", {}, part.slice(1, -1)) : withMath(part));
-}
-
-/** Tiny safe renderer: paragraphs, "- " bullets, and inline(). Builds DOM nodes, never HTML strings. */
-function rich(text) {
-  return text.split(/\n\s*\n/).map((block) => {
-    const lines = block.split("\n").map((l) => l.trim()).filter(Boolean);
-    if (lines.length && lines.every((l) => /^[-•*] /.test(l))) return h("ul", { "data-hl": "" }, lines.map((l) => h("li", {}, inline(l.replace(/^[-•*] /, "")))));
-    return h("p", { "data-hl": "" }, inline(lines.join(" ")));
-  });
-}
-const plain = (s) => speakable(s).replace(/\*\*|\*|`/g, "");
-
-/** When you came to this lesson from a paper: the way back, and the concept you were after. */
-function fromPaper(id) {
-  try { const f = JSON.parse(sessionStorage.getItem("potd.from")); return f?.href && f.lesson === id ? f : null; } catch { return null; }
-}
-const backToPaper = (from) => (from ? h("div", { class: "from-paper" }, h("button", { class: "link", onclick: () => goBack(from.href) }, icon("back"), "Back to the paper"),
-  h("span", { class: "note" }, from.title)) : null);
-
-async function lessonPage(ctx, id) {
-  const { view, sync } = ctx;
-  const found = findLesson(id);
-  if (!found) { view.append(h("p", { class: "empty" }, "There's no such lesson.")); return; }
-  const { track, lesson } = found;
-  const from = fromPaper(id);
-  const wait = loading();
-  view.append(wait);
-  const L = await loadGenerated(sync, `data/learn/${id}.json`);
-  if (!ctx.alive()) return;
-  wait.remove();
-  if (!L || L.status === "failed") {
-    // Not written yet: what it covers and where to read about it now; writing it needs GitHub.
-    view.append(...kids(
-      backToPaper(from),
-      h("p", { class: "chips kicker" }, h("span", { class: "chip venue" }, track.title), h("span", { class: "chip" }, lesson.unit.title), h("span", { class: "chip" }, label(id))),
-      h("h2", { class: "title" }, lesson.title),
-      h("p", { class: "note" }, "Not written yet. In short, it covers:"),
-      h("p", { class: "tldr" }, lesson.focus),
-      from?.term ? h("div", { class: "why" }, h("b", {}, from.term[0].toUpperCase() + from.term.slice(1)), h("p", {}, from.definition)) : null,
-      lesson.unit.resources?.length ? [h("h3", { class: "section-title" }, "Read about it now"), h("div", { class: "resources" }, lesson.unit.resources.map((r) => h("a", { class: "item", href: r.url, target: "_blank", rel: "noopener noreferrer" }, h("div", { class: "t" }, r.title, icon("out")))))] : null,
-      h("h3", { class: "section-title" }, "The full lesson"),
-      L?.status === "failed" ? h("p", { class: "warn" }, `The last try to write this lesson didn't work${L.error ? ` (${L.error})` : ""}. You can try again.`) : null,
-      sync.getToken() ? writeControl(sync, {
-        kind: "lesson", id, path: `data/learn/${id}.json`, label: L ? "Try again" : "Write this lesson now",
-        done: (f, since) => !!f && (f.status !== "failed" || (f.at ?? 0) > since),     // an old failure doesn't count
-        onReady: (f) => {
-          if (f?.status !== "failed") { store.set("readyLessons", { ...store.get("readyLessons", {}), [id]: today() }); announce("The lesson is ready."); }
-          else announce("Writing the lesson didn't work.");
-          if (ctx.alive()) showLearn(ctx, "lesson", id);
-        },
-      }) : null,
-      h("p", { class: "note" }, sync.getToken() ? "It takes about 2 minutes, on GitHub." : ["Lessons are written a few ahead of your place in the course. To write this one now, connect GitHub in ", h("a", { href: "#/settings" }, "Settings"), "."])));
+  if (arg === "lesson" && sub && !data.specs.has(sub)) {
+    const r = redirectOld(sub, data.manifest, data.written);
+    if (r) return location.replace(r.href);
+    view.append(h("p", { class: "empty" }, "There's no such lesson."));
     return;
   }
-  store.set("lessonOpened", { id, at: today() });
-  const lessons = flat(track), i = lessons.findIndex((l) => l.id === id), next = nextOf(sync, track)?.id === id ? lessons.slice(i + 1).find((l) => !l.extra) : nextOf(sync, track);
-
-  const listen = h("div", { class: "listen" });
-  const text = [L.title + ".", plain(L.summary), ...L.sections.flatMap((s) => [s.heading + ".", plain(s.body)]), "Key ideas. " + plain(L.keyIdeas.join(" "))];
-  const drawListen = () => {
-    if (!speech) return listen.replaceChildren();
-    if (isSpeaking()) return listen.replaceChildren(h("button", { class: "btn on", onclick: () => { stopSpeaking(); drawListen(); } }, icon("stop"), "Stop"));
-    listen.replaceChildren(h("button", { class: "btn", onclick: () => { speak(text, drawListen); drawListen(); } }, icon("play"), "Listen to this lesson"));
-  };
-  drawListen();
-
-  const quizHead = h("h3", { class: "section-title", tabindex: "-1" }, "Check yourself");
-  const skip = h("button", { class: "link", onclick: () => {
-    quizHead.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
-    quizHead.focus({ preventScroll: true });
-  } }, "Skip to the quiz", icon("down"));
-
-  const quizBox = h("div", { class: "quiz" });
-  const answers = new Array(L.quiz.length).fill(null);
-  const finish = h("div", {});
-  const drawFinish = () => {
-    if (answers.some((a) => a === null)) return finish.replaceChildren();
-    const right = answers.filter(Boolean).length;
-    sync.update((m) => {
-      m.learn ??= {}; m.learn[track.id] ??= { done: [] };
-      if (!m.learn[track.id].done.includes(id)) m.learn[track.id].done.push(id);
-    }, `Learn: finished ${id}`);
-    store.set("lessonLog", { ...store.get("lessonLog", {}), [id]: today() });
-    announce(`${right} of ${L.quiz.length} correct. Lesson done.`);
-    finish.replaceChildren(h("p", { class: "result" }, `${right}/${L.quiz.length} correct. Lesson done${right < L.quiz.length ? "; the ones you missed come back tomorrow" : ""}.`),
-      h("div", { class: "actions" },
-        from ? h("button", { class: "btn primary", onclick: () => goBack(from.href) }, icon("back"), "Back to the paper") : null,
-        next ? h("a", { class: from ? "btn" : "btn primary", href: `#/learn/lesson/${next.id}` }, `Next: ${next.title}`) : h("span", { class: "note" }, "That's the last lesson of this track."),
-        h("a", { class: "btn", href: "#/learn" }, "Back to Learn")));
-  };
-  L.quiz.forEach((q, k) => quizBox.append(question(q, `${id}#${k}`, (isRight) => { answers[k] = isRight; drawFinish(); })));
-
-  // Reading progress: a thin bar along the top while you scroll the lesson.
-  const progress = h("div", { class: "read-progress", "aria-hidden": "true" }, h("i", {}));
-  let frame = 0;
-  const onScroll = () => {
-    if (!progress.isConnected) { removeEventListener("scroll", onScroll); return; }
-    cancelAnimationFrame(frame);
-    frame = requestAnimationFrame(() => {
-      const max = document.documentElement.scrollHeight - innerHeight;
-      progress.firstChild.style.transform = `scaleX(${max > 0 ? Math.min(1, scrollY / max) : 0})`;
-    });
-  };
-  addEventListener("scroll", onScroll, { passive: true });
-
-  // The slide masthead: the lesson's label, and its unit as a tray of slides (done ones checked).
-  const done = doneSet(sync, track.id), unit = lesson.unit.lessons, at = unit.findIndex((l) => l.id === id);
-  const coreLessons = core(track), ci = coreLessons.findIndex((l) => l.id === id);
-  const mast = h("div", { class: `slide-mast ${track.id}`, "aria-hidden": "true" },
-    h("div", { class: "frost" }, h("b", {}, label(id)), h("span", {}, ci >= 0 ? `Lesson ${ci + 1} of ${coreLessons.length}` : "Optional lesson")),
-    h("div", { class: "tray" },
-      h("div", { class: "slots" }, unit.map((l, k) => h("span", { class: "s" + (done.has(l.id) ? " done" : "") + (k === at ? " now" : "") }, k === at ? String(k + 1) : done.has(l.id) ? icon("check") : null))),
-      h("div", { class: "cap" }, h("span", {}, lesson.unit.title), h("span", {}, `${unit.filter((l) => done.has(l.id)).length}/${unit.length}`))));
-
-  const href = `#/learn/lesson/${id}`, meta = { title: L.title, venue: track.title, date: null, kind: "lesson" };
-  const notes = notesBox(href, meta);
-  const body = h("div", { class: "lesson-body" },
-    h("p", { class: "tldr", "data-hl": "" }, inline(L.summary)),
-    h("div", { class: "lesson-tools" }, listen, skip),
-    ...L.sections.flatMap((s) => [h("h3", { class: "lesson-h" }, s.heading), ...rich(s.body)]),
-    h("section", { class: "summary" }, h("h3", { class: "summary-head" }, "Key ideas"), h("ul", { "data-hl": "" }, L.keyIdeas.map((k) => h("li", {}, inline(k))))),
-    L.inYourData ? h("div", { class: "why" }, h("b", {}, "In your data"), h("p", { "data-hl": "" }, inline(L.inYourData))) : null);
-  view.append(...kids(
-    progress,
-    backToPaper(from),
-    mast,
-    h("p", { class: "chips kicker" }, h("span", { class: "chip venue" }, track.title), h("span", { class: "chip" }, lesson.unit.title), h("span", { class: "chip" }, `${lessonMinutes(L)} min read`)),
-    h("h2", { class: "title" }, L.title),
-    body,
-    quizHead,
-    quizBox, finish,
-    notes.el,
-    lesson.unit.resources?.length ? [h("h3", { class: "section-title" }, "Read more"), h("div", { class: "resources" }, lesson.unit.resources.map((r) => h("a", { class: "item", href: r.url, target: "_blank", rel: "noopener noreferrer" }, h("div", { class: "t" }, r.title, icon("out")))))] : null,
-    h("p", { class: "note" }, `Written by AI (${L.model}) from a hand-made syllabus. For anything important, check the sources above.`)));
-  enableHighlights(body, href, meta, notes.redraw);
-  onScroll();
+  const page = { map: skillMap, practice, glossary, reference: referenceList, club: clubList, lesson: lessonPage, ref: referencePage, archive: archivePage, concept: conceptPage }[arg];
+  return page ? page(ctx, data, sub) : overview(ctx, data);
 }
 
-/**
- * One multiple-choice question, options in a fresh random order each time (graded by the text, so
- * the stored position of the right answer tells nothing); records the result for spaced review.
- * `after` (optional) is shown with the explanation, e.g. a link back to the lesson.
- */
-function question(q, cardId, onAnswer, after = null) {
-  const box = h("div", { class: "q", role: "group", "aria-label": plain(q.q) });
-  const explain = h("div", { class: "explain", hidden: true }, q.explain ? h("p", {}, inline(q.explain)) : null, after);
-  const correct = q.options[q.answer];
-  const order = q.options.map((_, i) => i);
-  for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
-  const opts = order.map((j) => {
-    const text = q.options[j];
-    const mark = h("span", { class: "mark", "aria-hidden": "true" });
-    const note = h("span", { class: "your" });
-    const b = h("button", { class: "opt", onclick: () => {
-      if (box.dataset.answered) return;
-      box.dataset.answered = "1";
-      const right = text === correct;
-      for (const o of opts) {
-        o.el.disabled = true;
-        if (o.text === correct) { o.el.classList.add("right"); o.mark.replaceChildren(icon("check")); }
-      }
-      if (!right) { b.classList.add("wrong"); mark.replaceChildren(icon("cross")); }
-      note.textContent = right ? "Your answer · right" : "Your answer";
-      explain.hidden = false;
-      const all = srs();
-      all[cardId] = gradeCard(all[cardId], q, right, today());
-      store.set("srs", all);
-      announce(right ? "Right." : `Not quite. The answer is: ${plain(correct)}`);
-      onAnswer(right);
-    } }, mark, h("span", { class: "otext" }, inline(text)), note);
-    return { el: b, text, mark };
-  });
-  box.append(h("p", { class: "qtext" }, inline(q.q)), ...opts.map((o) => o.el), explain);
-  return box;
+const stateChip = (s) => h("span", { class: `state ${s ?? "none"}` }, STATE_LABEL[s ?? "none"]);
+const finishedSet = () => new Set(Object.keys(P.finished()));
+
+/** Learn's first screen: your current question, the skills you're building, the next review, and the ways in. */
+async function overview(ctx, data) {
+  const { view } = ctx;
+  const { course, index, specs, manifest } = data;
+  const nextId = nextLesson(course, new Set(Object.keys(index.lessons)), finishedSet());
+  const spec = nextId ? specs.get(nextId) : null;
+  const recs = P.skillRecords();
+  const sess = P.savedSession(), todayDone = sess?.day === localToday() && sess.done;
+  const current = spec ? h("section", { class: "card question-card", "aria-labelledby": "cq-h" },
+    h("p", { class: "k" }, `Your current question · Unit ${spec.unit.n}`),
+    h("h2", { id: "cq-h", class: "sess-title" }, m(spec.unit.question)),
+    h("p", { class: "sess-q" }, m(spec.title), " ", h("span", { class: "note" }, `· ${index.lessons[spec.id]?.minutes ?? 8} min`)),
+    h("div", { class: "actions" }, todayDone ? h("a", { class: "btn primary", href: `#/learn/lesson/${spec.id}` }, "Study it now") : h("a", { class: "btn primary", href: "#/session" }, "Continue"),
+      h("a", { class: "btn", href: "#/learn/map" }, "Skill map")))
+    : h("section", { class: "card question-card" }, h("p", { class: "k" }, "Your current question"), h("p", {}, "You've studied every lesson written so far. Practice keeps them fresh; new lessons arrive in batches."));
+
+  // Skills you've started, most advanced last; then a summary.
+  const started = course.skills.filter((s) => recs[s.id] && recs[s.id].state !== "none");
+  const counts = stateCounts(recs, course.skills.map((s) => s.id));
+  const skillsBox = h("section", { "aria-labelledby": "sk-h" }, h("h2", { class: "section-title", id: "sk-h" }, "Skills you're building"),
+    started.length ? h("ul", { class: "skill-states" }, started.slice(0, 8).map((s) => h("li", {}, h("span", {}, s.label), stateChip(recs[s.id].state))))
+      : h("p", { class: "note" }, "Each lesson builds one or two skills. They move from Introduced to Practicing, Understood and Retained as you show them on new problems, not when you finish a lesson."),
+    started.length ? h("p", { class: "note" }, ["introduced", "practicing", "understood", "retained"].filter((k) => counts[k]).map((k) => `${counts[k]} ${STATE_LABEL[k].toLowerCase()}`).join(" · ")) : null);
+
+  const items = await loadItems().catch(() => ({}));
+  if (!ctx.alive()) return;
+  const due = dueSkills(P.schedule(), localToday()).filter((s) => items[s]?.length);
+  const nd = nextDue(P.schedule(), localToday());
+  const reviewBox = h("a", { class: "card review-card", href: "#/learn/practice" },
+    h("b", {}, due.length ? `Review · ${Math.min(due.length, PRACTICE)} question${due.length === 1 ? "" : "s"} due` : "Practice and review"),
+    h("span", {}, due.length ? "Varied questions on skills you've learned, mixed across areas." : nd ? `Next review: ${nd.date === localToday() ? "today" : fmtShort(nd.date)} · ${nd.count} skill${nd.count === 1 ? "" : "s"}` : "Starts after your first lesson."));
+
+  const legacy = P.legacyDone();
+  const oldNote = legacy.length ? h("p", { class: "note" }, `From the old course you finished ${legacy.length} lesson${legacy.length === 1 ? "" : "s"} (${legacy.map((id) => manifest.entries.find((e) => e.id === id)?.title).filter(Boolean).join(", ")}). They were rewritten, so they don't count as skills; their archived versions and your notes are still `, h("a", { href: `#/learn/archive/${legacy[0]}` }, "here"), ".") : null;
+
+  view.append(...kids(current, reviewBox, skillsBox,
+    h("h2", { class: "section-title" }, "Explore"),
+    h("nav", { class: "ways", "aria-label": "Learn" },
+      [["#/learn/map", "Skill map", "5 areas · 12 units · 96 lessons"], ["#/learn/glossary", "Glossary", "Every term, with where it's taught"],
+        ["#/learn/reference", "Reference library", `${Object.keys(index.references).length} of ${manifest.entries.filter((e) => e.reference).length} topics written`],
+        ["#/learn/club", "Journal club", `${Object.keys(index.clubs ?? {}).length} session${Object.keys(index.clubs ?? {}).length === 1 ? "" : "s"}`]]
+        .map(([href, t, mm]) => h("a", { class: "hook-row", href }, h("span", { class: "t" }, t), h("span", { class: "m" }, icon("next")), h("span", { class: "k" }, mm)))),
+    oldNote));
 }
 
-/** Review: a short session of due questions (missed and overdue first), with what's left and when the next is due. */
-function review(ctx) {
-  const { view, sync } = ctx;
-  const box = h("div", {});
-  view.append(h("h2", { class: "title" }, "Review"), box);
-  const nextLessonLink = () => {
-    const t = curriculum.tracks.map((x) => ({ t: x, l: nextOf(sync, x) })).find((x) => x.l);
-    return t ? h("a", { class: "btn primary", href: `#/learn/lesson/${t.l.id}` }, `Next lesson: ${t.l.title}`) : null;
+/** The skill map: skills by area with their state, or units with their lessons. */
+function skillMap(ctx, data) {
+  const { view } = ctx;
+  const { course, index, specs } = data;
+  const recs = P.skillRecords(), fin = finishedSet();
+  let mode = sessionStorage.getItem("potd.mapMode") ?? "skills";
+  const seg = h("div", { class: "segmented wide", role: "group", "aria-label": "Show" });
+  const body = h("div", {});
+  const lessonRow = (l) => {
+    const written = !!index.lessons[l.id];
+    return h("a", { class: "item lesson-row" + (written ? "" : " coming"), href: `#/learn/lesson/${l.id}` },
+      h("div", { class: "t" }, fin.has(l.id) ? h("span", { class: "done" }, icon("check"), h("span", { class: "sr-only" }, "Finished: ")) : null, m(l.title), l.case ? h("span", { class: "tag" }, "case") : null),
+      h("div", { class: "m" }, [written ? `ready · ${index.lessons[l.id].minutes} min` : "coming", l.skills.map((s) => skillOf(course, s)?.label).join("; ")].join(" · ")));
   };
   const draw = () => {
-    const { session, due, nextDue } = reviewSession(srs(), today());
-    if (!session.length) {
-      box.replaceChildren(...kids(h("p", { class: "empty" }, "Nothing due. You're all caught up."),
-        nextDue ? h("p", { class: "note" }, `Next review: ${fmtShort(nextDue.date)} (${nextDue.count} question${nextDue.count === 1 ? "" : "s"}).`)
-          : h("p", { class: "note" }, "Questions from lesson quizzes come back here on a spaced schedule."),
-        h("div", { class: "actions" }, nextLessonLink(), h("a", { class: "btn", href: "#/learn" }, "Back to Learn"))));
+    seg.replaceChildren(...[["skills", "Skills"], ["units", "Units"]].map(([k, t]) => h("button", { class: "seg", "aria-pressed": String(mode === k), onclick: () => { mode = k; sessionStorage.setItem("potd.mapMode", k); draw(); } }, t)));
+    if (mode === "skills") {
+      body.replaceChildren(...course.areas.map((a) => {
+        const sk = course.skills.filter((s) => s.area === a.id);
+        const n = sk.filter((s) => (recs[s.id]?.state ?? "none") !== "none").length;
+        return h("details", { class: "unit", open: n > 0 },
+          h("summary", {}, h("h3", {}, a.label), h("span", { class: "count" }, `${n}/${sk.length}`)),
+          ...sk.map((s) => {
+            const teach = lessonsOf(course).filter((l) => l.skills.includes(s.id));
+            const first = teach.find((l) => index.lessons[l.id]) ?? teach[0];
+            return h("a", { class: "item skill-row", href: `#/learn/lesson/${first.id}` }, h("div", { class: "t" }, s.label, stateChip(recs[s.id]?.state)),
+              h("div", { class: "m" }, teach.map((l) => `${l.id.toUpperCase()}${index.lessons[l.id] ? "" : " (coming)"}`).join(" · ")));
+          }));
+      }));
+    } else {
+      body.replaceChildren(...course.units.map((u) => {
+        const w = u.lessons.filter((l) => index.lessons[l.id]).length;
+        return h("details", { class: "unit", open: u.lessons.some((l) => course.pilot.includes(l.id) && !fin.has(l.id) && index.lessons[l.id]) },
+          h("summary", {}, h("h3", {}, `${u.n}. ${u.title}`), h("span", { class: "count", "aria-label": `${w} of 8 written` }, `${w}/8`)),
+          h("p", { class: "unit-q" }, m(u.question)), ...u.lessons.map(lessonRow));
+      }));
+    }
+  };
+  draw();
+  view.append(h("p", { class: "track-blurb" }, "Not a strict sequence: each lesson lists its short prerequisites, and any written lesson can be opened."), seg, body);
+}
+
+/** Practice: a round of varied review questions from due skills (or, with none due, the least recently reviewed). */
+async function practice(ctx, data) {
+  const { view } = ctx;
+  const items = await loadItems().catch(() => ({}));
+  if (!ctx.alive()) return;
+  const box = h("div", {});
+  view.append(box);
+  const areaOf = (s) => skillOf(data.course, s)?.area;
+  const draw = (extra = false) => {
+    const sched = P.schedule(), d = localToday();
+    let queue = reviewQueue(sched, items, areaOf, d, PRACTICE);
+    if (!queue.length && extra) {
+      const known = Object.keys(sched).filter((s) => items[s]?.length).sort((a, b) => String(sched[a].last ?? "").localeCompare(String(sched[b].last ?? ""))).slice(0, PRACTICE);
+      queue = known.map((skill) => ({ skill, item: pickItem(sched[skill], items[skill]) }));
+    }
+    if (!queue.length) {
+      const nd = nextDue(sched, d);
+      box.replaceChildren(h("p", { class: "empty" }, Object.keys(sched).length ? "Nothing due. You're caught up." : "Nothing to review yet: skills join the schedule when a lesson introduces them."),
+        nd ? h("p", { class: "note" }, `Next review: ${fmtShort(nd.date)} (${nd.count} skill${nd.count === 1 ? "" : "s"}).`) : null,
+        h("div", { class: "actions" }, Object.keys(sched).length ? h("button", { class: "btn primary", onclick: () => draw(true) }, "Practice anyway") : null, h("a", { class: "btn", href: "#/learn" }, "Back to Learn")));
       return;
     }
-    let left = session.length, right = 0;
-    const count = h("p", { class: "note session-count", role: "status" });
-    const setCount = () => { count.textContent = `${session.length - left} of ${session.length} answered${due > session.length ? ` · ${due - session.length} more due after this` : ""}`; };
-    setCount();
+    let left = queue.length, right = 0;
+    const count = h("p", { class: "note session-count", role: "status" }, `0 of ${queue.length} answered`);
     const end = h("div", {});
-    box.replaceChildren(count,
-      ...session.map(([id, c]) => {
-        const lessonId = id.split("#")[0], found = findLesson(lessonId);
-        const link = found ? h("a", { class: "link from-lesson", href: `#/learn/lesson/${lessonId}` }, `From ${label(lessonId)}: ${found.lesson.title}`, icon("next")) : null;
-        return question(c.q, id, (ok) => {
-          right += ok ? 1 : 0;
-          left--; setCount();
-          if (left) return;
-          const after = reviewSession(srs(), today());
-          end.replaceChildren(h("p", { class: "result" }, `Session done: ${right} of ${session.length} right.`),
-            h("p", { class: "note" }, after.due ? `${after.due} question${after.due === 1 ? "" : "s"} still due. Another short session, or stop here: they wait.` : "That's everything due today."),
-            h("div", { class: "actions" },
-              after.due ? h("button", { class: "btn primary", onclick: () => { draw(); scrollTo(0, 0); } }, `Another ${Math.min(SESSION, after.due)}`) : nextLessonLink(),
-              h("a", { class: "btn", href: "#/learn" }, "Back to Learn")));
-          announce(`Session done: ${right} of ${session.length} right.`);
-        }, link);
-      }),
-      end);
+    box.replaceChildren(count, ...queue.map(({ skill, item }, i) => h("div", { class: "practice-item" },
+      h("p", { class: "note skill-line" }, h("b", {}, skillOf(data.course, skill)?.label ?? skill), item.kind !== "recall" ? ` · ${item.kind}` : ""),
+      reviewItem(item, { label: `Question ${i + 1}`, onDone: (r) => {
+        P.reviewed(skill, item, r);
+        right += r.ok && !r.hinted ? 1 : 0;
+        count.textContent = `${queue.length - --left} of ${queue.length} answered`;
+        if (left) return;
+        const lesson = item.lesson ?? item.id.split(":")[0];
+        announce(`Round done: ${right} of ${queue.length}.`);
+        end.replaceChildren(h("p", { class: "result" }, `Round done: ${right} of ${queue.length} without help.`),
+          h("p", { class: "note" }, "Missed ones come back tomorrow, with a different question."),
+          h("div", { class: "actions" }, h("button", { class: "btn primary", onclick: () => { draw(true); scrollTo(0, 0); } }, "Another round"), h("a", { class: "btn", href: `#/learn/lesson/${lesson}` }, "Revisit the lesson"), h("a", { class: "btn", href: "#/learn" }, "Back to Learn")));
+      } }))), end);
   };
   draw();
 }
 
-/**
- * Today's Continue learning card: the next lesson of each track (readiness, minutes) and a short
- * review. Options, not a to-do list. Filled in after the paper has rendered; hidden if empty.
- */
-export function learnHook(ctx) {
-  const box = h("section", { class: "card learn-hook", "aria-labelledby": "learn-hook-h" });
-  (async () => {
-    try { await Promise.all([loadCourse(ctx.sync), ctx.meReady]); } catch { return; }
-    const rows = [];
-    for (const t of curriculum.tracks) {
-      const next = nextOf(ctx.sync, t);
-      if (!next) continue;
-      const r = await readiness(ctx.sync, next.id);
-      rows.push(h("a", { class: `hook-row ${t.id}`, href: `#/learn/lesson/${next.id}` },
-        h("span", { class: "k" }, `${t.title} · ${label(next.id)}`), h("span", { class: "t" }, next.title), h("span", { class: "m" }, r.replace("ready · ", ""))));
-    }
-    const { session, due } = reviewSession(srs(), today());
-    if (due) rows.push(h("a", { class: "hook-row review", href: "#/learn/review" }, h("span", { class: "k" }, "Review"), h("span", { class: "t" }, `A short review · ${session.length} question${session.length === 1 ? "" : "s"}`), h("span", { class: "m" }, `${due} due`)));
-    if (!ctx.alive() || !rows.length) return;
-    box.replaceChildren(h("h3", { class: "hook-head", id: "learn-hook-h" }, "Continue learning"), h("p", { class: "note" }, "Pick one, if you have a few minutes."), ...rows);
-  })();
-  return box;
+/** The glossary: every term from lessons, reference topics, journal clubs and paper topics, with where it's taught. */
+async function glossary(ctx) {
+  const { view } = ctx;
+  const terms = await loadGlossary().catch(() => []);
+  if (!ctx.alive()) return;
+  const input = h("input", { class: "field search", type: "search", id: "gl-q", placeholder: `Search ${terms.length} terms`, autocomplete: "off" });
+  const list = h("dl", { class: "glossary big" });
+  const link = (f) => f.kind === "lesson" ? `#/learn/lesson/${f.id}` : f.kind === "reference" ? `#/learn/ref/${f.id}` : f.kind === "club" ? `#/session/club/${f.id}` : `#/learn/concept/${f.id}`;
+  const draw = () => {
+    const q = input.value.trim().toLowerCase();
+    const hits = terms.filter((t) => !q || t.term.toLowerCase().includes(q) || t.definition.toLowerCase().includes(q));
+    list.replaceChildren(...hits.flatMap((t) => [h("dt", {}, t.term), h("dd", {}, ...inline(t.definition),
+      h("span", { class: "from" }, t.from.map((f, i) => [i ? " · " : " ", h("a", { href: link(f) }, f.kind === "concept" ? "papers on this" : m(f.title))])))]));
+    if (!hits.length) list.replaceChildren(h("p", { class: "empty" }, `No term matches “${input.value}”.`));
+  };
+  input.addEventListener("input", draw);
+  view.append(h("label", { class: "sr-only", for: "gl-q" }, "Search the glossary"), input, list);
+  draw();
+}
+
+/** The Reference library: optional topics from the old syllabus, in the new format; written ones first. */
+function referenceList(ctx, data) {
+  const { view } = ctx;
+  const { manifest, index } = data;
+  const refs = manifest.entries.filter((e) => e.reference);
+  const input = h("input", { class: "field search", type: "search", id: "ref-q", placeholder: "Search topics", autocomplete: "off" });
+  const list = h("div", {});
+  const draw = () => {
+    const q = input.value.trim().toLowerCase();
+    const hit = refs.filter((e) => !q || `${e.title} ${e.unitTitle}`.toLowerCase().includes(q));
+    const written = hit.filter((e) => index.references[e.reference]), later = hit.filter((e) => !index.references[e.reference]);
+    const row = (e) => h("a", { class: "item" + (index.references[e.reference] ? "" : " coming"), href: `#/learn/ref/${e.reference}` },
+      h("div", { class: "t" }, e.title), h("div", { class: "m" }, [e.track === "ml" ? "ML" : "Biology", e.unitTitle, index.references[e.reference] ? "ready" : "coming"].join(" · ")));
+    list.replaceChildren(...kids(written.length ? [h("h2", { class: "section-title month" }, "Ready"), written.map(row)] : null,
+      later.length ? [h("h2", { class: "section-title month" }, "Coming, in batches"), later.map(row)] : null));
+  };
+  input.addEventListener("input", draw);
+  view.append(h("p", { class: "track-blurb" }, "Topics that aren't core lessons, kept as short interactive references: a mechanism, a worked example, a check and a glossary."), h("label", { class: "sr-only", for: "ref-q" }, "Search reference topics"), input, list);
+  draw();
+}
+
+function clubList(ctx, data) {
+  const { view } = ctx;
+  const clubs = Object.entries(data.index.clubs ?? {}).sort((a, b) => b[1].date.localeCompare(a[1].date));
+  const done = P.clubsDone();
+  view.append(h("p", { class: "track-blurb" }, "Paper first: predict what would convince you, inspect the evidence, learn the missing idea, critique, and give a one-sentence verdict."),
+    clubs.length ? clubs.map(([id, c]) => h("a", { class: "item", href: `#/session/club/${id}` }, h("div", { class: "t" }, done[id] ? h("span", { class: "done" }, icon("check")) : null, m(c.title)), h("div", { class: "m" }, `${fmtShort(c.date)} · ${done[id] ? `done ${fmtShort(done[id])}` : "12 min"}`)))
+      : h("p", { class: "empty" }, "No journal clubs yet. One is written when a paper is a strong teaching case."));
+}
+
+/** A lesson's own page: everything, interactive, at your pace (the deeper material in a fold); or its spec if not written yet. */
+async function lessonPage(ctx, data, id) {
+  const { view } = ctx;
+  const spec = data.specs.get(id);
+  const L = await loadLesson(id);
+  if (!ctx.alive()) return;
+  const from = oldEntriesFor(data.manifest, id);
+  const kicker = h("p", { class: "chips kicker" }, h("span", { class: "chip venue" }, `Unit ${spec.unit.n} · ${spec.unit.title}`), L ? h("span", { class: "chip" }, `${L.minutes} min`) : h("span", { class: "chip" }, "coming"));
+  const pre = spec.prerequisites.map((p) => data.specs.get(p)).filter(Boolean);
+  const preBox = pre.length ? h("details", { class: "fold prereq" }, h("summary", {}, "Before this", h("span", { class: "hint" }, pre.map((p) => p.title).join(" · "))),
+    ...pre.map((p) => h("div", { class: "prereq-item" }, h("p", {}, h("b", {}, m(p.title))), h("p", { class: "note" }, m(p.objective)), data.index.lessons[p.id] ? h("a", { class: "link", href: `#/learn/lesson/${p.id}` }, "Open it", icon("next")) : null))) : null;
+  const oldBox = from.length ? h("details", { class: "fold" }, h("summary", {}, "From the old course", h("span", { class: "hint" }, `${from.length} topic${from.length === 1 ? "" : "s"}`)),
+    h("ul", { class: "plain" }, from.map((e) => h("li", {}, e.title, " · ", e.disposition === "rewritten" ? "rewritten as this lesson" : "merged into it", e.written ? [" · ", h("a", { href: `#/learn/archive/${e.id}` }, "archived version")] : null, e.reference ? [" · ", h("a", { href: `#/learn/ref/${e.reference}` }, "reference topic")] : null)))) : null;
+  if (!L) {
+    view.append(...kids(kicker, h("h2", { class: "title" }, m(spec.title)), h("p", { class: "tldr" }, m(spec.question)),
+      h("p", {}, h("b", {}, "You'll be able to: "), m(spec.objective)),
+      h("p", { class: "note" }, "Not written yet. Lessons are written in batches and appear here (and in your morning session) once they pass the checks."),
+      preBox, oldBox));
+    return;
+  }
+  const href = `#/learn/lesson/${id}`, meta = { title: L.title, venue: `Unit ${spec.unit.n}`, date: null, kind: "lesson" };
+  const notes = notesBox(href, meta);
+  const lookup = await termLookup(L.glossary);
+  const answers = {};
+  const onAnswer = (k, a, b) => {
+    answers[k] = a;
+    if (b.type === "workedExample") P.introduce(L.skills);
+    else if (b.type === "fadedExample") P.attempt(L.skills, { item: `${L.id}:faded`, ok: a.ok, hinted: a.hinted, independent: !P.finished()[L.id] });
+    else if (b.type === "check" && !a.ok) P.recordMiss(L.id, b.misconception);
+  };
+  const core = L.blocks.map((b, i) => (b.deep ? null : block(b, i, { key: `${id}:page`, glossary: lookup, answers, onAnswer })));
+  const deep = L.blocks.map((b, i) => (b.deep ? block(b, i, { key: `${id}:page`, glossary: lookup, answers, onAnswer }) : null)).filter(Boolean);
+  const body = h("div", { class: "lesson-body" },
+    h("section", { class: "block opening" }, h("p", { class: "lede" }, ...inline(L.opening.scenario)),
+      L.opening.data ? block({ type: "diagram", template: "table", data: L.opening.data, caption: L.opening.data.illustrative ? "Illustrative numbers." : `Data: ${L.opening.data.source}`, alt: "The opening numbers." }, 0, { key: id }) : null,
+      choice(L.opening.prediction, { key: `${id}:predict`, label: "Predict first" })),
+    ...core.filter(Boolean),
+    deep.length ? h("details", { class: "fold deeper" }, h("summary", {}, "Go deeper", h("span", { class: "hint" }, "mechanism, data, code")), ...deep) : null,
+    transfer(L.transfer, { key: `${id}:page`, onAnswer: (a) => P.attempt(L.skills, { item: `${L.id}:transfer`, ok: a.ok, hinted: !!a.hinted, independent: true }) }),
+    applyToWork(L.applyToWork, { saved: P.notebook().checks.some((c) => c.from === L.id), onSave: (text) => { P.saveCheck(text, L.id, L.title); toast("Saved to Library → Notebook."); } }),
+    teachBack(L.teachBack, { prior: null, onSave: (r) => { if (r.text) P.saveEntry({ kind: "teachBack", ref: L.id, title: L.title, prompt: L.teachBack.prompt, text: r.text, rating: `${r.points.length}/${L.teachBack.essentialPoints.length}` }); } }),
+    h("h3", { class: "section-title" }, "Glossary"), glossaryList(L.glossary),
+    h("h3", { class: "section-title" }, "Sources"), sourceList(L.sources));
+  view.append(...kids(kicker, h("h2", { class: "title" }, m(L.title)), h("p", { class: "tldr" }, m(L.question)),
+    h("p", { class: "objective" }, h("b", {}, "You'll be able to: "), m(L.objective)),
+    h("p", { class: "chips" }, L.skills.map((s) => h("span", { class: "chip" }, skillOf(data.course, s)?.label, " · ", STATE_LABEL[P.skillRecords()[s]?.state ?? "none"]))),
+    preBox, body, notes.el, oldBox,
+    h("p", { class: "note" }, `Written with ${[...new Set(Object.values(L.meta?.models ?? {}))].join(" and ") || "AI"} from a hand-made brief, then checked: the schema, every worked number recomputed (${L.meta?.numeric?.checked ?? 0}), a scientific critique${L.meta?.critique?.repaired ? " and a repair" : ""}${L.meta?.review ? `, and an editorial read (${L.meta.review})` : ""}. Check the sources for anything important.`)));
+  enableHighlights(body, href, meta, notes.redraw);
+}
+
+/** A reference topic, or what it will cover. */
+async function referencePage(ctx, data, id) {
+  const { view } = ctx;
+  const entry = data.manifest.entries.find((e) => e.reference === id);
+  if (!entry) { view.append(h("p", { class: "empty" }, "There's no such topic.")); return; }
+  const R = await loadReference(id);
+  if (!ctx.alive()) return;
+  const related = [entry.target, entry.related].filter(Boolean).map((x) => data.specs.get(x)).filter(Boolean);
+  const relBox = related.length ? [h("h3", { class: "section-title" }, "Core lesson"), related.map((l) => h("a", { class: "item", href: `#/learn/lesson/${l.id}` }, h("div", { class: "t" }, m(l.title)), h("div", { class: "m" }, data.index.lessons[l.id] ? "ready" : "coming")))] : null;
+  const kicker = h("p", { class: "chips kicker" }, h("span", { class: "chip venue" }, "Reference"), h("span", { class: "chip" }, entry.unitTitle));
+  if (!R) {
+    view.append(...kids(kicker, h("h2", { class: "title" }, entry.title), h("p", { class: "tldr" }, entry.focus),
+      h("p", { class: "note" }, "Not written yet: reference topics are written in batches after the core lessons."),
+      entry.written ? h("p", {}, h("a", { class: "link", href: `#/learn/archive/${entry.id}` }, "Read the archived version from the old course", icon("next"))) : null, relBox));
+    return;
+  }
+  const lookup = await termLookup(R.glossary);
+  view.append(...kids(kicker, h("h2", { class: "title" }, R.title), h("p", { class: "tldr" }, ...inline(R.summary)),
+    h("div", { class: "lesson-body" }, R.blocks.map((b, i) => block(b, i, { key: id, glossary: lookup }))),
+    h("h3", { class: "section-title" }, "Glossary"), glossaryList(R.glossary),
+    R.sources.length ? [h("h3", { class: "section-title" }, "Sources"), sourceList(R.sources)] : null, relBox,
+    entry.written ? h("p", { class: "note" }, h("a", { href: `#/learn/archive/${entry.id}` }, "The archived version from the old course")) : null));
+}
+
+/** An old written lesson, read-only, with where its topic went. */
+async function archivePage(ctx, data, oldId) {
+  const { view } = ctx;
+  const entry = data.manifest.entries.find((e) => e.id === oldId);
+  let L = null;
+  try { L = await getJSON(`data/learn/${oldId}.json`); } catch { /* not written */ }
+  if (!ctx.alive()) return;
+  if (!entry) { view.append(h("p", { class: "empty" }, "There's no such lesson.")); return; }
+  const now = entry.target ? data.specs.get(entry.target) : null;
+  const banner = h("div", { class: "warn archive-banner" }, h("p", {}, h("b", {}, "Archived. "), "This lesson is from the old two-track course and is no longer maintained."),
+    h("p", {}, now ? ["Its topic is now ", entry.disposition === "rewritten" ? "the core lesson " : "part of the core lesson ", h("a", { href: `#/learn/lesson/${now.id}` }, now.title), entry.reference ? [", with details in the ", h("a", { href: `#/learn/ref/${entry.reference}` }, "Reference library")] : null, "."]
+      : ["Its topic is in the ", h("a", { href: `#/learn/ref/${entry.reference}` }, "Reference library"), "."]));
+  const href = `#/learn/archive/${oldId}`, notes = notesBox(href, { title: entry.title, venue: "Archived lesson", date: null, kind: "lesson" });
+  if (!L?.sections) { view.append(banner, h("h2", { class: "title" }, entry.title), h("p", { class: "tldr" }, entry.focus), notes.el); return; }
+  view.append(banner, h("h2", { class: "title" }, L.title),
+    h("div", { class: "lesson-body archived" }, h("p", { class: "tldr" }, ...inline(L.summary)), ...L.sections.flatMap((s) => [h("h3", { class: "lesson-h" }, s.heading), ...rich(s.body)])),
+    notes.el);
+}
+
+/** A paper topic: its definition, the core lessons that teach it, and papers about it. */
+async function conceptPage(ctx, data, id) {
+  const { view } = ctx;
+  const c = conceptById(id);
+  if (!c) { view.append(h("p", { class: "empty" }, "There's no such concept.")); return; }
+  const lessons = lessonsOf(data.course).filter((l) => l.concepts?.includes(id)).sort((a, b) => Number(!data.index.lessons[a.id]) - Number(!data.index.lessons[b.id])).slice(0, 6);
+  let papers = [];
+  try { papers = (await loadArchive()).filter((p) => (p.tags ?? topicTags(p).map((t) => t.id)).includes(id)).slice(0, 8); } catch { /* offline */ }
+  if (!ctx.alive()) return;
+  view.append(...kids(h("p", { class: "chips kicker" }, h("span", { class: "chip venue" }, KIND_LABEL[c.kind])),
+    h("h2", { class: "title" }, c.label[0].toUpperCase() + c.label.slice(1)), h("p", { class: "tldr" }, c.def),
+    h("h3", { class: "section-title" }, "Lessons"),
+    lessons.length ? lessons.map((l) => h("a", { class: "item", href: `#/learn/lesson/${l.id}` }, h("div", { class: "t" }, m(l.title)), h("div", { class: "m" }, data.index.lessons[l.id] ? "ready" : "coming"))) : h("p", { class: "note" }, "No core lesson covers this one directly."),
+    h("h3", { class: "section-title" }, "Papers"),
+    papers.length ? papers.map((p) => h("a", { class: "item", href: `#/day/${p.date}${p.also == null ? "" : `/${p.also}`}` }, h("div", { class: "t" }, p.title), h("div", { class: "m" }, [fmtShort(p.date), p.venue].join(" · ")))) : h("p", { class: "note" }, "No papers on this yet.")));
 }

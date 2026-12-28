@@ -3,14 +3,15 @@
 // on iOS is resumed rather than reopened, so it also asks for a new version each time it comes
 // back to the screen: a new deploy arrives within one app switch. If you're mid-quiz or typing,
 // it doesn't reload under you; a small "Update ready" chip waits (and the next page change reloads).
+// In a session, nothing is lost either way (answers are saved as you go), but it waits there too.
 import { h } from "./dom.js";
 
 const KEY = "potd.swReload";
 
-/** Answered part of a lesson's quiz but not all of it, in a review session, or typing in a field. */
+/** In a session or practice round, partway through a lesson's questions, or typing in a field. */
 function busy() {
-  const quiz = !!document.querySelector(".q[data-answered]") && !!document.querySelector(".q:not([data-answered])")
-    || location.hash.startsWith("#/learn/review") && !!document.querySelector(".q");
+  const quiz = location.hash.startsWith("#/session") || location.hash.startsWith("#/learn/practice") && !!document.querySelector(".q")
+    || !!document.querySelector(".q[data-answered]") && !!document.querySelector(".q:not([data-answered])");
   const a = document.activeElement;
   const typing = !!a?.matches?.("textarea:not([readonly]), input:not([type]), input[type=text], input[type=search], [contenteditable]");
   return quiz || typing || [...document.querySelectorAll("textarea.field")].some((t) => t.value.trim());

@@ -4,8 +4,7 @@
 //
 // Writes data/summaries/<safe key>.json with { status: "ok" | "nofulltext" | "failed", ... }; a failure
 // also records why and exits non-zero (after writing), so the app can say so and the run turns red.
-// Summaries come only from open full text (never the abstract). Lessons on demand use
-// scripts/learn.mjs --only <id>.
+// Summaries come only from open full text (never the abstract).
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { fullText, summarize } from "./lib/papers.mjs";
 

@@ -600,6 +600,31 @@ async function writeClub(date) {
 
 // ---------------------------------------------------------------- run
 
+// --publish-work <id> [--patch file.json]: editorial publishing. Takes the last saved stage of a core
+// lesson's work file, applies a hand-written patch ({ "blocks[2].text": "…", "insertBlocks": [{ at, block }] }),
+// runs every deterministic check, and publishes it marked as edited by hand. No AI.
+if (arg("--publish-work")) {
+  const id = arg("--publish-work"), spec = specs.get(id), w = readJSON(workPath(id));
+  const st = w.stages;
+  let content = st.repair2?.out ?? st.repair?.out ?? { ...st.draft.out, ...st.items.out };
+  content = structuredClone(content);
+  const patch = arg("--patch") ? JSON.parse(readFileSync(arg("--patch"), "utf8")) : {};
+  for (const { at, block } of (patch.insertBlocks ?? []).sort((a, b) => b.at - a.at)) content.blocks.splice(at, 0, block);
+  for (const [path, v] of Object.entries(patch.set ?? {})) {
+    const keys = path.replace(/\[(\d+)\]/g, ".$1").split(".");
+    let o = content;
+    for (const k of keys.slice(0, -1)) o = o[k];
+    o[keys.at(-1)] = v;
+  }
+  const doc = assemble(spec, content, readJSON(`data/lessons/${id}.json`, null));
+  const p = problemsOf(doc, (L) => validateLesson(L, { course, sources: catalog }));
+  if (p.errors.length) { console.error(p.errors.join("\n")); process.exit(1); }
+  w.stages.editorial = { at: new Date().toISOString(), model: "hand", out: content };
+  finish(w, doc, p, { verdict: "publish", summary: patch.note ?? "edited by hand", issues: [] }, { publish: (d) => writeJSON(`data/lessons/${id}.json`, { ...d, meta: { ...d.meta, review: patch.note ?? "edited by hand" } }) });
+  reindex();
+  process.exit(0);
+}
+
 // --print-prompt <id>: show a lesson's draft prompt (to read and improve it) and stop.
 if (arg("--print-prompt")) { const sp = specs.get(arg("--print-prompt")); console.log(draftPrompt(sp, brief(sp.id))); process.exit(0); }
 

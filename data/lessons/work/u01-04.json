@@ -1410,6 +1410,470 @@
      }
     ]
    }
+  },
+  "editorial": {
+   "at": "2026-12-28T07:59:01.044Z",
+   "model": "hand",
+   "out": {
+    "minutes": 8,
+    "opening": {
+     "scenario": "You are examining droplet scRNA-seq data from PBMC 3k. The marker gene `CD8A` reads zero in 51.3% of CD8 T cells, even though those cells belong to the cluster defined by that marker.",
+     "data": {
+      "columns": [
+       "Gene",
+       "Cell Type",
+       "Cells",
+       "Mean UMI",
+       "Observed Zero",
+       "Poisson Expected Zero"
+      ],
+      "rows": [
+       [
+        "CD8A",
+        "CD8 T cells",
+        316,
+        0.835,
+        0.513,
+        0.451
+       ],
+       [
+        "MS4A1",
+        "B cells",
+        342,
+        2.21,
+        0.14,
+        0.151
+       ],
+       [
+        "CD14",
+        "CD14+ Monocytes",
+        480,
+        1.66,
+        0.338,
+        0.238
+       ]
+      ],
+      "source": "pbmc3k"
+     },
+     "prediction": {
+      "prompt": "Are those CD8 T cells with zero counts not expressing CD8A?",
+      "choices": [
+       "Yes, those cells lack expression entirely.",
+       "Many zeros are expected from sampling.",
+       "The cluster annotation must be wrong.",
+       "Ambient RNA caused complete dropouts."
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "Not quite. Single-cell capture is inefficient; moderate expression frequently yields zero captured molecules by chance.",
+       "Correct. At this mean expression level, stochastic sampling alone generates a large fraction of zeros.",
+       "Not quite. Even within a true homogeneous cell type, low capture efficiency produces many zeros.",
+       "Not quite. Ambient RNA typically adds counts rather than causing complete transcript dropouts."
+      ],
+      "misconception": "Zero means the gene is off in that cell."
+     }
+    },
+    "blocks": [
+     {
+      "type": "explanation",
+      "status": "established",
+      "text": "A zero count simply means no molecule of that gene was captured and counted in that specific cell. Because single-cell RNA sequencing captures only a small fraction of transcripts, a gene expressed at a moderate level is frequently missed purely by chance during the physical capture process. Understanding this baseline sampling limitation is vital for interpreting single-cell measurements correctly across diverse experimental conditions.\n\nAssuming Poisson sampling given the true expression, the probability of observing a zero is $P(0) = \\exp(-\\lambda)$, where $\\lambda$ is the expected count in that cell, calculated as the gene's share of transcripts multiplied by the cell's library size. Consequently, a cell with a small library size has a higher mathematical chance of yielding a zero for the exact same underlying expression level than a cell with a large library size.",
+      "terms": [
+       "sampling zero",
+       "Poisson sampling",
+       "library size"
+      ],
+      "deep": false
+     },
+     {
+      "type": "explanation",
+      "status": "empirical",
+      "text": "Extensive empirical evaluations by Svensson (2020) and subsequent benchmarking studies demonstrate that in UMI-based droplet scRNA-seq data, the fraction of zeros observed per gene is remarkably consistent with sampling expectations from standard count models. These datasets do not require special zero-inflation parameters once cell types are properly separated and not artificially pooled. When different cell types with distinct expression profiles are lumped into a single cluster, the resulting mixture creates an apparent excess of zeros that mimics biological zero inflation.\n\nTherefore, what is frequently termed 'dropout' in UMI droplet assays is primarily standard sampling noise rather than a distinct physical failure mode of the measurement instrument (Sarkar and Stephens 2021).",
+      "terms": [
+       "zero inflation",
+       "dropout"
+      ],
+      "deep": false
+     },
+     {
+      "type": "explanation",
+      "status": "established",
+      "terms": [
+       "pseudobulk"
+      ],
+      "text": "So what *would* show that a gene is off in a cell? A zero is evidence in proportion to how unlikely it would be if the gene were expressed. If the expected count is high, say $\\lambda = 4$, a zero has probability $e^{-4} \\approx 0.018$ under Poisson sampling, so many such zeros are hard to explain by chance. If $\\lambda = 0.4$, a zero happens two times in three and says almost nothing.\n\nStronger evidence comes from aggregating: summing counts over many cells of one population (a pseudobulk profile) shows whether the population expresses the gene at all. For single cells, an orthogonal measurement such as single-molecule FISH or protein staining is needed. And even then, absent RNA does not prove absent protein, which can outlive its mRNA."
+     },
+     {
+      "type": "diagram",
+      "template": "table",
+      "data": {
+       "columns": [
+        "Gene",
+        "Cell Type",
+        "Mean UMI",
+        "Observed Zero",
+        "Poisson Expected Zero"
+       ],
+       "rows": [
+        [
+         "CD8A",
+         "CD8 T cells",
+         0.835,
+         0.513,
+         0.451
+        ],
+        [
+         "MS4A1",
+         "B cells",
+         2.21,
+         0.14,
+         0.151
+        ],
+        [
+         "CD14",
+         "CD14+ Monocytes",
+         1.66,
+         0.338,
+         0.238
+        ]
+       ],
+       "source": "pbmc3k"
+      },
+      "caption": "Observed versus Poisson-expected zero fractions for marker genes in their respective cell populations from pbmc3k.",
+      "alt": "Table comparing observed zero fractions to Poisson expected zero fractions for marker genes across cell types."
+     },
+     {
+      "type": "workedExample",
+      "title": "Estimating Sampling Zeros for CD8A",
+      "dataset": "pbmc3k",
+      "inputs": {
+       "meanShare": 0.0004057,
+       "medianLibrary": 2058,
+       "observedZero": 0.513
+      },
+      "steps": [
+       {
+        "text": "Compute the expected count parameter $\\lambda$ for a typical cell by multiplying the gene's transcript share by the median library size.",
+        "name": "lambda_val",
+        "expr": "meanShare * medianLibrary",
+        "value": 0.835
+       },
+       {
+        "text": "Compute the theoretical Poisson zero probability $P(0) = \\exp(-\\lambda)$ using the calculated lambda value.",
+        "name": "poisson_zero",
+        "expr": "exp(-lambda_val)",
+        "value": 0.434
+       },
+       {
+        "text": "Compare the computed Poisson expected zero probability with the observed zero fraction of 0.513.",
+        "name": "difference",
+        "expr": "abs(observedZero - poisson_zero)",
+        "value": 0.079
+       }
+      ],
+      "result": "The observed zero fraction (0.513) is slightly higher than the simple Poisson expectation due to library size variation and subtle biological heterogeneity across individual cells.",
+      "interpretation": "Most zeros are explained by sampling physics rather than a complete biological shutoff of the gene in those cells."
+     },
+     {
+      "type": "explanation",
+      "status": "assumption",
+      "text": "Negative binomial models account for extra variance beyond simple Poisson sampling by incorporating biological heterogeneity across cells. For a negative binomial distribution with mean $\\mu$ and dispersion parameter $\\phi$ (where variance equals $\\mu + \\phi \\mu^2$), the zero probability is given by $P(0) = (1 + \\phi \\mu)^{-\\frac{1}{\\phi}}$, which naturally yields a larger zero probability than the Poisson value for the same mean (Grün et al. 2014).\n\nWhile certain amplification protocols can introduce technical zeros, UMI droplet data generally follow Poisson-to-negative-binomial sampling without needing extra zero-inflation components. Furthermore, computational imputation methods attempt to recover 'true' values for zeros by borrowing information from neighboring cells, but they can induce artificial gene-gene correlations and should not be treated as direct physical measurements.",
+      "terms": [
+       "negative binomial distribution",
+       "dispersion",
+       "imputation"
+      ],
+      "deep": true
+     },
+     {
+      "type": "fadedExample",
+      "prompt": "Estimate the zero probability for a gene with a larger library size and evaluate whether the observed zeros match sampling expectations.",
+      "inputs": {
+       "meanShare": 0.0003,
+       "librarySize": 8000,
+       "observedZero": 0.7
+      },
+      "suppliedSteps": [
+       {
+        "text": "Compute the expected count $\\lambda$ for this cell: gene share multiplied by library size.",
+        "name": "lambda_val",
+        "expr": "0.0003 * 8000",
+        "value": 2.4
+       }
+      ],
+      "missingSteps": [
+       {
+        "prompt": "Compute the Poisson zero probability $P(0) = \\exp(-\\lambda)$ using the calculated lambda.",
+        "name": "p_zero",
+        "expr": "exp(-2.4)",
+        "answer": 0.091,
+        "tolerance": 0.02,
+        "unit": ""
+       }
+      ],
+      "hints": [
+       "Use the exponential function with negative lambda.",
+       "Evaluate exp(-2.4)."
+      ],
+      "solution": "With lambda = 2.4, the Poisson probability of a zero is exp(-2.4) = 0.0907. If you observe 70% zeros when only 9% are expected from sampling, it indicates severe biological heterogeneity or a mixed population.",
+      "followUp": {
+       "prompt": "In a population of 8,000-UMI cells you observe 70% zeros for this gene. What does that suggest?",
+       "choices": [
+        "It indicates a mixed population with heterogeneity.",
+        "It proves the assay failed completely here.",
+        "It matches standard Poisson sampling closely.",
+        "It means the gene is off in every cell."
+       ],
+       "answer": 0,
+       "feedbackByChoice": [
+        "Correct. The high proportion of zeros compared to the low expected probability suggests subpopulation structure or mixing.",
+        "Not quite. UMI capture rates do not cause 70% zeros when lambda is 2.4.",
+        "Not quite. Poisson sampling predicts only 9% zeros here, not 70%.",
+        "Not quite. Some cells have high expression, ruling out a universal off state."
+       ],
+       "misconception": "Zero means the gene is off in that cell."
+      }
+     },
+     {
+      "type": "check",
+      "prompt": "Which zero count provides the strongest statistical evidence that a gene's expression is genuinely low in that cell?",
+      "choices": [
+       "A zero count in a cell where expected lambda is 4.",
+       "A zero count in a cell where expected lambda is 0.1.",
+       "Any zero count evaluated across the entire cluster.",
+       "A zero count observed in a marker gene cluster."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. Observing a zero when the expected count is 4 is highly unlikely under sampling alone (under 2%), providing strong evidence of low or absent expression.",
+       "Not quite. When lambda is 0.1, a zero is very common by chance (90% probability), so it tells you little.",
+       "Not quite. The evidentiary weight of a zero depends directly on the expected count lambda.",
+       "Not quite. Cluster-level presence does not determine individual cell-level likelihood without lambda."
+      ],
+      "misconception": "Zero means the gene is off in that cell."
+     },
+     {
+      "type": "code",
+      "language": "python",
+      "fixture": "pbmc3k",
+      "source": "import numpy as np\nfor gene in ['CD8A', 'MS4A1', 'LYZ']:\n    idx = adata.var_names.get_loc(gene)\n    counts = adata.X[:, idx].toarray().flatten() if hasattr(adata.X, 'toarray') else adata.X[:, idx]\n    obs_zero = np.mean(counts == 0)\n    lib_sizes = np.sum(adata.X, axis=1)\n    mean_share = np.mean(counts / lib_sizes)\n    poiss_zero = np.mean(np.exp(-mean_share * lib_sizes))\n    print(f\"{gene}: obs={obs_zero:.3f}, poisson={poiss_zero:.3f}\")",
+      "explain": [
+       "Locate gene index and extract raw counts.",
+       "Calculate fraction of observed zeros.",
+       "Estimate mean gene share and compute expected Poisson zero fraction."
+      ],
+      "assumptions": "Assumes raw counts are available in adata.X and library sizes approximate capture efficiency.",
+      "deep": true
+     }
+    ],
+    "transfer": {
+     "scenario": "You are analyzing single-cell spatial transcriptomics (seqFISH+) data of mouse brain cortex. A specific pyramidal neuron marker gene `Cux1` reads zero in 65% of the cells in a layer 2/3 region where these neurons are densely packed, with a local median library size giving an expected lambda of 0.6.",
+     "task": "Determine whether the zero counts prove that `Cux1` is transcriptionally inactive in those specific neurons.",
+     "choices": [
+      "Yes, zeros prove the gene is fully inactive.",
+      "No, stochastic sampling explains most zeros.",
+      "No, spatial capture misses many transcripts.",
+      "Yes, background RNA masks true expression."
+     ],
+     "answer": 1,
+     "feedbackByChoice": [
+      "Not quite. Stochastic dropouts frequently occur even when genes are active.",
+      "Correct. Given the low expected count, sampling physics predicts high zero rates.",
+      "Not quite. While spatial capture has high dropouts, the math is still Poisson.",
+      "Not quite. Background RNA adds counts rather than causing true dropouts."
+     ],
+     "explanation": "When expected counts are low, a large fraction of observed zeros arise simply from the probabilistic nature of molecule capture rather than biological inactivation.",
+     "rubric": [
+      "Identifies Poisson or sampling expectation based on lambda.",
+      "Compares observed zero fraction with expected sampling zero rate.",
+      "Concludes that zeros alone cannot prove transcriptional inactivation without modeling expected counts."
+     ]
+    },
+    "applyToWork": {
+     "prompt": "Think of a recent single-cell RNA-seq dataset where key marker genes showed unexpected zero counts in their target cell types.",
+     "options": [
+      "What was the library size distribution across the cells expressing or failing to express the marker?",
+      "Did you compute the Poisson expected zero fraction $P(0) = \\exp(-\\lambda)$ for those genes?",
+      "Were the zero-heavy cells part of a mixed cluster or a homogeneous population?"
+     ],
+     "suggestedCheck": "Calculate the expected Poisson zero fraction for your top marker genes and compare them against your empirical zero proportions.",
+     "expectedObservation": "If all is well, observed zeros will closely match Poisson or negative binomial expectations based on library size; a massive excess suggests cluster mixing or technical artifacts.",
+     "caveats": [
+      "Library size variation across cells broadens the zero distribution.",
+      "Ambient RNA can artificially inflate apparent expression in some zero-count cells."
+     ]
+    },
+    "teachBack": {
+     "prompt": "Explain to a computational colleague why observing a zero count for a marker gene in a cell does not mean the gene is switched off.",
+     "referenceAnswer": "In droplet single-cell sequencing, capture efficiency is low, meaning many transcripts are missed. If a gene has a low expected count ($\\lambda$) in a cell, Poisson sampling alone will produce a zero a large percentage of the time. Therefore, you cannot treat a single zero count as definitive proof of transcriptional silencing without accounting for library size and capture probability.",
+     "essentialPoints": [
+      "Capture efficiency is low, resulting in stochastic missing of transcripts.",
+      "Expected count ($\\lambda$) dictates the probability of observing a zero via Poisson sampling.",
+      "Distinguishing sampling noise from true biological absence requires modeling library sizes."
+     ]
+    },
+    "reviewItems": [
+     {
+      "skill": "sampling-zeros",
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "What does the Poisson probability of observing a zero count ($P(0) = \\exp(-\\lambda)$) depend on?",
+      "choices": [
+       "The expected count parameter $\\lambda$ for that cell.",
+       "The total number of genes measured in the assay.",
+       "The sequencing depth of the bulk control sample.",
+       "The mitochondrial read fraction of the library."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. The expected count lambda determines the zero probability.",
+       "Not quite. Total gene count does not dictate single-gene lambda.",
+       "Not quite. Bulk control data is not used for single-cell lambda.",
+       "Not quite. Mitochondrial fraction reflects quality, not gene lambda."
+      ],
+      "explanation": "The Poisson zero probability is solely a function of the expected count parameter $\\lambda$.",
+      "id": "u01-04:r1"
+     },
+     {
+      "skill": "sampling-zeros",
+      "kind": "apply",
+      "difficulty": 2,
+      "prompt": "If a cell has an expected count $\\lambda = 1.5$ for a given gene under Poisson sampling, what is the probability of observing a zero count?",
+      "choices": [
+       "Approximately 22.3%",
+       "Approximately 50.0%",
+       "Approximately 77.7%",
+       "Approximately 5.0%"
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. $\\exp(-1.5) \\approx 0.223$, meaning 22.3% of the time you see a zero.",
+       "Not quite. That would correspond to a different lambda value.",
+       "Not quite. That is $1 - \\exp(-1.5)$, the probability of non-zero.",
+       "Not quite. That is too low for an expected count of 1.5."
+      ],
+      "explanation": "Evaluating $P(0) = \\exp(-1.5)$ yields approximately 0.223.",
+      "id": "u01-04:r2"
+     },
+     {
+      "skill": "sampling-zeros",
+      "kind": "transfer",
+      "difficulty": 2,
+      "prompt": "In a single-nucleus assay where nuclear RNA levels are lower, you observe 90% zeros for a gene with an expected lambda of 0.05. Does this exceed Poisson expectations?",
+      "choices": [
+       "No, it closely matches the Poisson expected zero rate.",
+       "Yes, it proves absolute biological transcriptional off.",
+       "Yes, it indicates severe ambient RNA contamination.",
+       "No, it shows that capture efficiency is 100% efficient."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. $\\exp(-0.05) \\approx 0.95$, so 90% zeros is actually slightly lower than expected.",
+       "Not quite. The expected zero rate from sampling alone is already 95%.",
+       "Not quite. Contamination would add counts, lowering the zero fraction.",
+       "Not quite. High zero rates reflect low capture efficiency, not 100%."
+      ],
+      "explanation": "$\\exp(-0.05) \\approx 0.951$, meaning 95.1% zeros are expected by chance alone, so 90% observed zeros aligns with sampling limits.",
+      "id": "u01-04:r3"
+     },
+     {
+      "skill": "sampling-zeros",
+      "kind": "critique",
+      "difficulty": 3,
+      "prompt": "A preprint claims that a novel imputation algorithm successfully recovered 'true' expression values for 80% of zero counts in droplet scRNA-seq. Why should an ML researcher be skeptical?",
+      "choices": [
+       "Many zeros are true sampling artifacts that cannot be recovered.",
+       "Imputation algorithms always reduce variance to absolute zero.",
+       "Single-cell data never contains any biological zeros at all.",
+       "Python-based implementations cannot handle sparse matrices."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. Many zeros are unrecoverable sampling noise; imputation hallucinates data.",
+       "Not quite. Imputation alters variance, but not necessarily to zero.",
+       "Not quite. Some cells genuinely do not express certain genes.",
+       "Not quite. Sparse matrix handling is standard in single-cell tools."
+      ],
+      "explanation": "Treating all zeros as recoverable biological dropouts ignores stochastic sampling limits and risks creating false correlations.",
+      "id": "u01-04:r4"
+     },
+     {
+      "skill": "sampling-zeros",
+      "kind": "diagnose",
+      "difficulty": 3,
+      "prompt": "An integrated scRNA-seq dataset shows an anomalous bimodal distribution of zeros for a marker gene within a single annotated cluster. What is the most likely diagnosis?",
+      "choices": [
+       "The cluster actually contains two distinct subpopulations.",
+       "Poisson sampling assumptions failed due to sequencing depth.",
+       "The library size normalization caused complete transcript loss.",
+       "The sequencing platform switched from UMIs to full-length."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. A bimodal distribution of expression within a cluster indicates hidden mixture structure.",
+       "Not quite. Poisson assumptions alone do not cause bimodality within a cluster.",
+       "Not quite. Normalization scales values but does not create bimodality.",
+       "Not quite. Platform changes affect global runs, not cluster bimodality."
+      ],
+      "explanation": "Excess zeros often signal that an annotated cluster is actually a mixture of different cell states or types.",
+      "id": "u01-04:r5"
+     }
+    ],
+    "glossary": [
+     {
+      "term": "sampling zero",
+      "definition": "A zero count resulting purely from failing to capture a transcript by chance during sequencing."
+     },
+     {
+      "term": "Poisson sampling",
+      "definition": "A probabilistic model where molecule capture events follow independent Poisson rates."
+     },
+     {
+      "term": "library size",
+      "definition": "The total number of molecules counted in a single cell."
+     },
+     {
+      "term": "negative binomial distribution",
+      "definition": "A count distribution that extends Poisson by accommodating overdispersion from biological variability."
+     },
+     {
+      "term": "zero inflation",
+      "definition": "A modeling assumption that excess zeros occur due to distinct technical failure modes beyond sampling."
+     },
+     {
+      "term": "dropout",
+      "definition": "A term historically used to describe missing transcript counts due to technical inefficiency."
+     }
+    ],
+    "sources": [
+     {
+      "id": "svensson2020",
+      "locator": "zeros match a negative binomial without zero inflation"
+     },
+     {
+      "id": "sarkar2021",
+      "locator": "measurement model explains observed zeros"
+     },
+     {
+      "id": "grun2014",
+      "locator": "technical noise is close to Poisson with biological overdispersion"
+     },
+     {
+      "id": "hicks2018",
+      "locator": "detection rate and missing data variability"
+     }
+    ],
+    "paperLinks": [
+     {
+      "concept": "Zero expression interpretation",
+      "evidenceQuestion": "How do the authors handle zero counts when assessing cell type markers?",
+      "lookFor": [
+       "Check if they use probabilistic thresholds or treat zeros as absolute absence.",
+       "Verify whether library size variation is accounted for in low expression genes."
+      ]
+     }
+    ]
+   }
   }
  },
  "attempts": {
@@ -1419,8 +1883,7 @@
   "repair": 1,
   "repair2": 1
  },
- "status": "needs-work",
- "problems": [
-  "blocks: 244 words of required explanation (320–900; aim for 350–650)"
- ]
+ "status": "published",
+ "problems": [],
+ "published": "2026-12-28"
 }

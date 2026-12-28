@@ -65,13 +65,25 @@ jobs:
         if: ${{ !inputs.backfill && !inputs.enrich && !cancelled() }}
         continue-on-error: true
         run: node scripts/watch.mjs
-      - name: Learn (write the next lessons)
-        if: ${{ !inputs.backfill && !inputs.enrich && !cancelled() }}
+      # The course (scripts/lessons.mjs): a few new core lessons per run once LESSONS_PER_RUN is set
+      # (Settings → Secrets and variables → Actions → Variables). The request ledger in data/ledger/
+      # keeps it below the day's Gemini allowance, after the paper.
+      - uses: actions/setup-python@v5
+        if: ${{ vars.LESSONS_PER_RUN && !inputs.backfill && !inputs.enrich && !cancelled() }}
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: scripts/datasets/requirements.txt
+      - name: Lessons (write the next core lessons)
+        if: ${{ vars.LESSONS_PER_RUN && !inputs.backfill && !inputs.enrich && !cancelled() }}
         continue-on-error: true
-        timeout-minutes: 25
+        timeout-minutes: 40
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: node scripts/learn.mjs
+          COUNT: ${{ vars.LESSONS_PER_RUN }}
+        run: |
+          node scripts/lessons.mjs --kind core --count "$COUNT"
+          pip install -q -r scripts/datasets/requirements.txt && python scripts/check_code.py && node scripts/lessons.mjs --reindex
       - name: Commit
         if: ${{ !cancelled() }}
         env:
