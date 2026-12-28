@@ -44,8 +44,9 @@ const REINDEX = args.includes("--reindex");
 
 // Flash-Lite first for drafting and repairs (the largest daily allowance).
 const LITE = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.6-flash"];
-// The critique is the scientific check, so it gets the strongest Flash available; Flash-Lite only as a fallback.
-const CRITIC = ["gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite"];
+// The critique is the scientific check, so only the stronger Flash models review. When both are out of
+// quota for the day, the run stops (drafts are kept) and the next run, after midnight Pacific, resumes.
+const CRITIC = ["gemini-3.6-flash", "gemini-3.5-flash"];
 const RESERVE = 40;              // requests left for the day's paper runs
 const MAX_ATTEMPTS = 3;          // per stage, across runs
 
@@ -451,7 +452,8 @@ async function pipeline(id, specDigest, steps) {
   }
   let doc = citeInWords(steps.assemble(content));
   let p = problemsOf(doc, steps.validate);
-  const crit = await stage(w, "critique", () => ask(`${id} critique`, steps.critique(steps.contentOf(doc), [...p.errors, ...p.warnings.map((x) => `(warning) ${x}`)]), steps.criticModels ?? steps.models, { maxTokens: 16000, effort: "high" }));
+  const crit = await stage(w, "critique", () => ask(`${id} critique`, steps.critique(steps.contentOf(doc), [...p.errors, ...p.warnings.map((x) => `(warning) ${x}`)]), steps.criticModels ?? steps.models, { maxTokens: 16000, effort: "high" })
+    .catch((e) => { throw /quota|skipped/.test(e.message) && !/ 503 /.test(e.message) ? new Budget(`no strong reviewer left today (${e.message.slice(0, 120)})`) : e; }));
   // The findings go into the run log (and stay in the work file).
   for (const i of crit.out.issues ?? []) console.log(`    critique [${i.severity}] ${i.where ?? ""}: ${String(i.problem ?? "").slice(0, 300)}`);
   const serious = (crit.out.issues ?? []).filter((i) => i.severity === "critical" || i.severity === "major");

@@ -86,13 +86,17 @@ export async function chat(model, messages, { maxTokens = 8000, timeout = 4 * 60
       throw new Error(`request failed: ${why(e)}`);
     }
     data = await res.json().catch(() => ({}));
-    // Per-minute limit (429): wait once. "High demand" (503) is common on the free tier and passes
-    // within a minute or two: wait up to three times.
-    if ((res.status === 429 && attempt === 1) || (res.status === 503 && attempt <= 3)) { await sleep(20000 * attempt); continue; }
+    // 429: a per-minute limit passes within a minute, so wait and retry; a per-day limit lasts until
+    // midnight Pacific, so the model is skipped for the rest of the run. "High demand" (503) is common
+    // on the free tier and passes within a minute or two: wait up to three times.
+    const quota = res.status === 429 ? JSON.stringify(data) : "";
+    if (res.status === 429 && /PerMinute/i.test(quota) && attempt <= 3) { await sleep(65000); continue; }
+    if ((res.status === 429 && attempt === 1 && !/PerDay/i.test(quota)) || (res.status === 503 && attempt <= 3)) { await sleep(20000 * attempt); continue; }
     break;
   }
   if (!res.ok) {
     if ([404, 429].includes(res.status)) deadModels.add(model);
+    if (res.status === 429 && /PerDay/i.test(JSON.stringify(data))) throw new Error(`429 daily quota used up for ${model}`);
     throw new Error(`${res.status} ${apiError(data) || res.statusText || ""}`.trim());
   }
   const text = data.choices?.[0]?.message?.content ?? "";
