@@ -79,12 +79,13 @@ export async function chat(model, messages, { maxTokens = 8000, timeout = 4 * 60
       throw new Error(`request failed: ${why(e)}`);
     }
     data = await res.json().catch(() => ({}));
-    // Per-minute limit (429) or "high demand" (503): wait once, then give up on this model.
-    if ((res.status === 429 || res.status === 503) && attempt === 1) { await sleep(30000); continue; }
+    // Per-minute limit (429): wait once. "High demand" (503) is common on the free tier and passes
+    // within a minute or two: wait up to three times.
+    if ((res.status === 429 && attempt === 1) || (res.status === 503 && attempt <= 3)) { await sleep(20000 * attempt); continue; }
     break;
   }
   if (!res.ok) {
-    if ([404, 429, 503].includes(res.status)) deadModels.add(model);
+    if ([404, 429].includes(res.status)) deadModels.add(model);
     throw new Error(`${res.status} ${apiError(data) || res.statusText || ""}`.trim());
   }
   const text = data.choices?.[0]?.message?.content ?? "";

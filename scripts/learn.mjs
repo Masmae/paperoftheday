@@ -3,6 +3,7 @@
 //
 //   node scripts/learn.mjs [--dry-run] [--only bio-001]
 //   node scripts/learn.mjs --extend bio-u05      add 3 more advanced lessons (outlines) to a unit
+//   node scripts/learn.mjs --rewrite [all]       rewrite written lessons not yet by the first model in MODELS (or all)
 //
 // Uses a Gemini Flash model (GEMINI_API_KEY). Each lesson ≈ 6–9K tokens.
 // The daily run also rewrites up to 2 older quizzes whose right answers give themselves away by length.
@@ -18,15 +19,17 @@ const args = process.argv.slice(2);
 const DRY = args.includes("--dry-run");
 const ONLY = args.includes("--only") ? args[args.indexOf("--only") + 1] : null;
 const EXTEND = args.includes("--extend") ? args[args.indexOf("--extend") + 1] : null;
+const REWRITE = args.includes("--rewrite") ? (args[args.indexOf("--rewrite") + 1] === "all" ? "all" : "old") : null;
 const AHEAD = 3;                 // lessons ready beyond your furthest finished one
 const MAX_PER_RUN = 4;           // per track, so a long break doesn't burn tokens in one go
 const REQUIZ_PER_RUN = 2;        // older quizzes rebalanced per daily run
-// First that writes a complete lesson wins: accuracy matters most here, so Flash before Flash-Lite.
-const MODELS = ["gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite"];
-// Thinking can spend the whole budget "thinking" (drafting the lesson in its head) and never
-// answer, so ask for low thinking first; if the API rejects that, send a plain request.
+// First that writes a complete lesson wins: writing quality and accuracy matter most here, so the
+// newest Flash first, Flash-Lite last.
+const MODELS = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite"];
+// Some thinking plans the lesson better; too much can spend the whole budget before answering.
+// If the API rejects the field, send a plain request.
 const VARIANTS = [
-  { label: "low thinking", extra: { reasoning_effort: "low" } },
+  { label: "medium thinking", extra: { reasoning_effort: "medium" } },
   { label: "plain", extra: {} },
 ];
 
@@ -70,6 +73,8 @@ What it must cover: ${lesson.focus}
 ${prev.length ? `Already covered in earlier lessons (build on these, don't repeat): ${prev.join("; ")}` : "This is the first lesson of the course."}
 ${next ? `The next lesson will be: ${next}` : ""}
 
+Write like the best textbook authors: open the first section with why this topic matters (a concrete question or puzzle, not a platitude), build intuition before formalism, and include at least one worked example or real case (a named gene, protein, dataset, model or experiment) carried through in detail. Prefer clear, vivid prose over lists; use bullets only where items are truly parallel.
+
 Accuracy matters more than anything: state only well-established facts; if something is debated or uncertain, say so. Do not invent citations, numbers or URLs.
 
 Body text format: paragraphs separated by blank lines; "- " for bullet points; **bold** for key terms on first use; \`backticks\` for formulas, gene names or code. No headings inside a section body, no tables, no LaTeX.
@@ -99,6 +104,19 @@ function valid(o) {
  * Node's 5-minute wait-for-headers timeout; hidden "thinking" tokens are skipped.
  */
 async function complete(model, content, key, extra = {}) {
+  // "High demand" (503) is common on the free tier and passes within a minute or two: wait and retry.
+  for (const wait of [20, 60, 120]) {
+    try { return await completeOnce(model, content, key, extra); }
+    catch (e) {
+      if (!/^503\b/.test(e.message)) throw e;
+      console.warn(`${model}: busy (503), retrying in ${wait}s`);
+      await new Promise((r) => setTimeout(r, wait * 1000));
+    }
+  }
+  return completeOnce(model, content, key, extra);
+}
+
+async function completeOnce(model, content, key, extra) {
   const res = await fetch(AI_URL, {
     method: "POST",
     headers: aiHeaders(key),
@@ -170,9 +188,9 @@ async function ask(tag, content, ok, prefer = () => true) {
         errors.push(`${model}: ${e.message}`);
         // A 400 usually means the API didn't accept the thinking fields: try the plain request.
         // Anything else (ran out of room, bad JSON) won't be fixed by the plain request either, so try the next model.
-        if (variant.label === "low thinking" && /^400\b/.test(e.message)) { skip.add(`${model}|${variant.label}`); continue; }
+        if (variant.label !== "plain" && /^400\b/.test(e.message)) { skip.add(`${model}|${variant.label}`); continue; }
         // Ran out of room, no such model, or out of quota: skip it for the rest of this run.
-        if (/no answer|wasn't complete|^40[34]\b|^429\b|^503\b|timed out|timeout/i.test(e.message)) skip.add(model);
+        if (/no answer|wasn't complete|^40[34]\b|^429\b|timed out|timeout/i.test(e.message)) skip.add(model);
         break;
       }
     }
@@ -241,6 +259,27 @@ Reply with JSON only, no other text:
   writeFileSync(extrasUrl, JSON.stringify(extras, null, 1));
   console.log(`added to ${unit.title}: ${list.slice(-3).map((l) => l.title).join(" | ")}`);
   process.exit(0);
+}
+
+// ---- --rewrite: written lessons again with the current models (keeps ids, so progress stays) ----
+if (REWRITE) {
+  for (const track of curriculum.tracks) {
+    const flat = track.units.flatMap((u) => u.lessons.map((l) => ({ unit: u, lesson: l })));
+    for (const [i, { unit, lesson }] of flat.entries()) {
+      const url = new URL(`${lesson.id}.json`, OUT);
+      if (!index.lessons[lesson.id] || !existsSync(url)) continue;
+      const old = JSON.parse(readFileSync(url, "utf8"));
+      if (REWRITE === "old" && old.model === MODELS[0]) continue;
+      if (DRY) { console.log(`would rewrite ${lesson.id} (${old.model}): ${lesson.title}`); continue; }
+      const prev = flat.slice(Math.max(0, i - 6), i).map((x) => x.lesson.title);
+      try {
+        const out = await write(track, unit, lesson, prev, flat[i + 1]?.lesson.title);
+        writeFileSync(url, JSON.stringify({ ...out, created: old.created ?? out.created, rewritten: out.created }, null, 1));
+        console.log(`${lesson.id}: rewritten (${old.model} → ${out.model})`);
+      } catch (e) { console.warn(`${lesson.id}: not rewritten (${e.message})`); process.exitCode = 1; }
+    }
+  }
+  process.exit();
 }
 
 for (const track of curriculum.tracks) {
