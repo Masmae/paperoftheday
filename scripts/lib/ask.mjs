@@ -43,7 +43,7 @@ export async function ask(label, prompt, models, { maxTokens = 32000, effort = "
   const errors = [];
   for (let round = 1; round <= 2; round++) {
     if (round === 2) {
-      if (!errors.length || !errors.every((e) => / 503 |skipped|high demand|overloaded/i.test(e))) break;
+      if (!errors.length || !errors.some((e) => / 503 |high demand|overloaded|UNAVAILABLE/i.test(e)) || !errors.every((e) => / 503 |high demand|overloaded|UNAVAILABLE|skipped/i.test(e))) break;
       console.warn(`  ${label}: every model is busy; trying again in 2 minutes`);
       await new Promise((r) => setTimeout(r, 120_000));
       errors.length = 0;
