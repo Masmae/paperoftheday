@@ -1,9 +1,12 @@
 // Back up and restore what this browser keeps (no DOM): saved papers, reading history, notes and
-// highlights, review cards, lesson log, Watching's seen/dismissed, and your watch rules and
-// progress. Never the GitHub token. Restoring merges with what's already here; nothing is lost.
+// highlights, your learning (skill states, review schedule, finished lessons, sessions, research
+// notebook, misconceptions), the old course's history, Watching's seen/dismissed, and your watch
+// rules. Never the GitHub token. Restoring merges with what's already here; nothing is lost.
+import { STATES } from "./mastery.js";
 
 /** The localStorage keys (under "potd.") a backup holds. */
-export const KEYS = ["saved", "reading", "notes", "srs", "lessonLog", "lessonOpened", "watchState", "readyLessons", "savedHint", "theme", "me"];
+export const KEYS = ["saved", "reading", "notes", "skills", "retrieval", "finished", "session", "clubs", "clubLog", "sessionLog", "notebook", "misses",
+  "sessionMode", "readerDepth", "challengeSeen", "legacy", "legacyMe", "migrated", "srs", "lessonLog", "watchState", "savedHint", "theme", "me"];
 
 /** A backup file's contents from a getter for each key. */
 export function makeBackup(get, now = new Date().toISOString()) {
@@ -47,12 +50,26 @@ export function mergeKey(key, cur, inc) {
       for (const [id, c] of Object.entries(inc)) if (!out[id] || String(c.last ?? c.due ?? "") > String(out[id].last ?? out[id].due ?? "")) out[id] = c;
       return out;
     }
-    case "me": {
-      const learn = { ...cur.learn };
-      for (const [t, v] of Object.entries(inc.learn ?? {})) learn[t] = { ...learn[t], ...v, done: [...new Set([...(learn[t]?.done ?? []), ...(v.done ?? [])])] };
-      return { ...inc, ...cur, learn, watch: cur.watch ?? inc.watch };
+    case "me": return { ...inc, ...cur, watch: cur.watch ?? inc.watch };
+    case "skills": {
+      // Per skill, the further state wins (ties: the longer evidence log).
+      const out = { ...cur };
+      const rank = (r) => STATES.indexOf(r?.state ?? "none");
+      for (const [k, r] of Object.entries(inc)) if (!out[k] || rank(r) > rank(out[k]) || (rank(r) === rank(out[k]) && (r.log?.length ?? 0) > (out[k].log?.length ?? 0))) out[k] = r;
+      return out;
     }
-    case "theme": case "lessonOpened": case "savedHint": return cur;
+    case "retrieval": {
+      const out = { ...cur };
+      for (const [k, e] of Object.entries(inc)) if (!out[k] || String(e.last ?? "") > String(out[k].last ?? "")) out[k] = e;
+      return out;
+    }
+    case "notebook": {
+      const ids = (xs) => new Set((xs ?? []).map((x) => x.id));
+      const have = { checks: ids(cur.checks), entries: ids(cur.entries) };
+      return { ...inc, ...cur, checks: [...(cur.checks ?? []), ...(inc.checks ?? []).filter((x) => !have.checks.has(x.id))], entries: [...(cur.entries ?? []), ...(inc.entries ?? []).filter((x) => !have.entries.has(x.id))] };
+    }
+    case "misses": { const key = (x) => `${x.d}|${x.where}|${x.text}`; const seen = new Set(cur.map(key)); return [...inc.filter((x) => !seen.has(key(x))), ...cur].slice(-150); }
+    case "theme": case "savedHint": case "session": case "clubs": case "legacy": case "legacyMe": case "migrated": case "sessionMode": case "readerDepth": return cur;
     default: return typeof cur === "object" && !Array.isArray(cur) ? { ...inc, ...cur } : cur;
   }
 }
