@@ -1,0 +1,884 @@
+{
+ "id": "u01-05",
+ "spec": "860481774f54",
+ "stages": {
+  "draft": {
+   "at": "2026-12-28T08:43:06.771Z",
+   "model": "gemini-3.5-flash-lite",
+   "tokens": 8333,
+   "out": {
+    "minutes": 8,
+    "opening": {
+     "scenario": "You are designing a single-cell transcriptomics run and debating whether to double your sequencing depth per cell or double your cell count within a fixed budget. A colleague suggests that doubling reads will directly double the number of unique molecules discovered per cell.",
+     "data": null,
+     "prediction": {
+      "prompt": "Sequencing the same library twice as deep: do you find twice as many molecules?",
+      "choices": [
+       "Yes, detected molecules scale linearly with sequencing depth",
+       "Fewer than twice, because more reads hit already-seen molecules",
+       "Exactly the same number, since the physical library is fixed",
+       "More than twice, because PCR amplification compounds exponentially"
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "Not quite. You treated the count as if every read discovers a fresh molecule, ignoring that reads repeatedly sample the same captured pool.",
+       "Correct. As depth increases, additional reads increasingly hit molecules you have already observed, yielding diminishing returns.",
+       "Not quite. A fixed library contains many captured molecules that are unread at lower depth; deeper sequencing uncovers some of those remaining ones.",
+       "Not quite. PCR creates physical copies, but duplicate reads from the same original molecule are collapsed by UMIs, so amplification does not multiply distinct molecules."
+      ],
+      "misconception": "Believing that sequencing depth scales linearly with distinct molecule recovery without saturation."
+     }
+    },
+    "blocks": [
+     {
+      "type": "explanation",
+      "status": "established",
+      "text": "Sequencing depth refers to the number of reads generated per cell. Each read randomly samples one of the physical RNA molecules that survived cell lysis, reverse transcription, and capture. With Unique Molecular Identifiers (UMIs), reads originating from the same original transcript molecule are collapsed into a single count, measuring distinct molecules rather than total amplification products (Islam et al. 2014). \n\nBecause sampling is random with replacement from a finite pool of captured molecules, the first few reads almost always hit new molecules. As reads accumulate, however, they increasingly hit molecules you have already seen. This creates a law of diminishing returns. The pool of captured molecules sets an absolute ceiling: any molecule that was never captured during library preparation cannot be recovered, no matter how deeply you sequence.",
+      "terms": [
+       "sequencing depth",
+       "Unique Molecular Identifiers (UMIs)",
+       "saturation"
+      ],
+      "deep": false
+     },
+     {
+      "type": "explanation",
+      "status": "assumption",
+      "text": "To model this process, assume that a cell's library contains $M$ distinct captured molecules and that you sequence $R$ reads that sample these molecules uniformly and independently. Under these assumptions, the expected number of distinct molecules observed follows a Poisson-based occupancy model. The expected count of distinct molecules is given by the formula:\n\n$$E[\\text{distinct}] = M(1 - \\exp(-R/M))$$\n\nSequencing saturation, defined as the fraction of reads that are duplicates of already-observed molecules, is $1 - \\text{distinct}/R$. As $R$ grows much larger than $M$, the exponential term approaches zero, and the number of distinct molecules plateaus strictly at $M$. Notice that this model assumes perfectly uniform capture and amplification efficiency across all transcripts, acting as a mathematical lower bound on the true reads required.",
+      "terms": [
+       "sequencing saturation",
+       "occupancy model"
+      ],
+      "deep": false
+     },
+     {
+      "type": "diagram",
+      "template": "table",
+      "data": {
+       "columns": [
+        "Reads (R)",
+        "Captured Pool (M)",
+        "Expected Distinct",
+        "Saturation"
+       ],
+       "rows": [
+        [
+         "10,000",
+         "10,000",
+         "6,321",
+         "0.37"
+        ],
+        [
+         "20,000",
+         "10,000",
+         "8,647",
+         "0.57"
+        ],
+        [
+         "40,000",
+         "10,000",
+         "9,817",
+         "0.75"
+        ]
+       ],
+       "illustrative": true
+      },
+      "caption": "Illustrative saturation curve values showing diminishing distinct molecule gains as reads increase.",
+      "alt": "Table showing reads, captured pool, expected distinct molecules, and saturation fraction."
+     },
+     {
+      "type": "explanation",
+      "status": "empirical",
+      "text": "In real biological libraries, molecules do not amplify with uniform efficiency. Some transcripts undergo more PCR cycles than others due to GC content and sequence context, meaning real saturation curves rise more slowly than the simple uniform model predicts (Svensson et al. 2017). Highly amplified molecules consume a disproportionate share of reads, leaving poorly amplified molecules undetected even at high depth. \n\nWhen budgeting an experiment, this saturation behavior forces a critical trade-off between reads per cell and number of cells. Once an individual cell library reaches moderate saturation, piling on more reads yields very few new distinct molecules. For questions involving cell populations, such as finding rare cell types or estimating proportions, spending that budget on sequencing more individual cells almost always provides more statistical power than sequencing existing cells past the saturation point.",
+      "terms": [
+       "amplification bias",
+       "reads per cell trade-off"
+      ],
+      "deep": false
+     },
+     {
+      "type": "workedExample",
+      "title": "Calculating Distinct Molecules and Saturation",
+      "dataset": "illustrative",
+      "inputs": {
+       "M": 10000,
+       "R_base": 10000,
+       "R_high": 40000
+      },
+      "steps": [
+       {
+        "text": "Compute expected distinct molecules at base depth R = 10,000 assuming uniform capture.",
+        "name": "distinct_base",
+        "expr": "M * (1 - exp(-R_base / M))",
+        "value": 6321
+       },
+       {
+        "text": "Compute sequencing saturation at base depth as the duplicate fraction.",
+        "name": "sat_base",
+        "expr": "1 - distinct_base / R_base",
+        "value": 0.37
+       },
+       {
+        "text": "Compute expected distinct molecules at quadruple depth R = 40,000.",
+        "name": "distinct_high",
+        "expr": "M * (1 - exp(-R_high / M))",
+        "value": 9817
+       },
+       {
+        "text": "Calculate the fold gain in distinct molecules when quadrupling the reads.",
+        "name": "gain",
+        "expr": "distinct_high / distinct_base",
+        "value": 1.55
+       }
+      ],
+      "result": "Quadrupling sequencing depth from 10,000 to 40,000 reads yields only a 55% increase in distinct molecules because the library approaches the ceiling of M = 10,000 captured molecules.",
+      "interpretation": "When a library is moderately sequenced, major budget increases buy diminishing returns in molecular discovery, confirming that post-saturation depth is inefficient for discovering new transcripts."
+     },
+     {
+      "type": "fadedExample",
+      "prompt": "Using the same illustrative library of M = 10,000 captured molecules, calculate the expected distinct molecules and saturation at an intermediate depth of R = 20,000 reads.",
+      "inputs": {
+       "M": 10000,
+       "R_mid": 20000
+      },
+      "suppliedSteps": [
+       {
+        "text": "The intermediate depth is set to R = 20,000 reads with a captured pool ceiling of M = 10,000.",
+        "name": "R_mid",
+        "expr": "20000",
+        "value": 20000
+       }
+      ],
+      "missingSteps": [
+       {
+        "prompt": "Calculate expected distinct molecules at R = 20,000 using the occupancy formula.",
+        "name": "distinct_mid",
+        "expr": "M * (1 - exp(-R_mid / M))",
+        "answer": 8647,
+        "tolerance": 5,
+        "unit": "molecules"
+       },
+       {
+        "prompt": "Calculate the sequencing saturation fraction at R = 20,000.",
+        "name": "sat_mid",
+        "expr": "1 - distinct_mid / R_mid",
+        "answer": 0.57,
+        "tolerance": 0.02,
+        "unit": ""
+       }
+      ],
+      "hints": [
+       "Apply the formula M * (1 - exp(-R / M)) with R = 20000 and M = 10000.",
+       "Saturation is 1 minus the ratio of distinct molecules to total reads R."
+      ],
+      "solution": "At R = 20,000 reads, the expected distinct count is 10,000 * (1 - exp(-2)) ≈ 8,647 molecules. The saturation is 1 - 8,647 / 20,000 ≈ 0.57.",
+      "followUp": {
+       "type": "check",
+       "prompt": "Going from 20,000 to 40,000 reads doubles your sequencing cost but adds only about 1,170 new molecules (from 8,647 to 9,817). For a study trying to profile rare cell types across a large patient cohort, how should you allocate additional budget?",
+       "choices": [
+        "Allocate the funds toward sequencing more cells to capture rare populations",
+        "Continue doubling depth on existing cells to ensure complete transcript coverage",
+        "Discard cells with fewer than 40,000 reads and re-sequence them",
+        "Increase PCR cycle numbers to artificially elevate the captured pool ceiling"
+       ],
+       "answer": 0,
+       "feedbackByChoice": [
+        "Correct. Once libraries approach saturation, additional budget is vastly better spent sampling more cells or biological replicates to capture rare populations.",
+        "Not quite. Pushing past saturation yields minimal new molecules per cell while wasting budget that could have expanded cellular breadth.",
+        "Not quite. Filtering out valid cells based on arbitrary depth thresholds discards usable data without altering the saturation limit.",
+        "Not quite. Changing PCR cycles alters amplification bias but cannot recover molecules that were lost during initial cellular lysis and capture."
+       ],
+       "misconception": "Assuming that more reads per cell is always superior to increasing cell numbers, regardless of saturation."
+      }
+     },
+     {
+      "type": "explanation",
+      "status": "empirical",
+      "text": "Why do real biological libraries flatten even earlier than the uniform model predicts? Because amplification efficiency varies wildly across transcripts (Svensson et al. 2017). PCR enzymes favor certain sequences, meaning a small fraction of distinct molecules account for the vast majority of all reads. Consequently, later reads repeatedly hit these same hyper-amplified molecules, leaving lowly expressed transcripts buried below the detection threshold. \n\nProtocols lacking Unique Molecular Identifiers cannot distinguish between an abundant transcript and one that merely underwent aggressive PCR amplification. Without UMIs, you might interpret high read counts as high biological expression when they are actually amplification artifacts, making saturation calculations unreliable.",
+      "terms": [
+       "uneven amplification",
+       "amplification artifact"
+      ],
+      "deep": true
+     },
+     {
+      "type": "check",
+      "prompt": "A single-cell RNA-seq library report indicates 90% sequencing saturation. What does purchasing additional sequencing depth primarily buy you?",
+      "choices": [
+       "A diminishing fraction of new distinct molecules as reads hit duplicates",
+       "A clean doubling of total genes detected per cell across the board",
+       "The recovery of transcripts that were lost during initial mRNA capture",
+       "A reliable correction factor for batch effects between sequencing runs"
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. At 90% saturation, 9 out of 10 new reads are duplicates of already observed molecules, yielding very few new discoveries.",
+       "Not quite. Saturation means the pool is nearly exhausted; doubling reads will not double gene detection due to the physical capture ceiling.",
+       "Not quite. Uncaptured molecules are permanently lost during lysis and capture; sequencing cannot recover molecules that were never converted.",
+       "Not quite. Sequencing depth and saturation describe within-library sampling limits, not technical batch differences across runs."
+      ],
+      "misconception": "Believing high saturation implies that deep sequencing can recover uncaptured molecules or scale linearly."
+     }
+    ],
+    "glossary": [
+     {
+      "term": "sequencing depth",
+      "definition": "The total number of reads generated for a given cell or library."
+     },
+     {
+      "term": "sequencing saturation",
+      "definition": "The fraction of reads that are duplicate observations of already-seen distinct molecules."
+     },
+     {
+      "term": "Unique Molecular Identifiers (UMIs)",
+      "definition": "Random nucleotide tags attached to individual molecules before amplification to collapse PCR duplicates."
+     },
+     {
+      "term": "captured pool",
+      "definition": "The finite number of distinct molecules successfully retained during library preparation."
+     },
+     {
+      "term": "amplification bias",
+      "definition": "Uneven PCR amplification rates across different molecules, causing some to dominate read counts."
+     }
+    ],
+    "sources": [
+     {
+      "id": "svensson2017",
+      "locator": "sensitivity is limited by capture efficiency and additional reads add little detection past moderate depth"
+     },
+     {
+      "id": "islam2014",
+      "locator": "UMIs allow counting of individual molecules, removing amplification bias from counts"
+     }
+    ],
+    "paperLinks": [
+     {
+      "concept": "Sequencing saturation and depth trade-offs",
+      "evidenceQuestion": "Does the study report sequencing saturation curves, and do their conclusions about lowly expressed genes depend on going past the saturation inflection point?",
+      "lookFor": [
+       "Whether median saturation per cell is reported",
+       "Whether downsampling analysis confirms that reported rare transcripts are robust to depth",
+       "Whether increased cell numbers would have better addressed their biological question than deeper reads"
+      ]
+     }
+    ]
+   }
+  },
+  "items": {
+   "at": "2026-12-28T08:43:29.698Z",
+   "model": "gemini-3.5-flash-lite",
+   "tokens": 11216,
+   "out": {
+    "transfer": {
+     "scenario": "You are planning a bulk ATAC-seq experiment to map chromatin accessibility across a new cell line, deciding between doubling read depth per sample or adding biological replicates.",
+     "task": "Decide how to allocate the remaining budget given that current samples are already yielding high duplication rates in fragment discovery.",
+     "choices": [
+      "Allocate your remaining budget to sequencing biological replicates.",
+      "Double the sequencing depth on existing libraries to find peaks.",
+      "Increase the PCR cycle count to amplify rare fragments past noise.",
+      "Discard your low-depth samples and sequence the remainder deeper."
+     ],
+     "answer": 0,
+     "feedbackByChoice": [
+      "Correct. High duplication rates indicate saturation; additional depth yields diminishing returns, making biological replicates a superior use of budget.",
+      "Not quite. Doubling depth past saturation hits the physical complexity ceiling of your captured library, wasting reads on duplicates.",
+      "Not quite. Amplification distorts fragment ratios without recovering uncaptured genomic regions or overcoming library complexity limits.",
+      "Not quite. Discarding valid data wastes sequencing investment without solving the underlying saturation behavior of the library."
+     ],
+     "explanation": "When fragment discovery approaches saturation, adding reads mostly yields duplicate measurements due to finite library complexity, making replicate expansion more informative than hyper-sequencing.",
+     "rubric": [
+      "Identifies that high duplication means saturation",
+      "Recognizes diminishing returns of depth",
+      "Justifies biological replicates over hyper-sequencing"
+     ]
+    },
+    "applyToWork": {
+     "prompt": "Think about the last single-cell sequencing dataset you analyzed or downloaded.",
+     "options": [
+      "What was the median sequencing saturation reported in your run metrics?",
+      "Did your cell clustering improve when you filtered out cells below a depth threshold?",
+      "Were rare cell types missed due to low per-cell depth or low total cell count?"
+     ],
+     "suggestedCheck": "Plot distinct UMIs versus total reads per cell to inspect your dataset's empirical saturation curve.",
+     "expectedObservation": "A convex curve flattening toward a distinct molecular ceiling M; if points scatter linearly without flattening, libraries were under-sequenced or lacked UMI collapse.",
+     "caveats": [
+      "Library prep variations shift the saturation ceiling per cell.",
+      "Poor cell lysis can drastically lower captured molecule pools."
+     ]
+    },
+    "teachBack": {
+     "prompt": "Explain to a new computational biology collaborator why doubling sequencing depth does not double the number of distinct genes or UMIs discovered per cell.",
+     "referenceAnswer": "Sequencing samples a finite pool of captured molecules with replacement. Initial reads hit new molecules, but later reads repeatedly sample already-seen molecules, following a saturating occupancy model. Pushing past this saturation point yields diminishing returns because the physical library ceiling has been reached.",
+     "essentialPoints": [
+      "Finite pool of captured molecules per cell",
+      "Sampling with replacement causes duplicate hits",
+      "Asymptotic limit set by library complexity"
+     ]
+    },
+    "reviewItems": [
+     {
+      "skill": "depth-saturation",
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "What mathematical model approximates the expected number of distinct molecules observed when sampling a finite captured pool M with R reads?",
+      "choices": [
+       "Poisson occupancy: $E[\\text{distinct}] = M(1 - \\exp(-R/M))$",
+       "Linear regression: $E[\\text{distinct}] = \\beta R + \\epsilon$    ",
+       "Logistic growth: $E[\\text{distinct}] = L / (1 + \\exp(-R))$",
+       "Binomial expansion: $E[\\text{distinct}] = \\sum \\binom{R}{i} p$"
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. The occupancy model reflects random sampling with replacement from a finite captured pool.",
+       "Not quite. A linear model assumes constant returns per read, ignoring molecule depletion.",
+       "Not quite. Logistic growth describes population expansion, not sampling occupancy.",
+       "Not quite. Binomial expansion does not capture the asymptotic occupancy limit directly."
+      ],
+      "explanation": "Sampling a finite pool with replacement behaves according to occupancy statistics, giving an exponential plateau."
+     },
+     {
+      "skill": "depth-saturation",
+      "kind": "apply",
+      "difficulty": 2,
+      "prompt": "If a library has a captured pool M = 5,000 and you sequence R = 5,000 reads, what is the expected number of distinct molecules under uniform capture?",
+      "choices": [
+       "Expected distinct count is approximately 3,161 here.",
+       "Expected distinct count is exactly 5,000 units now.",
+       "Expected distinct count is approximately 2,500 here.",
+       "Expected distinct count is approximately 4,321 here."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. $M(1 - e^{-1}) \\approx 5000 \\times 0.632 = 3161$ distinct molecules.",
+       "Not quite. That assumes zero duplication, which only occurs when $R \\ll M$.",
+       "Not quite. Saturation is nonlinear, so half the reads does not yield half the molecules linearly.",
+       "Not quite. 4,321 corresponds to a higher read depth ($R \\approx 7000$)."
+      ],
+      "explanation": "Substituting R = M into the occupancy formula gives $M(1 - e^{-1}) \\approx 0.632 M$."
+     },
+     {
+      "skill": "depth-saturation",
+      "kind": "transfer",
+      "difficulty": 2,
+      "prompt": "You are optimizing a metagenomic sequencing run where viral RNA molecules are captured. Sequencing costs are high, and current runs show 85% duplicate reads. What should you change?",
+      "choices": [
+       "Reduce sequencing depth per sample to save budget. ",
+       "Increase PCR cycles to generate more unique templates.",
+       "Double sequencing depth to capture remaining strains. ",
+       "Filter out reads with high GC content to save data. "
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. At 85% saturation, most new reads are duplicates; reducing depth saves resources with minimal loss of distinct discoveries.",
+       "Not quite. PCR cycles create duplicates and amplify bias without recovering uncaptured viral molecules.",
+       "Not quite. Doubling depth on an 85% saturated library yields mostly duplicate reads rather than new strains.",
+       "Not quite. GC filtering removes specific sequences but does not address the overall sampling saturation limit."
+      ],
+      "explanation": "High saturation indicates diminishing returns, meaning lower depth per sample is sufficient and more cost-effective."
+     },
+     {
+      "skill": "depth-saturation",
+      "kind": "critique",
+      "difficulty": 3,
+      "prompt": "A collaborator argues: \"Our saturation curve is flattening early, so we must add more PCR cycles to push past the ceiling and discover more genes.\" Why is this critique flawed?",
+      "choices": [
+       "PCR amplification cannot create molecules that failed capture.",
+       "Adding PCR cycles always decreases total sequencing read yield.",
+       "Saturation curves flatten exclusively from low sequencing errors.",
+       "More PCR cycles will cause the sequencing instrument to fail."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. The capture ceiling is set during cell lysis and mRNA capture; PCR only copies what survived, adding duplicates rather than new molecules.",
+       "Not quite. PCR cycles affect duplication rates and amplification bias, not total output read counts directly.",
+       "Not quite. Flattening is driven by finite library complexity and sampling exhaustion, not error rates.",
+       "Not quite. Sequencing instruments process whatever physical library is loaded, regardless of PCR history."
+      ],
+      "explanation": "The capture ceiling M is a physical limit from upstream sample preparation, impassable by downstream amplification."
+     },
+     {
+      "skill": "depth-saturation",
+      "kind": "diagnose",
+      "difficulty": 3,
+      "prompt": "You observe two libraries: Library A reaches 90% saturation at 20,000 reads, while Library B reaches 30% saturation at 20,000 reads. What does this difference imply about their captured pools (M)?",
+      "choices": [
+       "Library A has a smaller captured pool than Library B.",
+       "Library A has a larger captured pool than Library B. ",
+       "Library A has higher amplification bias than Library B.",
+       "Library A has lower sequencing error rate than Library B."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. A smaller M exhausts faster at the same read depth R, reaching higher saturation earlier.",
+       "Not quite. A larger pool requires more reads to saturate, so it would show lower saturation at 20,000 reads.",
+       "Not quite. While bias affects the curve shape, saturation percentage at fixed depth is primarily governed by pool size M.",
+       "Not quite. Sequencing error rates do not dictate the fraction of duplicate molecules captured by UMIs."
+      ],
+      "explanation": "Saturation is $1 - \\text{distinct}/R = \\exp(-R/M)$. For fixed R, smaller M gives smaller exponential term, hence higher saturation."
+     }
+    ]
+   }
+  },
+  "critique": {
+   "at": "2026-12-28T08:44:13.393Z",
+   "model": "gemini-3.6-flash",
+   "tokens": 15055,
+   "out": {
+    "verdict": "repair",
+    "issues": [
+     {
+      "where": "blocks[5].missingSteps[0].tolerance",
+      "severity": "critical",
+      "problem": "The tolerance value of 5 fails the automated check ('a relative tolerance below 0.5') because the platform interprets the tolerance field as a relative fraction, making a value of 5 (500%) invalid.",
+      "fix": "Change tolerance from 5 to a relative tolerance below 0.5, such as 0.001 or 0.01."
+     },
+     {
+      "where": "blocks[3].text",
+      "severity": "major",
+      "problem": "The text asserts that spending budget on more cells 'almost always provides more statistical power', which is a causal overclaim that also triggers an automated warning for 'always'. Statistical power depends on the specific analytical objective (e.g., cell-level isoform profiling vs. cell population counting).",
+      "fix": "Replace 'almost always provides more statistical power than sequencing existing cells past the saturation point' with 'typically provides greater statistical power for cell-type discovery and abundance estimation'."
+     },
+     {
+      "where": "reviewItems[4].explanation",
+      "severity": "major",
+      "problem": "The explanation contains a mathematical error, stating that 'Saturation is 1 - distinct/R = exp(-R/M)'. The actual saturation fraction under the model is 1 - (M/R)(1 - exp(-R/M)), which equals exp(-R/M) only in the special case where R = M.",
+      "fix": "Correct the explanation to: 'Saturation is 1 - distinct/R = 1 - (M/R)(1 - exp(-R/M)). For a fixed R, a smaller captured pool M results in a higher duplicate fraction (higher saturation).'"
+     },
+     {
+      "where": "blocks[0].text",
+      "severity": "minor",
+      "problem": "The text states that 'Each read randomly samples one of the physical RNA molecules', misstating the physical mechanism: reads sample PCR amplicons derived from cDNA copies, not original RNA molecules directly. It also uses 'almost always', triggering an automated warning.",
+      "fix": "Rephrase to: 'Each read randomly samples an amplified cDNA library fragment derived from the RNA molecules that survived cell lysis, reverse transcription, and capture. At very low read depths, initial reads sample previously unobserved molecules with high probability.'"
+     }
+    ],
+    "summary": "The lesson requires repair due to a failed automated tolerance check in the faded example, a mathematical error in the explanation of review item 5, an unhedged statistical overclaim in block 3, and a minor mechanism inaccuracy in block 0."
+   }
+  },
+  "repair": {
+   "at": "2026-12-28T08:44:46.921Z",
+   "model": "gemini-3.5-flash-lite",
+   "tokens": 15097,
+   "out": {
+    "minutes": 8,
+    "opening": {
+     "scenario": "You are designing a single-cell transcriptomics run and debating whether to double your sequencing depth per cell or double your cell count within a fixed budget. A colleague suggests that doubling reads will directly double the number of unique molecules discovered per cell.",
+     "data": null,
+     "prediction": {
+      "prompt": "Sequencing the same library twice as deep: do you find twice as many molecules?",
+      "choices": [
+       "Yes, detected molecules scale linearly with sequencing depth",
+       "Fewer than twice, because more reads hit already-seen molecules",
+       "Exactly the same number, since the physical library is fixed",
+       "More than twice, because PCR amplification compounds exponentially"
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "Not quite. You treated the count as if every read discovers a fresh molecule, ignoring that reads repeatedly sample the same captured pool.",
+       "Correct. As depth increases, additional reads increasingly hit molecules you have already observed, yielding diminishing returns.",
+       "Not quite. A fixed library contains many captured molecules that are unread at lower depth; deeper sequencing uncovers some of those remaining ones.",
+       "Not quite. PCR creates physical copies, but duplicate reads from the same original molecule are collapsed by UMIs, so amplification does not multiply distinct molecules."
+      ],
+      "misconception": "Believing that sequencing depth scales linearly with distinct molecule recovery without saturation."
+     }
+    },
+    "blocks": [
+     {
+      "type": "explanation",
+      "status": "established",
+      "text": "Sequencing depth refers to the number of reads generated per cell. Each read randomly samples an amplified cDNA library fragment derived from the RNA molecules that survived cell lysis, reverse transcription, and capture. With Unique Molecular Identifiers (UMIs), reads originating from the same original transcript molecule are collapsed into a single count, measuring distinct molecules rather than total amplification products (Islam et al. 2014). \n\nBecause sampling is random with replacement from a finite pool of captured molecules, at very low read depths initial reads sample previously unobserved molecules with high probability. As reads accumulate, however, they increasingly hit molecules you have already seen. This creates a law of diminishing returns. The pool of captured molecules sets an absolute ceiling: any molecule that was never captured during library preparation cannot be recovered, no matter how deeply you sequence.",
+      "terms": [
+       "sequencing depth",
+       "Unique Molecular Identifiers (UMIs)",
+       "saturation"
+      ],
+      "deep": false
+     },
+     {
+      "type": "explanation",
+      "status": "assumption",
+      "text": "To model this process, assume that a cell's library contains $M$ distinct captured molecules and that you sequence $R$ reads that sample these molecules uniformly and independently. Under these assumptions, the expected number of distinct molecules observed follows a Poisson-based occupancy model. The expected count of distinct molecules is given by the formula:\n\n$$E[\\text{distinct}] = M(1 - \\exp(-R/M))$$\n\nSequencing saturation, defined as the fraction of reads that are duplicates of already-observed molecules, is $1 - \\text{distinct}/R$. As $R$ grows much larger than $M$, the exponential term approaches zero, and the number of distinct molecules plateaus strictly at $M$. Notice that this model assumes perfectly uniform capture and amplification efficiency across all transcripts, acting as a mathematical lower bound on the true reads required.",
+      "terms": [
+       "sequencing saturation",
+       "occupancy model"
+      ],
+      "deep": false
+     },
+     {
+      "type": "diagram",
+      "template": "table",
+      "data": {
+       "columns": [
+        "Reads (R)",
+        "Captured Pool (M)",
+        "Expected Distinct",
+        "Saturation"
+       ],
+       "rows": [
+        [
+         10000,
+         10000,
+         6321,
+         0.37
+        ],
+        [
+         20000,
+         10000,
+         8647,
+         0.57
+        ],
+        [
+         40000,
+         10000,
+         9817,
+         0.75
+        ]
+       ],
+       "illustrative": true
+      },
+      "caption": "Illustrative saturation curve values showing diminishing distinct molecule gains as reads increase.",
+      "alt": "Table showing reads, captured pool, expected distinct molecules, and saturation fraction."
+     },
+     {
+      "type": "explanation",
+      "status": "empirical",
+      "text": "In real biological libraries, molecules do not amplify with uniform efficiency. Some transcripts undergo more PCR cycles than others due to GC content and sequence context, meaning real saturation curves rise more slowly than the simple uniform model predicts (Svensson et al. 2017). Highly amplified molecules consume a disproportionate share of reads, leaving poorly amplified molecules undetected even at high depth. \n\nWhen budgeting an experiment, this saturation behavior forces a critical trade-off between reads per cell and number of cells. Once an individual cell library reaches moderate saturation, piling on more reads yields very few new distinct molecules. For questions involving cell populations, such as finding rare cell types or estimating proportions, spending that budget on sequencing more individual cells typically provides greater statistical power for cell-type discovery and abundance estimation.",
+      "terms": [
+       "amplification bias",
+       "reads per cell trade-off"
+      ],
+      "deep": false
+     },
+     {
+      "type": "workedExample",
+      "title": "Calculating Distinct Molecules and Saturation",
+      "dataset": "illustrative",
+      "inputs": {
+       "M": 10000,
+       "R_base": 10000,
+       "R_high": 40000
+      },
+      "steps": [
+       {
+        "text": "Compute expected distinct molecules at base depth R = 10,000 assuming uniform capture.",
+        "name": "distinct_base",
+        "expr": "M * (1 - exp(-R_base / M))",
+        "value": 6321
+       },
+       {
+        "text": "Compute sequencing saturation at base depth as the duplicate fraction.",
+        "name": "sat_base",
+        "expr": "1 - distinct_base / R_base",
+        "value": 0.37
+       },
+       {
+        "text": "Compute expected distinct molecules at quadruple depth R = 40,000.",
+        "name": "distinct_high",
+        "expr": "M * (1 - exp(-R_high / M))",
+        "value": 9817
+       },
+       {
+        "text": "Calculate the fold gain in distinct molecules when quadrupling the reads.",
+        "name": "gain",
+        "expr": "distinct_high / distinct_base",
+        "value": 1.55
+       }
+      ],
+      "result": "Quadrupling sequencing depth from 10,000 to 40,000 reads yields only a 55% increase in distinct molecules because the library approaches the ceiling of M = 10,000 captured molecules.",
+      "interpretation": "When a library is moderately sequenced, major budget increases buy diminishing returns in molecular discovery, confirming that post-saturation depth is inefficient for discovering new transcripts."
+     },
+     {
+      "type": "fadedExample",
+      "prompt": "Using the same illustrative library of M = 10,000 captured molecules, calculate the expected distinct molecules and saturation at an intermediate depth of R = 20,000 reads.",
+      "inputs": {
+       "M": 10000,
+       "R_mid": 20000
+      },
+      "suppliedSteps": [
+       {
+        "text": "The intermediate depth is set to R = 20,000 reads with a captured pool ceiling of M = 10,000.",
+        "name": "R_mid",
+        "expr": "20000",
+        "value": 20000
+       }
+      ],
+      "missingSteps": [
+       {
+        "prompt": "Calculate expected distinct molecules at R = 20,000 using the occupancy formula.",
+        "name": "distinct_mid",
+        "expr": "M * (1 - exp(-R_mid / M))",
+        "answer": 8647,
+        "tolerance": 0.01,
+        "unit": "molecules"
+       },
+       {
+        "prompt": "Calculate the sequencing saturation fraction at R = 20,000.",
+        "name": "sat_mid",
+        "expr": "1 - distinct_mid / R_mid",
+        "answer": 0.57,
+        "tolerance": 0.02,
+        "unit": ""
+       }
+      ],
+      "hints": [
+       "Apply the formula M * (1 - exp(-R / M)) with R = 20000 and M = 10000.",
+       "Saturation is 1 minus the ratio of distinct molecules to total reads R."
+      ],
+      "solution": "At R = 20,000 reads, the expected distinct count is 10,000 * (1 - exp(-2)) ≈ 8,647 molecules. The saturation is 1 - 8,647 / 20,000 ≈ 0.57.",
+      "followUp": {
+       "type": "check",
+       "prompt": "Going from 20,000 to 40,000 reads doubles your sequencing cost but adds only about 1,170 new molecules (from 8,647 to 9,817). For a study trying to profile rare cell types across a large patient cohort, how should you allocate additional budget?",
+       "choices": [
+        "Allocate the funds toward sequencing more cells to capture rare populations",
+        "Continue doubling depth on existing cells to ensure complete transcript coverage",
+        "Discard cells with fewer than 40,000 reads and re-sequence them",
+        "Increase PCR cycle numbers to artificially elevate the captured pool ceiling"
+       ],
+       "answer": 0,
+       "feedbackByChoice": [
+        "Correct. Once libraries approach saturation, additional budget is vastly better spent sampling more cells or biological replicates to capture rare populations.",
+        "Not quite. Pushing past saturation yields minimal new molecules per cell while wasting budget that could have expanded cellular breadth.",
+        "Not quite. Filtering out valid cells based on arbitrary depth thresholds discards usable data without altering the saturation limit.",
+        "Not quite. Changing PCR cycles alters amplification bias but cannot recover molecules that were lost during initial cellular lysis and capture."
+       ],
+       "misconception": "Assuming that more reads per cell is always superior to increasing cell numbers, regardless of saturation."
+      }
+     },
+     {
+      "type": "explanation",
+      "status": "empirical",
+      "text": "Why do real biological libraries flatten even earlier than the uniform model predicts? Because amplification efficiency varies wildly across transcripts (Svensson et al. 2017). PCR enzymes favor certain sequences, meaning a small fraction of distinct molecules account for the vast majority of all reads. Consequently, later reads repeatedly hit these same hyper-amplified molecules, leaving poorly amplified molecules buried below the detection threshold. \n\nProtocols lacking Unique Molecular Identifiers cannot distinguish between an abundant transcript and one that merely underwent aggressive PCR amplification. Without UMIs, you might interpret high read counts as high biological expression when they are actually amplification artifacts, making saturation calculations unreliable.",
+      "terms": [
+       "uneven amplification",
+       "amplification artifact"
+      ],
+      "deep": true
+     },
+     {
+      "type": "check",
+      "prompt": "A single-cell RNA-seq library report indicates 90% sequencing saturation. What does purchasing additional sequencing depth primarily buy you?",
+      "choices": [
+       "A diminishing fraction of new distinct molecules as reads hit duplicates",
+       "A clean doubling of total genes detected per cell across the board",
+       "The recovery of transcripts that were lost during initial mRNA capture",
+       "A reliable correction factor for batch effects between sequencing runs"
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. At 90% saturation, 9 out of 10 new reads are duplicates of already observed molecules, yielding very few new discoveries.",
+       "Not quite. Saturation means the pool is nearly exhausted; doubling reads will not double gene detection due to the physical capture ceiling.",
+       "Not quite. Uncaptured molecules are permanently lost during lysis and capture; sequencing cannot recover molecules that were never converted.",
+       "Not quite. Sequencing depth and saturation describe within-library sampling limits, not technical batch differences across runs."
+      ],
+      "misconception": "Believing high saturation implies that deep sequencing can recover uncaptured molecules or scale linearly."
+     }
+    ],
+    "transfer": {
+     "scenario": "You are planning a bulk ATAC-seq experiment to map chromatin accessibility across a new cell line, deciding between doubling read depth per sample or adding biological replicates.",
+     "task": "Decide how to allocate the remaining budget given that current samples are already yielding high duplication rates in fragment discovery.",
+     "choices": [
+      "Allocate your remaining budget to sequencing biological replicates.",
+      "Double the sequencing depth on existing libraries to find peaks.",
+      "Increase the PCR cycle count to amplify rare fragments past noise.",
+      "Discard your low-depth samples and sequence the remainder deeper."
+     ],
+     "answer": 0,
+     "feedbackByChoice": [
+      "Correct. High duplication rates indicate saturation; additional depth yields diminishing returns, making biological replicates a superior use of budget.",
+      "Not quite. Doubling depth past saturation hits the physical complexity ceiling of your captured library, wasting reads on duplicates.",
+      "Not quite. Amplification distorts fragment ratios without recovering uncaptured genomic regions or overcoming library complexity limits.",
+      "Not quite. Discarding valid data wastes sequencing investment without solving the underlying saturation behavior of the library."
+     ],
+     "explanation": "When fragment discovery approaches saturation, adding reads mostly yields duplicate measurements due to finite library complexity, making replicate expansion more informative than hyper-sequencing.",
+     "rubric": [
+      "Identifies that high duplication means saturation",
+      "Recognizes diminishing returns of depth",
+      "Justifies biological replicates over hyper-sequencing"
+     ]
+    },
+    "applyToWork": {
+     "prompt": "Think about the last single-cell sequencing dataset you analyzed or downloaded.",
+     "options": [
+      "What was the median sequencing saturation reported in your run metrics?",
+      "Did your cell clustering improve when you filtered out cells below a depth threshold?",
+      "Were rare cell types missed due to low per-cell depth or low total cell count?"
+     ],
+     "suggestedCheck": "Plot distinct UMIs versus total reads per cell to inspect your dataset's empirical saturation curve.",
+     "expectedObservation": "A convex curve flattening toward a distinct molecular ceiling M; if points scatter linearly without flattening, libraries were under-sequenced or lacked UMI collapse.",
+     "caveats": [
+      "Library prep variations shift the saturation ceiling per cell.",
+      "Poor cell lysis can drastically lower captured molecule pools."
+     ]
+    },
+    "teachBack": {
+     "prompt": "Explain to a new computational biology collaborator why doubling sequencing depth does not double the number of distinct genes or UMIs discovered per cell.",
+     "referenceAnswer": "Sequencing samples a finite pool of captured molecules with replacement. Initial reads hit new molecules, but later reads repeatedly sample already-seen molecules, following a saturating occupancy model. Pushing past this saturation point yields diminishing returns because the physical library ceiling has been reached.",
+     "essentialPoints": [
+      "Finite pool of captured molecules per cell",
+      "Sampling with replacement causes duplicate hits",
+      "Asymptotic limit set by library complexity"
+     ]
+    },
+    "reviewItems": [
+     {
+      "skill": "depth-saturation",
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "What mathematical model approximates the expected number of distinct molecules observed when sampling a finite captured pool M with R reads?",
+      "choices": [
+       "Poisson occupancy: $E[\\text{distinct}] = M(1 - \\exp(-R/M))$",
+       "Linear regression: $E[\\text{distinct}] = \\beta R + \\epsilon$    ",
+       "Logistic growth: $E[\\text{distinct}] = L / (1 + \\exp(-R))$",
+       "Binomial expansion: $E[\\text{distinct}] = \\sum \\binom{R}{i} p$"
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. The occupancy model reflects random sampling with replacement from a finite captured pool.",
+       "Not quite. A linear model assumes constant returns per read, ignoring molecule depletion.",
+       "Not quite. Logistic growth describes population expansion, not sampling occupancy.",
+       "Not quite. Binomial expansion does not capture the asymptotic occupancy limit directly."
+      ],
+      "explanation": "Sampling a finite pool with replacement behaves according to occupancy statistics, giving an exponential plateau.",
+      "id": "u01-05:r1"
+     },
+     {
+      "skill": "depth-saturation",
+      "kind": "apply",
+      "difficulty": 2,
+      "prompt": "If a library has a captured pool M = 5,000 and you sequence R = 5,000 reads, what is the expected number of distinct molecules under uniform capture?",
+      "choices": [
+       "Expected distinct count is approximately 3,161 here.",
+       "Expected distinct count is exactly 5,000 units now.",
+       "Expected distinct count is approximately 2,500 here.",
+       "Expected distinct count is approximately 4,321 here."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. $M(1 - e^{-1}) \\approx 5000 \\times 0.632 = 3161$ distinct molecules.",
+       "Not quite. That assumes zero duplication, which only occurs when $R \\ll M$.",
+       "Not quite. Saturation is nonlinear, so half the reads does not yield half the molecules linearly.",
+       "Not quite. 4,321 corresponds to a higher read depth ($R \\approx 7000$)."
+      ],
+      "explanation": "Substituting R = M into the occupancy formula gives $M(1 - e^{-1}) \\approx 0.632 M$.",
+      "id": "u01-05:r2"
+     },
+     {
+      "skill": "depth-saturation",
+      "kind": "transfer",
+      "difficulty": 2,
+      "prompt": "You are optimizing a metagenomic sequencing run where viral RNA molecules are captured. Sequencing costs are high, and current runs show 85% duplicate reads. What should you change?",
+      "choices": [
+       "Reduce sequencing depth per sample to save budget. ",
+       "Increase PCR cycles to generate more unique templates.",
+       "Double sequencing depth to capture remaining strains. ",
+       "Filter out reads with high GC content to save data. "
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. At 85% saturation, most new reads are duplicates; reducing depth saves resources with minimal loss of distinct discoveries.",
+       "Not quite. PCR cycles create duplicates and amplify bias without recovering uncaptured viral molecules.",
+       "Not quite. Doubling depth on an 85% saturated library yields mostly duplicate reads rather than new strains.",
+       "Not quite. GC filtering removes specific sequences but does not address the overall sampling saturation limit."
+      ],
+      "explanation": "High saturation indicates diminishing returns, meaning lower depth per sample is sufficient and more cost-effective.",
+      "id": "u01-05:r3"
+     },
+     {
+      "skill": "depth-saturation",
+      "kind": "critique",
+      "difficulty": 3,
+      "prompt": "A collaborator argues: \"Our saturation curve is flattening early, so we must add more PCR cycles to push past the ceiling and discover more genes.\" Why is this critique flawed?",
+      "choices": [
+       "PCR amplification cannot create molecules that failed capture.",
+       "Adding PCR cycles always decreases total sequencing read yield.",
+       "Saturation curves flatten exclusively from low sequencing errors.",
+       "More PCR cycles will cause the sequencing instrument to fail."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. The capture ceiling is set during cell lysis and mRNA capture; PCR only copies what survived, adding duplicates rather than new molecules.",
+       "Not quite. PCR cycles affect duplication rates and amplification bias, not total output read counts directly.",
+       "Not quite. Flattening is driven by finite library complexity and sampling exhaustion, not error rates.",
+       "Not quite. Sequencing instruments process whatever physical library is loaded, regardless of PCR history."
+      ],
+      "explanation": "The capture ceiling M is a physical limit from upstream sample preparation, impassable by downstream amplification.",
+      "id": "u01-05:r4"
+     },
+     {
+      "skill": "depth-saturation",
+      "kind": "diagnose",
+      "difficulty": 3,
+      "prompt": "You observe two libraries: Library A reaches 90% saturation at 20,000 reads, while Library B reaches 30% saturation at 20,000 reads. What does this difference imply about their captured pools (M)?",
+      "choices": [
+       "Library A has a smaller captured pool than Library B.",
+       "Library A has a larger captured pool than Library B. ",
+       "Library A has higher amplification bias than Library B.",
+       "Library A has lower sequencing error rate than Library B."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. A smaller M exhausts faster at the same read depth R, reaching higher saturation earlier.",
+       "Not quite. A larger pool requires more reads to saturate, so it would show lower saturation at 20,000 reads.",
+       "Not quite. While bias affects the curve shape, saturation percentage at fixed depth is primarily governed by pool size M.",
+       "Not quite. Sequencing error rates do not dictate the fraction of duplicate molecules captured by UMIs."
+      ],
+      "explanation": "Saturation is $1 - \\text{distinct}/R = 1 - (M/R)(1 - \\exp(-R/M))$. For a fixed R, a smaller captured pool M results in a higher duplicate fraction (higher saturation).",
+      "id": "u01-05:r5"
+     }
+    ],
+    "glossary": [
+     {
+      "term": "sequencing depth",
+      "definition": "The total number of reads generated for a given cell or library."
+     },
+     {
+      "term": "sequencing saturation",
+      "definition": "The fraction of reads that are duplicate observations of already-seen distinct molecules."
+     },
+     {
+      "term": "Unique Molecular Identifiers (UMIs)",
+      "definition": "Random nucleotide tags attached to individual molecules before amplification to collapse PCR duplicates."
+     },
+     {
+      "term": "captured pool",
+      "definition": "The finite number of distinct molecules successfully retained during library preparation."
+     },
+     {
+      "term": "amplification bias",
+      "definition": "Uneven PCR amplification rates across different molecules, causing some to dominate read counts."
+     }
+    ],
+    "sources": [
+     {
+      "id": "svensson2017",
+      "locator": "sensitivity is limited by capture efficiency and additional reads add little detection past moderate depth"
+     },
+     {
+      "id": "islam2014",
+      "locator": "UMIs allow counting of individual molecules, removing amplification bias from counts"
+     }
+    ],
+    "paperLinks": [
+     {
+      "concept": "Sequencing saturation and depth trade-offs",
+      "evidenceQuestion": "Does the study report sequencing saturation curves, and do their conclusions about lowly expressed genes depend on going past the saturation inflection point?",
+      "lookFor": [
+       "Whether median saturation per cell is reported",
+       "Whether downsampling analysis confirms that reported rare transcripts are robust to depth",
+       "Whether increased cell numbers would have better addressed their biological question than deeper reads"
+      ]
+     }
+    ]
+   }
+  }
+ },
+ "attempts": {
+  "draft": 1,
+  "items": 1,
+  "critique": 1,
+  "repair": 1
+ },
+ "status": "published",
+ "problems": [],
+ "published": "2026-12-28"
+}

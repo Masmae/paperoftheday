@@ -1,0 +1,2009 @@
+{
+ "id": "u01-08",
+ "spec": "e5be8afd2fb3",
+ "stages": {
+  "draft": {
+   "at": "2026-12-28T08:48:53.748Z",
+   "model": "gemini-3.5-flash-lite",
+   "tokens": 10908,
+   "out": {
+    "minutes": 8,
+    "opening": {
+     "scenario": "A collaborator sends you an unlabeled `.h5ad` file containing a matrix and gene names, asking you to run your multiomics graph network on it. Before you touch an embedding, you need to know what physical process generated these numbers.",
+     "data": null,
+     "prediction": {
+      "prompt": "Which first check tells you most about the physical nature of what you hold before you run any pipeline?",
+      "choices": [
+       "Checking whether values are integers and how per-cell totals are distributed",
+       "Running Leiden clustering to see if the number of cell types matches expectations",
+       "Computing the top fifty highly variable genes by variance to check for batch effects",
+       "Projecting the matrix into a global UMAP space to inspect global manifold separation"
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. Integer counts and library size distributions immediately reveal whether you have raw UMIs, reads, or normalized values.",
+       "Not quite. You treated the count matrix as ready-to-cluster data without verifying whether the values are raw, normalized, or imputed.",
+       "Not quite. You treated gene variance as a universal feature, ignoring that variance depends directly on the mean and library size scaling.",
+       "Not quite. You treated dimensionality reduction as a safe starting point, ignoring that nonlinear projections can distort or invent structure from raw matrix artifacts."
+      ],
+      "misconception": "You can start clustering or embedding without checking what was actually counted."
+     }
+    },
+    "blocks": [
+     {
+      "type": "explanation",
+      "status": "established",
+      "text": "When you receive an unlabeled count matrix, its numerical format and gene annotations tell you its provenance before any modeling begins. Integer matrices with many small values (0, 1, 2) and a long tail of rare large values are characteristic of Unique Molecular Identifier counts from droplet assays. Non-integer values mean the data have already undergone library size normalization, pseudocount addition, or imputation. If you see very large integers per gene, you likely hold read counts without UMI deduplication, carrying PCR amplification noise.\n\nGene names reveal the assay chemistry and tissue preparation. Finding a high fraction of mitochondrially encoded genes (`MT-`) at a few percent of total counts points to whole-cell capture, where damaged cells leak cytoplasmic RNA while mitochondria remain trapped. An absence of `MT-` genes or a high proportion of intronic sequences usually signals single-nucleus RNA sequencing, where nuclear membranes retain unspliced transcripts while cytoplasmic mRNAs are lost.",
+      "terms": [
+       "Unique Molecular Identifier",
+       "library size normalization",
+       "mitochondrially encoded genes"
+      ],
+      "deep": false
+     },
+     {
+      "type": "explanation",
+      "status": "empirical",
+      "text": "Even within a single cell type, total molecules recovered per cell—the library size—varies several-fold due to physical differences in cell size, RNA content, and microfluidic capture efficiency. For example, in the 10x PBMC 3k dataset, total library sizes span from a 10th percentile of 1,293 UMIs to a 90th percentile of 3,553 UMIs, representing a fold range of 2.75. Raw counts cannot be compared directly across cells without accounting for this depth variation.\n\nFor a gene expressed at a constant molecular fraction, the observed count fluctuates due to Poisson sampling during capture and sequencing. The probability of observing a zero count for a gene with expected count $\\lambda$ is given by $P(0) = e^{-\\lambda}$, assuming Poisson sampling. Because $\\lambda$ scales directly with the cell's library size, a cell with shallow sequencing depth will yield a sampling zero much more frequently than a deep cell, even if both transcribe the gene at identical rates.",
+      "terms": [
+       "library size",
+       "Poisson sampling",
+       "sampling zero"
+      ],
+      "deep": false
+     },
+     {
+      "type": "diagram",
+      "template": "table",
+      "data": {
+       "columns": [
+        "Metric",
+        "Value",
+        "Context"
+       ],
+       "rows": [
+        [
+         "10th Percentile Library Size",
+         "1,293 UMIs",
+         "Shallow cells (10x PBMC 3k)"
+        ],
+        [
+         "Median Library Size",
+         "2,214 UMIs",
+         "Typical cell depth (10x PBMC 3k)"
+        ],
+        [
+         "90th Percentile Library Size",
+         "3,553 UMIs",
+         "Deep cells (10x PBMC 3k)"
+        ],
+        [
+         "Fold Range (90th / 10th)",
+         "2.75",
+         "Library size variation"
+        ]
+       ],
+       "source": "pbmc3k"
+      },
+      "caption": "Library size distribution percentiles in the 10x PBMC 3k dataset.",
+      "alt": "A table showing library size percentiles for the pbmc3k dataset.",
+      "deep": false
+     },
+     {
+      "type": "check",
+      "prompt": "You inspect a new matrix and find values like 0.69, 1.79, and 3.12 across all genes. What were you most likely sent?",
+      "choices": [
+       "Log-normalized data where pseudocounts and scaling have removed integers",
+       "Raw UMI counts generated directly by a standard droplet sequencer",
+       "Unfiltered read counts containing PCR amplification duplicates",
+       "A broken file export that corrupted floating-point precision"
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. Values like 0.69 typically match log-transformed normalized expressions ($\\\\ln(1 + \\\\text{CP10k})$), not raw integers.",
+       "Not quite. You treated the floating-point values as raw integers, ignoring that raw counts are strictly non-negative integers.",
+       "Not quite. You treated non-integers as uncompressed read counts, forgetting that read counts without deduplication are still whole numbers.",
+       "Not quite. You assumed a technical file corruption, ignoring that standard preprocessing pipelines intentionally output floating-point transformations."
+      ],
+      "misconception": "A matrix with non-integer values represents raw measurement counts rather than transformed data."
+     },
+     {
+      "type": "workedExample",
+      "title": "Calculating Sampling Zero Probabilities Across Library Depths",
+      "dataset": "pbmc3k",
+      "inputs": {
+       "q10_lib": 1293,
+       "q90_lib": 3553,
+       "gene_fraction": 0.0005
+      },
+      "steps": [
+       {
+        "text": "Compute the library size spread ratio between the 90th and 10th percentiles.",
+        "name": "spread",
+        "expr": "q90_lib / q10_lib",
+        "value": 2.75
+       },
+       {
+        "text": "Calculate expected count $\\lambda$ at the 10th percentile library size for a gene with fractional share $p = 0.0005$, assuming Poisson sampling...",
+        "name": "lambda_q10",
+        "expr": "gene_fraction * q10_lib",
+        "value": 0.65
+       },
+       {
+        "text": "Calculate the probability of a sampling zero $P(0) = e^{-\\lambda}$ at the 10th percentile depth.",
+        "name": "p0_q10",
+        "expr": "exp(-0.65)",
+        "value": 0.52
+       },
+       {
+        "text": "Calculate expected count $\\lambda$ at the 90th percentile library size, assuming Poisson sampling...",
+        "name": "lambda_q90",
+        "expr": "gene_fraction * q90_lib",
+        "value": 1.78
+       },
+       {
+        "text": "Calculate the probability of a sampling zero $P(0) = e^{-\\lambda}$ at the 90th percentile depth.",
+        "name": "p0_q90",
+        "expr": "exp(-1.78)",
+        "value": 0.17
+       }
+      ],
+      "result": "At the 10th percentile depth, the gene yields a zero in 52 percent of cells, while at the 90th percentile depth it yields a zero in only 17 percent of cells.",
+      "interpretation": "Library depth variation alone creates massive differences in zero inflation across cells for the exact same underlying molecular fraction. A zero count does not establish that transcription has ceased."
+     },
+     {
+      "type": "fadedExample",
+      "prompt": "Using the median library size of 2,214 UMIs from the 10x PBMC 3k dataset, compute the expected count $\\lambda$ and sampling zero probability for the same gene fraction $p = 0.0005$.",
+      "inputs": {
+       "median_lib": 2214,
+       "gene_fraction": 0.0005
+      },
+      "suppliedSteps": [
+       {
+        "text": "Identify the median library size from the dataset statistics.",
+        "name": "lib",
+        "expr": "median_lib",
+        "value": 2214
+       }
+      ],
+      "missingSteps": [
+       {
+        "prompt": "Calculate expected count lambda at the median library size, assuming Poisson sampling.",
+        "name": "lambda_med",
+        "expr": "gene_fraction * 2214",
+        "answer": 1.11,
+        "tolerance": 0.02,
+        "unit": "UMIs"
+       },
+       {
+        "prompt": "Calculate the sampling zero probability P(0) = exp(-lambda) at the median library size.",
+        "name": "p0_med",
+        "expr": "exp(-1.11)",
+        "answer": 0.33,
+        "tolerance": 0.02,
+        "unit": "probability"
+       }
+      ],
+      "hints": [
+       "Multiply the fractional share 0.0005 by the median library size 2214.",
+       "Pass the resulting lambda into the exponential negative function exp(-lambda)."
+      ],
+      "solution": "Multiplying the molecular fraction by the median library size gives lambda = 1.11. Evaluating exp(-1.11) yields a sampling zero probability of approximately 0.33.",
+      "followUp": {
+       "prompt": "A cell marker reads zero in 40% of the cells belonging to its own annotated cell type. Does this observation alone show that the gene is transcriptionally inactive in those cells?",
+       "choices": [
+        "No, because sampling noise and capture inefficiency frequently generate zero counts even when transcription is active",
+        "Yes, because true biological expression guarantees nonzero detection across all cells of a homogeneous type",
+        "Yes, because a 40% zero rate exceeds the Poisson expectation and proves active silencing",
+        "No, because droplet capture efficiency captures 100% of molecules, meaning zeros are purely regulatory"
+       ],
+       "answer": 0,
+       "feedbackByChoice": [
+        "Right. Sampling noise and low capture efficiency naturally produce zeros even for active genes.",
+        "Not quite. You assumed deterministic detection, ignoring stochastic sampling and low capture rates.",
+        "Not quite. You assumed a 40% zero rate implies silencing, ignoring that Poisson probabilities easily yield substantial zero fractions at moderate expression levels.",
+        "Not quite. You believed capture efficiency is 100%, ignoring that single-cell assays capture only a small fraction of cellular mRNA."
+       ],
+       "misconception": "A zero count in a marker gene means the gene is turned off in that cell."
+      }
+     },
+     {
+      "type": "explanation",
+      "status": "established",
+      "text": "A useful habit before launching any machine learning pipeline is to write down four foundational facts about your input data: the assay chemistry, the counting unit, the cell filter already applied, and the reference annotation. Many downstream surprises—such as missing marker genes, anomalous mitochondrial fractions, or unexpected cluster proportions—trace back to mismatched assumptions about these four items. Never assume a matrix contains absolute molecule counts, and never assume zeros represent biological absence without checking depth (Svensson 2020, Ilicic et al. 2016).",
+      "terms": [
+       "assay chemistry",
+       "counting unit",
+       "cell filter"
+      ],
+      "deep": true
+     },
+     {
+      "type": "code",
+      "language": "python",
+      "fixture": "pbmc3k",
+      "source": "import numpy as np\nimport scanpy as sc\n\n# adata is preloaded from scanpy.datasets.pbmc3k()\nprint('Is integer:', np.issubdtype(adata.X.dtype, np.integer))\nlib_sizes = np.array(adata.X.sum(axis=1)).flatten()\nprint('Percentiles (10, 50, 90):', np.percentile(lib_sizes, [10, 50, 90]))\nmt_genes = [g for g in adata.var_names if g.startswith('MT-')]\nmt_frac = np.array(adata[:, mt_genes].X.sum(axis=1)).flatten() / lib_sizes\nprint('Median MT fraction:', np.median(mt_frac))\n",
+      "explain": [
+       "Check whether the data matrix holds integer values characteristic of raw counts.",
+       "Compute total library size per cell by summing counts across genes.",
+       "Extract 10th, 50th, and 90th percentiles of library sizes.",
+       "Identify mitochondrial genes by prefix and compute their median fraction across cells."
+      ],
+      "assumptions": "Assumes `adata` contains raw count data loaded from the 10x PBMC 3k dataset.",
+      "deep": true
+     }
+    ],
+    "glossary": [
+     {
+      "term": "Unique Molecular Identifier",
+      "definition": "A random nucleic acid barcode attached to individual mRNA molecules during reverse transcription to eliminate PCR amplification bias."
+     },
+     {
+      "term": "library size",
+      "definition": "The total number of molecules or counts detected within a single cell."
+     },
+     {
+      "term": "Poisson sampling",
+      "definition": "A statistical model treating transcript capture as independent random events governed by an expected rate lambda."
+     },
+     {
+      "term": "sampling zero",
+      "definition": "An observed zero count resulting from failing to capture a transcript during sampling, despite the gene being active."
+     },
+     {
+      "term": "mitochondrially encoded genes",
+      "definition": "Genes residing on mitochondrial DNA whose elevated extracellular release flags damaged or lysed cells."
+     }
+    ],
+    "sources": [
+     {
+      "id": "zheng2017",
+      "locator": "Droplet 3' scRNA-seq with cell barcodes and UMIs"
+     },
+     {
+      "id": "svensson2020",
+      "locator": "Droplet scRNA-seq zero fractions match Poisson expectations"
+     },
+     {
+      "id": "ilicic2016",
+      "locator": "Low quality cells flagged from mitochondrial fraction and low detected genes"
+     }
+    ],
+    "paperLinks": [
+     {
+      "concept": "Count matrix provenance and transformation",
+      "evidenceSection": "Methods",
+      "evidenceQuestion": "Does the paper state whether its input matrices consist of raw UMIs, reads, or log-normalized floating-point values?",
+      "lookFor": [
+       "Explicit mention of UMI deduplication versus read counting",
+       "Descriptions of normalization, scaling, or pseudocount additions",
+       "Availability of raw count matrices alongside processed objects"
+      ]
+     },
+     {
+      "concept": "Zero interpretation and dropout models",
+      "evidenceSection": "Results or Methods",
+      "evidenceQuestion": "Do the authors treat all zero counts as biological dropouts or account for sampling depth variations?",
+      "lookFor": [
+       "Discussion of Poisson or negative binomial sampling limits",
+       "Avoidance of unverified zero-inflation assumptions",
+       "Control for library size differences when comparing expression levels"
+      ]
+     }
+    ]
+   }
+  },
+  "items": {
+   "at": "2026-12-28T08:49:17.872Z",
+   "model": "gemini-3.5-flash-lite",
+   "tokens": 13920,
+   "out": {
+    "transfer": {
+     "scenario": "You receive an unfiltered count matrix from a spatial transcriptomics experiment (Visium) before running your graph-based expression imputation pipeline.",
+     "task": "Determine how to properly evaluate the input matrix before feeding it into your spatial embedding model.",
+     "choices": [
+      "Check if values are raw integers and compute spot library sizes to separate sampling zeros from unexpressed genes.",
+      "Run spatial smoothing immediately to impute missing values before checking whether counts are raw or normalized.",
+      "Treat all zero values as physical absences since spatial capture spots capture whole cells without dropout artifacts.",
+      "Assume the matrix contains log-normalized counts because spatial capture technologies never output raw integers."
+     ],
+     "answer": 0,
+     "feedbackByChoice": [
+      "Right. Checking raw integer formats and spot library sizes gives you the physical baseline before spatial modeling.",
+      "Not quite. You smoothed spatial data immediately, ignoring that imputation on uninspected raw integers can amplify artifacts.",
+      "Not quite. You treated spatial spots as dropout-free, ignoring that small capture areas still suffer from Poisson sampling zeros.",
+      "Not quite. You assumed spatial data is pre-normalized, ignoring that raw counts are standard outputs from spatial pipelines."
+     ],
+     "explanation": "Spatial transcriptomics data shares single-cell droplet properties where library depth varies across capture spots, requiring depth checks and accounting for sampling zeros before spatial modeling.",
+     "rubric": [
+      "Verifies whether the input matrix contains raw integer counts or normalized values",
+      "Computes spot library size distributions to assess capture depth variation",
+      "Accounts for Poisson sampling zeros before assuming genes are transcriptionally inactive"
+     ]
+    },
+    "applyToWork": {
+     "prompt": "Think of the last scRNA-seq, spatial, or multiomics dataset you analyzed or downloaded for your research.",
+     "options": [
+      "Was the matrix composed of raw integer counts or pre-processed, log-normalized floating-point values?",
+      "Did you check the library size distribution across cells or spots to identify shallow versus deep captures?",
+      "Did you account for Poisson sampling zeros before treating low counts or zeros as biological absence?"
+     ],
+     "suggestedCheck": "Run a quick check on your latest input matrix: sum counts per cell to inspect library size percentiles, and verify whether zeros correlate with shallow sequencing depth.",
+     "expectedObservation": "Library sizes should span a 2- to 5-fold range. If genes with moderate expected counts show frequent zeros in shallow cells, those zeros are sampling artifacts rather than active biological silencing.",
+     "caveats": [
+      "Library size variation can be confounded by true biological differences in cell size or total transcriptional output."
+     ]
+    },
+    "teachBack": {
+     "prompt": "Explain to a collaborator why you must inspect raw integer counts and library size distributions before running downstream network embeddings on a new matrix.",
+     "referenceAnswer": "You must check whether a matrix contains raw integers or normalized floating-point values to avoid distorting downstream models. Because library sizes vary several-fold across cells, low counts or zeros often reflect Poisson sampling limitations rather than transcriptional silencing. Verifying these physical baselines prevents treating technical artifacts as biological signals.",
+     "essentialPoints": [
+      "Distinguish raw integer counts from normalized floating-point values",
+      "Relate library size variation to Poisson sampling zeros",
+      "Prevent misinterpreting technical dropouts as biological gene silencing"
+     ]
+    },
+    "reviewItems": [
+     {
+      "skill": "umi-count",
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "What physical artifact do Unique Molecular Identifiers (UMIs) specifically remove from sequencing data?",
+      "choices": [
+       "PCR amplification duplicates",
+       "Poisson sampling variance",
+       "Mitochondrial RNA leakage",
+       "Cell capture efficiency loss"
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. UMIs tag individual transcripts before amplification to eliminate PCR duplicates.",
+       "Not quite. You attributed PCR deduplication to sampling variance.",
+       "Not quite. You confused PCR duplication with mitochondrial leakage.",
+       "Not quite. You confused PCR deduplication with capture loss."
+      ],
+      "explanation": "UMIs solve the PCR amplification bias problem by uniquely tagging each captured molecule prior to amplification."
+     },
+     {
+      "skill": "umi-count",
+      "kind": "apply",
+      "difficulty": 2,
+      "prompt": "You find that a count matrix has integer values reaching up to 50 for common genes, but no decimals. What does this indicate about the data processing?",
+      "choices": [
+       "The matrix contains raw or un-normalized molecule counts.",
+       "The data has undergone library size normalization and scaling.",
+       "The values have been imputed using a deep graph network.",
+       "The matrix has been log-transformed with pseudocounts."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. Whole integer counts without decimals indicate raw or un-normalized molecule measurements.",
+       "Not quite. Normalization typically yields non-integer floating-point values.",
+       "Not quite. Imputation algorithms introduce continuous floating-point values.",
+       "Not quite. Log transformations produce decimals unless pseudocounts are integers."
+      ],
+      "explanation": "Integer matrices without decimals reflect discrete molecule counts before continuous transformations are applied."
+     },
+     {
+      "skill": "umi-count",
+      "kind": "transfer",
+      "difficulty": 2,
+      "prompt": "A collaborator gives you a matrix where the sum of each row is exactly 10,000 for every cell. What is the most likely state of this data?",
+      "choices": [
+       "It has been depth-normalized (e.g., transcripts per 10k).",
+       "It represents raw UMI counts from a droplet sequencer.",
+       "It has been filtered strictly for mitochondrial RNA content.",
+       "It represents raw read counts prior to UMI deduplication."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. Constant row sums of 10,000 indicate standard depth normalization (CP10k).",
+       "Not quite. Raw UMI counts vary widely in total depth per cell.",
+       "Not quite. Mitochondrial filtering changes cell retention, not total row sums.",
+       "Not quite. Raw reads have variable total library sizes."
+      ],
+      "explanation": "Constant row sums indicate that library size normalization has forced every cell to share an identical total depth."
+     },
+     {
+      "skill": "umi-count",
+      "kind": "critique",
+      "difficulty": 3,
+      "prompt": "A preprint states: 'We used raw UMI count matrices directly in our linear decoder without normalization because UMI counts represent absolute molecular censuses.' Why is this claim flawed?",
+      "choices": [
+       "UMIs are a capture sample with variable efficiency, not an absolute census.",
+       "UMIs eliminate all noise, making normalization completely unnecessary.",
+       "UMIs only count proteins, ignoring the actual RNA transcript pool.",
+       "UMIs guarantee that every cell has identical total RNA content."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. UMIs are a noisy sample constrained by capture efficiency and library size variation, not a census.",
+       "Not quite. UMIs do not remove biological or technical sampling noise across cells.",
+       "Not quite. UMIs count RNA molecules, not proteins.",
+       "Not quite. Cells vary drastically in total RNA content."
+      ],
+      "explanation": "Treating a capture sample as an absolute census ignores massive cell-to-cell variation in capture efficiency and library size."
+     },
+     {
+      "skill": "umi-count",
+      "kind": "diagnose",
+      "difficulty": 3,
+      "prompt": "You notice an unexpected bimodal distribution of total counts per cell in a droplet assay, with one peak at 500 UMIs and another at 3,000 UMIs. What is a likely physical explanation?",
+      "choices": [
+       "A mixture of droplet doublets (high UMIs) and dying cells or empty droplets (low UMIs).",
+       "A uniform amplification bias that perfectly doubles every transcript in half the cells.",
+       "A biological state where all cells intentionally halt transcription by 80%.",
+       "A normalization artifact that scaled half the cells down by a factor of six."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. Bimodal library sizes often reflect cell doublets and low-quality/dying cells or empty droplets.",
+       "Not quite. PCR amplification does not selectively double transcripts in half the cells.",
+       "Not quite. Cells do not coordinate uniform 80% transcriptional halts across populations.",
+       "Not quite. Raw count distributions reflect physical capture, not normalization scaling."
+      ],
+      "explanation": "Bimodal library size distributions are standard indicators of technical artifacts like doublets and cell debris."
+     },
+     {
+      "skill": "capture-bias",
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "What physical feature do 3' droplet assays rely on to capture polyadenylated RNA molecules?",
+      "choices": [
+       "An oligo(dT) primer sequence",
+       "A random hexamer primer pool",
+       "An anti-sense mitochondrial probe",
+       "A whole-cell lysis detergent gradient"
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. 3' droplet assays use oligo(dT) primers to bind the poly(A) tails of mRNAs.",
+       "Not quite. Random hexamers capture total RNA without poly(A) enrichment.",
+       "Not quite. Mitochondrial probes are not standard for 3' droplet poly(A) capture.",
+       "Not quite. Lysis detergents break membranes but do not selectively bind RNA."
+      ],
+      "explanation": "Poly(A) capture relies on oligo(dT) sequences hybridizing to the polyadenylated tails of messenger RNAs."
+     },
+     {
+      "skill": "capture-bias",
+      "kind": "apply",
+      "difficulty": 2,
+      "prompt": "You sequence a tissue sample using single-nucleus RNA sequencing instead of whole-cell droplet capture. What major shift do you expect in the gene expression profile?",
+      "choices": [
+       "An increased proportion of unspliced intronic reads and fewer mitochondrial genes",
+       "A total loss of all nuclear transcripts combined with high cytoplasmic RNA retention",
+       "An exact duplicate of whole-cell capture because nuclear and cytoplasmic RNA match",
+       "A complete removal of all ribosomal protein transcripts due to nuclear pore size"
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. Single-nucleus capture retains unspliced pre-mRNAs and excludes cytoplasmic mitochondrial transcripts.",
+       "Not quite. Single-nucleus sequencing isolates nuclei, retaining nuclear RNA.",
+       "Not quite. Nuclear and cytoplasmic RNA pools differ significantly in splicing and mitochondrial content.",
+       "Not quite. Ribosomal proteins are actively transcribed in nuclei."
+      ],
+      "explanation": "Nuclei lack mitochondria and retain unspliced transcripts, altering the detected RNA composition compared to whole cells."
+     },
+     {
+      "skill": "capture-bias",
+      "kind": "transfer",
+      "difficulty": 2,
+      "prompt": "An assay protocol uses random hexamers instead of oligo(dT) primers for reverse transcription. Which class of transcripts will be heavily represented compared to a 3' poly(A) assay?",
+      "choices": [
+       "Non-polyadenylated transcripts and degradation intermediates",
+       "Exclusively 3' fragments of mature mRNAs",
+       "Only mitochondrially encoded protein transcripts",
+       "Genomic DNA contamination without any RNA"
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. Random hexamers prime synthesis across non-polyadenylated RNAs and fragmented molecules.",
+       "Not quite. Oligo(dT) targets 3' fragments, whereas random hexamers prime globally.",
+       "Not quite. Random hexamers do not selectively isolate mitochondrial genes.",
+       "Not quite. Reverse transcriptase targets RNA, not genomic DNA."
+      ],
+      "explanation": "Random priming captures non-polyadenylated RNA species that standard 3' poly(A) assays miss."
+     },
+     {
+      "skill": "capture-bias",
+      "kind": "critique",
+      "difficulty": 3,
+      "prompt": "A researcher claims that their whole-cell drop-seq assay provides an unbiased census of all cellular transcription because it sequences millions of reads per sample. Why is this critique-worthy?",
+      "choices": [
+       "Read depth does not fix capture biases like 3' drop-off or differential RNA extraction efficiency.",
+       "High read depth guarantees an absolute census by eliminating all stochastic noise.",
+       "Millions of reads ensure that every single RNA molecule in the cell is sequenced.",
+       "Sequencing depth directly measures transcription rates without capture steps."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. Sequencing depth cannot recover molecules lost during initial lysis and capture steps.",
+       "Not quite. Read depth increases sample size but does not eliminate capture dropouts or biases.",
+       "Not quite. Most cellular RNA molecules are lost or degraded before sequencing.",
+       "Not quite. Sequencing requires physical capture and amplification steps."
+      ],
+      "explanation": "Sequencing more reads only samples the captured library more deeply; it cannot recover molecules lost upstream during physical capture."
+     },
+     {
+      "skill": "capture-bias",
+      "kind": "diagnose",
+      "difficulty": 3,
+      "prompt": "Your count matrix shows a near-total absence of mitochondrial gene expression (`MT-`), yet cytoplasmic marker genes are abundant. What technical factor likely caused this?",
+      "choices": [
+       "The experiment used single-nucleus RNA sequencing, leaving mitochondria outside the isolated nuclei.",
+       "The sequencing depth was set too low to detect mitochondrial transcripts.",
+       "The library was treated with oligo(dT) primers that selectively degrade mitochondrial DNA.",
+       "The cells were fixed too harshly, destroying all cytoplasmic transcripts instantly."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. Single-nucleus RNA-seq isolates nuclei and leaves cytoplasmic mitochondria behind, resulting in few `MT-` counts.",
+       "Not quite. Mitochondrial genes are among the most highly expressed and are detected even at low depth.",
+       "Not quite. Primers do not degrade DNA.",
+       "Not quite. Harsh fixation affects all transcripts, not just mitochondrial genes."
+      ],
+      "explanation": "The absence of mitochondrial genes is the primary diagnostic signature of single-nucleus isolation, where cytoplasm is discarded."
+     },
+     {
+      "skill": "sampling-zeros",
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "Under Poisson sampling assumptions, what determines the probability of observing a zero count for an active gene in a given cell?",
+      "choices": [
+       "The expected count \\lambda, which depends on library size and molecular fraction",
+       "The total number of genes annotated in the reference genome",
+       "The clustering algorithm used in the downstream machine learning pipeline",
+       "The percentage of mitochondrial reads found in the cell's debris"
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. The zero probability $P(0) = e^{-\\lambda}$ depends entirely on expected count $\\lambda$.",
+       "Not quite. Total reference genes do not determine individual gene Poisson probabilities.",
+       "Not quite. Clustering algorithms are applied after counting and do not govern Poisson rates.",
+       "Not quite. Mitochondrial read fractions do not dictate individual gene capture zeros."
+      ],
+      "explanation": "Poisson sampling dictates that zero probability is an exponential function of expected count $\\lambda$, which scales with library size and molecular fraction."
+     },
+     {
+      "skill": "sampling-zeros",
+      "kind": "apply",
+      "difficulty": 2,
+      "prompt": "A gene has an expected count \\lambda = 0.5 in a cell with shallow sequencing depth. What is the approximate probability of observing a sampling zero for this gene?",
+      "choices": [
+       "About 61% ($e^{-0.5} \\approx 0.61$)",
+       "About 50% ($0.5$)",
+       "About 13% ($e^{-2} \\approx 0.13$)",
+       "About 0% (active genes never yield zeros)"
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. Evaluating $P(0) = e^{-0.5}$ yields approximately 0.61 or 61%.",
+       "Not quite. Poisson zero probability is exponential, not linear.",
+       "Not quite. You miscalculated the exponent or rate parameter.",
+       "Not quite. Active genes frequently yield zeros due to sampling stochasticity."
+      ],
+      "explanation": "Using $P(0) = e^{-\\lambda}$ with $\\lambda = 0.5$ yields $e^{-0.5} \\approx 0.61$."
+     },
+     {
+      "skill": "sampling-zeros",
+      "kind": "transfer",
+      "difficulty": 2,
+      "prompt": "Two cells express the exact same molecular fraction of a marker gene, but Cell A has a library size of 1,000 UMIs and Cell B has 4,000 UMIs. Which cell is more likely to show a sampling zero for this gene?",
+      "choices": [
+       "Cell A, because its shallower library size yields a smaller expected count \\lambda.",
+       "Cell B, because larger libraries increase technical dropout rates.",
+       "Neither, because identical molecular fraction guarantees identical observed counts.",
+       "Cell B, because higher depth introduces excessive Poisson noise."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. Cell A has a smaller $\\lambda$, making $P(0) = e^{-\\lambda}$ significantly higher.",
+       "Not quite. Larger library sizes decrease sampling zero probability.",
+       "Not quite. Stochastic sampling means fraction alone does not determine exact observed counts.",
+       "Not quite. Higher depth reduces sampling zero rates."
+      ],
+      "explanation": "Smaller library sizes reduce expected counts $\\lambda$, exponentially increasing the probability of a sampling zero."
+     },
+     {
+      "skill": "sampling-zeros",
+      "kind": "critique",
+      "difficulty": 3,
+      "prompt": "A machine learning paper claims: 'We used zero-inflated negative binomial models to correct all zeros because every zero in single-cell RNA-seq represents transcriptional silencing.' Why is this biological premise flawed?",
+      "choices": [
+       "Many zeros are merely sampling zeros caused by low library depth and capture stochasticity, not silencing.",
+       "Negative binomial models cannot handle integer count data from sequencing platforms.",
+       "Transcriptional silencing never occurs in mammalian single cells.",
+       "Sampling zeros only occur when library size is exactly zero."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. Treating all zeros as biological silencing ignores massive sampling zero rates from shallow capture.",
+       "Not quite. Negative binomial models are designed for integer counts.",
+       "Not quite. Transcriptional silencing is a real biological phenomenon.",
+       "Not quite. Sampling zeros occur whenever expected counts are small."
+      ],
+      "explanation": "Conflating sampling zeros with biological silencing overestimates gene regulation and misinterprets technical capture limits."
+     },
+     {
+      "skill": "sampling-zeros",
+      "kind": "diagnose",
+      "difficulty": 3,
+      "prompt": "You observe that a known cell-type marker gene shows zero counts in 70% of cells within an annotated cluster. Upon checking library sizes, you find that those 70% of cells have sequencing depths in the bottom decile. What is your diagnosis?",
+      "choices": [
+       "The high zero rate is primarily a sampling artifact driven by low library depth, not gene silencing.",
+       "The cell type annotation is completely wrong and contains unrelated cell lineages.",
+       "The marker gene has undergone irreversible genetic mutation in those specific cells.",
+       "The sequencing sequencer suffered a hardware failure that selectively erased that gene."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. Low library sizes in those cells fully explain the high zero rate via Poisson sampling.",
+       "Not quite. Depth correlation points to technical sampling rather than misannotation.",
+       "Not quite. Mutation does not systematically correlate with bottom-decile library depth across diverse genes.",
+       "Not quite. Sequencing hardware does not selectively target individual genes."
+      ],
+      "explanation": "When zero rates track library depth, the zeros are sampling artifacts rather than biological silencing."
+     }
+    ]
+   }
+  },
+  "critique": {
+   "at": "2026-12-28T08:49:54.314Z",
+   "model": "gemini-3.6-flash",
+   "tokens": 14928,
+   "out": {
+    "verdict": "repair",
+    "issues": [
+     {
+      "where": "blocks",
+      "severity": "major",
+      "problem": "The total word count across explanation blocks (blocks[0], blocks[1], and blocks[6]) is 303 words, which falls short of the required minimum of 320 words (target range: 320–900 words).",
+      "fix": "Expand the explanation blocks (such as elaborating on technical library size scaling or mitochondrial release mechanisms in blocks[0] or blocks[6]) to bring the aggregate word count into the 350–650 word target range."
+     },
+     {
+      "where": "blocks[5].suppliedSteps[0]",
+      "severity": "major",
+      "problem": "The supplied step `suppliedSteps[0]` ('Identify the median library size from the dataset statistics') uses `\"expr\": \"median_lib\"`, which merely restates an input variable rather than performing an actual computation.",
+      "fix": "Modify the step to compute a derived value, such as computing the per-10k scale factor `expr: \"median_lib / 10000\"` (value 0.2214) or move the median value directly into inputs and start supplied steps with a non-trivial calculation."
+     },
+     {
+      "where": "reviewItems[7].choices",
+      "severity": "medium",
+      "problem": "In `reviewItems[7]` (id `u01-08:r8`), the correct answer ('Non-polyadenylated transcripts and degradation intermediates') is noticeably longer and more detailed than the distractor choices, giving away the answer.",
+      "fix": "Adjust the distractors to match the length and detail of the correct option (e.g., 'Polyadenylated 3\\' fragments of mature messenger RNAs', 'Mitochondrially encoded protein transcripts without nuclear counterparts', 'Genomic DNA contamination fragments present in raw lysates')."
+     },
+     {
+      "where": "reviewItems[8].choices",
+      "severity": "medium",
+      "problem": "In `reviewItems[8]` (id `u01-08:r9`), the correct answer ('Read depth does not fix capture biases like 3\\' drop-off or differential RNA extraction efficiency.') is significantly longer (98 characters / 14 words) than the distractors (73–82 characters), giving away the right answer.",
+      "fix": "Balance the length of all choices so the correct answer does not stand out structurally."
+     },
+     {
+      "where": "reviewItems[13].choices",
+      "severity": "medium",
+      "problem": "In `reviewItems[13]` (id `u01-08:r14`), the correct answer ('Many zeros are merely sampling zeros caused by low library depth and capture stochasticity, not silencing.') is significantly longer (106 characters / 15 words) than the distractors (60–84 characters).",
+      "fix": "Rephrase the distractors to have comparable detail and word count to the correct choice."
+     }
+    ],
+    "summary": "The lesson requires repair due to explanation word count falling below the 320-word minimum, a trivial faded example supplied step that performs no computation, and unbalanced review choice lengths in items 7, 8, and 13."
+   }
+  },
+  "repair": {
+   "at": "2026-12-28T08:50:15.884Z",
+   "model": "gemini-3.5-flash-lite",
+   "tokens": 24217,
+   "out": {
+    "minutes": 8,
+    "opening": {
+     "scenario": "A collaborator sends you an unlabeled `.h5ad` file containing a matrix and gene names, asking you to run your multiomics graph network on it. Before you touch an embedding, you need to know what physical process generated these numbers.",
+     "data": null,
+     "prediction": {
+      "prompt": "Which first check tells you most about the physical nature of what you hold before you run any pipeline?",
+      "choices": [
+       "Checking whether values are integers and how per-cell totals are distributed",
+       "Running Leiden clustering to see if the number of cell types matches expectations",
+       "Computing the top fifty highly variable genes by variance to check for batch effects",
+       "Projecting the matrix into a global UMAP space to inspect global manifold separation"
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. Integer counts and library size distributions immediately reveal whether you have raw UMIs, reads, or normalized values.",
+       "Not quite. You treated the count matrix as ready-to-cluster data without verifying whether the values are raw, normalized, or imputed.",
+       "Not quite. You treated gene variance as a universal feature, ignoring that variance depends directly on the mean and library size scaling.",
+       "Not quite. You treated dimensionality reduction as a safe starting point, ignoring that nonlinear projections can distort or invent structure from raw matrix artifacts."
+      ],
+      "misconception": "You can start clustering or embedding without checking what was actually counted."
+     }
+    },
+    "blocks": [
+     {
+      "type": "explanation",
+      "status": "established",
+      "text": "When you receive an unlabeled count matrix, its numerical format and gene annotations tell you its provenance before any modeling begins. Integer matrices with many small values (0, 1, 2) and a long tail of rare large values are characteristic of Unique Molecular Identifier counts from droplet assays. Non-integer values mean the data have already undergone library size normalization, pseudocount addition, or imputation. If you see very large integers per gene, you likely hold read counts without UMI deduplication, carrying PCR amplification noise and length biases.\n\nGene names reveal the assay chemistry and tissue preparation details. Finding a high fraction of mitochondrially encoded genes (`MT-`) at a few percent of total counts points to whole-cell capture, where damaged cells leak cytoplasmic RNA while mitochondria remain trapped. An absence of `MT-` genes or a high proportion of intronic sequences usually signals single-nucleus RNA sequencing, where nuclear membranes retain unspliced transcripts while cytoplasmic mRNAs are washed away during isolation.",
+      "terms": [
+       "Unique Molecular Identifier",
+       "library size normalization",
+       "mitochondrially encoded genes"
+      ],
+      "deep": false
+     },
+     {
+      "type": "explanation",
+      "status": "empirical",
+      "text": "Even within a single cell type, total molecules recovered per cell—the library size—varies several-fold due to physical differences in cell size, RNA content, and microfluidic capture efficiency. For example, in the 10x PBMC 3k dataset, total library sizes span from a 10th percentile of 1,293 UMIs to a 90th percentile of 3,553 UMIs, representing a fold range of 2.75. Raw counts cannot be compared directly across cells without accounting for this depth variation.\n\nFor a gene expressed at a constant molecular fraction, the observed count fluctuates due to Poisson sampling during capture and sequencing steps. The probability of observing a zero count for a gene with expected count $\\lambda$ is given by $P(0) = e^{-\\lambda}$, assuming Poisson sampling holds true. Because $\\lambda$ scales directly with the cell's library size, a cell with shallow sequencing depth will yield a sampling zero much more frequently than a deep cell, even if both transcribe the gene at identical rates.",
+      "terms": [
+       "library size",
+       "Poisson sampling",
+       "sampling zero"
+      ],
+      "deep": false
+     },
+     {
+      "type": "diagram",
+      "template": "table",
+      "data": {
+       "columns": [
+        "Metric",
+        "Value",
+        "Context"
+       ],
+       "rows": [
+        [
+         "10th Percentile Library Size",
+         "1,293 UMIs",
+         "Shallow cells (10x PBMC 3k)"
+        ],
+        [
+         "Median Library Size",
+         "2,214 UMIs",
+         "Typical cell depth (10x PBMC 3k)"
+        ],
+        [
+         "90th Percentile Library Size",
+         "3,553 UMIs",
+         "Deep cells (10x PBMC 3k)"
+        ],
+        [
+         "Fold Range (90th / 10th)",
+         "2.75",
+         "Library size variation"
+        ]
+       ],
+       "source": "pbmc3k"
+      },
+      "caption": "Library size distribution percentiles in the 10x PBMC 3k dataset.",
+      "alt": "A table showing library size percentiles for the pbmc3k dataset.",
+      "deep": false
+     },
+     {
+      "type": "check",
+      "prompt": "You inspect a new matrix and find values like 0.69, 1.79, and 3.12 across all genes. What were you most likely sent?",
+      "choices": [
+       "Log-normalized data where pseudocounts and scaling have removed integers",
+       "Raw UMI counts generated directly by a standard droplet sequencer",
+       "Unfiltered read counts containing PCR amplification duplicates",
+       "A broken file export that corrupted floating-point precision"
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. Values like 0.69 typically match log-transformed normalized expressions (\\ln(1 + \\text{CP10k})), not raw integers.",
+       "Not quite. You treated the floating-point values as raw integers, ignoring that raw counts are strictly non-negative integers.",
+       "Not quite. You treated non-integers as uncompressed read counts, forgetting that read counts without deduplication are still whole numbers.",
+       "Not quite. You assumed a technical file corruption, ignoring that standard preprocessing pipelines intentionally output floating-point transformations."
+      ],
+      "misconception": "A matrix with non-integer values represents raw measurement counts rather than transformed data."
+     },
+     {
+      "type": "workedExample",
+      "title": "Calculating Sampling Zero Probabilities Across Library Depths",
+      "dataset": "pbmc3k",
+      "inputs": {
+       "q10_lib": 1293,
+       "q90_lib": 3553,
+       "gene_fraction": 0.0005
+      },
+      "steps": [
+       {
+        "text": "Compute the library size spread ratio between the 90th and 10th percentiles.",
+        "name": "spread",
+        "expr": "q90_lib / q10_lib",
+        "value": 2.75
+       },
+       {
+        "text": "Calculate expected count $\\lambda$ at the 10th percentile library size for a gene with fractional share $p = 0.0005$, assuming Poisson sampling...",
+        "name": "lambda_q10",
+        "expr": "gene_fraction * q10_lib",
+        "value": 0.65
+       },
+       {
+        "text": "Calculate the probability of a sampling zero $P(0) = e^{-\\lambda}$ at the 10th percentile depth.",
+        "name": "p0_q10",
+        "expr": "exp(-0.65)",
+        "value": 0.52
+       },
+       {
+        "text": "Calculate expected count $\\lambda$ at the 90th percentile library size, assuming Poisson sampling...",
+        "name": "lambda_q90",
+        "expr": "gene_fraction * q90_lib",
+        "value": 1.78
+       },
+       {
+        "text": "Calculate the probability of a sampling zero $P(0) = e^{-\\lambda}$ at the 90th percentile depth.",
+        "name": "p0_q90",
+        "expr": "exp(-1.78)",
+        "value": 0.17
+       }
+      ],
+      "result": "At the 10th percentile depth, the gene yields a zero in 52 percent of cells, while at the 90th percentile depth it yields a zero in only 17 percent of cells.",
+      "interpretation": "Library depth variation alone creates massive differences in zero inflation across cells for the exact same underlying molecular fraction. A zero count does not establish that transcription has ceased."
+     },
+     {
+      "type": "fadedExample",
+      "prompt": "Using the median library size of 2,214 UMIs from the 10x PBMC 3k dataset, compute the expected count $\\lambda$ and sampling zero probability for the same gene fraction $p = 0.0005$.",
+      "inputs": {
+       "median_lib": 2214,
+       "gene_fraction": 0.0005
+      },
+      "suppliedSteps": [
+       {
+        "text": "Compute the per-10k scale factor from the median library size.",
+        "name": "scale_factor",
+        "expr": "median_lib / 10000",
+        "value": 0.2214
+       }
+      ],
+      "missingSteps": [
+       {
+        "prompt": "Calculate expected count lambda at the median library size, assuming Poisson sampling.",
+        "name": "lambda_med",
+        "expr": "gene_fraction * median_lib",
+        "answer": 1.11,
+        "tolerance": 0.02,
+        "unit": "UMIs"
+       },
+       {
+        "prompt": "Calculate the sampling zero probability P(0) = exp(-lambda) at the median library size.",
+        "name": "p0_med",
+        "expr": "exp(-lambda_med)",
+        "answer": 0.33,
+        "tolerance": 0.02,
+        "unit": "probability"
+       }
+      ],
+      "hints": [
+       "Multiply the fractional share 0.0005 by the median library size 2214.",
+       "Pass the resulting lambda into the exponential negative function exp(-lambda)."
+      ],
+      "solution": "Multiplying the molecular fraction by the median library size gives lambda = 1.11. Evaluating exp(-1.11) yields a sampling zero probability of approximately 0.33.",
+      "followUp": {
+       "prompt": "A cell marker reads zero in 40% of the cells belonging to its own annotated cell type. Does this observation alone show that the gene is transcriptionally inactive in those cells?",
+       "choices": [
+        "No, because sampling noise and capture inefficiency frequently generate zero counts even when transcription is active",
+        "Yes, because true biological expression guarantees nonzero detection across all cells of a homogeneous type",
+        "Yes, because a 40% zero rate exceeds the Poisson expectation and proves active silencing",
+        "No, because droplet capture efficiency captures 100% of molecules, meaning zeros are purely regulatory"
+       ],
+       "answer": 0,
+       "feedbackByChoice": [
+        "Right. Sampling noise and low capture efficiency naturally produce zeros even for active genes.",
+        "Not quite. You assumed deterministic detection, ignoring stochastic sampling and low capture rates.",
+        "Not quite. You assumed a 40% zero rate implies silencing, ignoring that Poisson probabilities easily yield substantial zero fractions at moderate expression levels.",
+        "Not quite. You believed capture efficiency is 100%, ignoring that single-cell assays capture only a small fraction of cellular mRNA."
+       ],
+       "misconception": "A zero count in a marker gene means the gene is turned off in that cell."
+      }
+     },
+     {
+      "type": "explanation",
+      "status": "established",
+      "text": "A useful habit before launching any machine learning pipeline is to write down four foundational facts about your input data: the assay chemistry, the counting unit, the cell filter already applied, and the reference annotation. Many downstream surprises—such as missing marker genes, anomalous mitochondrial fractions, or unexpected cluster proportions—trace back to mismatched assumptions about these four items. Documenting these parameters upfront ensures reproducibility and guards against faulty biological interpretations. Never assume a matrix contains absolute molecule counts, and never assume zeros represent biological absence without checking depth (Svensson 2020, Ilicic et al. 2016).",
+      "terms": [
+       "assay chemistry",
+       "counting unit",
+       "cell filter"
+      ],
+      "deep": true
+     },
+     {
+      "type": "code",
+      "language": "python",
+      "fixture": "pbmc3k",
+      "source": "import numpy as np\nimport scanpy as sc\n\n# adata is preloaded from scanpy.datasets.pbmc3k()\nprint('Is integer:', np.issubdtype(adata.X.dtype, np.integer))\nlib_sizes = np.array(adata.X.sum(axis=1)).flatten()\nprint('Percentiles (10, 50, 90):', np.percentile(lib_sizes, [10, 50, 90]))\nmt_genes = [g for g in adata.var_names if g.startswith('MT-')]\nmt_frac = np.array(adata[:, mt_genes].X.sum(axis=1)).flatten() / lib_sizes\nprint('Median MT fraction:', np.median(mt_frac))\n",
+      "explain": [
+       "Check whether the data matrix holds integer values characteristic of raw counts.",
+       "Compute total library size per cell by summing counts across genes.",
+       "Extract 10th, 50th, and 90th percentiles of library sizes.",
+       "Identify mitochondrial genes by prefix and compute their median fraction across cells."
+      ],
+      "assumptions": "Assumes `adata` contains raw count data loaded from the 10x PBMC 3k dataset.",
+      "deep": true
+     }
+    ],
+    "transfer": {
+     "scenario": "You receive an unfiltered count matrix from a spatial transcriptomics experiment (Visium) before running your graph-based expression imputation pipeline.",
+     "task": "Determine how to properly evaluate the input matrix before feeding it into your spatial embedding model.",
+     "choices": [
+      "Check if values are raw integers and compute spot library sizes to separate sampling zeros from unexpressed genes.",
+      "Run spatial smoothing immediately to impute missing values before checking whether counts are raw or normalized.",
+      "Treat all zero values as physical absences since spatial capture spots capture whole cells without dropout artifacts.",
+      "Assume the matrix contains log-normalized counts because spatial capture technologies never output raw integers."
+     ],
+     "answer": 0,
+     "feedbackByChoice": [
+      "Right. Checking raw integer formats and spot library sizes gives you the physical baseline before spatial modeling.",
+      "Not quite. You smoothed spatial data immediately, ignoring that imputation on uninspected raw integers can amplify artifacts.",
+      "Not quite. You treated spatial spots as dropout-free, ignoring that small capture areas still suffer from Poisson sampling zeros.",
+      "Not quite. You assumed spatial data is pre-normalized, ignoring that raw counts are standard outputs from spatial pipelines."
+     ],
+     "explanation": "Spatial transcriptomics data shares single-cell droplet properties where library depth varies across capture spots, requiring depth checks and accounting for sampling zeros before spatial modeling.",
+     "rubric": [
+      "Verifies whether the input matrix contains raw integer counts or normalized values",
+      "Computes spot library size distributions to assess capture depth variation",
+      "Accounts for Poisson sampling zeros before assuming genes are transcriptionally inactive"
+     ]
+    },
+    "applyToWork": {
+     "prompt": "Think of the last scRNA-seq, spatial, or multiomics dataset you analyzed or downloaded for your research.",
+     "options": [
+      "Was the matrix composed of raw integer counts or pre-processed, log-normalized floating-point values?",
+      "Did you check the library size distribution across cells or spots to identify shallow versus deep captures?",
+      "Did you account for Poisson sampling zeros before treating low counts or zeros as biological absence?"
+     ],
+     "suggestedCheck": "Run a quick check on your latest input matrix: sum counts per cell to inspect library size percentiles, and verify whether zeros correlate with shallow sequencing depth.",
+     "expectedObservation": "Library sizes should span a 2- to 5-fold range. If genes with moderate expected counts show frequent zeros in shallow cells, those zeros are sampling artifacts rather than active biological silencing.",
+     "caveats": [
+      "Library size variation can be confounded by true biological differences in cell size or total transcriptional output."
+     ]
+    },
+    "teachBack": {
+     "prompt": "Explain to a collaborator why you must inspect raw integer counts and library size distributions before running downstream network embeddings on a new matrix.",
+     "referenceAnswer": "You must check whether a matrix contains raw integers or normalized floating-point values to avoid distorting downstream models. Because library sizes vary several-fold across cells, low counts or zeros often reflect Poisson sampling limitations rather than transcriptional silencing. Verifying these physical baselines prevents treating technical artifacts as biological signals.",
+     "essentialPoints": [
+      "Distinguish raw integer counts from normalized floating-point values",
+      "Relate library size variation to Poisson sampling zeros",
+      "Prevent misinterpreting technical dropouts as biological gene silencing"
+     ]
+    },
+    "reviewItems": [
+     {
+      "skill": "umi-count",
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "What physical artifact do Unique Molecular Identifiers (UMIs) specifically remove from sequencing data?",
+      "choices": [
+       "PCR amplification duplicates",
+       "Poisson sampling variance",
+       "Mitochondrial RNA leakage",
+       "Cell capture efficiency loss"
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. UMIs tag individual transcripts before amplification to eliminate PCR duplicates.",
+       "Not quite. You attributed PCR deduplication to sampling variance.",
+       "Not quite. You confused PCR duplication with mitochondrial leakage.",
+       "Not quite. You confused PCR deduplication with capture loss."
+      ],
+      "explanation": "UMIs solve the PCR amplification bias problem by uniquely tagging each captured molecule prior to amplification.",
+      "id": "u01-08:r1"
+     },
+     {
+      "skill": "umi-count",
+      "kind": "apply",
+      "difficulty": 2,
+      "prompt": "You find that a count matrix has integer values reaching up to 50 for common genes, but no decimals. What does this indicate about the data processing?",
+      "choices": [
+       "The matrix contains raw or un-normalized molecule counts.",
+       "The data has undergone library size normalization and scaling.",
+       "The values have been imputed using a deep graph network.",
+       "The matrix has been log-transformed with pseudocounts."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. Whole integer counts without decimals indicate raw or un-normalized molecule measurements.",
+       "Not quite. Normalization typically yields non-integer floating-point values.",
+       "Not quite. Imputation algorithms introduce continuous floating-point values.",
+       "Not quite. Log transformations produce decimals unless pseudocounts are integers."
+      ],
+      "explanation": "Integer matrices without decimals reflect discrete molecule counts before continuous transformations are applied.",
+      "id": "u01-08:r2"
+     },
+     {
+      "skill": "umi-count",
+      "kind": "transfer",
+      "difficulty": 2,
+      "prompt": "A collaborator gives you a matrix where the sum of each row is exactly 10,000 for every cell. What is the most likely state of this data?",
+      "choices": [
+       "It has been depth-normalized (e.g., transcripts per 10k).",
+       "It represents raw UMI counts from a droplet sequencer.",
+       "It has been filtered strictly for mitochondrial RNA content.",
+       "It represents raw read counts prior to UMI deduplication."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. Constant row sums of 10,000 indicate standard depth normalization (CP10k).",
+       "Not quite. Raw UMI counts vary widely in total depth per cell.",
+       "Not quite. Mitochondrial filtering changes cell retention, not total row sums.",
+       "Not quite. Raw reads have variable total library sizes."
+      ],
+      "explanation": "Constant row sums indicate that library size normalization has forced every cell to share an identical total depth.",
+      "id": "u01-08:r3"
+     },
+     {
+      "skill": "umi-count",
+      "kind": "critique",
+      "difficulty": 3,
+      "prompt": "A preprint states: 'We used raw UMI count matrices directly in our linear decoder without normalization because UMI counts represent absolute molecular censuses.' Why is this claim flawed?",
+      "choices": [
+       "UMIs are a capture sample with variable efficiency, not an absolute census.",
+       "UMIs eliminate all noise, making normalization completely unnecessary.",
+       "UMIs only count proteins, ignoring the actual RNA transcript pool.",
+       "UMIs guarantee that every cell has identical total RNA content."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. UMIs are a noisy sample constrained by capture efficiency and library size variation, not a census.",
+       "Not quite. UMIs do not remove biological or technical sampling noise across cells.",
+       "Not quite. UMIs count RNA molecules, not proteins.",
+       "Not quite. Cells vary drastically in total RNA content."
+      ],
+      "explanation": "Treating a capture sample as an absolute census ignores massive cell-to-cell variation in capture efficiency and library size.",
+      "id": "u01-08:r4"
+     },
+     {
+      "skill": "umi-count",
+      "kind": "diagnose",
+      "difficulty": 3,
+      "prompt": "You notice an unexpected bimodal distribution of total counts per cell in a droplet assay, with one peak at 500 UMIs and another at 3,000 UMIs. What is a likely physical explanation?",
+      "choices": [
+       "A mixture of droplet doublets (high UMIs) and dying cells or empty droplets (low UMIs).",
+       "A uniform amplification bias that perfectly doubles every transcript in half the cells.",
+       "A biological state where all cells intentionally halt transcription by 80%.",
+       "A normalization artifact that scaled half the cells down by a factor of six."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. Bimodal library sizes often reflect cell doublets and low-quality/dying cells or empty droplets.",
+       "Not quite. PCR amplification does not selectively double transcripts in half the cells.",
+       "Not quite. Cells do not coordinate uniform 80% transcriptional halts across populations.",
+       "Not quite. Raw count distributions reflect physical capture, not normalization scaling."
+      ],
+      "explanation": "Bimodal library size distributions are standard indicators of technical artifacts like doublets and cell debris.",
+      "id": "u01-08:r5"
+     },
+     {
+      "skill": "capture-bias",
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "What physical feature do 3' droplet assays rely on to capture polyadenylated RNA molecules?",
+      "choices": [
+       "An oligo(dT) primer sequence",
+       "A random hexamer primer pool",
+       "An anti-sense mitochondrial probe",
+       "A whole-cell lysis detergent gradient"
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. 3' droplet assays use oligo(dT) primers to bind the poly(A) tails of mRNAs.",
+       "Not quite. Random hexamers capture total RNA without poly(A) enrichment.",
+       "Not quite. Mitochondrial probes are not standard for 3' droplet poly(A) capture.",
+       "Not quite. Lysis detergents break membranes but do not selectively bind RNA."
+      ],
+      "explanation": "Poly(A) capture relies on oligo(dT) sequences hybridizing to the polyadenylated tails of messenger RNAs.",
+      "id": "u01-08:r6"
+     },
+     {
+      "skill": "capture-bias",
+      "kind": "apply",
+      "difficulty": 2,
+      "prompt": "You sequence a tissue sample using single-nucleus RNA sequencing instead of whole-cell droplet capture. What major shift do you expect in the gene expression profile?",
+      "choices": [
+       "An increased proportion of unspliced intronic reads and fewer mitochondrial genes",
+       "A complete loss of nuclear transcripts with high cytoplasmic RNA retention",
+       "An exact duplicate of whole cell capture since nuclear and cytoplasmic RNA match",
+       "A total removal of all ribosomal protein transcripts due to nuclear pore size"
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. Single-nucleus capture retains unspliced pre-mRNAs and excludes cytoplasmic mitochondrial transcripts.",
+       "Not quite. Single-nucleus sequencing isolates nuclei, retaining nuclear RNA.",
+       "Not quite. Nuclear and cytoplasmic RNA pools differ significantly in splicing and mitochondrial content.",
+       "Not quite. Ribosomal proteins are actively transcribed in nuclei."
+      ],
+      "explanation": "Nuclei lack mitochondria and retain unspliced transcripts, altering the detected RNA composition compared to whole cells.",
+      "id": "u01-08:r7"
+     },
+     {
+      "skill": "capture-bias",
+      "kind": "transfer",
+      "difficulty": 2,
+      "prompt": "An assay protocol uses random hexamers instead of oligo(dT) primers for reverse transcription. Which class of transcripts will be heavily represented compared to a 3' poly(A) assay?",
+      "choices": [
+       "Non-polyadenylated transcripts and degradation intermediates",
+       "Short 3' fragments of mature messenger RNA molecules",
+       "Mitochondrially encoded protein transcripts exclusively",
+       "Genomic DNA molecules contaminating the whole sample"
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. Random hexamers prime synthesis across non-polyadenylated RNAs and fragmented molecules.",
+       "Not quite. Oligo(dT) targets 3' fragments, whereas random hexamers prime globally.",
+       "Not quite. Random hexamers do not selectively isolate mitochondrial genes.",
+       "Not quite. Reverse transcriptase targets RNA, not genomic DNA."
+      ],
+      "explanation": "Random priming captures non-polyadenylated RNA species that standard 3' poly(A) assays miss.",
+      "id": "u01-08:r8"
+     },
+     {
+      "skill": "capture-bias",
+      "kind": "critique",
+      "difficulty": 3,
+      "prompt": "A researcher claims that their whole-cell drop-seq assay provides an unbiased census of all cellular transcription because it sequences millions of reads per sample. Why is this critique-worthy?",
+      "choices": [
+       "Read depth does not fix capture biases like 3' drop-off or differential RNA extraction efficiency.",
+       "High read depth guarantees an absolute census by eliminating all stochastic noise.",
+       "Millions of reads ensure that every single RNA molecule in the cell is sequenced.",
+       "Sequencing depth directly measures transcription rates without capture steps."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. Sequencing depth cannot recover molecules lost during initial lysis and capture steps.",
+       "Not quite. Read depth increases sample size but does not eliminate capture dropouts or biases.",
+       "Not quite. Most cellular RNA molecules are lost or degraded before sequencing.",
+       "Not quite. Sequencing requires physical capture and amplification steps."
+      ],
+      "explanation": "Sequencing more reads only samples the captured library more deeply; it cannot recover molecules lost upstream during physical capture.",
+      "id": "u01-08:r9"
+     },
+     {
+      "skill": "capture-bias",
+      "kind": "diagnose",
+      "difficulty": 3,
+      "prompt": "Your count matrix shows a near-total absence of mitochondrial gene expression (`MT-`), yet cytoplasmic marker genes are abundant. What technical factor likely caused this?",
+      "choices": [
+       "The experiment used single-nucleus RNA sequencing, leaving mitochondria outside the isolated nuclei.",
+       "The sequencing depth was set too low to detect mitochondrial transcripts.",
+       "The library was treated with oligo(dT) primers that selectively degrade mitochondrial DNA.",
+       "The cells were fixed too harshly, destroying all cytoplasmic transcripts instantly."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. Single-nucleus RNA-seq isolates nuclei and leaves cytoplasmic mitochondria behind, resulting in few `MT-` counts.",
+       "Not quite. Mitochondrial genes are among the most highly expressed and are detected even at low depth.",
+       "Not quite. Primers do not degrade DNA.",
+       "Not quite. Harsh fixation affects all transcripts, not just mitochondrial genes."
+      ],
+      "explanation": "The absence of mitochondrial genes is the primary diagnostic signature of single-nucleus isolation, where cytoplasm is discarded.",
+      "id": "u01-08:r10"
+     },
+     {
+      "skill": "sampling-zeros",
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "Under Poisson sampling assumptions, what determines the probability of observing a zero count for an active gene in a given cell?",
+      "choices": [
+       "The expected count \\lambda, which depends on library size and molecular fraction",
+       "The total number of genes annotated in the reference genome",
+       "The clustering algorithm used in the downstream machine learning pipeline",
+       "The percentage of mitochondrial reads found in the cell's debris"
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. The zero probability P(0) = e^{-\\lambda} depends entirely on expected count \\lambda.",
+       "Not quite. Total reference genes do not determine individual gene Poisson probabilities.",
+       "Not quite. Clustering algorithms are applied after counting and do not govern Poisson rates.",
+       "Not quite. Mitochondrial read fractions do not dictate individual gene capture zeros."
+      ],
+      "explanation": "Poisson sampling dictates that zero probability is an exponential function of expected count \\lambda, which scales with library size and molecular fraction.",
+      "id": "u01-08:r11"
+     },
+     {
+      "skill": "sampling-zeros",
+      "kind": "apply",
+      "difficulty": 2,
+      "prompt": "A gene has an expected count \\lambda = 0.5 in a cell with shallow sequencing depth. What is the approximate probability of observing a sampling zero for this gene?",
+      "choices": [
+       "About 61% (e^{-0.5} \\approx 0.61)",
+       "About 50% (0.5)",
+       "About 13% (e^{-2} \\approx 0.13)",
+       "About 0% (active genes never yield zeros)"
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. Evaluating P(0) = e^{-0.5} yields approximately 0.61 or 61%.",
+       "Not quite. Poisson zero probability is exponential, not linear.",
+       "Not quite. You miscalculated the exponent or rate parameter.",
+       "Not quite. Active genes frequently yield zeros due to sampling stochasticity."
+      ],
+      "explanation": "Using P(0) = e^{-\\lambda} with \\lambda = 0.5 yields e^{-0.5} \\approx 0.61.",
+      "id": "u01-08:r12"
+     },
+     {
+      "skill": "sampling-zeros",
+      "kind": "transfer",
+      "difficulty": 2,
+      "prompt": "Two cells express the exact same molecular fraction of a marker gene, but Cell A has a library size of 1,000 UMIs and Cell B has 4,000 UMIs. Which cell is more likely to show a sampling zero for this gene?",
+      "choices": [
+       "Cell A, because its shallower library yields a smaller expected count lambda.",
+       "Cell B, because larger libraries systematically increase dropout rates.",
+       "Neither, because identical fractions guarantee identical observed counts.",
+       "Cell B, because higher depth introduces excessive Poisson sampling noise."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. Cell A has a smaller \\lambda, making P(0) = e^{-\\lambda} significantly higher.",
+       "Not quite. Larger library sizes decrease sampling zero probability.",
+       "Not quite. Stochastic sampling means fraction alone does not determine exact observed counts.",
+       "Not quite. Higher depth reduces sampling zero rates."
+      ],
+      "explanation": "Smaller library sizes reduce expected counts \\lambda, exponentially increasing the probability of a sampling zero.",
+      "id": "u01-08:r13"
+     },
+     {
+      "skill": "sampling-zeros",
+      "kind": "critique",
+      "difficulty": 3,
+      "prompt": "A machine learning paper claims: 'We used zero-inflated negative binomial models to correct all zeros because every zero in single-cell RNA-seq represents transcriptional silencing.' Why is this biological premise flawed?",
+      "choices": [
+       "Many zeros are merely sampling zeros caused by low library depth and capture stochasticity, not silencing.",
+       "Negative binomial models cannot handle integer count data from sequencing platforms.",
+       "Transcriptional silencing never occurs in mammalian single cells.",
+       "Sampling zeros only occur when library size is exactly zero."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. Treating all zeros as biological silencing ignores massive sampling zero rates from shallow capture.",
+       "Not quite. Negative binomial models are designed for integer counts.",
+       "Not quite. Transcriptional silencing is a real biological phenomenon.",
+       "Not quite. Sampling zeros occur whenever expected counts are small."
+      ],
+      "explanation": "Conflating sampling zeros with biological silencing overestimates gene regulation and misinterprets technical capture limits.",
+      "id": "u01-08:r14"
+     },
+     {
+      "skill": "sampling-zeros",
+      "kind": "diagnose",
+      "difficulty": 3,
+      "prompt": "You observe that a known cell-type marker gene shows zero counts in 70% of cells within an annotated cluster. Upon checking library sizes, you find that those 70% of cells have sequencing depths in the bottom decile. What is your diagnosis?",
+      "choices": [
+       "The high zero rate is primarily a sampling artifact driven by low library depth, not gene silencing.",
+       "The cell type annotation is completely wrong and contains unrelated cell lineages.",
+       "The marker gene has undergone irreversible genetic mutation in those specific cells.",
+       "The sequencing sequencer suffered a hardware failure that selectively erased that gene."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. Low library sizes in those cells fully explain the high zero rate via Poisson sampling.",
+       "Not quite. Depth correlation points to technical sampling rather than misannotation.",
+       "Not quite. Mutation does not systematically correlate with bottom-decile library depth across diverse genes.",
+       "Not quite. Sequencing hardware does not selectively target individual genes."
+      ],
+      "explanation": "When zero rates track library depth, the zeros are sampling artifacts rather than biological silencing.",
+      "id": "u01-08:r15"
+     }
+    ],
+    "glossary": [
+     {
+      "term": "Unique Molecular Identifier",
+      "definition": "A random nucleic acid barcode attached to individual mRNA molecules during reverse transcription to eliminate PCR amplification bias."
+     },
+     {
+      "term": "library size",
+      "definition": "The total number of molecules or counts detected within a single cell."
+     },
+     {
+      "term": "Poisson sampling",
+      "definition": "A statistical model treating transcript capture as independent random events governed by an expected rate lambda."
+     },
+     {
+      "term": "sampling zero",
+      "definition": "An observed zero count resulting from failing to capture a transcript during sampling, despite the gene being active."
+     },
+     {
+      "term": "mitochondrially encoded genes",
+      "definition": "Genes residing on mitochondrial DNA whose elevated extracellular release flags damaged or lysed cells."
+     }
+    ],
+    "sources": [
+     {
+      "id": "zheng2017",
+      "locator": "Droplet 3' scRNA-seq with cell barcodes and UMIs"
+     },
+     {
+      "id": "svensson2020",
+      "locator": "Droplet scRNA-seq zero fractions match Poisson expectations"
+     },
+     {
+      "id": "ilicic2016",
+      "locator": "Low quality cells flagged from mitochondrial fraction and low detected genes"
+     }
+    ],
+    "paperLinks": [
+     {
+      "concept": "Count matrix provenance and transformation",
+      "evidenceSection": "Methods",
+      "evidenceQuestion": "Does the paper state whether its input matrices consist of raw UMIs, reads, or log-normalized floating-point values?",
+      "lookFor": [
+       "Explicit mention of UMI deduplication versus read counting",
+       "Descriptions of normalization, scaling, or pseudocount additions",
+       "Availability of raw count matrices alongside processed objects"
+      ]
+     },
+     {
+      "concept": "Zero interpretation and dropout models",
+      "evidenceSection": "Results or Methods",
+      "evidenceQuestion": "Do the authors treat all zero counts as biological dropouts or account for sampling depth variations?",
+      "lookFor": [
+       "Discussion of Poisson or negative binomial sampling limits",
+       "Avoidance of unverified zero-inflation assumptions",
+       "Control for library size differences when comparing expression levels"
+      ]
+     }
+    ]
+   }
+  },
+  "repair2": {
+   "at": "2026-12-28T08:50:38.156Z",
+   "model": "gemini-3.5-flash-lite",
+   "tokens": 23522,
+   "out": {
+    "minutes": 8,
+    "opening": {
+     "scenario": "A collaborator sends you an unlabeled `.h5ad` file containing a matrix and gene names, asking you to run your multiomics graph network on it. Before you touch an embedding, you need to know what physical process generated these numbers.",
+     "data": null,
+     "prediction": {
+      "prompt": "Which first check tells you most about the physical nature of what you hold before you run any pipeline?",
+      "choices": [
+       "Checking whether values are integers and how per-cell totals are distributed",
+       "Running Leiden clustering to see if the number of cell types matches expectations",
+       "Computing the top fifty highly variable genes by variance to check for batch effects",
+       "Projecting the matrix into a global UMAP space to inspect global manifold separation"
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. Integer counts and library size distributions immediately reveal whether you have raw UMIs, reads, or normalized values.",
+       "Not quite. You treated the count matrix as ready-to-cluster data without verifying whether the values are raw, normalized, or imputed.",
+       "Not quite. You treated gene variance as a universal feature, ignoring that variance depends directly on the mean and library size scaling.",
+       "Not quite. You treated dimensionality reduction as a safe starting point, ignoring that nonlinear projections can distort or invent structure from raw matrix artifacts."
+      ],
+      "misconception": "You can start clustering or embedding without checking what was actually counted."
+     }
+    },
+    "blocks": [
+     {
+      "type": "explanation",
+      "status": "established",
+      "text": "When you receive an unlabeled count matrix, its numerical format and gene annotations tell you its provenance before any modeling begins. Integer matrices with many small values (0, 1, 2) and a long tail of rare large values are characteristic of Unique Molecular Identifier counts from droplet assays. Non-integer values mean the data have already undergone library size normalization, pseudocount addition, or imputation. If you see very large integers per gene, you likely hold read counts without UMI deduplication, carrying PCR amplification noise and length biases.\n\nGene names reveal the assay chemistry and tissue preparation details. Finding a high fraction of mitochondrially encoded genes (`MT-`) at a few percent of total counts points to whole-cell capture, where damaged cells leak cytoplasmic RNA while mitochondria remain trapped. An absence of `MT-` genes or a high proportion of intronic sequences usually signals single-nucleus RNA sequencing, where nuclear membranes retain unspliced transcripts while cytoplasmic mRNAs are washed away during isolation.",
+      "terms": [
+       "Unique Molecular Identifier",
+       "library size normalization",
+       "mitochondrially encoded genes"
+      ],
+      "deep": false
+     },
+     {
+      "type": "explanation",
+      "status": "empirical",
+      "text": "Even within a single cell type, total molecules recovered per cell—the library size—varies several-fold due to physical differences in cell size, RNA content, and microfluidic capture efficiency. For example, in the 10x PBMC 3k dataset, total library sizes span from a 10th percentile of 1,293 UMIs to a 90th percentile of 3,553 UMIs, representing a fold range of 2.75. Raw counts cannot be compared directly across cells without accounting for this depth variation.\n\nFor a gene expressed at a constant molecular fraction, the observed count fluctuates due to Poisson sampling during capture and sequencing steps. The probability of observing a zero count for a gene with expected count $\\lambda$ is given by $P(0) = e^{-\\lambda}$, assuming Poisson sampling holds true. Because $\\lambda$ scales directly with the cell's library size, a cell with shallow sequencing depth will yield a sampling zero much more frequently than a deep cell, even if both transcribe the gene at identical rates.",
+      "terms": [
+       "library size",
+       "Poisson sampling",
+       "sampling zero"
+      ],
+      "deep": false
+     },
+     {
+      "type": "diagram",
+      "template": "table",
+      "data": {
+       "columns": [
+        "Metric",
+        "Value",
+        "Context"
+       ],
+       "rows": [
+        [
+         "10th Percentile Library Size",
+         "1,293 UMIs",
+         "Shallow cells (10x PBMC 3k)"
+        ],
+        [
+         "Median Library Size",
+         "2,214 UMIs",
+         "Typical cell depth (10x PBMC 3k)"
+        ],
+        [
+         "90th Percentile Library Size",
+         "3,553 UMIs",
+         "Deep cells (10x PBMC 3k)"
+        ],
+        [
+         "Fold Range (90th / 10th)",
+         2.75,
+         "Library size variation"
+        ]
+       ],
+       "source": "pbmc3k"
+      },
+      "caption": "Library size distribution percentiles in the 10x PBMC 3k dataset.",
+      "alt": "A table showing library size percentiles for the pbmc3k dataset.",
+      "deep": false
+     },
+     {
+      "type": "check",
+      "prompt": "You inspect a new matrix and find values like 0.69, 1.79, and 3.12 across all genes. What were you most likely sent?",
+      "choices": [
+       "Log-normalized data where pseudocounts and scaling have removed integers",
+       "Raw UMI counts generated directly by a standard droplet sequencer",
+       "Unfiltered read counts containing PCR amplification duplicates",
+       "A broken file export that corrupted floating-point precision"
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. Values like 0.69 typically match log-transformed normalized expressions (\\ln(1 + \\text{CP10k})), not raw integers.",
+       "Not quite. You treated the floating-point values as raw integers, ignoring that raw counts are strictly non-negative integers.",
+       "Not quite. You treated non-integers as uncompressed read counts, forgetting that read counts without deduplication are still whole numbers.",
+       "Not quite. You assumed a technical file corruption, ignoring that standard preprocessing pipelines intentionally output floating-point transformations."
+      ],
+      "misconception": "A matrix with non-integer values represents raw measurement counts rather than transformed data."
+     },
+     {
+      "type": "workedExample",
+      "title": "Calculating Sampling Zero Probabilities Across Library Depths",
+      "dataset": "pbmc3k",
+      "inputs": {
+       "q10_lib": 1293,
+       "q90_lib": 3553,
+       "gene_fraction": 0.0005
+      },
+      "steps": [
+       {
+        "text": "Compute the library size spread ratio between the 90th and 10th percentiles.",
+        "name": "spread",
+        "expr": "q90_lib / q10_lib",
+        "value": 2.75
+       },
+       {
+        "text": "Calculate expected count $\\lambda$ at the 10th percentile library size for a gene with fractional share $p = 0.0005$, assuming Poisson sampling...",
+        "name": "lambda_q10",
+        "expr": "gene_fraction * q10_lib",
+        "value": 0.65
+       },
+       {
+        "text": "Calculate the probability of a sampling zero $P(0) = e^{-\\lambda}$ at the 10th percentile depth.",
+        "name": "p0_q10",
+        "expr": "exp(-0.65)",
+        "value": 0.52
+       },
+       {
+        "text": "Calculate expected count $\\lambda$ at the 90th percentile library size, assuming Poisson sampling...",
+        "name": "lambda_q90",
+        "expr": "gene_fraction * q90_lib",
+        "value": 1.78
+       },
+       {
+        "text": "Calculate the probability of a sampling zero $P(0) = e^{-\\lambda}$ at the 90th percentile depth.",
+        "name": "p0_q90",
+        "expr": "exp(-1.78)",
+        "value": 0.17
+       }
+      ],
+      "result": "At the 10th percentile depth, the gene yields a zero in 52 percent of cells, while at the 90th percentile depth it yields a zero in only 17 percent of cells.",
+      "interpretation": "Library depth variation alone creates massive differences in zero inflation across cells for the exact same underlying molecular fraction. A zero count does not establish that transcription has ceased."
+     },
+     {
+      "type": "fadedExample",
+      "prompt": "Using the median library size of 2,214 UMIs from the 10x PBMC 3k dataset, compute the expected count $\\lambda$ and sampling zero probability for the same gene fraction $p = 0.0005$.",
+      "inputs": {
+       "median_lib": 2214,
+       "gene_fraction": 0.0005
+      },
+      "suppliedSteps": [
+       {
+        "text": "Compute the per-10k scale factor from the median library size.",
+        "name": "scale_factor",
+        "expr": "median_lib / 10000",
+        "value": 0.2214
+       }
+      ],
+      "missingSteps": [
+       {
+        "prompt": "Calculate expected count lambda at the median library size, assuming Poisson sampling.",
+        "name": "lambda_med",
+        "expr": "gene_fraction * median_lib",
+        "answer": 1.11,
+        "tolerance": 0.02,
+        "unit": "UMIs"
+       },
+       {
+        "prompt": "Calculate the sampling zero probability P(0) = exp(-lambda) at the median library size.",
+        "name": "p0_med",
+        "expr": "exp(-lambda_med)",
+        "answer": 0.33,
+        "tolerance": 0.02,
+        "unit": "probability"
+       }
+      ],
+      "hints": [
+       "Multiply the fractional share 0.0005 by the median library size 2214.",
+       "Pass the resulting lambda into the exponential negative function exp(-lambda)."
+      ],
+      "solution": "Multiplying the molecular fraction by the median library size gives lambda = 1.11. Evaluating exp(-1.11) yields a sampling zero probability of approximately 0.33.",
+      "followUp": {
+       "prompt": "A cell marker reads zero in 40% of the cells belonging to its own annotated cell type. Does this observation alone show that the gene is transcriptionally inactive in those cells?",
+       "choices": [
+        "No, because sampling noise and capture inefficiency frequently generate zero counts even when transcription is active",
+        "Yes, because true biological expression guarantees nonzero detection across all cells of a homogeneous type",
+        "Yes, because a 40% zero rate exceeds the Poisson expectation and proves active silencing",
+        "No, because droplet capture efficiency captures 100% of molecules, meaning zeros are purely regulatory"
+       ],
+       "answer": 0,
+       "feedbackByChoice": [
+        "Right. Sampling noise and low capture efficiency naturally produce zeros even for active genes.",
+        "Not quite. You assumed deterministic detection, ignoring stochastic sampling and low capture rates.",
+        "Not quite. You assumed a 40% zero rate implies silencing, ignoring that Poisson probabilities easily yield substantial zero fractions at moderate expression levels.",
+        "Not quite. You believed capture efficiency is 100%, ignoring that single-cell assays capture only a small fraction of cellular mRNA."
+       ],
+       "misconception": "A zero count in a marker gene means the gene is turned off in that cell."
+      }
+     },
+     {
+      "type": "explanation",
+      "status": "established",
+      "text": "A useful habit before launching any machine learning pipeline is to write down four foundational facts about your input data: the assay chemistry, the counting unit, the cell filter already applied, and the reference annotation. Many downstream surprises—such as missing marker genes, anomalous mitochondrial fractions, or unexpected cluster proportions—trace back to mismatched assumptions about these four items. Documenting these parameters upfront ensures reproducibility and guards against faulty biological interpretations. Never assume a matrix contains absolute molecule counts, and never assume zeros represent biological absence without checking depth (Svensson 2020, Ilicic et al. 2016).",
+      "terms": [
+       "assay chemistry",
+       "counting unit",
+       "cell filter"
+      ],
+      "deep": true
+     },
+     {
+      "type": "code",
+      "language": "python",
+      "fixture": "pbmc3k",
+      "source": "import numpy as np\nimport scanpy as sc\n\n# adata is preloaded from scanpy.datasets.pbmc3k()\nprint('Is integer:', np.issubdtype(adata.X.dtype, np.integer))\nlib_sizes = np.array(adata.X.sum(axis=1)).flatten()\nprint('Percentiles (10, 50, 90):', np.percentile(lib_sizes, [10, 50, 90]))\nmt_genes = [g for g in adata.var_names if g.startswith('MT-')]\nmt_frac = np.array(adata[:, mt_genes].X.sum(axis=1)).flatten() / lib_sizes\nprint('Median MT fraction:', np.median(mt_frac))\n",
+      "explain": [
+       "Check whether the data matrix holds integer values characteristic of raw counts.",
+       "Compute total library size per cell by summing counts across genes.",
+       "Extract 10th, 50th, and 90th percentiles of library sizes.",
+       "Identify mitochondrial genes by prefix and compute their median fraction across cells."
+      ],
+      "assumptions": "Assumes `adata` contains raw count data loaded from the 10x PBMC 3k dataset.",
+      "deep": true
+     }
+    ],
+    "transfer": {
+     "scenario": "You receive an unfiltered count matrix from a spatial transcriptomics experiment (Visium) before running your graph-based expression imputation pipeline.",
+     "task": "Determine how to properly evaluate the input matrix before feeding it into your spatial embedding model.",
+     "choices": [
+      "Check if values are raw integers and compute spot library sizes to separate sampling zeros from unexpressed genes.",
+      "Run spatial smoothing immediately to impute missing values before checking whether counts are raw or normalized.",
+      "Treat all zero values as physical absences since spatial capture spots capture whole cells without dropout artifacts.",
+      "Assume the matrix contains log-normalized counts because spatial capture technologies never output raw integers."
+     ],
+     "answer": 0,
+     "feedbackByChoice": [
+      "Right. Checking raw integer formats and spot library sizes gives you the physical baseline before spatial modeling.",
+      "Not quite. You smoothed spatial data immediately, ignoring that imputation on uninspected raw integers can amplify artifacts.",
+      "Not quite. You treated spatial spots as dropout-free, ignoring that small capture areas still suffer from Poisson sampling zeros.",
+      "Not quite. You assumed spatial data is pre-normalized, ignoring that raw counts are standard outputs from spatial pipelines."
+     ],
+     "explanation": "Spatial transcriptomics data shares single-cell droplet properties where library depth varies across capture spots, requiring depth checks and accounting for sampling zeros before spatial modeling.",
+     "rubric": [
+      "Verifies whether the input matrix contains raw integer counts or normalized values",
+      "Computes spot library size distributions to assess capture depth variation",
+      "Accounts for Poisson sampling zeros before assuming genes are transcriptionally inactive"
+     ]
+    },
+    "applyToWork": {
+     "prompt": "Think of the last scRNA-seq, spatial, or multiomics dataset you analyzed or downloaded for your research.",
+     "options": [
+      "Was the matrix composed of raw integer counts or pre-processed, log-normalized floating-point values?",
+      "Did you check the library size distribution across cells or spots to identify shallow versus deep captures?",
+      "Did you account for Poisson sampling zeros before treating low counts or zeros as biological absence?"
+     ],
+     "suggestedCheck": "Run a quick check on your latest input matrix: sum counts per cell to inspect library size percentiles, and verify whether zeros correlate with shallow sequencing depth.",
+     "expectedObservation": "Library sizes should span a 2- to 5-fold range. If genes with moderate expected counts show frequent zeros in shallow cells, those zeros are sampling artifacts rather than active biological silencing.",
+     "caveats": [
+      "Library size variation can be confounded by true biological differences in cell size or total transcriptional output."
+     ]
+    },
+    "teachBack": {
+     "prompt": "Explain to a collaborator why you must inspect raw integer counts and library size distributions before running downstream network embeddings on a new matrix.",
+     "referenceAnswer": "You must check whether a matrix contains raw integers or normalized floating-point values to avoid distorting downstream models. Because library sizes vary several-fold across cells, low counts or zeros often reflect Poisson sampling limitations rather than transcriptional silencing. Verifying these physical baselines prevents treating technical artifacts as biological signals.",
+     "essentialPoints": [
+      "Distinguish raw integer counts from normalized floating-point values",
+      "Relate library size variation to Poisson sampling zeros",
+      "Prevent misinterpreting technical dropouts as biological gene silencing"
+     ]
+    },
+    "reviewItems": [
+     {
+      "skill": "umi-count",
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "What physical artifact do Unique Molecular Identifiers (UMIs) specifically remove from sequencing data?",
+      "choices": [
+       "PCR amplification duplicates",
+       "Poisson sampling variance",
+       "Mitochondrial RNA leakage",
+       "Cell capture efficiency loss"
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. UMIs tag individual transcripts before amplification to eliminate PCR duplicates.",
+       "Not quite. You attributed PCR deduplication to sampling variance.",
+       "Not quite. You confused PCR duplication with mitochondrial leakage.",
+       "Not quite. You confused PCR deduplication with capture loss."
+      ],
+      "explanation": "UMIs solve the PCR amplification bias problem by uniquely tagging each captured molecule prior to amplification.",
+      "id": "u01-08:r1"
+     },
+     {
+      "skill": "umi-count",
+      "kind": "apply",
+      "difficulty": 2,
+      "prompt": "You find that a count matrix has integer values reaching up to 50 for common genes, but no decimals. What does this indicate about the data processing?",
+      "choices": [
+       "The matrix contains raw or un-normalized molecule counts.",
+       "The data has undergone library size normalization and scaling.",
+       "The values have been imputed using a deep graph network.",
+       "The matrix has been log-transformed with pseudocounts."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. Whole integer counts without decimals indicate raw or un-normalized molecule measurements.",
+       "Not quite. Normalization typically yields non-integer floating-point values.",
+       "Not quite. Imputation algorithms introduce continuous floating-point values.",
+       "Not quite. Log transformations produce decimals unless pseudocounts are integers."
+      ],
+      "explanation": "Integer matrices without decimals reflect discrete molecule counts before continuous transformations are applied.",
+      "id": "u01-08:r2"
+     },
+     {
+      "skill": "umi-count",
+      "kind": "transfer",
+      "difficulty": 2,
+      "prompt": "A collaborator gives you a matrix where the sum of each row is exactly 10,000 for every cell. What is the most likely state of this data?",
+      "choices": [
+       "It has been depth-normalized (e.g., transcripts per 10k).",
+       "It represents raw UMI counts from a droplet sequencer.",
+       "It has been filtered strictly for mitochondrial RNA content.",
+       "It represents raw read counts prior to UMI deduplication."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. Constant row sums of 10,000 indicate standard depth normalization (CP10k).",
+       "Not quite. Raw UMI counts vary widely in total depth per cell.",
+       "Not quite. Mitochondrial filtering changes cell retention, not total row sums.",
+       "Not quite. Raw reads have variable total library sizes."
+      ],
+      "explanation": "Constant row sums indicate that library size normalization has forced every cell to share an identical total depth.",
+      "id": "u01-08:r3"
+     },
+     {
+      "skill": "umi-count",
+      "kind": "critique",
+      "difficulty": 3,
+      "prompt": "A preprint states: 'We used raw UMI count matrices directly in our linear decoder without normalization because UMI counts represent absolute molecular censuses.' Why is this claim flawed?",
+      "choices": [
+       "UMIs are a capture sample with variable efficiency, not an absolute census.",
+       "UMIs eliminate all noise, making normalization completely unnecessary.",
+       "UMIs only count proteins, ignoring the actual RNA transcript pool.",
+       "UMIs guarantee that every cell has identical total RNA content."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. UMIs are a noisy sample constrained by capture efficiency and library size variation, not a census.",
+       "Not quite. UMIs do not remove biological or technical sampling noise across cells.",
+       "Not quite. UMIs count RNA molecules, not proteins.",
+       "Not quite. Cells vary drastically in total RNA content."
+      ],
+      "explanation": "Treating a capture sample as an absolute census ignores massive cell-to-cell variation in capture efficiency and library size.",
+      "id": "u01-08:r4"
+     },
+     {
+      "skill": "umi-count",
+      "kind": "diagnose",
+      "difficulty": 3,
+      "prompt": "You notice an unexpected bimodal distribution of total counts per cell in a droplet assay, with one peak at 500 UMIs and another at 3,000 UMIs. What is a likely physical explanation?",
+      "choices": [
+       "A mixture of droplet doublets (high UMIs) and dying cells or empty droplets (low UMIs).",
+       "A uniform amplification bias that perfectly doubles every transcript in half the cells.",
+       "A biological state where all cells intentionally halt transcription by 80%.",
+       "A normalization artifact that scaled half the cells down by a factor of six."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. Bimodal library sizes often reflect cell doublets and low-quality/dying cells or empty droplets.",
+       "Not quite. PCR amplification does not selectively double transcripts in half the cells.",
+       "Not quite. Cells do not coordinate uniform 80% transcriptional halts across populations.",
+       "Not quite. Raw count distributions reflect physical capture, not normalization scaling."
+      ],
+      "explanation": "Bimodal library size distributions are standard indicators of technical artifacts like doublets and cell debris.",
+      "id": "u01-08:r5"
+     },
+     {
+      "skill": "capture-bias",
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "What physical feature do 3' droplet assays rely on to capture polyadenylated RNA molecules?",
+      "choices": [
+       "An oligo(dT) primer sequence",
+       "A random hexamer primer pool",
+       "An anti-sense mitochondrial probe",
+       "A whole-cell lysis detergent gradient"
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. 3' droplet assays use oligo(dT) primers to bind the poly(A) tails of mRNAs.",
+       "Not quite. Random hexamers capture total RNA without poly(A) enrichment.",
+       "Not quite. Mitochondrial probes are not standard for 3' droplet poly(A) capture.",
+       "Not quite. Lysis detergents break membranes but do not selectively bind RNA."
+      ],
+      "explanation": "Poly(A) capture relies on oligo(dT) sequences hybridizing to the polyadenylated tails of messenger RNAs.",
+      "id": "u01-08:r6"
+     },
+     {
+      "skill": "capture-bias",
+      "kind": "apply",
+      "difficulty": 2,
+      "prompt": "You sequence a tissue sample using single-nucleus RNA sequencing instead of whole-cell droplet capture. What major shift do you expect in the gene expression profile?",
+      "choices": [
+       "An increased proportion of unspliced intronic reads and fewer mitochondrial genes",
+       "A complete loss of nuclear transcripts with high cytoplasmic RNA retention",
+       "An exact duplicate of whole cell capture since nuclear and cytoplasmic RNA match",
+       "A total removal of all ribosomal protein transcripts due to nuclear pore size"
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. Single-nucleus capture retains unspliced pre-mRNAs and excludes cytoplasmic mitochondrial transcripts.",
+       "Not quite. Single-nucleus sequencing isolates nuclei, retaining nuclear RNA.",
+       "Not quite. Nuclear and cytoplasmic RNA pools differ significantly in splicing and mitochondrial content.",
+       "Not quite. Ribosomal proteins are actively transcribed in nuclei."
+      ],
+      "explanation": "Nuclei lack mitochondria and retain unspliced transcripts, altering the detected RNA composition compared to whole cells.",
+      "id": "u01-08:r7"
+     },
+     {
+      "skill": "capture-bias",
+      "kind": "transfer",
+      "difficulty": 2,
+      "prompt": "An assay protocol uses random hexamers instead of oligo(dT) primers for reverse transcription. Which class of transcripts will be heavily represented compared to a 3' poly(A) assay?",
+      "choices": [
+       "Non-polyadenylated transcripts and degradation intermediates",
+       "Short 3' fragments of mature messenger RNA molecules",
+       "Mitochondrially encoded protein transcripts exclusively",
+       "Genomic DNA molecules contaminating the whole sample"
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. Random hexamers prime synthesis across non-polyadenylated RNAs and fragmented molecules.",
+       "Not quite. Oligo(dT) targets 3' fragments, whereas random hexamers prime globally.",
+       "Not quite. Random hexamers do not selectively isolate mitochondrial genes.",
+       "Not quite. Reverse transcriptase targets RNA, not genomic DNA."
+      ],
+      "explanation": "Random priming captures non-polyadenylated RNA species that standard 3' poly(A) assays miss.",
+      "id": "u01-08:r8"
+     },
+     {
+      "skill": "capture-bias",
+      "kind": "critique",
+      "difficulty": 3,
+      "prompt": "A researcher claims that their whole-cell drop-seq assay provides an unbiased census of all cellular transcription because it sequences millions of reads per sample. Why is this critique-worthy?",
+      "choices": [
+       "Sequencing depth cannot recover molecules lost during initial lysis and capture steps.",
+       "Read depth guarantees an absolute census by eliminating all cellular stochastic noise.",
+       "Sequencing millions of reads ensures that every RNA molecule in the cell is detected.",
+       "High read depth directly measures transcription rates without requiring capture steps."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. Sequencing depth cannot recover molecules lost during initial lysis and capture steps.",
+       "Not quite. Read depth increases sample size but does not eliminate capture dropouts or biases.",
+       "Not quite. Most cellular RNA molecules are lost or degraded before sequencing.",
+       "Not quite. Sequencing requires physical capture and amplification steps."
+      ],
+      "explanation": "Sequencing more reads only samples the captured library more deeply; it cannot recover molecules lost upstream during physical capture.",
+      "id": "u01-08:r9"
+     },
+     {
+      "skill": "capture-bias",
+      "kind": "diagnose",
+      "difficulty": 3,
+      "prompt": "Your count matrix shows a near-total absence of mitochondrial gene expression (`MT-`), yet cytoplasmic marker genes are abundant. What technical factor likely caused this?",
+      "choices": [
+       "The experiment used single-nucleus RNA sequencing, leaving mitochondria outside the isolated nuclei.",
+       "The sequencing depth was set too low to detect mitochondrial transcripts.",
+       "The library was treated with oligo(dT) primers that selectively degrade mitochondrial DNA.",
+       "The cells were fixed too harshly, destroying all cytoplasmic transcripts instantly."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. Single-nucleus RNA-seq isolates nuclei and leaves cytoplasmic mitochondria behind, resulting in few `MT-` counts.",
+       "Not quite. Mitochondrial genes are among the most highly expressed and are detected even at low depth.",
+       "Not quite. Primers do not degrade DNA.",
+       "Not quite. Harsh fixation affects all transcripts, not just mitochondrial genes."
+      ],
+      "explanation": "The absence of mitochondrial genes is the primary diagnostic signature of single-nucleus isolation, where cytoplasm is discarded.",
+      "id": "u01-08:r10"
+     },
+     {
+      "skill": "sampling-zeros",
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "Under Poisson sampling assumptions, what determines the probability of observing a zero count for an active gene in a given cell?",
+      "choices": [
+       "The expected count \\lambda, which depends on library size and molecular fraction",
+       "The total number of genes annotated in the reference genome",
+       "The clustering algorithm used in the downstream machine learning pipeline",
+       "The percentage of mitochondrial reads found in the cell's debris"
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. The zero probability P(0) = e^{-\\lambda} depends entirely on expected count \\lambda.",
+       "Not quite. Total reference genes do not determine individual gene Poisson probabilities.",
+       "Not quite. Clustering algorithms are applied after counting and do not govern Poisson rates.",
+       "Not quite. Mitochondrial read fractions do not dictate individual gene capture zeros."
+      ],
+      "explanation": "Poisson sampling dictates that zero probability is an exponential function of expected count \\lambda, which scales with library size and molecular fraction.",
+      "id": "u01-08:r11"
+     },
+     {
+      "skill": "sampling-zeros",
+      "kind": "apply",
+      "difficulty": 2,
+      "prompt": "A gene has an expected count \\lambda = 0.5 in a cell with shallow sequencing depth. What is the approximate probability of observing a sampling zero for this gene?",
+      "choices": [
+       "About 61% (e^{-0.5} \\approx 0.61)",
+       "About 50% (0.5)",
+       "About 13% (e^{-2} \\approx 0.13)",
+       "About 0% (active genes never yield zeros)"
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. Evaluating P(0) = e^{-0.5} yields approximately 0.61 or 61%.",
+       "Not quite. Poisson zero probability is exponential, not linear.",
+       "Not quite. You miscalculated the exponent or rate parameter.",
+       "Not quite. Active genes frequently yield zeros due to sampling stochasticity."
+      ],
+      "explanation": "Using P(0) = e^{-\\lambda} with \\lambda = 0.5 yields e^{-0.5} \\approx 0.61.",
+      "id": "u01-08:r12"
+     },
+     {
+      "skill": "sampling-zeros",
+      "kind": "transfer",
+      "difficulty": 2,
+      "prompt": "Two cells express the exact same molecular fraction of a marker gene, but Cell A has a library size of 1,000 UMIs and Cell B has 4,000 UMIs. Which cell is more likely to show a sampling zero for this gene?",
+      "choices": [
+       "Cell A, because its shallower library yields a smaller expected count lambda.",
+       "Cell B, because larger libraries systematically increase dropout rates.",
+       "Neither, because identical fractions guarantee identical observed counts.",
+       "Cell B, because higher depth introduces excessive Poisson sampling noise."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. Cell A has a smaller \\lambda, making P(0) = e^{-\\lambda} significantly higher.",
+       "Not quite. Larger library sizes decrease sampling zero probability.",
+       "Not quite. Stochastic sampling means fraction alone does not determine exact observed counts.",
+       "Not quite. Higher depth reduces sampling zero rates."
+      ],
+      "explanation": "Smaller library sizes reduce expected counts \\lambda, exponentially increasing the probability of a sampling zero.",
+      "id": "u01-08:r13"
+     },
+     {
+      "skill": "sampling-zeros",
+      "kind": "critique",
+      "difficulty": 3,
+      "prompt": "A machine learning paper claims: 'We used zero-inflated negative binomial models to correct all zeros because every zero in single-cell RNA-seq represents transcriptional silencing.' Why is this biological premise flawed?",
+      "choices": [
+       "Many zeros result from sampling depth limits and capture stochasticity rather than silencing.",
+       "Negative binomial models are fundamentally incapable of handling integer count data.",
+       "Transcriptional gene silencing never occurs naturally in standard mammalian single cells.",
+       "Sampling zeros can only occur when a cell's total library size is exactly equal to zero."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. Treating all zeros as biological silencing ignores massive sampling zero rates from shallow capture.",
+       "Not quite. Negative binomial models are designed for integer counts.",
+       "Not quite. Transcriptional silencing is a real biological phenomenon.",
+       "Not quite. Sampling zeros occur whenever expected counts are small."
+      ],
+      "explanation": "Conflating sampling zeros with biological silencing overestimates gene regulation and misinterprets technical capture limits.",
+      "id": "u01-08:r14"
+     },
+     {
+      "skill": "sampling-zeros",
+      "kind": "diagnose",
+      "difficulty": 3,
+      "prompt": "You observe that a known cell-type marker gene shows zero counts in 70% of cells within an annotated cluster. Upon checking library sizes, you find that those 70% of cells have sequencing depths in the bottom decile. What is your diagnosis?",
+      "choices": [
+       "The high zero rate is primarily a sampling artifact driven by low library depth, not gene silencing.",
+       "The cell type annotation is completely wrong and contains unrelated cell lineages.",
+       "The marker gene has undergone irreversible genetic mutation in those specific cells.",
+       "The sequencing sequencer suffered a hardware failure that selectively erased that gene."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Right. Low library sizes in those cells fully explain the high zero rate via Poisson sampling.",
+       "Not quite. Depth correlation points to technical sampling rather than misannotation.",
+       "Not quite. Mutation does not systematically correlate with bottom-decile library depth across diverse genes.",
+       "Not quite. Sequencing hardware does not selectively target individual genes."
+      ],
+      "explanation": "When zero rates track library depth, the zeros are sampling artifacts rather than biological silencing.",
+      "id": "u01-08:r15"
+     }
+    ],
+    "glossary": [
+     {
+      "term": "Unique Molecular Identifier",
+      "definition": "A random nucleic acid barcode attached to individual mRNA molecules during reverse transcription to eliminate PCR amplification bias."
+     },
+     {
+      "term": "library size",
+      "definition": "The total number of molecules or counts detected within a single cell."
+     },
+     {
+      "term": "Poisson sampling",
+      "definition": "A statistical model treating transcript capture as independent random events governed by an expected rate lambda."
+     },
+     {
+      "term": "sampling zero",
+      "definition": "An observed zero count resulting from failing to capture a transcript during sampling, despite the gene being active."
+     },
+     {
+      "term": "mitochondrially encoded genes",
+      "definition": "Genes residing on mitochondrial DNA whose elevated extracellular release flags damaged or lysed cells."
+     }
+    ],
+    "sources": [
+     {
+      "id": "zheng2017",
+      "locator": "Droplet 3' scRNA-seq with cell barcodes and UMIs"
+     },
+     {
+      "id": "svensson2020",
+      "locator": "Droplet scRNA-seq zero fractions match Poisson expectations"
+     },
+     {
+      "id": "ilicic2016",
+      "locator": "Low quality cells flagged from mitochondrial fraction and low detected genes"
+     }
+    ],
+    "paperLinks": [
+     {
+      "concept": "Count matrix provenance and transformation",
+      "evidenceSection": "Methods",
+      "evidenceQuestion": "Does the paper state whether its input matrices consist of raw UMIs, reads, or log-normalized floating-point values?",
+      "lookFor": [
+       "Explicit mention of UMI deduplication versus read counting",
+       "Descriptions of normalization, scaling, or pseudocount additions",
+       "Availability of raw count matrices alongside processed objects"
+      ]
+     },
+     {
+      "concept": "Zero interpretation and dropout models",
+      "evidenceSection": "Results or Methods",
+      "evidenceQuestion": "Do the authors treat all zero counts as biological dropouts or account for sampling depth variations?",
+      "lookFor": [
+       "Discussion of Poisson or negative binomial sampling limits",
+       "Avoidance of unverified zero-inflation assumptions",
+       "Control for library size differences when comparing expression levels"
+      ]
+     }
+    ]
+   }
+  }
+ },
+ "attempts": {
+  "draft": 1,
+  "items": 1,
+  "critique": 1,
+  "repair": 1,
+  "repair2": 1
+ },
+ "status": "needs-work",
+ "problems": [
+  "blocks: 313 words of required explanation (320–900; aim for 350–650)"
+ ]
+}
