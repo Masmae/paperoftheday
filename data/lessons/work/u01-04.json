@@ -1,0 +1,327 @@
+{
+ "id": "u01-04",
+ "spec": "c3758d6def0d",
+ "stages": {
+  "draft": {
+   "at": "2026-12-28T07:25:16.262Z",
+   "model": "gemini-3.5-flash-lite",
+   "tokens": 12242,
+   "out": {
+    "minutes": 8,
+    "opening": {
+     "scenario": "In the PBMC 3k dataset, the canonical CD8 T cell marker gene `CD8A` reads zero in 51.3% of the cells annotated as CD8 T cells. Are those cells not expressing `CD8A`?",
+     "data": {
+      "columns": [
+       "Gene",
+       "Cell Type",
+       "Cells",
+       "Mean UMI",
+       "Observed Zero Fraction",
+       "Poisson Expected Zero"
+      ],
+      "rows": [
+       [
+        "CD8A",
+        "CD8 T cells",
+        316,
+        0.835,
+        0.513,
+        0.451
+       ],
+       [
+        "MS4A1",
+        "B cells",
+        342,
+        2.21,
+        0.14,
+        0.151
+       ],
+       [
+        "LYZ",
+        "CD14+ Monocytes",
+        480,
+        45.2,
+        0,
+        0
+       ]
+      ],
+      "illustrative": false,
+      "source": "pbmc3k.zeros.markersInOwnType"
+     },
+     "prediction": {
+      "prompt": "What is the primary reason `CD8A` reads zero in over half of its own canonical cell type?",
+      "choices": [
+       "Those specific CD8 T cells have completely switched off transcription of `CD8A`.",
+       "Many zeros are expected purely from sampling at this moderate expression level and capture efficiency.",
+       "The cell-type annotations are severely contaminated and these are actually B cells.",
+       "Technical dropouts caused by failed reverse transcription require a zero-inflated model."
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "Not quite. Treating every zero as transcriptional shutdown ignores the stochastic capture of rare transcripts.",
+       "Correct. Given the mean expression and library size, sampling noise accounts for the vast majority of these zeros.",
+       "Not quite. Even within a pure, validated cluster, low-abundance markers frequently yield zero counts by chance.",
+       "Not quite. UMI droplet datasets generally do not exhibit excess technical dropouts requiring zero-inflation (Svensson 2020)."
+      ],
+      "misconception": "Zero means the gene is off in that cell"
+     }
+    },
+    "blocks": [
+     {
+      "type": "explanation",
+      "status": "established",
+      "text": "A zero count in single-cell RNA sequencing simply means that no molecule of that gene was captured and converted into a sequenced read in that cell. Because single-cell capture efficiency is low (often 10% to 20%), a gene expressed at a moderate level is frequently missed entirely by chance. \n\n Assuming Poisson sampling given the true underlying expression rate, the probability of observing a zero count for a gene with expected count $\\lambda$ is $P(0) = \\exp(-\\lambda)$. Here, $\\lambda$ represents the gene's share of the cell's transcript pool multiplied by the cell's library size. A gene does not need to be switched off to yield a zero count; it merely needs to evade stochastic capture.",
+      "terms": [
+       "sampling zero",
+       "library size",
+       "Poisson sampling"
+      ],
+      "deep": false
+     },
+     {
+      "type": "explanation",
+      "status": "empirical",
+      "text": "In UMI-based droplet single-cell data, the fraction of zeros per gene is largely consistent with sampling from standard count distributions without invoking extra zero-inflation (Svensson 2020). When datasets are evaluated within homogeneous cell types rather than mixed populations, apparent excess zeros disappear.\n\n However, biological variability across cells introduces overdispersion. When modeled with a negative binomial distribution having mean $\\mu$ and dispersion $\\phi$ (so variance is $\\mu + \\phi \\mu^2$), the probability of a zero is $P(0) = (1 + \\phi \\mu)^{-\\frac{1}{\\phi}}$. This dispersion-adjusted probability is strictly larger than the Poisson expectation for the same mean, reflecting true cell-to-cell transcriptional heterogeneity rather than technical failure.",
+      "terms": [
+       "negative binomial distribution",
+       "dispersion",
+       "zero-inflation"
+      ],
+      "deep": false
+     },
+     {
+      "type": "diagram",
+      "template": "table",
+      "data": {
+       "columns": [
+        "Gene",
+        "Cell Type",
+        "Mean UMI",
+        "Observed Zero",
+        "Poisson Expected Zero",
+        "Median Library"
+       ],
+       "rows": [
+        [
+         "CD8A",
+         "CD8 T cells",
+         0.835,
+         0.513,
+         0.451,
+         2058
+        ],
+        [
+         "MS4A1",
+         "B cells",
+         2.21,
+         0.14,
+         0.151,
+         1772
+        ],
+        [
+         "CD14",
+         "CD14+ Monocytes",
+         1.66,
+         0.338,
+         0.238,
+         2328
+        ],
+        [
+         "LYZ",
+         "CD14+ Monocytes",
+         45.2,
+         0,
+         0,
+         2328
+        ]
+       ],
+       "illustrative": false,
+       "source": "pbmc3k.zeros.markersInOwnType"
+      },
+      "caption": "Observed versus Poisson-expected zero fractions for marker genes within their respective cell types in pbmc3k.",
+      "alt": "A table comparing observed and Poisson-expected zero fractions across several marker genes in pbmc3k."
+     },
+     {
+      "type": "check",
+      "prompt": "Which scenario provides the strongest evidence that a gene is truly lowly expressed or silent in a specific cell?",
+      "choices": [
+       "A zero count in a cell belonging to the gene's canonical cluster.",
+       "A zero count in a cell with a large library size where the expected count based on its cluster mean is substantial (e.g., $\\lambda > 3$).",
+       "Any zero count, because sequencing depth guarantees capture of expressed genes.",
+       "An imputed zero value generated by a graph neural network."
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "Not quite. A zero in the right cluster is often just a sampling miss for a moderately expressed gene.",
+       "Correct. When a cell has high sequencing depth and the expected count $\\lambda$ is large, observing a zero is extremely unlikely under random sampling, providing real evidence of low expression.",
+       "Not quite. Capture efficiency is far from 100%, so even expressed genes frequently yield zeros.",
+       "Not quite. Imputation algorithms smooth over zeros using neighbor graphs; they do not provide primary evidence of true expression status."
+      ],
+      "misconception": "Zero means the gene is off in that cell"
+     },
+     {
+      "type": "workedExample",
+      "title": "Estimating Sampling Zeros for CD8A",
+      "dataset": "pbmc3k",
+      "inputs": {
+       "meanUMI": 0.835,
+       "observedZero": 0.513,
+       "poissonExpectedZero": 0.451
+      },
+      "steps": [
+       {
+        "text": "Identify the mean UMI count $m$ for `CD8A` in CD8 T cells from the data fixture.",
+        "name": "m",
+        "expr": "meanUMI",
+        "value": 0.835
+       },
+       {
+        "text": "Calculate the theoretical Poisson probability of a zero using $P(0) = \\exp(-m)$, assuming Poisson sampling.",
+        "name": "p_zero",
+        "expr": "exp(-m)",
+        "value": 0.4338
+       },
+       {
+        "text": "Compare the Poisson estimate against the observed zero fraction and the library-adjusted Poisson expectation.",
+        "name": "diff",
+        "expr": "abs(observedZero - poissonExpectedZero)",
+        "value": 0.062
+       }
+      ],
+      "result": "The simple Poisson model predicts ~43.4% zeros, close to the observed 51.3%. The slight excess is accounted for by library size variation and mild biological heterogeneity.",
+      "interpretation": "Most zeros for CD8A in CD8 T cells are expected sampling outcomes, not evidence that individual cells have switched off the gene."
+     },
+     {
+      "type": "fadedExample",
+      "prompt": "Estimate the sampling zero probability for a gene taking 0.03% of a cell's transcripts ($p = 0.0003$) in a cell with a large library size.",
+      "inputs": {
+       "p": 0.0003,
+       "libraryLarge": 8000
+      },
+      "suppliedSteps": [
+       {
+        "text": "Compute the expected count $\\lambda$ for the large library cell by multiplying proportion by library size.",
+        "name": "lambda_large",
+        "expr": "p * libraryLarge",
+        "value": 2.4
+       }
+      ],
+      "missingSteps": [
+       {
+        "prompt": "Calculate the Poisson probability of a zero count $P(0) = \\exp(-\\lambda)$ for this large library cell.",
+        "name": "p_zero_large",
+        "expr": "exp(-lambda_large)",
+        "answer": 0.0907,
+        "tolerance": 0.005,
+        "unit": ""
+       }
+      ],
+      "hints": [
+       "Substitute $\\lambda = 2.4$ into the exponential function: $\\exp(-2.4)$."
+      ],
+      "solution": "For a library of 8000 UMIs, expected count $\\lambda = 2.4$, yielding $P(0) \\approx 0.0907$ (about 9%).",
+      "followUp": {
+       "prompt": "If you observe 70% zeros for this gene across a population of cells all having 8000 UMIs, what does that suggest?",
+       "choices": [
+        "Poisson sampling is completely invalid for all single-cell datasets.",
+        "Far more zeros than sampling predicts: significant biological heterogeneity or a mixed population.",
+        "The gene has zero transcription because library size of 8000 is too small.",
+        "The sequencing platform suffered a total failure."
+       ],
+       "answer": 1,
+       "feedbackByChoice": [
+        "Not quite. Poisson sampling works well when populations are homogeneous.",
+        "Correct. Observing 70% zeros when Poisson predicts only 9% indicates strong biological variation or unrecognised subpopulations.",
+        "Not quite. A library of 8000 UMIs is relatively deep.",
+        "Not quite. This discrepancy reflects biological structure, not technical failure."
+       ],
+       "misconception": "'Dropout' is a special technical failure that needs a zero-inflated model in UMI data"
+      }
+     },
+     {
+      "type": "explanation",
+      "status": "open",
+      "text": "While UMI-based droplet protocols show little evidence of technical zero-inflation, non-UMI read-count protocols (such as full-length plate-based scRNA-seq) often suffer from amplification noise and reverse-transcription failures that can produce excess zeros (Grun 2014). Distinguishing measurement noise from true transcriptional silencing remains an active area of modeling.\n\n Furthermore, be cautious with imputation algorithms. Imputation borrows information across neighbor graphs to fill in zeros. While convenient for visualization, it invents data points and can manufacture false correlations between genes that were never co-expressed. Never treat imputed values as physical measurements.",
+      "terms": [
+       "imputation",
+       "amplification noise"
+      ],
+      "deep": true
+     },
+     {
+      "type": "code",
+      "language": "python",
+      "fixture": "pbmc3k",
+      "source": "import numpy as np\nlibs = adata.X.sum(axis=1).A1\nfor gene in ['CD8A', 'MS4A1', 'LYZ']:\n    idx = adata.var_names.get_loc(gene)\n    col = adata.X[:, idx].toarray().ravel()\n    obs_zero = np.mean(col == 0)\n    mean_expr = np.mean(col)\n    print(f'{gene}: obs_zero={obs_zero:.3f}, mean={mean_expr:.3f}')",
+      "explain": [
+       "Compute library sizes for all cells.",
+       "Extract expression vector for each marker gene.",
+       "Calculate observed zero fraction and mean expression."
+      ],
+      "assumptions": "Assumes `adata` contains raw UMI counts loaded from `scanpy.datasets.pbmc3k()`.",
+      "deep": true
+     }
+    ],
+    "glossary": [
+     {
+      "term": "sampling zero",
+      "definition": "A zero count that occurs because stochastic capture missed the few transcripts present in a cell."
+     },
+     {
+      "term": "library size",
+      "definition": "The total number of UMI counts captured and sequenced in an individual cell."
+     },
+     {
+      "term": "Poisson sampling",
+      "definition": "A statistical model where discrete molecule counts follow a Poisson distribution given an expected rate."
+     },
+     {
+      "term": "negative binomial distribution",
+      "definition": "A count distribution that extends Poisson by allowing overdispersion to model biological variability."
+     },
+     {
+      "term": "zero-inflation",
+      "definition": "A modeling assumption that extra zeros occur due to technical failure beyond standard sampling."
+     },
+     {
+      "term": "imputation",
+      "definition": "Computational smoothing that replaces zeros or low values by aggregating data from neighboring cells."
+     }
+    ],
+    "sources": [
+     {
+      "id": "svensson2020",
+      "locator": "Droplet scRNA-seq zero fraction matches negative binomial/Poisson count models without zero inflation."
+     },
+     {
+      "id": "sarkar2021",
+      "locator": "Separating measurement models (Poisson sampling) from expression models."
+     },
+     {
+      "id": "grun2014",
+      "locator": "Technical noise in UMI-based data is near Poisson; biological variability adds overdispersion."
+     },
+     {
+      "id": "hicks2018",
+      "locator": "Detection rate variation across cells as a technical covariate."
+     }
+    ],
+    "paperLinks": [
+     {
+      "concept": "Interpreting marker gene absence as cell type absence",
+      "evidenceQuestion": "Does the paper treat a zero count for a marker gene as definitive proof that the cell lacks that transcript or cell state?",
+      "lookFor": [
+       "Whether the authors account for sequencing depth and library size before calling a gene absent",
+       "Whether low-expression markers are evaluated via probabilistic likelihood rather than binary thresholds"
+      ]
+     }
+    ]
+   }
+  }
+ },
+ "attempts": {
+  "draft": 1,
+  "items": 1
+ },
+ "status": "new"
+}

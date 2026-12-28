@@ -1,0 +1,251 @@
+{
+ "id": "u11-01",
+ "spec": "63ddc95f8ad5",
+ "stages": {
+  "draft": {
+   "at": "2026-12-28T07:30:24.180Z",
+   "model": "gemini-3.5-flash-lite",
+   "tokens": 8493,
+   "out": {
+    "minutes": 8,
+    "opening": {
+     "scenario": "A deep learning classifier separates disease from control cells with an AUROC of $0.97$ on a random $80/20$ split of $3,600$ cells sourced from $12$ donors. Each donor is strictly either all-disease or all-control.",
+     "data": null,
+     "prediction": {
+      "prompt": "What has the model most likely learned from this random cell split?",
+      "choices": [
+       "The core biological disease program shared across patients",
+       "Donor-specific signals that happen to coincide with the label",
+       "Nothing, because the AUROC is mathematically miscalculated",
+       "Cell-type composition differences only"
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "Not quite. A random split shuffles cells from the same donors into both train and test, allowing the model to memorize patient-specific expression rather than universal disease biology.",
+       "Spot on. Because every cell from a donor shares that donor's genetic and environmental baseline, a random split leaks donor identity, letting the model succeed by recognizing individuals.",
+       "Not quite. The AUROC is mathematically correct for the data it sees; the flaw is in the validation design, not the metric computation.",
+       "Not quite. While cell-type shifts can occur, $0.97$ AUROC across random splits of single-cell data typically reflects pervasive donor-specific technical and genetic variation."
+      ],
+      "misconception": "High AUROC on a random cell split shows the model learned disease biology."
+     }
+    },
+    "blocks": [
+     {
+      "type": "explanation",
+      "status": "empirical",
+      "text": "When every cell from a given donor carries that donor's disease label, a classifier can achieve exceptionally high performance simply by learning individual-specific features rather than the disease mechanism. Donor identity is written all over single-cell expression data: genotype-dependent expression differences, sex-chromosome genes like `XIST` and Y-linked markers, HLA alleles, age, baseline inflammation, and sample processing batch.\n\nNatural genetic variation is so pronounced that pooled cells from different donors can be demultiplexed directly from sequencing reads alone (`demuxlet`) (`kang2018`). Donor information is not a subtle confounding noise; it is a massive signal that dominates cell-to-cell variance.",
+      "terms": [
+       "demuxlet",
+       "XIST",
+       "donor leakage"
+      ],
+      "deep": false
+     },
+     {
+      "type": "explanation",
+      "status": "established",
+      "text": "A random split of cells places cells from every single donor into both the training set and the test set. Consequently, the test set measures how well the model recognizes donors it has already seen during training, rather than how it generalizes to new, unseen patients (`whalen2022`).\n\nTo evaluate a claim like 'this model works on new patients', your validation split must match your claim. You must hold out entire donors using group-based cross-validation (`GroupKFold` by donor). The effective number of independent labeled examples in your dataset is the number of donors, not the number of cells (`whalen2022`, `kapoor2023`). Treating $10,000$ cells from $10$ donors as $10,000$ independent replicates guarantees severe overfitting to patient-specific quirks.",
+      "terms": [
+       "GroupKFold",
+       "unit of independence"
+      ],
+      "deep": false
+     },
+     {
+      "type": "table",
+      "illustrative": false,
+      "source": "simulations.donorShortcut",
+      "columns": [
+       "Scenario",
+       "Random Cell Split AUROC",
+       "Held-Out Donor AUROC",
+       "Donor Identity Accuracy"
+      ],
+      "rows": [
+       [
+        "Null (0 disease effect)",
+        "0.931",
+        "0.600",
+        "0.911"
+       ],
+       [
+        "Real Effect (moderate signal)",
+        "0.969",
+        "0.776",
+        "0.900"
+       ]
+      ],
+      "caption": "Comparison of random cell splits versus honest donor-held-out splits on simulated data.",
+      "alt": "A table showing that random cell splits yield artificially high AUROCs even when the true disease effect is zero, whereas held-out donor splits reveal the true generalization performance."
+     },
+     {
+      "type": "workedExample",
+      "title": "Quantifying Donor Memorization in Simulated Data",
+      "dataset": "simulations",
+      "inputs": {
+       "randomCellSplitAUROC": 0.931,
+       "heldOutDonorAUROC": 0.6,
+       "donorIdentityAccuracy": 0.911
+      },
+      "steps": [
+       {
+        "text": "Identify the baseline random split AUROC where disease effect is zero, proving that high performance comes from donor recognition.",
+        "name": "random_auroc",
+        "expr": "randomCellSplitAUROC",
+        "value": 0.931
+       },
+       {
+        "text": "Model a simple classifier that identifies a test cell's donor with accuracy $a = 0.911$ and otherwise guesses randomly ($0.5$). Its expected accuracy on a random split is $a + (1 - a) \\times 0.5$.",
+        "name": "expected_random_accuracy",
+        "expr": "donorIdentityAccuracy + (1 - donorIdentityAccuracy) * 0.5",
+        "value": 0.9555
+       },
+       {
+        "text": "Observe what happens when donors are held out: donor recognition becomes impossible, so accuracy and AUROC drop toward the null expectation ($0.600$).",
+        "name": "held_out_auroc",
+        "expr": "heldOutDonorAUROC",
+        "value": 0.6
+       }
+      ],
+      "result": "Random cell splits yield an AUROC of $0.931$ purely from donor memorization, while honest donor-held-out evaluation drops to $0.600$.",
+      "interpretation": "A random cell split rewards a model for memorizing patient-specific baselines. When you evaluate on truly unseen donors, performance collapses unless a genuine shared disease signal exists."
+     },
+     {
+      "type": "fadedExample",
+      "prompt": "Consider an illustrative scenario where a classifier achieves a donor recognition accuracy of $a = 0.6$ on a random split. Using the probability mixture formula $Accuracy = a + (1 - a) \\times 0.5$, compute the expected random-split accuracy.",
+      "inputs": {
+       "a": 0.6
+      },
+      "suppliedSteps": [
+       {
+        "text": "Substitute the donor recognition accuracy $a = 0.6$ into the mixture formula.",
+        "name": "base",
+        "expr": "a",
+        "value": 0.6
+       }
+      ],
+      "missingSteps": [
+       {
+        "prompt": "Calculate the total expected accuracy for the random cell split.",
+        "name": "total_acc",
+        "expr": "a + (1 - a) * 0.5",
+        "answer": 0.8,
+        "tolerance": 0.01,
+        "unit": "accuracy"
+       }
+      ],
+      "hints": [
+       "Multiply the un-recognized fraction $(1 - a)$ by the random guessing probability $0.5$.",
+       "Add this to the recognized fraction $a$."
+      ],
+      "solution": "The expected random-split accuracy is $0.6 + (1 - 0.6) \\times 0.5 = 0.6 + 0.2 = 0.8$.",
+      "followUp": {
+       "prompt": "In the `realEffect` simulation, the held-out-donor AUROC rises to $0.776$ (folds: $[0.882, 0.737, 0.627, 0.833, 0.734, 0.846]$). What does this prove?",
+       "choices": [
+        "The model is still just memorizing the training donors.",
+        "A real disease signal survives the honest split, though the random split ($0.969$) overstated its strength.",
+        "The data contain zero biological signal.",
+        "Patient-level validation is unnecessary if cell counts are high."
+       ],
+       "answer": 1,
+       "feedbackByChoice": [
+        "Not quite. Holding out donors completely prevents training-donor memorization.",
+        "Correct. An AUROC well above $0.5$ on held-out donors confirms a genuine biological signal, while the gap between random ($0.969$) and donor-split ($0.776$) reveals how much inflation the random split caused.",
+        "Not quite. An AUROC of $0.776$ indicates substantial discriminative signal remains.",
+        "Not quite. High cell counts do not create independent patients; patient-level validation remains mandatory."
+       ],
+       "misconception": "A held-out-donor AUROC near $0.5$ or above chance means random splits are fine."
+      }
+     },
+     {
+      "type": "check",
+      "prompt": "Which validation strategy correctly tests the claim that a model 'works for new patients'?",
+      "choices": [
+       "Randomly split cells $80/20$ across the entire dataset",
+       "Hold out all cells belonging to specific unseen donors (GroupKFold by donor)",
+       "Hold out a single minor cell type from all donors",
+       "Remove sex-chromosome genes like `XIST` and use a random cell split"
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "Not quite. Random cell splitting leaves cells from every patient in both training and test sets, testing patient memorization rather than patient generalization.",
+       "Spot on. Grouping folds by donor ensures that no cell from a test patient has been seen during training, matching the claim of generalizing to new patients.",
+       "Not quite. Holding out a cell type tests generalization across cell states, not across new human patients.",
+       "Not quite. Removing `XIST` does not eliminate thousands of other gene-level donor differences and batch effects; a random split still leaks patient identity."
+      ],
+      "misconception": "Removing obvious donor genes (like XIST) or using random splits is sufficient to test generalization to new patients."
+     },
+     {
+      "type": "code",
+      "language": "python",
+      "fixture": "toy",
+      "source": "import numpy as np\nfrom sklearn.linear_model import LogisticRegression\nfrom sklearn.model_selection import GroupKFold, cross_val_score\nrng = np.random.default_rng(0)\ndonors = np.repeat(np.arange(12), 200)\ny = np.repeat([0, 1], 1200)\nX = rng.normal(size=(2400, 30)) + (donors[:, None] * 0.1)\ngkf = GroupKFold(n_splits=6)\nscores = cross_val_score(LogisticRegression(), X, y, groups=donors, cv=gkf, scoring='roc_auc')\nprint(round(float(np.mean(scores)), 3))",
+      "explain": [
+       "Simulates 2400 cells across 12 donors with donor-specific shifts.",
+       "Sets up GroupKFold to ensure entire donors are held out together.",
+       "Computes the true cross-validated AUROC reflecting patient generalization."
+      ],
+      "assumptions": "Donors are treated as the true unit of independence, and feature shifts capture systemic patient-level variation.",
+      "deep": true
+     }
+    ],
+    "glossary": [
+     {
+      "term": "donor leakage",
+      "definition": "A form of data leakage where cells from the same patient appear in both training and test sets, allowing models to memorize patient-specific features."
+     },
+     {
+      "term": "demuxlet",
+      "definition": "A computational method that assigns pooled single-cell droplets to individual donors using natural genetic variation in sequencing reads."
+     },
+     {
+      "term": "GroupKFold",
+      "definition": "A cross-validation splitter that ensures predefined groups (such as individual patients or sites) are never split across train and test sets."
+     },
+     {
+      "term": "unit of independence",
+      "definition": "The most granular entity in an experiment that satisfies statistical independence; in clinical single-cell data, this is the patient, not the individual cell."
+     },
+     {
+      "term": "XIST",
+      "definition": "A gene expressed from the X chromosome that is strongly upregulated in female cells, frequently acting as an unintended shortcut for sex or donor identity."
+     }
+    ],
+    "sources": [
+     {
+      "id": "kang2018",
+      "locator": "Kang et al. (2018) demonstrating demultiplexing of pooled donor cells using natural genetic variation."
+     },
+     {
+      "id": "whalen2022",
+      "locator": "Whalen et al. (2022) reviewing pitfalls of genomic machine learning, emphasizing dependent examples and splitting by the unit of independence."
+     },
+     {
+      "id": "kapoor2023",
+      "locator": "Kapoor & Narayanan (2023) surveying data leakage and its role in scientific reproducibility crises."
+     },
+     {
+      "id": "howard2021",
+      "locator": "Howard et al. (2021) demonstrating site-specific digital signatures in histology and the necessity of site-preserved cross-validation."
+     }
+    ],
+    "paperLinks": [
+     {
+      "concept": "Patient and site held-out validation",
+      "evidenceQuestion": "In the paper's methods, were test samples held out at the level of the clinical claim (e.g., held-out patients or held-out hospitals)?",
+      "lookFor": [
+       "Explicit use of GroupKFold or leave-one-patient-out cross-validation",
+       "Discussion of batch or site effects and how validation splits were structured",
+       "A clear distinction between cell-level random splits and patient-level splits"
+      ]
+     }
+    ]
+   }
+  }
+ },
+ "attempts": {
+  "draft": 1,
+  "items": 1
+ },
+ "status": "new"
+}

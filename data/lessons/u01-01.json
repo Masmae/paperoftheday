@@ -1,0 +1,497 @@
+{
+ "schema": 1,
+ "id": "u01-01",
+ "version": 1,
+ "title": "What does a UMI count represent?",
+ "question": "A cell shows 12 UMIs for a gene. What physical event does each of those 12 record, and what does the number not tell you?",
+ "objective": "Given a UMI count and a description of the capture, explain which molecules it counts, which it misses, and why it is a sample rather than a census.",
+ "skills": [
+  "umi-count"
+ ],
+ "prerequisites": [],
+ "minutes": 8,
+ "opening": {
+  "scenario": "A machine learning model processes droplet single-cell RNA-seq data and encounters gene `GAPDH` with $600$ sequencing reads that collapse to $12$ distinct UMIs in a single cell.",
+  "data": null,
+  "prediction": {
+   "prompt": "What physical event does the number $12$ record?",
+   "choices": [
+    "The exact number of RNA molecules the cell contained for gene `GAPDH`.",
+    "The number of PCR amplification cycles performed during library preparation.",
+    "The $600$ reads divided by a fixed average amplification factor of $50$.",
+    "The number of distinct captured molecules that survived reverse transcription and sequencing from an unknown total."
+   ],
+   "answer": 3,
+   "feedbackByChoice": [
+    "Not quite. You treated the count as a direct census of the cell's internal molecules, ignoring capture and conversion losses.",
+    "Not quite. PCR cycles determine how many copies are made, but UMIs count distinct molecules rather than counting amplification cycles.",
+    "Not quite. Amplification varies wildly across molecules; you cannot recover molecule counts simply by dividing reads by a constant.",
+    "Correct. The $12$ counts distinct tagged molecules that were successfully captured, converted, and sequenced, representing a fraction of an unknown total."
+   ],
+   "misconception": "A UMI count is the absolute number of molecules the cell contained and reads equal molecules."
+  }
+ },
+ "blocks": [
+  {
+   "type": "explanation",
+   "status": "established",
+   "text": "In droplet $3'$ single-cell RNA-seq, individual cells are partitioned into microfluidic droplets alongside gel beads. Each bead carries capture oligos containing a cell barcode to identify the cell of origin, a unique molecular identifier ($10$ bp in 10x v2 and $12$ bp in v3 chemistry) to label individual molecules, and a poly($dT$) tail that captures polyadenylated RNA molecules ($zheng2017$). Reverse transcription then copies each captured RNA template into complementary DNA (cDNA) tagged with these specific sequences. Subsequent PCR amplification generates many copies of each tagged cDNA, which means raw sequencing reads vastly overcount the original physical molecules ($kivioja2012$).",
+   "terms": [
+    "cell barcode",
+    "unique molecular identifier (UMI)",
+    "poly(dT) tail",
+    "reverse transcription",
+    "PCR amplification"
+   ],
+   "deep": false
+  },
+  {
+   "type": "explanation",
+   "status": "established",
+   "text": "To eliminate amplification bias, sequencing reads that share the exact same cell barcode, UMI, and gene assignment are collapsed into a single deduplicated count ($islam2014$). A UMI count estimates the number of distinct molecules that were successfully captured and reverse-transcribed. However, UMIs do not remove all technical noise: while they correct for amplification overcounting, they do not fix upstream capture failure, cell lysis issues, or reverse-transcription dropouts. Therefore, a UMI count remains a filtered sample rather than a complete census of the cell's true internal molecular contents.",
+   "terms": [
+    "deduplication",
+    "capture failure"
+   ],
+   "deep": false
+  },
+  {
+   "type": "diagram",
+   "template": "table",
+   "data": {
+    "columns": [
+     "Cell Type",
+     "Cell Count",
+     "Median Library Size (UMIs)"
+    ],
+    "rows": [
+     [
+      "CD4 T cells",
+      "1144",
+      "2311"
+     ],
+     [
+      "CD14+ Monocytes",
+      "480",
+      "2328"
+     ],
+     [
+      "B cells",
+      "342",
+      "1772"
+     ],
+     [
+      "CD8 T cells",
+      "316",
+      "2058"
+     ],
+     [
+      "NK cells",
+      "154",
+      "1898"
+     ],
+     [
+      "FCGR3A+ Monocytes",
+      "150",
+      "3858"
+     ],
+     [
+      "Dendritic cells",
+      "37",
+      "5031"
+     ],
+     [
+      "Megakaryocytes",
+      "15",
+      "947"
+     ]
+    ],
+    "illustrative": false,
+    "source": "p4bml3k (Scanpy processed pbmc3k dataset)"
+   },
+   "caption": "Total UMI counts (library sizes) vary substantially across cell types in the pbmc3k dataset.",
+   "alt": "A table showing cell types, cell counts, and median library sizes for the pbmc3k dataset.",
+   "deep": false
+  },
+  {
+   "type": "check",
+   "prompt": "Which step of the droplet single-cell protocol do unique molecular identifiers (UMIs) directly correct for?",
+   "choices": [
+    "Inefficient mRNA capture by the poly(dT) tail in the droplet",
+    "Dropouts during reverse transcription of captured RNA into cDNA",
+    "Uneven PCR amplification of tagged cDNA molecules during library preparation",
+    "Sequencing errors introduced during high-throughput cluster generation"
+   ],
+   "answer": 2,
+   "feedbackByChoice": [
+    "Not quite. UMIs cannot detect molecules that failed initial capture; uncaptured molecules leave no trace.",
+    "Not quite. Reverse transcription dropouts mean the molecule is never tagged; UMIs only track molecules that successfully complete RT.",
+    "Correct. PCR creates many duplicate reads from a single tagged cDNA; collapsing identical UMIs removes this amplification bias.",
+    "Not quite. While sequencing errors can cause UMI collisions, error correction handles this rather than PCR correction."
+   ],
+   "misconception": "UMIs remove all technical noise including capture and reverse-transcription variation."
+  },
+  {
+   "type": "workedExample",
+   "title": "Estimating True Molecules from a UMI Count",
+   "dataset": "illustrative",
+   "inputs": {
+    "umiCount": 12,
+    "captureFraction": 0.2
+   },
+   "steps": [
+    {
+     "text": "Identify the observed UMI count after collapsing PCR duplicates.",
+     "name": "observed",
+     "expr": "umiCount",
+     "value": 12
+    },
+    {
+     "text": "Apply a measurement model assuming binomial thinning where the expected UMI count is the capture fraction times the true molecule count ($E[Y] = p \\cdot X$).",
+     "name": "estimatedMolecules",
+     "expr": "umiCount / captureFraction",
+     "value": 60
+    }
+   ],
+   "result": "Estimated 60 true molecules in the cell for this gene.",
+   "interpretation": "The calculation relies on an assumed capture fraction. Because the true capture efficiency is unknown for any individual cell, the resulting molecule estimate is scaled by an unverified parameter."
+  },
+  {
+   "type": "explanation",
+   "status": "assumption",
+   "text": "Under a standard measurement model, a cell's UMI count for a gene behaves like binomial thinning of its true internal molecules ($sarkar2021$). If a cell contains $X$ true molecules and the capture-plus-conversion probability is $p$, the observed count $Y$ follows $Y \\sim \\text{Binomial}(X, p)$. When $p$ is small, this process is well-approximated by a Poisson distribution: $E[Y] \\approx pX$. Because the capture fraction $p$ varies substantially across cells, platforms, and technical chemistries, identical observed counts do not imply identical absolute abundances. Consequently, counts are interpretable primarily relative to the cell's total library size.",
+   "terms": [
+    "binomial thinning",
+    "Poisson distribution",
+    "library size"
+   ],
+   "deep": false
+  },
+  {
+   "type": "fadedExample",
+   "prompt": "Calculate the expected true molecule count for Cell B given its UMI count and assumed capture fraction, mirroring the logic used for Cell A.",
+   "inputs": {
+    "umiA": 12,
+    "capA": 0.15,
+    "umiB": 24,
+    "capB": 0.3
+   },
+   "suppliedSteps": [
+    {
+     "text": "For Cell A with $12$ UMIs and capture fraction $0.15$, estimate expected molecules as $12 / 0.15$.",
+     "name": "molA",
+     "expr": "umiA / capA",
+     "value": 80
+    }
+   ],
+   "missingSteps": [
+    {
+     "prompt": "Compute expected true molecules for Cell B using its UMI count ($24$) and capture fraction ($0.30$).",
+     "name": "molB",
+     "expr": "umiB / capB",
+     "answer": 80,
+     "tolerance": 0.01,
+     "unit": "molecules"
+    }
+   ],
+   "hints": [
+    "Divide the UMI count by the capture fraction, exactly as done for Cell A."
+   ],
+   "solution": "Cell B has $24$ UMIs and a capture fraction of $0.30$, yielding $24 / 0.30 = 80$ expected molecules.",
+   "followUp": {
+    "type": "check",
+    "prompt": "Can you determine an individual cell's capture fraction directly from its observed UMI counts without additional calibration experiments?",
+    "choices": [
+     "Yes, by dividing total UMIs by the number of genes detected.",
+     "Yes, because Poisson variance equals the mean.",
+     "No, capture fraction is unidentifiable from counts alone without spike-ins or assumptions.",
+     "No, unless sequencing depth exceeds the total number of cellular mRNA molecules."
+    ],
+    "answer": 2,
+    "feedbackByChoice": [
+     "Not quite. Gene detection rates reflect sparsity and expression distributions, not absolute capture efficiency.",
+     "Not quite. Mean-variance relationships across cells conflate biological variation with technical sampling.",
+     "Correct. Absolute capture efficiency cannot be measured from counts alone without external controls or modeling assumptions.",
+     "Not quite. Sequencing depth only affects saturation of captured molecules, not the uncaptured fraction."
+    ],
+    "misconception": "UMIs remove all technical noise and allow direct recovery of absolute molecule numbers per cell."
+   }
+  },
+  {
+   "type": "explanation",
+   "status": "empirical",
+   "text": "As sequencing depth increases, new reads increasingly hit already-observed UMIs. The number of distinct UMIs approaches the number of captured molecules from below due to saturation. Additionally, UMI collisions (two distinct molecules receiving the same random UMI sequence) can occur, though they are rare when the UMI space is large. For 10x Genomics v3 chemistry, the $12$ bp UMI provides $4^{12} \\approx 1.68 \\times 10^7$ possible sequences per cell barcode, minimizing collision rates for typical transcript counts ($zheng2017$).",
+   "terms": [
+    "saturation",
+    "UMI collision"
+   ],
+   "deep": true
+  },
+  {
+   "type": "code",
+   "language": "python",
+   "fixture": "toy",
+   "source": "true_molecules = 100\ncapture_prob = 0.2\ncells = 10000\nsamples = rng.binomial(true_molecules, capture_prob, size=cells)\nprint(f\"Mean: {np.mean(samples):.2f}, Var: {np.var(samples):.2f}\")",
+   "explain": [
+    "Simulates binomial capture across 10,000 cells with 100 true molecules each and 20% capture probability.",
+    "Computes empirical mean and variance of the resulting UMI counts to check binomial thinning."
+   ],
+   "assumptions": "Assumes constant true expression and uniform capture probability across all simulated cells.",
+   "deep": true,
+   "expectedOutput": "Mean: 20.00, Var: 16.11",
+   "verified": {
+    "ok": true,
+    "digest": "2bffcd8657a9898e",
+    "at": "2026-12-28T07:30:50+00:00",
+    "fixture": "toy",
+    "versions": {
+     "python": "3.12.16",
+     "numpy": "2.5.5",
+     "scipy": "1.18.1",
+     "pandas": "3.1.2",
+     "anndata": "0.13.5",
+     "scanpy": "1.12.6",
+     "sklearn": "1.10.0"
+    },
+    "matchedWriter": false
+   }
+  }
+ ],
+ "transfer": {
+  "scenario": "A spatial transcriptomics capture spot on a tissue slide shows $45$ UMIs for a specific marker gene across its capture area.",
+  "task": "Explain what those $45$ UMIs represent regarding physical molecules and capture limits.",
+  "choices": [
+   "The exact total number of mRNA molecules present in all cells underneath the capture spot.",
+   "The number of distinct captured molecules that successfully survived reverse transcription and sequencing from an unknown total within the spot.",
+   "The sequencing depth divided by the physical area of the spatial spot.",
+   "The absolute protein copy number per cell in the underlying tissue section."
+  ],
+  "answer": 1,
+  "feedbackByChoice": [
+   "Not quite. You treated the spatial spot count as an absolute census of the tissue cells, ignoring capture losses and cellular mixing.",
+   "Correct. The $45$ UMIs count distinct tagged molecules successfully captured and processed from an unknown total within the spatial capture area.",
+   "Not quite. Sequencing depth scales the read yield, not the underlying distinct molecular capture count.",
+   "Not quite. Transcript UMI counts measure RNA fragments, not direct protein copy numbers."
+  ],
+  "explanation": "Spatial capture spots aggregate transcripts from multiple cells, and like single-cell UMI counts, represent a binomial-thinned sample of true molecules rather than an absolute tissue census.",
+  "rubric": [
+   "Distinguishes captured sample from absolute tissue census",
+   "Accounts for spatial or cellular aggregation of transcripts",
+   "Recognizes unobserved capture efficiency loss"
+  ]
+ },
+ "applyToWork": {
+  "prompt": "Think of a recent single-cell RNA-seq dataset you analyzed where you noticed large variance in library sizes (total UMIs per cell).",
+  "options": [
+   "Did you check whether differences in library size correlate with cell size, technical capture efficiency, or true biological expression differences?",
+   "How did you account for the fact that UMI counts represent binomial-thinned samples rather than absolute molecular copy numbers in your downstream models?",
+   "Did your normalization methods inadvertently conflate technical dropouts with true biological zeros?"
+  ],
+  "suggestedCheck": "Run a quick script to compute the correlation between total library size and mitochondrial gene fraction or cell complexity in your latest dataset.",
+  "expectedObservation": "If all is well, library sizes scale proportionally with expected cell-type complexity; if problematic, certain clusters show drastically lower UMIs, indicating cell lysis or poor capture rather than biology.",
+  "caveats": [
+   "Library size normalization can induce spurious negative correlations in downstream correlation metrics.",
+   "Low UMI counts may reflect technical dropouts rather than true biological absence."
+  ]
+ },
+ "teachBack": {
+  "prompt": "Explain to a colleague why a UMI count of $12$ for a gene does not mean the cell contained exactly $12$ molecules, and what statistical model links the observed count to the hidden true molecule count.",
+  "referenceAnswer": "A UMI count of $12$ represents only the molecules that survived capture, reverse transcription, and sequencing, acting as a filtered sample rather than a complete census. Under a standard measurement model, the observed UMI count $Y$ behaves as binomial thinning $Y \\sim \\text{Binomial}(X, p)$ of the true internal molecule count $X$ with capture probability $p$. Therefore, identical counts across cells do not guarantee identical absolute abundances due to variations in capture efficiency.",
+  "essentialPoints": [
+   "UMIs correct for PCR duplicates but not capture and reverse-transcription loss.",
+   "Observed counts model as binomial thinning of true molecules.",
+   "Counts are relative samples rather than absolute molecular counts."
+  ]
+ },
+ "reviewItems": [
+  {
+   "skill": "umi-count",
+   "kind": "recall",
+   "difficulty": 1,
+   "prompt": "What specific artifact of single-cell library preparation do Unique Molecular Identifiers (UMIs) collapse to remove?",
+   "choices": [
+    "PCR amplification duplicates",
+    "Reverse transcription dropouts",
+    "Cell barcode collision errors",
+    "Incomplete poly(dT) mRNA capture"
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Correct. UMIs collapse reads sharing the exact same cell barcode, gene assignment, and UMI sequence to remove PCR amplification overcounting.",
+    "Not quite. UMIs cannot recover molecules lost during reverse transcription.",
+    "Not quite. Barcode collisions are a rare technical artifact, not what UMIs collapse.",
+    "Not quite. UMIs track molecules that survived capture, but do not prevent initial capture failure."
+   ],
+   "explanation": "UMIs tag molecules prior to PCR amplification so that duplicate reads generated from the same physical cDNA molecule can be deduplicated.",
+   "id": "u01-01:r1"
+  },
+  {
+   "skill": "umi-count",
+   "kind": "apply",
+   "difficulty": 2,
+   "prompt": "If a cell has an observed UMI count of $15$ for a gene, and the estimated capture-plus-conversion efficiency is $0.20$ (assuming Poisson/binomial thinning), what is the expected true molecule count?",
+   "choices": [
+    "3",
+    "15",
+    "75",
+    "300"
+   ],
+   "answer": 2,
+   "feedbackByChoice": [
+    "Not quite. Multiplying by the capture probability underestimates the true count.",
+    "Not quite. That is the observed UMI count, not the inferred absolute total.",
+    "Correct. Expected true molecules = observed count / capture efficiency ($15 / 0.20 = 75$).",
+    "Not quite. That overestimates by dividing incorrectly."
+   ],
+   "explanation": "Using the measurement model $E[Y] = p \\cdot X$, the expected true molecule count is obtained by dividing the observed UMI count by the capture fraction ($15 / 0.20 = 75$).",
+   "id": "u01-01:r2"
+  },
+  {
+   "skill": "umi-count",
+   "kind": "transfer",
+   "difficulty": 2,
+   "prompt": "In a single-cell multiomics assay where proteins and RNA are co-assayed, Antibody-Derived Tags (ADTs) also use UMIs. What does an ADT UMI count measure compared to an mRNA UMI count?",
+   "choices": [
+    "Protein abundance directly without any sampling loss",
+    "Antibody-oligo conjugates successfully captured and sequenced, mirroring mRNA binomial sampling",
+    "The total number of amino acids in the target cell surface protein",
+    "The exact number of cell surface receptors present on the plasma membrane"
+   ],
+   "answer": 1,
+   "feedbackByChoice": [
+    "Not quite. Protein assays also suffer from capture, staining, and washing inefficiencies.",
+    "Correct. ADT counts reflect captured antibody-oligo conjugates processed similarly to mRNA UMIs, acting as a filtered sample.",
+    "Not quite. UMIs count distinct molecular tags, not chemical subunits of proteins.",
+    "Not quite. Surface receptor numbers exceed captured tags due to imperfect capture efficiency."
+   ],
+   "explanation": "Like mRNA UMIs, ADT UMIs count distinct captured tagging molecules subject to sampling efficiency limits rather than absolute molecular counts.",
+   "id": "u01-01:r3"
+  },
+  {
+   "skill": "umi-count",
+   "kind": "critique",
+   "difficulty": 3,
+   "prompt": "A collaborator claims: 'Because we use UMIs, our single-cell RNA-seq count matrix represents exact absolute molecule counts per cell, making cross-sample batch correction unnecessary.' Why is this claim flawed?",
+   "choices": [
+    "UMIs correct for amplification bias but do not eliminate capture loss or variation in conversion efficiency across batches.",
+    "UMIs eliminate PCR duplication but double the true molecule counts.",
+    "UMIs only work when sequencing depth is zero.",
+    "UMIs count proteins instead of RNA molecules."
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Correct. UMIs remove PCR duplicates, but capture efficiency ($p$) varies across batches and cells, meaning counts remain relative samples rather than absolute counts.",
+    "Not quite. UMIs deduplicate rather than double counts.",
+    "Not quite. UMIs require sequencing reads to function.",
+    "Not quite. UMIs in scRNA-seq count RNA molecules, not proteins."
+   ],
+   "explanation": "UMIs correct for amplification overcounting, but unobserved capture efficiency differences and dropouts mean absolute molecule numbers cannot be recovered without external calibration.",
+   "id": "u01-01:r4"
+  },
+  {
+   "skill": "umi-count",
+   "kind": "diagnose",
+   "difficulty": 3,
+   "prompt": "Two cells have identical UMI counts of $40$ for a critical transcription factor gene, but Cell A has a total library size of $1,000$ UMIs while Cell B has $10,000$ UMIs. Assuming capture efficiency is roughly uniform, what does this divergence in library size imply about their relative expression of this gene?",
+   "choices": [
+    "Cell A expresses the gene at a much higher relative fraction of its transcriptome than Cell B.",
+    "Both cells have identical absolute and relative expression because their UMI counts match.",
+    "Cell B must have zero true molecules.",
+    "Cell A has a higher capture probability than Cell B."
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Correct. Cell A dedicates $4\\%$ of its captured transcriptome to this gene ($40/1000$), whereas Cell B dedicates only $0.4\\%$ ($40/10000$), showing different relative expression.",
+    "Not quite. Absolute counts do not equal relative proportions when total library sizes differ by an order of magnitude.",
+    "Not quite. Cell B has $40$ observed UMIs, so its true molecule count is non-zero.",
+    "Not quite. Library size differences typically reflect total mRNA captured/sequenced rather than specific capture probability shifts for a single gene."
+   ],
+   "explanation": "Comparing UMI counts without accounting for total library size ignores compositional scaling; identical raw counts in different library sizes reflect distinct relative abundances.",
+   "id": "u01-01:r5"
+  }
+ ],
+ "glossary": [
+  {
+   "term": "unique molecular identifier (UMI)",
+   "definition": "A short random nucleotide sequence attached to individual RNA molecules during reverse transcription to tag and eliminate PCR duplicates."
+  },
+  {
+   "term": "cell barcode",
+   "definition": "A oligonucleotide sequence attached to all capture probes on a single droplet bead to identify which cell a transcript originated from."
+  },
+  {
+   "term": "capture fraction",
+   "definition": "The fraction of a cell's true mRNA molecules that are successfully captured and converted into cDNA."
+  },
+  {
+   "term": "deduplication",
+   "definition": "The computational step of collapsing multiple sequencing reads with identical cell barcodes, UMIs, and gene assignments into a single count."
+  },
+  {
+   "term": "binomial thinning",
+   "definition": "A probabilistic process where each item in a population is retained independently with probability $p$, yielding a binomial or Poisson-like distribution."
+  }
+ ],
+ "sources": [
+  {
+   "id": "kivioja2012",
+   "title": "Kivioja et al. (2012) Counting absolute numbers of molecules using unique molecular identifiers. Nature Methods 9:72–74",
+   "url": "https://doi.org/10.1038/nmeth.1778",
+   "locator": "Introductory description of UMIs for removing amplification bias"
+  },
+  {
+   "id": "islam2014",
+   "title": "Islam et al. (2014) Quantitative single-cell RNA-seq with unique molecular identifiers. Nature Methods 11:163–166",
+   "url": "https://doi.org/10.1038/nmeth.2772",
+   "locator": "Application of UMIs to single-cell RNA-seq deduplication"
+  },
+  {
+   "id": "zheng2017",
+   "title": "Zheng et al. (2017) Massively parallel digital transcriptional profiling of single cells. Nature Communications 8:14049",
+   "url": "https://doi.org/10.1038/ncomms14049",
+   "locator": "Description of 10x Genomics droplet chemistry, cell barcodes, and UMI lengths"
+  },
+  {
+   "id": "sarkar2021",
+   "title": "Sarkar & Stephens (2021) Separating measurement and expression models clarifies confusion in single-cell RNA sequencing analysis. Nature Genetics 53:770–777",
+   "url": "https://doi.org/10.1038/s41588-021-00873-4",
+   "locator": "Separation of measurement models (binomial thinning) from expression models"
+  }
+ ],
+ "paperLinks": [
+  {
+   "concept": "Measurement model and deduplication in single-cell pipelines",
+   "evidenceQuestion": "What input matrix do the authors use for their model (raw UMI counts, normalized values, or reads), and how were PCR duplicates handled?",
+   "lookFor": [
+    "Explicit mention of UMI deduplication rather than raw read counts",
+    "Discussion of whether library size normalization precedes modeling"
+   ]
+  }
+ ],
+ "meta": {
+  "created": "2026-12-28",
+  "models": {
+   "draft": "gemini-3.5-flash-lite",
+   "items": "gemini-3.5-flash-lite",
+   "critique": "gemini-3.5-flash-lite",
+   "repair": "gemini-3.5-flash-lite"
+  },
+  "numeric": {
+   "ok": true,
+   "checked": 4
+  },
+  "critique": {
+   "verdict": "repair",
+   "summary": "The explanation word count fails the automatic check minimum of 250 words.",
+   "issues": 1,
+   "repaired": true
+  },
+  "warnings": [
+   "opening.prediction: the right choice is much longer than the others",
+   "blocks: 278 words of required explanation (aim for 350–650)",
+   "transfer: the right choice is much longer than the others",
+   "reviewItems[2]: the right choice is much longer than the others",
+   "reviewItems[3]: the right choice is much longer than the others"
+  ]
+ }
+}

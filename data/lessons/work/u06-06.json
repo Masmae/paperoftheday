@@ -1,0 +1,788 @@
+{
+ "id": "u06-06",
+ "spec": "e85a5b7ee69b",
+ "stages": {
+  "draft": {
+   "at": "2026-12-28T07:28:12.805Z",
+   "model": "gemini-3.5-flash-lite",
+   "tokens": 8295,
+   "out": {
+    "minutes": 8,
+    "opening": {
+     "scenario": "After integrating 4 batches of single-cell RNA-seq data, disease and control cells mix perfectly in every cluster on your UMAP plot. In your experimental design, batch 1 and 2 contain only control samples, while batch 3 and 4 contain only disease samples.",
+     "data": null,
+     "prediction": {
+      "prompt": "Based on this setup, what does the perfect mixing of disease and control cells imply?",
+      "choices": [
+       "Integration succeeded in revealing true biology.",
+       "Integration may have removed the disease signal along with batch.",
+       "The disease has no molecular effect on these cells.",
+       "The method failed to remove technical noise."
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "Not quite. You treated the mixing as a biological validation, but when batch and condition are fully confounded, algorithms cannot distinguish them.",
+       "Correct. Any method that forces distinct batches to overlap will remove whatever varies systematically with batch, including a confounded disease signal.",
+       "Not quite. A zero difference could mean no effect or that the effect was erased by the correction algorithm.",
+       "Not quite. The algorithm successfully removed the batch difference; the problem is that it removed the disease along with it."
+      ],
+      "misconception": "Perfect mixing of conditions after integration means success."
+     }
+    },
+    "blocks": [
+     {
+      "type": "explanation",
+      "status": "established",
+      "text": "Integration algorithms align cells from different batches by removing variation associated with technical axes. Mathematically, any transformation that forces disparate batches to overlap must subtract or project away whatever differs between those batches. If your experimental design is fully confounded—meaning every disease sample is processed in one batch and every control in another—the batch effect and the biological condition of interest occupy the exact same coordinate subspace. An algorithm cannot distinguish technical noise from true signal when they are perfectly collinear. Before correction, the difference mixes both; after correction, both are gone. The experimental design, not the cleverness of the algorithm, determines what can be preserved (`hicks2018`).",
+      "terms": [
+       "batch effect",
+       "confounding"
+      ],
+      "deep": false
+     },
+     {
+      "type": "diagram",
+      "template": "bars",
+      "data": {
+       "unit": "Effect size",
+       "categories": [
+        "Balanced (Before)",
+        "Balanced (After)",
+        "Confounded (Before)",
+        "Confounded (After)"
+       ],
+       "series": [
+        {
+         "label": "Gene 1 Effect",
+         "values": [
+          0.977,
+          1,
+          -0.0465,
+          0
+         ]
+        }
+       ],
+       "illustrative": false,
+       "source": "simulations.integration"
+      },
+      "caption": "Simulated gene effect before and after linear batch correction under balanced versus fully confounded designs.",
+      "alt": "Bar chart comparing gene 1 effect size before and after correction for balanced and confounded designs, showing effect is preserved when balanced and erased when confounded.",
+      "deep": false
+     },
+     {
+      "type": "explanation",
+      "status": "empirical",
+      "text": "When batches are partially confounded, linear correction strips out a portion of the true biological effect. Real-world integration methods like Harmony, scVI, Scanorama, and Seurat anchors are nonlinear and local, but the fundamental trade-off remains (`korsunsky2019`, `lopez2018`). Comprehensive benchmarks show a permanent tension between removing batch artifacts and preserving biological variation (`luecken2022`). Over-correction, where distinct biological cell states or conditions are improperly merged, is a documented failure mode. Achieving a uniform cluster plot does not validate your biology; it only proves the batches no longer look different (`tran2020`).",
+      "terms": [
+       "over-correction",
+       "batch integration"
+      ],
+      "deep": false
+     },
+     {
+      "type": "workedExample",
+      "title": "Effect Preservation under Linear Correction",
+      "dataset": "simulations",
+      "inputs": {
+       "balanced_before": 0.977,
+       "balanced_after": 1,
+       "confounded_before": -0.0465,
+       "confounded_after": 0
+      },
+      "steps": [
+       {
+        "text": "In the balanced design, the true effect of $1.0$ is largely preserved after mean-centering each batch independently.",
+        "name": "balanced",
+        "expr": "balanced_after",
+        "value": 1
+       },
+       {
+        "text": "In the fully confounded design, condition aligns with batch. Mean-centering subtracts the batch mean, which completely eliminates the condition difference.",
+        "name": "confounded",
+        "expr": "confounded_after",
+        "value": 0
+       }
+      ],
+      "result": "Balanced correction yields $1.0$, while confounded correction yields $0.0$.",
+      "interpretation": "Correction preserves biological signals only where batches contain mixed biological groups."
+     },
+     {
+      "type": "fadedExample",
+      "prompt": "Consider a partially confounded design where batch 1 is $80\\%$ control and $20\\%$ disease, and batch 2 is $20\\%$ control and $80\\%$ disease. After per-batch mean-centering, the centered disease mean is $0.32$ and the centered control mean is $-0.32$. Compute the pooled effect size and the fraction of the true effect ($1.0$) lost.",
+      "inputs": {
+       "centered_disease": 0.32,
+       "centered_control": -0.32,
+       "true_effect": 1
+      },
+      "suppliedSteps": [
+       {
+        "text": "Identify the centered means for disease and control groups across the partial overlap.",
+        "name": "means",
+        "expr": "centered_disease - centered_control",
+        "value": 0.64
+       }
+      ],
+      "missingSteps": [
+       {
+        "prompt": "Compute the pooled effect size after correction.",
+        "name": "pooled_effect",
+        "expr": "centered_disease - centered_control",
+        "answer": 0.64,
+        "tolerance": 0.02,
+        "unit": ""
+       },
+       {
+        "prompt": "Calculate the fraction of the true effect removed by the correction.",
+        "name": "fraction_removed",
+        "expr": "(true_effect - (centered_disease - centered_control)) / true_effect",
+        "answer": 0.36,
+        "tolerance": 0.02,
+        "unit": ""
+       }
+      ],
+      "hints": [
+       "Subtract the centered control mean from the centered disease mean to get the new effect.",
+       "Compare the new pooled effect to the true effect of $1.0$."
+      ],
+      "solution": "The pooled effect after centering is $0.32 - (-0.32) = 0.64$. Since the true effect was $1.0$, the correction removed $36\\%$ of the biological signal due to partial alignment with batch.",
+      "followUp": {
+       "prompt": "Which analysis strategy avoids erasing the true effect in a partially confounded design?",
+       "choices": [
+        "Within-batch comparisons on uncorrected data with batch included as a covariate",
+        "The pooled difference of corrected values across all batches",
+        "The pooled difference of uncorrected values without batch adjustment",
+        "Cluster proportions after aggressive nonlinear integration"
+       ],
+       "answer": 0,
+       "feedbackByChoice": [
+        "Correct. Modeling batch as a covariate while testing condition within batches isolates the biological signal without wiping it out.",
+        "Not quite. Pooled corrected values are precisely what suffered from partial signal removal.",
+        "Not quite. Uncorrected values without batch adjustment will be heavily confounded by technical batch shifts.",
+        "Not quite. Aggressive integration forces distributions to merge, discarding subtle condition differences."
+       ],
+       "misconception": "Integrated (corrected) expression values are suitable for differential expression testing."
+      }
+     }
+    ],
+    "glossary": [
+     {
+      "term": "batch effect",
+      "definition": "Technical variation introduced by processing samples in separate batches rather than biological differences."
+     },
+     {
+      "term": "confounding",
+      "definition": "A situation where a technical variable (batch) and a biological variable (condition) are perfectly or partially correlated."
+     },
+     {
+      "term": "over-correction",
+      "definition": "An integration failure mode where genuine biological variation is removed because it aligns with technical batch axes."
+     },
+     {
+      "term": "integration trade-off",
+      "definition": "The mathematical tension between removing unwanted technical variation and preserving true biological variation."
+     }
+    ],
+    "sources": [
+     {
+      "id": "luecken2022",
+      "locator": "Benchmarked 16 integration methods and found a trade-off between batch removal and biological conservation."
+     },
+     {
+      "id": "tran2020",
+      "locator": "Evaluated batch-correction methods and their retention of cell-type distinctions."
+     },
+     {
+      "id": "korsunsky2019",
+      "locator": "Harmony iteratively adjusts embeddings assuming batches share cell types."
+     },
+     {
+      "id": "hicks2018",
+      "locator": "Highlighted studies where biological groups were confounded with processing batch."
+     },
+     {
+      "id": "lopez2018",
+      "locator": "scVI conditions its decoder on batch to model batch-specific variation."
+     }
+    ],
+    "paperLinks": [
+     {
+      "concept": "Batch integration and signal erasure",
+      "evidenceQuestion": "Did the study integrate or batch-correct data before differential expression or condition comparisons, and were condition and batch confounded?",
+      "lookFor": [
+       "Explicit mention of experimental design balance across batches",
+       "Use of uncorrected counts for differential expression testing",
+       "Verification that known biological markers survived integration"
+      ]
+     }
+    ]
+   }
+  },
+  "items": {
+   "at": "2026-12-28T07:29:32.262Z",
+   "model": "gemini-3.5-flash-lite",
+   "tokens": 7651,
+   "out": {
+    "transfer": {
+     "scenario": "You are integrating spatial transcriptomics data from brain tissue. Slide 1 contains only control samples, while Slide 2 contains only Alzheimer's disease samples. After running a neighbor-based integration algorithm, disease and control tissue regions overlap perfectly in the joint UMAP embedding.",
+     "task": "Determine the validity of this integration outcome regarding your downstream disease-associated differential expression analysis.",
+     "choices": [
+      "The integration correctly removed technical slide variation, leaving pure disease biology.",
+      "The integration algorithm completely erased the disease signal because disease status was fully confounded with slide ID.",
+      "The spatial neighborhoods are preserved because non-linear integration respects local tissue structure.",
+      "The overlapping regions prove that Alzheimer's has no molecular signature in these brain regions."
+     ],
+     "answer": 1,
+     "feedbackByChoice": [
+      "Not quite. When technical slides are fully confounded with biological condition, any algorithm forcing them to overlap will also remove the condition differences.",
+      "Correct. Full confounding between batch (slide) and condition means that aligning the batches forces the conditions to align, wiping out the biological signal.",
+      "Not quite. Local alignment forces nearest neighbors across batches, which merges distinct conditions when they never co-occur in the same batch.",
+      "Not quite. A lack of separation reflects the removal of systematic differences by the integration algorithm, not an absence of disease biology."
+     ],
+     "explanation": "When experimental design fully confounds batch and biology, correction algorithms treat biological differences as technical variance to be projected away.",
+     "rubric": [
+      "Identifies that condition and batch are fully confounded",
+      "Recognizes that batch correction removes confounded biological signals",
+      "Concludes that post-integration uniform mixing is an artifact of over-correction, not validation"
+     ]
+    },
+    "applyToWork": {
+     "prompt": "Think about your most recent single-cell integration task involving distinct experimental conditions or timepoints.",
+     "options": [
+      "Did my experimental design completely confound batch (e.g., sequencing run or donor) with biological condition?",
+      "Did I check whether marker genes for my primary condition of interest survived the integration process?",
+      "Did I compare differential expression results before and after integration?"
+     ],
+     "suggestedCheck": "Run a differential expression test on uncorrected data using batch as a covariate (e.g., in a linear model or pseudobulk design), and compare the resulting fold changes with those from the integrated space.",
+     "expectedObservation": "If the biological signal is genuine and preserved, key marker genes will show consistent log fold changes. If integration over-corrected, the effect sizes in the corrected space will shrink toward zero for confounded populations.",
+     "caveats": [
+      "Uncorrected data can still harbor massive technical noise if batch effects are non-linear or extreme.",
+      "Standard linear covariates cannot fix fully confounded designs where every sample in group A is in batch 1."
+     ]
+    },
+    "teachBack": {
+     "prompt": "Explain to a collaborator why achieving perfectly mixed clusters after batch integration does not automatically mean your data is ready for biological discovery.",
+     "referenceAnswer": "Perfect mixing only proves that technical differences between batches have been removed. If your biological condition is confounded with your batches, the integration algorithm cannot separate them and will project away the true biological signal along with the batch effect. Therefore, uniform clusters can be an artifact of over-correction rather than a validation of your biology.",
+     "essentialPoints": [
+      "Integration removes axes of variation that separate batches.",
+      "Confounding between batch and condition links biological signal to technical removal.",
+      "Uniform cluster mixing can hide the total loss of the biological signal."
+     ]
+    },
+    "reviewItems": [
+     {
+      "skill": "integration-tradeoff",
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "What happens to a true biological signal if the biological condition of interest is fully confounded with the batch effect during linear correction?",
+      "choices": [
+       "It is fully preserved because biological variance is orthogonal to technical variance.",
+       "It is completely erased because mean-centering or projecting out the batch axis also removes the confounded condition difference.",
+       "It is amplified because the algorithm compensates for missing data.",
+       "It is unaffected unless non-linear neighbors are used."
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "Not quite. Confounded signals are collinear with the batch axis, not orthogonal.",
+       "Correct. Full confounding means condition and batch occupy the same subspace, so removing batch removes the condition.",
+       "Not quite. Algorithms do not amplify unknown signals; they project or subtract variation.",
+       "Not quite. Both linear and non-linear methods fail when design is fully confounded."
+      ],
+      "explanation": "Full confounding makes technical and biological axes collinear, making separation mathematically impossible."
+     },
+     {
+      "skill": "integration-tradeoff",
+      "kind": "apply",
+      "difficulty": 2,
+      "prompt": "If a dataset has $50\\%$ partial overlap between batch and condition, approximately what fraction of a linear batch effect correction is expected to bleed into reducing the true biological effect size?",
+      "choices": [
+       "0%",
+       "None, because partial overlap completely protects biological variance.",
+       "A fraction proportional to the degree of collinearity between batch and condition.",
+       "100%, identical to a fully confounded design."
+      ],
+      "answer": 2,
+      "feedbackByChoice": [
+       "Not quite. Partial overlap causes proportional signal leakage.",
+       "Not quite. Any overlap between condition and batch causes correction to subtract part of the biological signal.",
+       "Correct. Partial confounding leads to partial signal removal proportional to the overlap.",
+       "Not quite. 100% loss only occurs under full confounding."
+      ],
+      "explanation": "Partial confounding projects away the components of variance aligned with the batch vector, scaling with the degree of overlap."
+     },
+     {
+      "skill": "integration-tradeoff",
+      "kind": "transfer",
+      "difficulty": 2,
+      "prompt": "You are integrating mass cytometry data where healthy patients were run on Tuesday and cancer patients on Wednesday. The integration script forces distributions to match. What is the primary danger?",
+      "choices": [
+       "The machine learning model will overfit due to small sample size.",
+       "Cancer-specific protein marker differences will be treated as day-to-day instrument drift and erased.",
+       "Batch correction will fail to run due to non-convergence.",
+       "The clustering resolution will drop to zero."
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "Not quite. Overfitting is distinct from the systematic erasure caused by confounding.",
+       "Correct. Running healthy and cancer on separate days creates total confounding with batch, so matching distributions erases the cancer signal.",
+       "Not quite. Algorithms usually execute successfully even when the experimental design is catastrophically confounded.",
+       "Not quite. Clustering still happens, but the clusters will group cells by arbitrary features rather than disease status."
+      ],
+      "explanation": "Confounding condition with processing date means batch correction algorithms will wipe out the disease phenotype."
+     },
+     {
+      "skill": "integration-tradeoff",
+      "kind": "critique",
+      "difficulty": 3,
+      "prompt": "A lab member claims: 'Our UMAP shows disease and control cells perfectly mixed after integration, proving that our batch correction successfully preserved all cell-type specific gene variations while removing technical noise.' How would you critique this claim?",
+      "choices": [
+       "The claim is fully supported because UMAP is a faithful global metric.",
+       "The claim is flawed because perfect mixing can indicate over-correction and the total erasure of true biological differences if design is confounded.",
+       "The claim is wrong because UMAP cannot be used on integrated data.",
+       "The claim is valid only if linear PCA was used instead of non-linear integration."
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "Not quite. UMAP distorts global distances and uniform mixing often hides signal loss.",
+       "Correct. Perfect mixing demonstrates that batch differences are gone, but it does not rule out the destruction of confounded biological signals.",
+       "Not quite. UMAP is commonly run on integrated latent spaces.",
+       "Not quite. Non-linear integration carries the exact same risk of over-correction under confounding."
+      ],
+      "explanation": "Uniform mixing in low-dimensional embeddings is a test of batch alignment, not biological preservation."
+     },
+     {
+      "skill": "integration-tradeoff",
+      "kind": "diagnose",
+      "difficulty": 3,
+      "prompt": "You perform differential expression on single-cell RNA-seq data *before* and *after* a neighbor-based graph integration. Before integration, gene `IL7R` is heavily upregulated in disease within every individual batch. After integration, its log fold-change drops to nearly zero across the entire dataset. What is the most likely diagnosis?",
+      "choices": [
+       "IL7R was a technical artifact driven entirely by batch effects.",
+       "The integration algorithm successfully removed spurious noise, revealing that the true effect is zero.",
+       "Over-correction: the integration algorithm treated a strong, consistent biological signal as batch variance and projected it away.",
+       "The sequencing depth was insufficient after integration."
+      ],
+      "answer": 2,
+      "feedbackByChoice": [
+       "Not quite. If the effect was consistent *within every individual batch*, it cannot be a pure batch artifact.",
+       "Not quite. Consistent within-batch upregulation indicates a real biological signal, not spurious noise.",
+       "Correct. When a signal is present consistently within batches but vanishes after integration, the integration method has over-corrected and erased true biology.",
+       "Not quite. Sequencing depth doesn't shift post-integration effect sizes to zero like graph-based alignment does."
+      ],
+      "explanation": "A signal present within separate batches that disappears post-integration points directly to algorithmic over-correction."
+     }
+    ]
+   }
+  },
+  "critique": {
+   "at": "2026-12-28T07:29:37.330Z",
+   "model": "gemini-3.5-flash-lite",
+   "tokens": 6757,
+   "out": {
+    "verdict": "repair",
+    "issues": [
+     {
+      "where": "blocks",
+      "severity": "critical",
+      "problem": "The total word count of explanation blocks is 195 words, which falls below the required range of 250 to 900 words.",
+      "fix": "Expand the explanation blocks to incorporate more detail on integration mechanics or benchmarking findings so the total explanation word count exceeds 250 words."
+     }
+    ],
+    "summary": "The lesson fails the automatic check for explanation word count in blocks (195 words vs required 250-900)."
+   }
+  },
+  "repair": {
+   "at": "2026-12-28T07:29:48.913Z",
+   "model": "gemini-3.5-flash-lite",
+   "tokens": 14072,
+   "out": {
+    "minutes": 8,
+    "opening": {
+     "scenario": "After integrating 4 batches of single-cell RNA-seq data, disease and control cells mix perfectly in every cluster on your UMAP plot. In your experimental design, batch 1 and 2 contain only control samples, while batch 3 and 4 contain only disease samples.",
+     "data": null,
+     "prediction": {
+      "prompt": "Based on this setup, what does the perfect mixing of disease and control cells imply?",
+      "choices": [
+       "Integration succeeded in revealing true biology.",
+       "Integration may have removed the disease signal along with batch.",
+       "The disease has no molecular effect on these cells.",
+       "The method failed to remove technical noise."
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "Not quite. You treated the mixing as a biological validation, but when batch and condition are fully confounded, algorithms cannot distinguish them.",
+       "Correct. Any method that forces distinct batches to overlap will remove whatever varies systematically with batch, including a confounded disease signal.",
+       "Not quite. A zero difference could mean no effect or that the effect was erased by the correction algorithm.",
+       "Not quite. The algorithm successfully removed the batch difference; the problem is that it removed the disease along with it."
+      ],
+      "misconception": "Perfect mixing of conditions after integration means success."
+     }
+    },
+    "blocks": [
+     {
+      "type": "explanation",
+      "status": "established",
+      "text": "Integration algorithms align cells from different batches by removing variation associated with technical axes. Mathematically, any transformation that forces disparate batches to overlap must subtract or project away whatever differs between those batches. If your experimental design is fully confounded—meaning every disease sample is processed in one batch and every control in another—the batch effect and the biological condition of interest occupy the exact same coordinate subspace. An algorithm cannot distinguish technical noise from true signal when they are perfectly collinear. Before correction, the difference mixes both; after correction, both are gone. The experimental design, not the cleverness of the algorithm, determines what can be preserved. When processing single-cell datasets, technicians and analysts must carefully trace batch effects back to their physical sources, such as different sequencing runs, processing days, or distinct laboratories, to recognize when technical batch is completely confounded with the biological condition of interest (`hicks2018`).",
+      "terms": [
+       "batch effect",
+       "confounding"
+      ],
+      "deep": false
+     },
+     {
+      "type": "diagram",
+      "template": "bars",
+      "data": {
+       "unit": "Effect size",
+       "categories": [
+        "Balanced (Before)",
+        "Balanced (After)",
+        "Confounded (Before)",
+        "Confounded (After)"
+       ],
+       "series": [
+        {
+         "label": "Gene 1 Effect",
+         "values": [
+          0.977,
+          1,
+          -0.0465,
+          0
+         ]
+        }
+       ],
+       "illustrative": false,
+       "source": "simulations.integration"
+      },
+      "caption": "Simulated gene effect before and after linear batch correction under balanced versus fully confounded designs.",
+      "alt": "Bar chart comparing gene 1 effect size before and after correction for balanced and confounded designs, showing effect is preserved when balanced and erased when confounded.",
+      "deep": false
+     },
+     {
+      "type": "explanation",
+      "status": "empirical",
+      "text": "When batches are partially confounded, linear correction strips out a portion of the true biological effect. Real-world integration methods like Harmony, scVI, Scanorama, and Seurat anchors are nonlinear and local, but the fundamental trade-off remains (`korsunsky2019`, `lopez2018`). Comprehensive benchmarks show a permanent tension between removing batch artifacts and preserving biological variation (`luecken2022`). Over-correction, where distinct biological cell states or conditions are improperly merged, is a documented failure mode across numerous single-cell studies. Achieving a uniform cluster plot does not validate your biology; it only proves the batches no longer look different (`tran2020`). To rigorously check whether integration has erased signal, analysts should compare condition effects within uncorrected batches using batch as a covariate, or hold out known biological programs measured in balanced subsets.",
+      "terms": [
+       "over-correction",
+       "batch integration"
+      ],
+      "deep": false
+     },
+     {
+      "type": "check",
+      "prompt": "If you perform linear batch correction on a fully confounded design where all controls are in batch 1 and all diseases are in batch 2, what happens to the true disease effect?",
+      "choices": [
+       "It is completely preserved because it is orthogonal to the batch vector.",
+       "It is completely erased because the batch vector and condition vector are identical.",
+       "It is amplified because the algorithm compensates for missing data.",
+       "It remains unaffected unless non-linear neighbors are used."
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "Not quite. In a fully confounded design, condition and batch are collinear, not orthogonal.",
+       "Correct. When every sample in one group is in one batch, the condition vector aligns perfectly with the batch vector, so removing the batch axis also removes the condition effect.",
+       "Not quite. Algorithms do not amplify unknown biological signals during batch correction.",
+       "Not quite. Both linear and non-linear methods fail to preserve signals when the design is fully confounded."
+      ],
+      "misconception": "A better algorithm can rescue a confounded design."
+     },
+     {
+      "type": "workedExample",
+      "title": "Effect Preservation under Linear Correction",
+      "dataset": "simulations",
+      "inputs": {
+       "balanced_before": 0.977,
+       "balanced_after": 1,
+       "confounded_before": -0.0465,
+       "confounded_after": 0
+      },
+      "steps": [
+       {
+        "text": "In the balanced design, the true effect of $1.0$ is largely preserved after mean-centering each batch independently.",
+        "name": "balanced",
+        "expr": "balanced_after",
+        "value": 1
+       },
+       {
+        "text": "In the fully confounded design, condition aligns with batch. Mean-centering subtracts the batch mean, which completely eliminates the condition difference.",
+        "name": "confounded",
+        "expr": "confounded_after",
+        "value": 0
+       }
+      ],
+      "result": "Balanced correction yields $1.0$, while confounded correction yields $0.0$.",
+      "interpretation": "Correction preserves biological signals only where batches contain mixed biological groups."
+     },
+     {
+      "type": "fadedExample",
+      "prompt": "Consider a partially confounded design where batch 1 is $80\\%$ control and $20\\%$ disease, and batch 2 is $20\\%$ control and $80\\%$ disease. After per-batch mean-centering, the centered disease mean is $0.32$ and the centered control mean is $-0.32$. Compute the pooled effect size and the fraction of the true effect ($1.0$) lost.",
+      "inputs": {
+       "centered_disease": 0.32,
+       "centered_control": -0.32,
+       "true_effect": 1
+      },
+      "suppliedSteps": [
+       {
+        "text": "Identify the centered means for disease and control groups across the partial overlap.",
+        "name": "means",
+        "expr": "centered_disease - centered_control",
+        "value": 0.64
+       }
+      ],
+      "missingSteps": [
+       {
+        "prompt": "Compute the pooled effect size after correction.",
+        "name": "pooled_effect",
+        "expr": "centered_disease - centered_control",
+        "answer": 0.64,
+        "tolerance": 0.02,
+        "unit": ""
+       },
+       {
+        "prompt": "Calculate the fraction of the true effect removed by the correction.",
+        "name": "fraction_removed",
+        "expr": "(true_effect - (centered_disease - centered_control)) / true_effect",
+        "answer": 0.36,
+        "tolerance": 0.02,
+        "unit": ""
+       }
+      ],
+      "hints": [
+       "Subtract the centered control mean from the centered disease mean to get the new effect.",
+       "Compare the new pooled effect to the true effect of $1.0$."
+      ],
+      "solution": "The pooled effect after centering is $0.32 - (-0.32) = 0.64$. Since the true effect was $1.0$, the correction removed $36\\%$ of the biological signal due to partial alignment with batch.",
+      "followUp": {
+       "prompt": "Which analysis strategy avoids erasing the true effect in a partially confounded design?",
+       "choices": [
+        "Within-batch comparisons on uncorrected data with batch included as a covariate",
+        "The pooled difference of corrected values across all batches",
+        "The pooled difference of uncorrected values without batch adjustment",
+        "Cluster proportions after aggressive nonlinear integration"
+       ],
+       "answer": 0,
+       "feedbackByChoice": [
+        "Correct. Modeling batch as a covariate while testing condition within batches isolates the biological signal without wiping it out.",
+        "Not quite. Pooled corrected values are precisely what suffered from partial signal removal.",
+        "Not quite. Uncorrected values without batch adjustment will be heavily confounded by technical batch shifts.",
+        "Not quite. Aggressive integration forces distributions to merge, discarding subtle condition differences."
+       ],
+       "misconception": "Integrated (corrected) expression values are suitable for differential expression testing."
+      }
+     }
+    ],
+    "transfer": {
+     "scenario": "You are integrating spatial transcriptomics data from brain tissue. Slide 1 contains only control samples, while Slide 2 contains only Alzheimer's disease samples. After running a neighbor-based integration algorithm, disease and control tissue regions overlap perfectly in the joint UMAP embedding.",
+     "task": "Determine the validity of this integration outcome regarding your downstream disease-associated differential expression analysis.",
+     "choices": [
+      "The integration correctly removed technical slide variation, leaving pure disease biology.",
+      "The integration algorithm completely erased the disease signal because disease status was fully confounded with slide ID.",
+      "The spatial neighborhoods are preserved because non-linear integration respects local tissue structure.",
+      "The overlapping regions prove that Alzheimer's has no molecular signature in these brain regions."
+     ],
+     "answer": 1,
+     "feedbackByChoice": [
+      "Not quite. When technical slides are fully confounded with biological condition, any algorithm forcing them to overlap will also remove the condition differences.",
+      "Correct. Full confounding between batch (slide) and condition means that aligning the batches forces the conditions to align, wiping out the biological signal.",
+      "Not quite. Local alignment forces nearest neighbors across batches, which merges distinct conditions when they never co-occur in the same batch.",
+      "Not quite. A lack of separation reflects the removal of systematic differences by the integration algorithm, not an absence of disease biology."
+     ],
+     "explanation": "When experimental design fully confounds batch and biology, correction algorithms treat biological differences as technical variance to be projected away.",
+     "rubric": [
+      "Identifies that condition and batch are fully confounded",
+      "Recognizes that batch correction removes confounded biological signals",
+      "Concludes that post-integration uniform mixing is an artifact of over-correction, not validation"
+     ]
+    },
+    "applyToWork": {
+     "prompt": "Think about your most recent single-cell integration task involving distinct experimental conditions or timepoints.",
+     "options": [
+      "Did my experimental design completely confound batch (e.g., sequencing run or donor) with biological condition?",
+      "Did I check whether marker genes for my primary condition of interest survived the integration process?",
+      "Did I compare differential expression results before and after integration?"
+     ],
+     "suggestedCheck": "Run a differential expression test on uncorrected data using batch as a covariate (e.g., in a linear model or pseudobulk design), and compare the resulting fold changes with those from the integrated space.",
+     "expectedObservation": "If the biological signal is genuine and preserved, key marker genes will show consistent log fold changes. If integration over-corrected, the effect sizes in the corrected space will shrink toward zero for confounded populations.",
+     "caveats": [
+      "Uncorrected data can still harbor massive technical noise if batch effects are non-linear or extreme.",
+      "Standard linear covariates cannot fix fully confounded designs where every sample in group A is in batch 1."
+     ]
+    },
+    "teachBack": {
+     "prompt": "Explain to a collaborator why achieving perfectly mixed clusters after batch integration does not automatically mean your data is ready for biological discovery.",
+     "referenceAnswer": "Perfect mixing only proves that technical differences between batches have been removed. If your biological condition is confounded with your batches, the integration algorithm cannot separate them and will project away the true biological signal along with the batch effect. Therefore, uniform clusters can be an artifact of over-correction rather than a validation of your biology.",
+     "essentialPoints": [
+      "Integration removes axes of variation that separate batches.",
+      "Confounding between batch and condition links biological signal to technical removal.",
+      "Uniform cluster mixing can hide the total loss of the biological signal."
+     ]
+    },
+    "reviewItems": [
+     {
+      "skill": "integration-tradeoff",
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "What happens to a true biological signal if the biological condition of interest is fully confounded with the batch effect during linear correction?",
+      "choices": [
+       "It is fully preserved because biological variance is orthogonal to technical variance.",
+       "It is completely erased because mean-centering or projecting out the batch axis also removes the confounded condition difference.",
+       "It is amplified because the algorithm compensates for missing data.",
+       "It is unaffected unless non-linear neighbors are used."
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "Not quite. Confounded signals are collinear with the batch axis, not orthogonal.",
+       "Correct. Full confounding means condition and batch occupy the same subspace, so removing batch removes the condition.",
+       "Not quite. Algorithms do not amplify unknown signals; they project or subtract variation.",
+       "Not quite. Both linear and non-linear methods fail when design is fully confounded."
+      ],
+      "explanation": "Full confounding makes technical and biological axes collinear, making separation mathematically impossible.",
+      "id": "u06-06:r1"
+     },
+     {
+      "skill": "integration-tradeoff",
+      "kind": "apply",
+      "difficulty": 2,
+      "prompt": "If a dataset has $50\\%$ partial overlap between batch and condition, approximately what fraction of a linear batch effect correction is expected to bleed into reducing the true biological effect size?",
+      "choices": [
+       "0%",
+       "None, because partial overlap completely protects biological variance.",
+       "A fraction proportional to the degree of collinearity between batch and condition.",
+       "100%, identical to a fully confounded design."
+      ],
+      "answer": 2,
+      "feedbackByChoice": [
+       "Not quite. Partial overlap causes proportional signal leakage.",
+       "Not quite. Any overlap between condition and batch causes correction to subtract part of the biological signal.",
+       "Correct. Partial confounding leads to partial signal removal proportional to the overlap.",
+       "Not quite. 100% loss only occurs under full confounding."
+      ],
+      "explanation": "Partial confounding projects away the components of variance aligned with the batch vector, scaling with the degree of overlap.",
+      "id": "u06-06:r2"
+     },
+     {
+      "skill": "integration-tradeoff",
+      "kind": "transfer",
+      "difficulty": 2,
+      "prompt": "You are integrating mass cytometry data where healthy patients were run on Tuesday and cancer patients on Wednesday. The integration script forces distributions to match. What is the primary danger?",
+      "choices": [
+       "The machine learning model will overfit due to small sample size.",
+       "Cancer-specific protein marker differences will be treated as day-to-day instrument drift and erased.",
+       "Batch correction will fail to run due to non-convergence.",
+       "The clustering resolution will drop to zero."
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "Not quite. Overfitting is distinct from the systematic erasure caused by confounding.",
+       "Correct. Running healthy and cancer on separate days creates total confounding with batch, so matching distributions erases the cancer signal.",
+       "Not quite. Algorithms usually execute successfully even when the experimental design is catastrophically confounded.",
+       "Not quite. Clustering still happens, but the clusters will group cells by arbitrary features rather than disease status."
+      ],
+      "explanation": "Confounding condition with processing date means batch correction algorithms will wipe out the disease phenotype.",
+      "id": "u06-06:r3"
+     },
+     {
+      "skill": "integration-tradeoff",
+      "kind": "critique",
+      "difficulty": 3,
+      "prompt": "A lab member claims: 'Our UMAP shows disease and control cells perfectly mixed after integration, proving that our batch correction successfully preserved all cell-type specific gene variations while removing technical noise.' How would you critique this claim?",
+      "choices": [
+       "The claim is fully supported because UMAP is a faithful global metric.",
+       "The claim is flawed because perfect mixing can indicate over-correction and the total erasure of true biological differences if design is confounded.",
+       "The claim is wrong because UMAP cannot be used on integrated data.",
+       "The claim is valid only if linear PCA was used instead of non-linear integration."
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "Not quite. UMAP distorts global distances and uniform mixing often hides signal loss.",
+       "Correct. Perfect mixing demonstrates that batch differences are gone, but it does not rule out the destruction of confounded biological signals.",
+       "Not quite. UMAP is commonly run on integrated latent spaces.",
+       "Not quite. Non-linear integration carries the exact same risk of over-correction under confounding."
+      ],
+      "explanation": "Uniform mixing in low-dimensional embeddings is a test of batch alignment, not biological preservation.",
+      "id": "u06-06:r4"
+     },
+     {
+      "skill": "integration-tradeoff",
+      "kind": "diagnose",
+      "difficulty": 3,
+      "prompt": "You perform differential expression on single-cell RNA-seq data *before* and *after* a neighbor-based graph integration. Before integration, gene `IL7R` is heavily upregulated in disease within every individual batch. After integration, its log fold-change drops to nearly zero across the entire dataset. What is the most likely diagnosis?",
+      "choices": [
+       "IL7R was a technical artifact driven entirely by batch effects.",
+       "The integration algorithm successfully removed spurious noise, revealing that the true effect is zero.",
+       "Over-correction: the integration algorithm treated a strong, consistent biological signal as batch variance and projected it away.",
+       "The sequencing depth was insufficient after integration."
+      ],
+      "answer": 2,
+      "feedbackByChoice": [
+       "Not quite. If the effect was consistent *within every individual batch*, it cannot be a pure batch artifact.",
+       "Not quite. Consistent within-batch upregulation indicates a real biological signal, not spurious noise.",
+       "Correct. When a signal is present consistently within batches but vanishes after integration, the integration method has over-corrected and erased true biology.",
+       "Not quite. Sequencing depth doesn't shift post-integration effect sizes to zero like graph-based alignment does."
+      ],
+      "explanation": "A signal present within separate batches that disappears post-integration points directly to algorithmic over-correction.",
+      "id": "u06-06:r5"
+     }
+    ],
+    "glossary": [
+     {
+      "term": "batch effect",
+      "definition": "Technical variation introduced by processing samples in separate batches rather than biological differences."
+     },
+     {
+      "term": "confounding",
+      "definition": "A situation where a technical variable (batch) and a biological variable (condition) are perfectly or partially correlated."
+     },
+     {
+      "term": "over-correction",
+      "definition": "An integration failure mode where genuine biological variation is removed because it aligns with technical batch axes."
+     },
+     {
+      "term": "integration trade-off",
+      "definition": "The mathematical tension between removing unwanted technical variation and preserving true biological variation."
+     }
+    ],
+    "sources": [
+     {
+      "id": "luecken2022",
+      "locator": "Benchmarked 16 integration methods and found a trade-off between batch removal and biological conservation."
+     },
+     {
+      "id": "tran2020",
+      "locator": "Evaluated batch-correction methods and their retention of cell-type distinctions."
+     },
+     {
+      "id": "korsunsky2019",
+      "locator": "Harmony iteratively adjusts embeddings assuming batches share cell types."
+     },
+     {
+      "id": "hicks2018",
+      "locator": "Highlighted studies where biological groups were confounded with processing batch."
+     },
+     {
+      "id": "lopez2018",
+      "locator": "scVI conditions its decoder on batch to model batch-specific variation."
+     }
+    ],
+    "paperLinks": [
+     {
+      "concept": "Batch integration and signal erasure",
+      "evidenceQuestion": "Did the study integrate or batch-correct data before differential expression or condition comparisons, and were condition and batch confounded?",
+      "lookFor": [
+       "Explicit mention of experimental design balance across batches",
+       "Use of uncorrected counts for differential expression testing",
+       "Verification that known biological markers survived integration"
+      ]
+     }
+    ]
+   }
+  }
+ },
+ "attempts": {
+  "draft": 1,
+  "items": 1,
+  "critique": 1,
+  "repair": 1
+ },
+ "status": "published",
+ "problems": [],
+ "published": "2026-12-28"
+}
