@@ -25,6 +25,7 @@
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, appendFileSync } from "node:fs";
 import { getText, mapLimit, fullText, summarize, keyFigure, chat, parseJSON, checkAI, aiKey, AI_KEY_NAME, CURATOR_MODELS } from "./lib/papers.mjs";
 import { topicTags, matchLessons, paperText } from "../js/topics.js";
+import { openLedger } from "./lib/ledger.mjs";
 import {
   clean, venueName, parsePubmed, parseArxiv, parseBiorxiv, parseOpenAlex, score, keyOf, seenFrom, isSeen, addToPool, isRevised, pickOrder,
 } from "./lib/pick.mjs";
@@ -32,6 +33,7 @@ import {
 const args = process.argv.slice(2);
 const argVal = (n) => { const i = args.indexOf(n); return i < 0 ? null : args[i + 1]; };
 const DRY = args.includes("--dry-run");
+if (!DRY) openLedger("daily");          // counts every Gemini request in data/ledger/ (shared with the lesson writer)
 const FORCE = args.includes("--force");
 const BACKFILL = args.includes("--backfill");
 const REINDEX = args.includes("--reindex");

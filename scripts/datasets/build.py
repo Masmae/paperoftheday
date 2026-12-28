@@ -145,7 +145,11 @@ def pbmc3k():
     ml = lib[mono_idx]
     a = mono_idx[np.argmin(np.abs(ml - np.quantile(ml, .1)))]
     b = mono_idx[np.argmin(np.abs(ml - np.quantile(ml, .9)))]
-    pair_genes = [g for g in ["LYZ", "S100A9", "CD14", "FTL", "ACTB", "MALAT1", "TMSB4X"] if g in gi]
+    pair_genes = [g for g in ["LYZ", "S100A9", "CD14", "FTL", "TMSB4X", "B2M"] if g in gi]
+    for g in ["ACTB", "MALAT1", "B2M"]:   # a sanity line in the log: column index, total counts, cells detected
+        if g in gi:
+            col = dense_col(X, gi[g])
+            print(f"check {g}: column {gi[g]}, total {int(col.sum())}, detected in {int((col > 0).sum())} cells")
     ra, rb = np.asarray(X[a].todense()).ravel(), np.asarray(X[b].todense()).ravel()
     assert ra.sum() == lib[a] and rb.sum() == lib[b]
     pair = {"type": zeros["population"], "cells": [str(cells[a]), str(cells[b])], "library": [int(lib[a]), int(lib[b])],

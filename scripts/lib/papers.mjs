@@ -63,6 +63,10 @@ export const apiError = (data) => (Array.isArray(data) ? data[0] : data)?.error?
 // instead of waiting minutes for the same failure.
 const deadModels = new Set();
 
+// Called once per request actually sent (retries included), so the daily ledger (lib/ledger.mjs) counts attempts.
+let onRequest = null;
+export const setRequestHook = (fn) => { onRequest = fn; };
+
 /** One chat completion. Throws with the API's own message (e.g. "429 Resource has been exhausted"). */
 export async function chat(model, messages, { maxTokens = 8000, timeout = 4 * 60 * 1000, effort = "low" } = {}) {
   const key = aiKey();
@@ -70,6 +74,7 @@ export async function chat(model, messages, { maxTokens = 8000, timeout = 4 * 60
   if (deadModels.has(model)) throw new Error("skipped: it failed earlier in this run");
   let res, data;
   for (let attempt = 1; ; attempt++) {
+    onRequest?.(model);
     try {
       res = await fetch(AI_URL, {
         method: "POST", headers: aiHeaders(key),
