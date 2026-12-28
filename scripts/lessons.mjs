@@ -41,9 +41,10 @@ const DATE = arg("--date", null);
 const DRY = args.includes("--dry-run");
 const REINDEX = args.includes("--reindex");
 
-// Flash-Lite first (the largest daily allowance); the stronger Flash only reviews lessons marked hard.
+// Flash-Lite first for drafting and repairs (the largest daily allowance).
 const LITE = ["gemini-3.5-flash-lite", "gemini-3.6-flash"];
-const STRONG = ["gemini-3.6-flash", "gemini-3.5-flash-lite"];
+// The critique is the scientific check, so it gets the strongest Flash available; Flash-Lite only as a fallback.
+const CRITIC = ["gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite"];
 const RESERVE = 40;              // requests left for the day's paper runs
 const MAX_ATTEMPTS = 3;          // per stage, across runs
 
@@ -317,12 +318,15 @@ AUTOMATIC CHECKS FOUND (must all be fixed): ${problems.length ? problems.map((p)
 LESSON (JSON):
 ${JSON.stringify(L)}
 
-Check, in order of importance:
-1. Scientific accuracy: anything false, outdated or misleading; mechanisms stated wrongly; numbers inconsistent with DATA or the sources. Check EVERY piece of feedback on every choice: feedback that explains a mechanism wrongly is a major issue.
-2. Overclaiming: unsupported causal statements, universal guarantees, false precision, hedges missing on empirical findings, assumptions missing next to equations, wrong status labels.
-3. Assessment validity: each check and review item has exactly one defensible answer; distractors aren't trick questions; feedback addresses the specific misconception; review items are genuinely different from the inline checks; the transfer scenario is genuinely new.
-4. Teaching: does it achieve the objective; concrete before abstract; a counterexample or failure condition present; terms defined before use; worked and faded examples teach the decision (not just arithmetic); length within limits.
-5. Data honesty: illustrative numbers labeled; real numbers attributed; sources cited only for what they support.
+Go through this CHECKLIST item by item, for every block, check, feedback text, review item and the transfer case. Report every failure as an issue.
+1. Mechanism direction: is every causal arrow and sign right (what increases or decreases what, what comes first: transcription, capture, reverse transcription, amplification, sequencing; burst size versus frequency; depth versus zeros)?
+2. Causal overclaims: does any sentence infer causation, regulation or "drives" from correlation, co-expression, accessibility, attention or a prediction, without saying so?
+3. Units and magnitudes: are units, scales and orders of magnitude right (µm versus mm, counts versus CPM versus log, fractions versus percentages, per cell versus per sample)? Do numbers match DATA and the source packet exactly?
+4. Named methods: is every named method, assay, model, metric or statistic defined correctly (what it takes as input, what it outputs, what it assumes: scVI, Harmony, pseudobulk, NB dispersion, Spearman versus Pearson, AUROC, macro versus micro averaging, ...)?
+5. Sources: does each claim attributed to a study match what that study shows (see the source packet)? Flag any claim stronger than its source, and any author/year in the text that isn't in the sources list.
+6. Biological versus technical variation: is any technical effect (capture, depth, batch, ambient RNA, dissociation, sampling) described as biology, or the reverse?
+7. Assessment validity: exactly one defensible answer per check; feedback for every choice is factually right and names the misconception; distractors plausible; review items genuinely new.
+8. Teaching: concrete before abstract, terms defined before use, a counterexample or failure condition, the objective achieved.
 
 Reply with JSON only:
 {"verdict": "publish" | "repair", "issues": [{"where": "<path, e.g. blocks[3].text>", "severity": "critical|major|minor", "problem": "…", "fix": "<the concrete change>"}], "summary": "<one sentence>"}
@@ -421,6 +425,8 @@ async function pipeline(id, specDigest, steps) {
   let doc = steps.assemble(content);
   let p = problemsOf(doc, steps.validate);
   const crit = await stage(w, "critique", () => ask(`${id} critique`, steps.critique(steps.contentOf(doc), [...p.errors, ...p.warnings.map((x) => `(warning) ${x}`)]), steps.criticModels ?? steps.models, { maxTokens: 16000, effort: "high" }));
+  // The findings go into the run log (and stay in the work file).
+  for (const i of crit.out.issues ?? []) console.log(`    critique [${i.severity}] ${i.where ?? ""}: ${String(i.problem ?? "").slice(0, 300)}`);
   const serious = (crit.out.issues ?? []).filter((i) => i.severity === "critical" || i.severity === "major");
   const pass = (x) => !x.errors.length;
   if (crit.out.verdict === "publish" && !serious.length && pass(p)) return finish(w, doc, p, crit.out, steps);
@@ -446,7 +452,8 @@ function finish(w, doc, p, critique, steps) {
   const models = Object.fromEntries(Object.entries(w.stages).map(([k, v]) => [k, v.model]));
   doc.meta = {
     created: today(), models, numeric: { ok: p.numeric.ok, checked: p.numeric.checked },
-    critique: { verdict: critique.verdict, summary: critique.summary ?? null, issues: (critique.issues ?? []).length, repaired: !!w.stages.repair },
+    critique: { model: w.stages.critique?.model ?? null, verdict: critique.verdict, summary: critique.summary ?? null, issues: (critique.issues ?? []).length, repaired: !!w.stages.repair,
+      findings: (critique.issues ?? []).map((i) => ({ severity: i.severity, where: i.where ?? null, problem: String(i.problem ?? "").slice(0, 240) })) },
     warnings: p.warnings,
   };
   steps.publish(doc);
@@ -461,7 +468,7 @@ async function writeCore(spec) {
   const prev = readJSON(prevPath, null);
   const validate = (L) => validateLesson(L, { course, sources: catalog });
   return pipeline(spec.id, digest({ spec: { ...spec, unit: spec.unit.id }, b, v: 1 }), {
-    models: LITE, criticModels: spec.hard ? STRONG : LITE,
+    models: LITE, criticModels: CRITIC,
     draft: () => draftPrompt(spec, b),
     items: (draft) => itemsPrompt(spec, draft),
     critique: (L, problems) => critiquePrompt(spec, L, problems, b),
@@ -533,7 +540,7 @@ async function writeReference(e) {
   const b = brief(e.reference);
   const refContent = (R) => ({ summary: R.summary, blocks: R.blocks, glossary: R.glossary, sources: R.sources.map((s) => ({ id: s.id, locator: s.locator })) });
   return pipeline(e.reference, digest({ e, b, v: 1 }), {
-    models: LITE,
+    models: LITE, criticModels: CRITIC,
     draft: () => refPrompt(e, related, b),
     critique: (R, problems) => refCritique(e, R, problems, b),
     repair: (R, issues) => refRepair(e, R, issues, b),
@@ -613,7 +620,7 @@ async function writeClub(date) {
   });
   const clubContent = ({ schema: _s, kind: _k, id: _i, version: _v, date: _d, paperHref: _h, paper: _p, source: _so, meta: _m, ...rest }) => rest;
   return pipeline(`club-${date}`, digest({ date, title: p.title, v: 1 }), {
-    models: LITE,
+    models: LITE, criticModels: CRITIC,
     draft: () => clubPrompt(rec, p, text),
     critique: (C, problems) => clubCritique(C, problems, text),
     repair: (C, issues) => clubRepair(C, issues, text),
