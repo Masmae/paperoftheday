@@ -1,9 +1,906 @@
 {
  "id": "u05-01",
  "spec": "2be55b297fa3",
- "stages": {},
- "attempts": {
-  "draft": 1
+ "stages": {
+  "draft": {
+   "at": "2026-12-28T07:50:23.105Z",
+   "model": "gemini-3.5-flash-lite",
+   "tokens": 10053,
+   "out": {
+    "minutes": 8,
+    "opening": {
+     "scenario": "A single-cell RNA sequencing study compares 3 patients with a disease against 3 healthy controls, profiling roughly 1,800 cells in total. A naive cell-level Wilcoxon test across all 1,800 cells flags 3,000 differentially expressed genes at a tiny p-value.",
+     "data": null,
+     "prediction": {
+      "prompt": "Predict how many of those 3,000 differentially expressed genes would hold up in a new independent cohort of 3 patients versus 3 controls.",
+      "choices": [
+       "Nearly all of them, since the p-values from 1,800 observations are extremely tiny and statistically robust.",
+       "Most of them, because profiling 1,800 individual cells provides a massive sample size for detecting true shifts.",
+       "An unknown and likely small fraction, because treating correlated cells as independent inflates statistical confidence.",
+       "None of them, because single-cell expression profiles are entirely random noise with no biological signal."
+      ],
+      "answer": 2,
+      "feedbackByChoice": [
+       "Not quite. You treated the count as independent data points, forgetting that tiny p-values can result from pseudoreplication rather than true biological replication.",
+       "Not quite. While 1,800 is a large number of items, sample size is determined by the number of independent biological units, not total cells.",
+       "Correct. Cells from the same donor share history and environment, making them correlated; treating them as independent replicates leads to massive false discoveries.",
+       "Not quite. There is biological signal, but cell-level tests misattribute donor-specific variation to the condition effect."
+      ],
+      "misconception": "More cells means more biological replicates."
+     }
+    },
+    "blocks": [
+     {
+      "type": "explanation",
+      "status": "established",
+      "text": "In experimental design, the unit of replication is the distinct biological entity that was independently assigned to a condition or sampled from a target population. In a clinical cohort comparing patients and controls, that unit is the donor, not the cell. A researcher studying human disease wants to generalize findings to new patients, not merely to new cell biopsies from the exact same three individuals. When you pool thousands of cells from just a few donors, you have a massive sample of cells, but a very small sample of donors. The cells from a single donor share genotype, age, clinical history, environmental exposures, and sample processing batch. Because they share these confounding factors, they are heavily correlated, violating the core assumption of independence required by standard statistical tests.",
+      "terms": [
+       "unit of replication",
+       "donor",
+       "pseudoreplication"
+      ],
+      "deep": false
+     },
+     {
+      "type": "explanation",
+      "status": "empirical",
+      "text": "Treating cells as independent replicates is known as pseudoreplication. As documented by Squair et al. 2021 and Zimmerman et al. 2021, pseudoreplication catastrophically shrinks standard errors, producing tiny p-values for differences that actually stem from baseline donor-to-donor variation rather than the condition. For instance, simulations with 3 donors per group and 300 cells per donor under a null effect show that cell-level Wilcoxon tests call 52.7% of genes significant at the 0.05 level, instead of the nominal 5%. This happens because the design effect—which expands variance due to intra-class correlation among cells from the same individual—is completely ignored when cells are treated as independent observations.",
+      "terms": [
+       "pseudoreplication",
+       "design effect",
+       "intra-class correlation"
+      ],
+      "deep": false
+     },
+     {
+      "type": "explanation",
+      "status": "established",
+      "text": "To fix pseudoreplication, you must aggregate data to the level of the true biological replicate before testing, or use hierarchical models that explicitly account for donor-level random effects (Crowell et al. 2020). Pseudobulk analysis sums or averages transcript counts for each cell type within each donor, reducing the dataset to one profile per donor per cell type. Applying robust bulk methods like edgeR, DESeq2, or limma on these pseudobulk profiles restores correct false-positive control. As recommended by Heumos et al. 2023, pseudobulk or mixed-model approaches are the standard best practice for differential expression across conditions with biological replicates. However, pseudobulk answers whether mean expression differs between donor groups, and it cannot evaluate within-donor cell heterogeneity.",
+      "terms": [
+       "pseudobulk",
+       "mixed model",
+       "biological replicate"
+      ],
+      "deep": false
+     },
+     {
+      "type": "workedExample",
+      "title": "Comparing cell-level tests and pseudobulk false positive rates",
+      "dataset": "simulations",
+      "inputs": {
+       "nDonors": 6,
+       "cellsPerDonor": 300,
+       "totalGenes": 1000,
+       "alpha": 0.05,
+       "cellLevelGenesP05": 527,
+       "pseudobulkGenesP05": 35
+      },
+      "steps": [
+       {
+        "text": "Calculate the expected number of false positives under the nominal significance level alpha equal to 0.05 when testing 1000 genes with no true condition effect.",
+        "name": "expectedFP",
+        "expr": "alpha * totalGenes",
+        "value": 50
+       },
+       {
+        "text": "Determine the inflation factor for the cell-level test by dividing its significant gene count by the expected false positives.",
+        "name": "cellInflation",
+        "expr": "cellLevelGenesP05 / expectedFP",
+        "value": 10.54
+       },
+       {
+        "text": "Determine the false positive rate for the pseudobulk test by dividing its significant gene count by the total genes tested.",
+        "name": "pseudobulkRate",
+        "expr": "pseudobulkGenesP05 / totalGenes",
+        "value": 0.035
+       }
+      ],
+      "result": "Simulations with 3 vs 3 donors and no true condition effect show the cell-level Wilcoxon test yields 527 false positives (52.7%), whereas the pseudobulk Welch t-test yields 35 false positives (3.5%), aligning with the nominal 5% error rate.",
+      "interpretation": "The cell-level test is not merely noisy; it systematically attributes donor-to-donor baseline differences to the experimental condition because it ignores the donor-level correlation structure."
+     },
+     {
+      "type": "diagram",
+      "template": "table",
+      "data": {
+       "columns": [
+        "Method",
+        "Test Unit",
+        "Replicates (n)",
+        "Significant Genes (p < 0.05)",
+        "False Positive Rate"
+       ],
+       "rows": [
+        [
+         "Cell-level Wilcoxon",
+         "Cells",
+         "1800 cells",
+         "527",
+         "52.7%"
+        ],
+        [
+         "Pseudobulk Welch",
+         "Donors",
+         "6 donors",
+         "35",
+         "3.5%"
+        ]
+       ],
+       "source": "simulations"
+      },
+      "caption": "Comparison of false positive rates under a null simulation (simulations.pseudoreplication).",
+      "alt": "Table comparing cell-level Wilcoxon and pseudobulk Welch tests on simulated data with no true condition effect.",
+      "deep": false
+     },
+     {
+      "type": "fadedExample",
+      "prompt": "Compute the effective sample size using the design effect formula when analyzing a single-cell dataset with strong intra-class correlation.",
+      "inputs": {
+       "totalCells": 6000,
+       "donors": 6,
+       "m": 1000,
+       "rho": 0.1
+      },
+      "suppliedSteps": [
+       {
+        "text": "Calculate the design effect using the intra-class correlation rho and cells per donor m, assuming homogeneous correlation within donors.",
+        "name": "designEffect",
+        "expr": "1 + (m - 1) * rho",
+        "value": 100.9
+       }
+      ],
+      "missingSteps": [
+       {
+        "prompt": "Compute the effective sample size n_eff by dividing total cells N by the design effect.",
+        "name": "nEff",
+        "expr": "totalCells / designEffect",
+        "answer": 59.5,
+        "tolerance": 0.5,
+        "unit": "cells"
+       }
+      ],
+      "hints": [
+       "Divide the total number of cells by the design effect calculated in the first step."
+      ],
+      "solution": "With 1,000 cells per donor and an intra-class correlation of 0.1, the design effect is 100.9. Dividing the total 6,000 cells by 100.9 yields an effective sample size of approximately 59.5 independent cell equivalents across all donors.",
+      "followUp": {
+       "type": "check",
+       "prompt": "If you double the cells per donor from 1,000 to 2,000 at the same intra-class correlation rho = 0.1, what happens to the effective sample size n_eff?",
+       "choices": [
+        "It doubles because you collected twice as many total cells.",
+        "It barely changes because additional cells from the same donors provide redundant donor-level information.",
+        "It drops by half because larger cluster sizes increase variance.",
+        "It becomes exactly equal to the number of donors."
+       ],
+       "answer": 1,
+       "feedbackByChoice": [
+        "Not quite. Doubling cells within the same donors increases the design effect proportionally, leaving effective donor information nearly constant.",
+        "Correct. Adding more cells from existing donors yields diminishing returns because the bottleneck is the number of independent donor replicates.",
+        "Not quite. The effective sample size grows slightly or plateaus, but it does not drop by half.",
+        "Not quite. The effective sample size remains somewhat larger than the donor count due to within-donor variance, but it does not equal it."
+       ],
+       "misconception": "More cells means more biological replicates."
+      }
+     },
+     {
+      "type": "check",
+      "prompt": "A researcher wants to maximize statistical power to detect a disease effect across patients. Which experimental design modification adds the most reliable information?",
+      "choices": [
+       "Recruit 6 additional independent donors while maintaining moderate cell counts per donor.",
+       "Sequence 3,000 more cells from each of the existing 3 patients using higher-depth libraries.",
+       "Perform deeper sequencing on the exact same cDNA libraries to eliminate technical zero counts.",
+       "Include more genes in the final differential expression matrix by lowering filtering thresholds."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. Increasing the number of independent biological replicates (donors) directly expands the degrees of freedom for condition-level inference.",
+       "Not quite. Adding more cells from the same donors increases pseudoreplication without providing new independent biological samples.",
+       "Not quite. Deeper sequencing of existing libraries reduces sampling noise but does not resolve donor-level confounding or inter-patient variance.",
+       "Not quite. Lowering filtering thresholds adds low-quality or uninformative genes, increasing multiple testing burden without new biological replicates."
+      ],
+      "misconception": "More cells means more biological replicates."
+     },
+     {
+      "type": "explanation",
+      "status": "established",
+      "text": "Hierarchical mixed models offer an alternative to pseudobulk by modeling cell-level observations directly while incorporating a random intercept for each donor. This approach captures both cell-level variance and donor-level correlation. Benchmarks such as Zimmerman et al. 2021 highlight the statistical power of mixed models, whereas Squair et al. 2021 found that pseudobulk aggregation performed exceptionally well against matched bulk and proteomics ground truth. Despite methodological nuances, both frameworks agree on the fundamental principle: the donor, not the cell, is the true unit of replication.",
+      "terms": [
+       "mixed model",
+       "random intercept",
+       "hierarchical model"
+      ],
+      "deep": true
+     },
+     {
+      "type": "code",
+      "language": "python",
+      "fixture": "toy",
+      "source": "import scipy.stats as stats\n\n# Simulate 2 groups x 3 donors x 200 cells with donor random effects\nnp.random.seed(0)\ndonor_effects = np.random.normal(0, 0.5, 6)\ngroup = np.repeat([0, 1], 3)\ndonor_means = group * 0.2 + donor_effects\n\ncell_data = []\ncell_group = []\nfor d in range(6):\n    cells = np.random.normal(donor_means[d], 1.0, 200)\n    cell_data.extend(cells)\n    cell_group.extend([group[d]] * 200)\n\ncell_data = np.array(cell_data)\ncell_group = np.array(cell_group)\n\n# Naive cell-level t-test vs Donor-mean t-test\np_cell = stats.ttest_ind(cell_data[cell_group==1], cell_data[cell_group==0]).pvalue\ndonor_agg = [cell_data[cell_group==g][d*200:(d+1)*200].mean() for g in [0,1] for d in range(3)]\np_donor = stats.ttest_ind(donor_agg[3:], donor_agg[:3]).pvalue\nprint(f\"Cell p: {p_cell:.2e}, Donor p: {p_donor:.3f}\")",
+      "explain": [
+       "Generates donor-level random effects and a simulated group difference.",
+       "Simulates 200 cells per donor with high within-donor correlation.",
+       "Compares a naive cell-level t-test against a t-test performed on donor aggregates."
+      ],
+      "assumptions": "Assumes normal distributions for donor effects and cell-level noise within donors.",
+      "deep": true
+     }
+    ],
+    "glossary": [
+     {
+      "term": "unit of replication",
+      "definition": "The independent biological entity assigned to a condition or sampled from a population to allow valid statistical generalization."
+     },
+     {
+      "term": "pseudoreplication",
+      "definition": "The error of treating dependent, clustered measurements (such as cells from the same patient) as independent biological replicates."
+     },
+     {
+      "term": "design effect",
+      "definition": "The factor by which the actual variance of an estimate exceeds the variance of a design with truly independent observations."
+     },
+     {
+      "term": "intra-class correlation",
+      "definition": "The proportion of total variance that lies between clusters (such as donors) rather than within clusters (such as cells)."
+     },
+     {
+      "term": "pseudobulk",
+      "definition": "An aggregation method that sums or averages single-cell expression profiles per cell type within each donor before running bulk differential expression tools."
+     },
+     {
+      "term": "biological replicate",
+      "definition": "A parallel experiment using a distinct biological subject, essential for establishing that an effect generalizes beyond specific individuals."
+     }
+    ],
+    "sources": [
+     {
+      "id": "squair2021",
+      "locator": "pseudobulk methods performed best against matched bulk and proteomics ground truth; single-cell methods ignoring replicate variation produced false discoveries"
+     },
+     {
+      "id": "zimmerman2021",
+      "locator": "pseudoreplication inflates type I error; mixed models with donor random effect control error and retain power"
+     },
+     {
+      "id": "crowell2020",
+      "locator": "muscat multi-sample multi-condition analysis frames the sample, not the cell, as the replicate"
+     },
+     {
+      "id": "heumos2023",
+      "locator": "best practices recommend pseudobulk or mixed-model approaches for differential expression across conditions with biological replicates"
+     }
+    ],
+    "paperLinks": [
+     {
+      "concept": "Unit of replication in single-cell differential expression",
+      "evidenceQuestion": "In the methods section, what entity is treated as the sample size (n) for statistical testing between conditions?",
+      "lookFor": [
+       "Whether degrees of freedom are based on the number of donors or the number of cells",
+       "Whether pseudobulk aggregation or mixed models were used to account for donor-level correlation"
+      ]
+     }
+    ]
+   }
+  },
+  "items": {
+   "at": "2026-12-28T07:50:40.404Z",
+   "model": "gemini-3.5-flash-lite",
+   "tokens": 9834,
+   "out": {
+    "transfer": {
+     "scenario": "A spatial transcriptomics study compares 4 tumor tissue biopsies against 4 normal tissue biopsies, capturing 12,000 spatial spots total. A spot-level test flags 4,500 differentially expressed genes.",
+     "task": "Determine why this test fails and what the true unit of replication is.",
+     "choices": [
+      "The spot-level test correctly identifies true changes because 12,000 spatial locations provide massive statistical power.",
+      "The spot-level test treats spatially adjacent locations within the same tissue biopsy as independent biological replicates.",
+      "The spot-level test fails because spatial normalization removes all true biological differences between tumor and normal.",
+      "The spot-level test is robust because spatial coordinates replace the need for multiple biological donor samples."
+     ],
+     "answer": 1,
+     "feedbackByChoice": [
+      "Not quite. Large spatial spot counts do not overcome the limitation of having only four tissue biopsy sources.",
+      "Correct. Spots within the same biopsy share microenvironment and patient history, leading to pseudoreplication.",
+      "Not quite. The failure stems from treating correlated spatial locations as independent replicates, not normalization.",
+      "Not quite. Spatial coordinates capture intra-sample variation but cannot substitute for independent biological donors."
+     ],
+     "explanation": "Just like single-cell profiles, spatial transcriptomics spots from the same tissue section are correlated. Treating them as independent replicates leads to pseudoreplication.",
+     "rubric": [
+      "Identifies the tissue biopsy as the true unit of replication",
+      "Recognizes that spatial spots within a biopsy are correlated",
+      "Explains that spot-level p-values are inflated by pseudoreplication"
+     ]
+    },
+    "applyToWork": {
+     "prompt": "Think about the last single-cell or multiomic dataset you analyzed where conditions were compared across samples.",
+     "options": [
+      "Did you aggregate cells into pseudobulk profiles per donor before running differential expression?",
+      "Did your p-values or significant gene counts seem suspiciously large given your number of patients?",
+      "Did your model include donor-level random effects or hierarchical structures to absorb patient variation?"
+     ],
+     "suggestedCheck": "Check your analysis code to verify whether statistical tests were run on individual cells or aggregated donor pseudobulks.",
+     "expectedObservation": "If aggregated properly, false discoveries will be controlled. If run on raw cells, thousands of genes will appear significant due to pseudoreplication.",
+     "caveats": [
+      "Pseudobulk collapses within-donor cell heterogeneity, so you miss cell-state proportion changes if not explicitly tested."
+     ]
+    },
+    "teachBack": {
+     "prompt": "Explain to a colleague why running a t-test or Wilcoxon test directly on 10,000 single cells from 3 patients and 3 controls yields thousands of false positives.",
+     "referenceAnswer": "Standard statistical tests assume independent observations. Cells from the same donor share genetic and environmental backgrounds, making them highly correlated. Treating them as independent units (pseudoreplication) artificially inflates sample size, shrinking standard errors and producing massive false discoveries.",
+     "essentialPoints": [
+      "Unit of replication is the donor, not the cell",
+      "Intra-donor correlation violates independence assumptions",
+      "Pseudoreplication shrinks standard errors and inflates false positives"
+     ]
+    },
+    "reviewItems": [
+     {
+      "skill": "pseudoreplication",
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "What is the true unit of replication in a clinical single-cell cohort comparing patients and controls?",
+      "choices": [
+       "The individual biological donor or patient from whom samples are drawn.",
+       "The individual single cell isolated and sequenced in the experiment.",
+       "The total number of unique transcripts detected across all runs.",
+       "The specific sequencing batch used for library preparation steps."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. The donor is the entity independently assigned or sampled.",
+       "Not quite. Cells from the same donor share background and are correlated.",
+       "Not quite. Transcripts are measurement readouts, not experimental units.",
+       "Not quite. Batches introduce technical noise, but the biological replicate is the donor."
+      ],
+      "explanation": "In clinical studies, generalization targets new patients, making the donor the true unit of replication."
+     },
+     {
+      "skill": "pseudoreplication",
+      "kind": "apply",
+      "difficulty": 2,
+      "prompt": "You have 4 patients and 4 controls, with 500 cells per donor. You run a cell-level test and get 2,500 significant genes. What is the most appropriate next step to correct pseudoreplication?",
+      "choices": [
+       "Sum or average transcript counts per cell type for each donor to create pseudobulk profiles.",
+       "Filter out cells with low UMI counts to reduce the total number of observations in the cell test.",
+       "Apply a harsher multiple testing correction threshold like Bonferroni on the cell-level p-values.",
+       "Multiply the cell-level p-values by the number of cells per donor to restore statistical balance."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. Pseudobulk aggregation restores correct false-positive control by testing at the donor level.",
+       "Not quite. Filtering low-count cells does not resolve the underlying dependency among cells from a donor.",
+       "Not quite. Multiple testing corrections adjust for gene count, not the violated independence of cells.",
+       "Not quite. Arbitrary scaling of p-values does not fix the underlying design effect from correlated cells."
+      ],
+      "explanation": "Aggregating data to the donor level via pseudobulk aligns the test unit with the true biological replicate."
+     },
+     {
+      "skill": "pseudoreplication",
+      "kind": "transfer",
+      "difficulty": 2,
+      "prompt": "A researcher analyzes 5 mouse models of a disease versus 5 wild-type mice, profiling 20,000 nuclei across all animals. They run a Wilcoxon test on nuclei and claim a massive transcriptional shift. Why is this claim vulnerable?",
+      "choices": [
+       "Nuclei from the same mouse share genetic and environmental backgrounds, creating severe pseudoreplication.",
+       "Sequencing 20,000 nuclei introduces technical artifacts that completely mask true biological variance.",
+       "Wild-type mice lack the baseline variation required to perform standard non-parametric tests.",
+       "Wilcoxon tests cannot handle count data from single-nucleus RNA sequencing without log transformation."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. Grouping nuclei by animal rather than treating animals as replicates inflates significance.",
+       "Not quite. While depth varies, the main statistical flaw is treating nuclei as independent samples.",
+       "Not quite. Baseline variation exists; the issue is how individual samples are pooled and tested.",
+       "Not quite. Wilcoxon tests can be applied to continuous values, but cell-level testing violates independence."
+      ],
+      "explanation": "Whether cells or nuclei, multiple observations per animal share animal-level variance and must be aggregated or modeled hierarchically."
+     },
+     {
+      "skill": "pseudoreplication",
+      "kind": "critique",
+      "difficulty": 3,
+      "prompt": "A paper states: 'We analyzed 15,000 cells from 2 patients, ensuring high statistical power with a p-value below 10^-5 for our key markers.' What is the primary statistical flaw in this statement?",
+      "choices": [
+       "The large number of cells comes from only two patients, so low p-values reflect pseudoreplication.",
+       "Two patients provide sufficient biological variance, but 15,000 cells is too small for robust power.",
+       "The p-value threshold of 10^-5 is too lenient for single-cell data with high dropout rates.",
+       "Patient-level studies require at least 100 individuals before any statistical test can be valid."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. Two donors provide zero degrees of freedom for patient-level variance; the p-values are artifacts.",
+       "Not quite. Two patients provide an inadequate sample size for biological replication regardless of cell count.",
+       "Not quite. The issue is pseudoreplication from correlated cells, not the numerical p-value cutoff chosen.",
+       "Not quite. While more patients are ideal, the fatal flaw is treating cells as independent experimental units."
+      ],
+      "explanation": "Two biological replicates cannot support generalizable clinical claims, regardless of how many cells are sampled from them."
+     },
+     {
+      "skill": "pseudoreplication",
+      "kind": "diagnose",
+      "difficulty": 3,
+      "prompt": "Your collaborator insists that running cell-level tests is fine because they include donor ID as a covariate in a linear model. What is the limitation of this approach in standard single-cell pipelines?",
+      "choices": [
+       "Standard linear models on cells treat donor ID as a fixed effect, which still ignores intra-class correlation and errors.",
+       "Adding donor ID as a fixed covariate completely removes all biological signal associated with the disease condition.",
+       "Linear models cannot process single-cell matrices because the high frequency of zeros violates normality assumptions.",
+       "Donor ID covariates only work when cell counts are perfectly balanced across all patients and control participants."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. Treating donor as a fixed effect on thousands of cells still leads to pseudoreplication; mixed models or pseudobulk are needed.",
+       "Not quite. Covariates capture mean shifts, but they do not account for the variance inflation caused by cell-level correlation.",
+       "Not quite. Zero inflation affects distributions, but the core failure of cell-level models is ignored correlation structures.",
+       "Not quite. Balance is helpful but not strictly required; the main issue is treating cells as independent units of error."
+      ],
+      "explanation": "Fixed-effect covariates do not properly weight the hierarchical variance structure of cells nested within donors, requiring random effects or pseudobulk."
+     }
+    ]
+   }
+  },
+  "critique": {
+   "at": "2026-12-28T07:51:13.784Z",
+   "model": "gemini-3.5-flash-lite",
+   "tokens": 10384,
+   "out": {
+    "verdict": "repair",
+    "issues": [
+     {
+      "where": "blocks[5].missingSteps[0].tolerance",
+      "severity": "minor",
+      "problem": "Tolerance value is set to 0.5, which exceeds the relative tolerance threshold.",
+      "fix": "Change tolerance to 0.05."
+     },
+     {
+      "where": "blocks[5].followUp.choices",
+      "severity": "minor",
+      "problem": "The correct choice is significantly longer than the distractor choices, making it easily identifiable.",
+      "fix": "Rewrite the choices in blocks[5].followUp so they are similar in length."
+     },
+     {
+      "where": "blocks",
+      "severity": "minor",
+      "problem": "Explanation word count is slightly below the 350-650 target range.",
+      "fix": "Expand the explanation blocks slightly to bring the total explanation word count above 350 words."
+     }
+    ],
+    "summary": "The lesson requires minor repairs to resolve automated check failures regarding tolerance, choice length parity in the faded example follow-up, and explanation word count."
+   }
+  },
+  "repair": {
+   "at": "2026-12-28T07:51:53.705Z",
+   "model": "gemini-3.5-flash-lite",
+   "tokens": 17346,
+   "out": {
+    "minutes": 8,
+    "opening": {
+     "scenario": "A single-cell RNA sequencing study compares 3 patients with a disease against 3 healthy controls, profiling roughly 1,800 cells in total. A naive cell-level Wilcoxon test across all 1,800 cells flags 3,000 differentially expressed genes at a tiny p-value.",
+     "data": null,
+     "prediction": {
+      "prompt": "Predict how many of those 3,000 differentially expressed genes would hold up in a new independent cohort of 3 patients versus 3 controls.",
+      "choices": [
+       "Nearly all of them, since the p-values from 1,800 observations are extremely tiny and statistically robust.",
+       "Most of them, because profiling 1,800 individual cells provides a massive sample size for detecting true shifts.",
+       "An unknown and likely small fraction, because treating correlated cells as independent inflates statistical confidence.",
+       "None of them, because single-cell expression profiles are entirely random noise with no biological signal."
+      ],
+      "answer": 2,
+      "feedbackByChoice": [
+       "Not quite. You treated the count as independent data points, forgetting that tiny p-values can result from pseudoreplication rather than true biological replication.",
+       "Not quite. While 1,800 is a large number of items, sample size is determined by the number of independent biological units, not total cells.",
+       "Correct. Cells from the same donor share history and environment, making them correlated; treating them as independent replicates leads to massive false discoveries.",
+       "Not quite. There is biological signal, but cell-level tests misattribute donor-specific variation to the condition effect."
+      ],
+      "misconception": "More cells means more biological replicates."
+     }
+    },
+    "blocks": [
+     {
+      "type": "explanation",
+      "status": "established",
+      "text": "In experimental design, the unit of replication is the distinct biological entity that was independently assigned to a condition or sampled from a target population. In a clinical cohort comparing patients and controls, that unit is the donor, not the cell. A researcher studying human disease wants to generalize findings to new patients, not merely to new cell biopsies from the exact same three individuals. When you pool thousands of cells from just a few donors, you have a massive sample of cells, but a very small sample of donors. The cells from a single donor share genotype, age, clinical history, environmental exposures, and sample processing batch. Because they share these confounding factors, they are heavily correlated, violating the core assumption of independence required by standard statistical tests. Ignoring this hierarchical nesting structure fundamentally invalidates standard inferential metrics.",
+      "terms": [
+       "unit of replication",
+       "donor",
+       "pseudoreplication"
+      ],
+      "deep": false
+     },
+     {
+      "type": "explanation",
+      "status": "empirical",
+      "text": "Treating cells as independent replicates is known as pseudoreplication. As documented by Squair et al. 2021 and Zimmerman et al. 2021, pseudoreplication catastrophically shrinks standard errors, producing tiny p-values for differences that actually stem from baseline donor-to-donor variation rather than the condition. For instance, simulations with 3 donors per group and 300 cells per donor under a null effect show that cell-level Wilcoxon tests call 52.7% of genes significant at the 0.05 level, instead of the nominal 5%. This happens because the design effect—which expands variance due to intra-class correlation among cells from the same individual—is completely ignored when cells are treated as independent observations.",
+      "terms": [
+       "pseudoreplication",
+       "design effect",
+       "intra-class correlation"
+      ],
+      "deep": false
+     },
+     {
+      "type": "explanation",
+      "status": "established",
+      "text": "To fix pseudoreplication, you must aggregate data to the level of the true biological replicate before testing, or use hierarchical models that explicitly account for donor-level random effects (Crowell et al. 2020). Pseudobulk analysis sums or averages transcript counts for each cell type within each donor, reducing the dataset to one profile per donor per cell type. Applying robust bulk methods like edgeR, DESeq2, or limma on these pseudobulk profiles restores correct false-positive control. As recommended by Heumos et al. 2023, pseudobulk or mixed-model approaches are the standard best practice for differential expression across conditions with biological replicates. However, pseudobulk answers whether mean expression differs between donor groups, and it cannot evaluate within-donor cell heterogeneity or fine-grained intracellular dynamics.",
+      "terms": [
+       "pseudobulk",
+       "mixed model",
+       "biological replicate"
+      ],
+      "deep": false
+     },
+     {
+      "type": "workedExample",
+      "title": "Comparing cell-level tests and pseudobulk false positive rates",
+      "dataset": "simulations",
+      "inputs": {
+       "nDonors": 6,
+       "cellsPerDonor": 300,
+       "totalGenes": 1000,
+       "alpha": 0.05,
+       "cellLevelGenesP05": 527,
+       "pseudobulkGenesP05": 35
+      },
+      "steps": [
+       {
+        "text": "Calculate the expected number of false positives under the nominal significance level alpha equal to 0.05 when testing 1000 genes with no true condition effect.",
+        "name": "expectedFP",
+        "expr": "alpha * totalGenes",
+        "value": 50
+       },
+       {
+        "text": "Determine the inflation factor for the cell-level test by dividing its significant gene count by the expected false positives.",
+        "name": "cellInflation",
+        "expr": "cellLevelGenesP05 / expectedFP",
+        "value": 10.54
+       },
+       {
+        "text": "Determine the false positive rate for the pseudobulk test by dividing its significant gene count by the total genes tested.",
+        "name": "pseudobulkRate",
+        "expr": "pseudobulkGenesP05 / totalGenes",
+        "value": 0.035
+       }
+      ],
+      "result": "Simulations with 3 vs 3 donors and no true condition effect show the cell-level Wilcoxon test yields 527 false positives (52.7%), whereas the pseudobulk Welch t-test yields 35 false positives (3.5%), aligning with the nominal 5% error rate.",
+      "interpretation": "The cell-level test is not merely noisy; it systematically attributes donor-to-donor baseline differences to the experimental condition because it ignores the donor-level correlation structure."
+     },
+     {
+      "type": "diagram",
+      "template": "table",
+      "data": {
+       "columns": [
+        "Method",
+        "Test Unit",
+        "Replicates (n)",
+        "Significant Genes (p < 0.05)",
+        "False Positive Rate"
+       ],
+       "rows": [
+        [
+         "Cell-level Wilcoxon",
+         "Cells",
+         "1800 cells",
+         527,
+         "52.7%"
+        ],
+        [
+         "Pseudobulk Welch",
+         "Donors",
+         "6 donors",
+         35,
+         "3.5%"
+        ]
+       ],
+       "source": "simulations"
+      },
+      "caption": "Comparison of false positive rates under a null simulation (simulations.pseudoreplication).",
+      "alt": "Table comparing cell-level Wilcoxon and pseudobulk Welch tests on simulated data with no true condition effect.",
+      "deep": false
+     },
+     {
+      "type": "fadedExample",
+      "prompt": "Compute the effective sample size using the design effect formula when analyzing a single-cell dataset with strong intra-class correlation.",
+      "inputs": {
+       "totalCells": 6000,
+       "donors": 6,
+       "m": 1000,
+       "rho": 0.1
+      },
+      "suppliedSteps": [
+       {
+        "text": "Calculate the design effect using the intra-class correlation rho and cells per donor m, assuming homogeneous correlation within donors.",
+        "name": "designEffect",
+        "expr": "1 + (m - 1) * rho",
+        "value": 100.9
+       }
+      ],
+      "missingSteps": [
+       {
+        "prompt": "Compute the effective sample size n_eff by dividing total cells N by the design effect.",
+        "name": "nEff",
+        "expr": "totalCells / designEffect",
+        "answer": 59.5,
+        "tolerance": 0.05,
+        "unit": "cells"
+       }
+      ],
+      "hints": [
+       "Divide the total number of cells by the design effect calculated in the first step."
+      ],
+      "solution": "With 1,000 cells per donor and an intra-class correlation of 0.1, the design effect is 100.9. Dividing the total 6,000 cells by 100.9 yields an effective sample size of approximately 59.5 independent cell equivalents across all donors.",
+      "followUp": {
+       "type": "check",
+       "prompt": "If you double the cells per donor from 1,000 to 2,000 at the same intra-class correlation rho = 0.1, what happens to the effective sample size n_eff?",
+       "choices": [
+        "It doubles due to collecting twice as many total cells.",
+        "It remains constant as additional cells are redundant.",
+        "It drops by half because cluster sizes increase variance.",
+        "It equals the total number of donors in the study."
+       ],
+       "answer": 1,
+       "feedbackByChoice": [
+        "Not quite. Doubling cells within the same donors increases the design effect proportionally, leaving effective donor information nearly constant.",
+        "Correct. Adding more cells from existing donors yields diminishing returns because the bottleneck is the number of independent donor replicates.",
+        "Not quite. The effective sample size grows slightly or plateaus, but it does not drop by half.",
+        "Not quite. The effective sample size remains somewhat larger than the donor count due to within-donor variance, but it does not equal it."
+       ],
+       "misconception": "More cells means more biological replicates."
+      }
+     },
+     {
+      "type": "check",
+      "prompt": "A researcher wants to maximize statistical power to detect a disease effect across patients. Which experimental design modification adds the most reliable information?",
+      "choices": [
+       "Recruit 6 additional independent donors while maintaining moderate cell counts per donor.",
+       "Sequence 3,000 more cells from each of the existing 3 patients using higher-depth libraries.",
+       "Perform deeper sequencing on the exact same cDNA libraries to eliminate technical zero counts.",
+       "Include more genes in the final differential expression matrix by lowering filtering thresholds."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. Increasing the number of independent biological replicates (donors) directly expands the degrees of freedom for condition-level inference.",
+       "Not quite. Adding more cells from the same donors increases pseudoreplication without providing new independent biological samples.",
+       "Not quite. Deeper sequencing of existing libraries reduces sampling noise but does not resolve donor-level confounding or inter-patient variance.",
+       "Not quite. Lowering filtering thresholds adds low-quality or uninformative genes, increasing multiple testing burden without new biological replicates."
+      ],
+      "misconception": "More cells means more biological replicates."
+     },
+     {
+      "type": "explanation",
+      "status": "established",
+      "text": "Hierarchical mixed models offer an alternative to pseudobulk by modeling cell-level observations directly while incorporating a random intercept for each donor. This approach captures both cell-level variance and donor-level correlation. Benchmarks such as Zimmerman et al. 2021 highlight the statistical power of mixed models, whereas Squair et al. 2021 found that pseudobulk aggregation performed exceptionally well against matched bulk and proteomics ground truth. Despite methodological nuances, both frameworks agree on the fundamental principle: the donor, not the cell, is the true unit of replication.",
+      "terms": [
+       "mixed model",
+       "random intercept",
+       "hierarchical model"
+      ],
+      "deep": true
+     },
+     {
+      "type": "code",
+      "language": "python",
+      "fixture": "toy",
+      "source": "import scipy.stats as stats\n\n# Simulate 2 groups x 3 donors x 200 cells with donor random effects\nnp.random.seed(0)\ndonor_effects = np.random.normal(0, 0.5, 6)\ngroup = np.repeat([0, 1], 3)\ndonor_means = group * 0.2 + donor_effects\n\ncell_data = []\ncell_group = []\nfor d in range(6):\n    cells = np.random.normal(donor_means[d], 1.0, 200)\n    cell_data.extend(cells)\n    cell_group.extend([group[d]] * 200)\n\ncell_data = np.array(cell_data)\ncell_group = np.array(cell_group)\n\n# Naive cell-level t-test vs Donor-mean t-test\np_cell = stats.ttest_ind(cell_data[cell_group==1], cell_data[cell_group==0]).pvalue\ndonor_agg = [cell_data[cell_group==g][d*200:(d+1)*200].mean() for g in [0,1] for d in range(3)]\np_donor = stats.ttest_ind(donor_agg[3:], donor_agg[:3]).pvalue\nprint(f\"Cell p: {p_cell:.2e}, Donor p: {p_donor:.3f}\")",
+      "explain": [
+       "Generates donor-level random effects and a simulated group difference.",
+       "Simulates 200 cells per donor with high within-donor correlation.",
+       "Compares a naive cell-level t-test against a t-test performed on donor aggregates."
+      ],
+      "assumptions": "Assumes normal distributions for donor effects and cell-level noise within donors.",
+      "deep": true
+     }
+    ],
+    "glossary": [
+     {
+      "term": "unit of replication",
+      "definition": "The independent biological entity assigned to a condition or sampled from a population to allow valid statistical generalization."
+     },
+     {
+      "term": "pseudoreplication",
+      "definition": "The error of treating dependent, clustered measurements (such as cells from the same patient) as independent biological replicates."
+     },
+     {
+      "term": "design effect",
+      "definition": "The factor by which the actual variance of an estimate exceeds the variance of a design with truly independent observations."
+     },
+     {
+      "term": "intra-class correlation",
+      "definition": "The proportion of total variance that lies between clusters (such as donors) rather than within clusters (such as cells)."
+     },
+     {
+      "term": "pseudobulk",
+      "definition": "An aggregation method that sums or averages single-cell expression profiles per cell type within each donor before running bulk differential expression tools."
+     },
+     {
+      "term": "biological replicate",
+      "definition": "A parallel experiment using a distinct biological subject, essential for establishing that an effect generalizes beyond specific individuals."
+     }
+    ],
+    "sources": [
+     {
+      "id": "squair2021",
+      "locator": "pseudobulk methods performed best against matched bulk and proteomics ground truth; single-cell methods ignoring replicate variation produced false discoveries"
+     },
+     {
+      "id": "zimmerman2021",
+      "locator": "pseudoreplication inflates type I error; mixed models with donor random effect control error and retain power"
+     },
+     {
+      "id": "crowell2020",
+      "locator": "muscat multi-sample multi-condition analysis frames the sample, not the cell, as the replicate"
+     },
+     {
+      "id": "heumos2023",
+      "locator": "best practices recommend pseudobulk or mixed-model approaches for differential expression across conditions with biological replicates"
+     }
+    ],
+    "paperLinks": [
+     {
+      "concept": "Unit of replication in single-cell differential expression",
+      "evidenceQuestion": "In the methods section, what entity is treated as the sample size (n) for statistical testing between conditions?",
+      "lookFor": [
+       "Whether degrees of freedom are based on the number of donors or the number of cells",
+       "Whether pseudobulk aggregation or mixed models were used to account for donor-level correlation"
+      ]
+     }
+    ],
+    "transfer": {
+     "scenario": "A spatial transcriptomics study compares 4 tumor tissue biopsies against 4 normal tissue biopsies, capturing 12,000 spatial spots total. A spot-level test flags 4,500 differentially expressed genes.",
+     "task": "Determine why this test fails and what the true unit of replication is.",
+     "choices": [
+      "The spot-level test correctly identifies true changes because 12,000 spatial locations provide massive statistical power.",
+      "The spot-level test treats spatially adjacent locations within the same tissue biopsy as independent biological replicates.",
+      "The spot-level test fails because spatial normalization removes all true biological differences between tumor and normal.",
+      "The spot-level test is robust because spatial coordinates replace the need for multiple biological donor samples."
+     ],
+     "answer": 1,
+     "feedbackByChoice": [
+      "Not quite. Large spatial spot counts do not overcome the limitation of having only four tissue biopsy sources.",
+      "Correct. Spots within the same biopsy share microenvironment and patient history, leading to pseudoreplication.",
+      "Not quite. The failure stems from treating correlated spatial locations as independent replicates, not normalization.",
+      "Not quite. Spatial coordinates capture intra-sample variation but cannot substitute for independent biological donors."
+     ],
+     "explanation": "Just like single-cell profiles, spatial transcriptomics spots from the same tissue section are correlated. Treating them as independent replicates leads to pseudoreplication.",
+     "rubric": [
+      "Identifies the tissue biopsy as the true unit of replication",
+      "Recognizes that spatial spots within a biopsy are correlated",
+      "Explains that spot-level p-values are inflated by pseudoreplication"
+     ]
+    },
+    "applyToWork": {
+     "prompt": "Think about the last single-cell or multiomic dataset you analyzed where conditions were compared across samples.",
+     "options": [
+      "Did you aggregate cells into pseudobulk profiles per donor before running differential expression?",
+      "Did your p-values or significant gene counts seem suspiciously large given your number of patients?",
+      "Did your model include donor-level random effects or hierarchical structures to absorb patient variation?"
+     ],
+     "suggestedCheck": "Check your analysis code to verify whether statistical tests were run on individual cells or aggregated donor pseudobulks.",
+     "expectedObservation": "If aggregated properly, false discoveries will be controlled. If run on raw cells, thousands of genes will appear significant due to pseudoreplication.",
+     "caveats": [
+      "Pseudobulk collapses within-donor cell heterogeneity, so you miss cell-state proportion changes if not explicitly tested."
+     ]
+    },
+    "teachBack": {
+     "prompt": "Explain to a colleague why running a t-test or Wilcoxon test directly on 10,000 single cells from 3 patients and 3 controls yields thousands of false positives.",
+     "referenceAnswer": "Standard statistical tests assume independent observations. Cells from the same donor share genetic and environmental backgrounds, making them highly correlated. Treating them as independent units (pseudoreplication) artificially inflates sample size, shrinking standard errors and producing massive false discoveries.",
+     "essentialPoints": [
+      "Unit of replication is the donor, not the cell",
+      "Intra-donor correlation violates independence assumptions",
+      "Pseudoreplication shrinks standard errors and inflates false positives"
+     ]
+    },
+    "reviewItems": [
+     {
+      "skill": "pseudoreplication",
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "What is the true unit of replication in a clinical single-cell cohort comparing patients and controls?",
+      "choices": [
+       "The individual biological donor or patient from whom samples are drawn.",
+       "The individual single cell isolated and sequenced in the experiment.",
+       "The total number of unique transcripts detected across all runs.",
+       "The specific sequencing batch used for library preparation steps."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. The donor is the entity independently assigned or sampled.",
+       "Not quite. Cells from the same donor share background and are correlated.",
+       "Not quite. Transcripts are measurement readouts, not experimental units.",
+       "Not quite. Batches introduce technical noise, but the biological replicate is the donor."
+      ],
+      "explanation": "In clinical studies, generalization targets new patients, making the donor the true unit of replication.",
+      "id": "u05-01:r1"
+     },
+     {
+      "skill": "pseudoreplication",
+      "kind": "apply",
+      "difficulty": 2,
+      "prompt": "You have 4 patients and 4 controls, with 500 cells per donor. You run a cell-level test and get 2,500 significant genes. What is the most appropriate next step to correct pseudoreplication?",
+      "choices": [
+       "Sum or average transcript counts per cell type for each donor to create pseudobulk profiles.",
+       "Filter out cells with low UMI counts to reduce the total number of observations in the cell test.",
+       "Apply a harsher multiple testing correction threshold like Bonferroni on the cell-level p-values.",
+       "Multiply the cell-level p-values by the number of cells per donor to restore statistical balance."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. Pseudobulk aggregation restores correct false-positive control by testing at the donor level.",
+       "Not quite. Filtering low-count cells does not resolve the underlying dependency among cells from a donor.",
+       "Not quite. Multiple testing corrections adjust for gene count, not the violated independence of cells.",
+       "Not quite. Arbitrary scaling of p-values does not fix the underlying design effect from correlated cells."
+      ],
+      "explanation": "Aggregating data to the donor level via pseudobulk aligns the test unit with the true biological replicate.",
+      "id": "u05-01:r2"
+     },
+     {
+      "skill": "pseudoreplication",
+      "kind": "transfer",
+      "difficulty": 2,
+      "prompt": "A researcher analyzes 5 mouse models of a disease versus 5 wild-type mice, profiling 20,000 nuclei across all animals. They run a Wilcoxon test on nuclei and claim a massive transcriptional shift. Why is this claim vulnerable?",
+      "choices": [
+       "Nuclei from the same mouse share genetic and environmental backgrounds, creating severe pseudoreplication.",
+       "Sequencing 20,000 nuclei introduces technical artifacts that completely mask true biological variance.",
+       "Wild-type mice lack the baseline variation required to perform standard non-parametric tests.",
+       "Wilcoxon tests cannot handle count data from single-nucleus RNA sequencing without log transformation."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. Grouping nuclei by animal rather than treating animals as replicates inflates significance.",
+       "Not quite. While depth varies, the main statistical flaw is treating nuclei as independent samples.",
+       "Not quite. Baseline variation exists; the issue is how individual samples are pooled and tested.",
+       "Not quite. Wilcoxon tests can be applied to continuous values, but cell-level testing violates independence."
+      ],
+      "explanation": "Whether cells or nuclei, multiple observations per animal share animal-level variance and must be aggregated or modeled hierarchically.",
+      "id": "u05-01:r3"
+     },
+     {
+      "skill": "pseudoreplication",
+      "kind": "critique",
+      "difficulty": 3,
+      "prompt": "A paper states: 'We analyzed 15,000 cells from 2 patients, ensuring high statistical power with a p-value below 10^-5 for our key markers.' What is the primary statistical flaw in this statement?",
+      "choices": [
+       "The large number of cells comes from only two patients, so low p-values reflect pseudoreplication.",
+       "Two patients provide sufficient biological variance, but 15,000 cells is too small for robust power.",
+       "The p-value threshold of 10^-5 is too lenient for single-cell data with high dropout rates.",
+       "Patient-level studies require at least 100 individuals before any statistical test can be valid."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. Two donors provide zero degrees of freedom for patient-level variance; the p-values are artifacts.",
+       "Not quite. Two patients provide an inadequate sample size for biological replication regardless of cell count.",
+       "Not quite. The issue is pseudoreplication from correlated cells, not the numerical p-value cutoff chosen.",
+       "Not quite. While more patients are ideal, the fatal flaw is treating cells as independent experimental units."
+      ],
+      "explanation": "Two biological replicates cannot support generalizable clinical claims, regardless of how many cells are sampled from them.",
+      "id": "u05-01:r4"
+     },
+     {
+      "skill": "pseudoreplication",
+      "kind": "diagnose",
+      "difficulty": 3,
+      "prompt": "Your collaborator insists that running cell-level tests is fine because they include donor ID as a covariate in a linear model. What is the limitation of this approach in standard single-cell pipelines?",
+      "choices": [
+       "Standard linear models on cells treat donor ID as a fixed effect, which still ignores intra-class correlation and errors.",
+       "Adding donor ID as a fixed covariate completely removes all biological signal associated with the disease condition.",
+       "Linear models cannot process single-cell matrices because the high frequency of zeros violates normality assumptions.",
+       "Donor ID covariates only work when cell counts are perfectly balanced across all patients and control participants."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. Treating donor as a fixed effect on thousands of cells still leads to pseudoreplication; mixed models or pseudobulk are needed.",
+       "Not quite. Covariates capture mean shifts, but they do not account for the variance inflation caused by cell-level correlation.",
+       "Not quite. Zero inflation affects distributions, but the core failure of cell-level models is ignored correlation structures.",
+       "Not quite. Balance is helpful but not strictly required; the main issue is treating cells as independent units of error."
+      ],
+      "explanation": "Fixed-effect covariates do not properly weight the hierarchical variance structure of cells nested within donors, requiring random effects or pseudobulk.",
+      "id": "u05-01:r5"
+     }
+    ]
+   }
+  }
  },
- "status": "new"
+ "attempts": {
+  "draft": 1,
+  "items": 1,
+  "critique": 1,
+  "repair": 1
+ },
+ "status": "published",
+ "problems": [],
+ "published": "2026-12-28"
 }

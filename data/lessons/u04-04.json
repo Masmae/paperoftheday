@@ -1,0 +1,542 @@
+{
+ "schema": 1,
+ "id": "u04-04",
+ "version": 1,
+ "title": "Does normalization remove biology?",
+ "question": "Two cells have different library sizes. Which differences should your model preserve?",
+ "objective": "Given two cells and their counts, distinguish a depth difference from a change in relative abundance, and explain what total-count normalization cannot recover.",
+ "skills": [
+  "normalization",
+  "representation-choice"
+ ],
+ "prerequisites": [
+  "u01-01"
+ ],
+ "minutes": 8,
+ "opening": {
+  "scenario": "Two single cells are sequenced with different sequencing depths. Cell A yields 2,000 total UMIs (gene X: 20 counts, gene Y: 40 counts), while Cell B yields 8,000 total UMIs (gene X: 80 counts, gene Y: 40 counts).",
+  "data": {
+   "illustrative": true,
+   "columns": [
+    "Cell",
+    "Total UMIs",
+    "Gene X Count",
+    "Gene Y Count"
+   ],
+   "rows": [
+    [
+     "Cell A",
+     2000,
+     20,
+     40
+    ],
+    [
+     "Cell B",
+     8000,
+     80,
+     40
+    ]
+   ]
+  },
+  "prediction": {
+   "prompt": "Which gene shows stronger evidence of a true change in relative abundance between Cell A and Cell B?",
+   "choices": [
+    "Gene X shows a strong change because its absolute count quadrupled.",
+    "Gene Y shows a strong change because its relative share dropped fourfold.",
+    "Both genes show equal evidence of biological regulation across cells.",
+    "Neither gene shows evidence because total library size is uninformative."
+   ],
+   "answer": 1,
+   "feedbackByChoice": [
+    "Not quite. You treated the raw count increase as absolute, ignoring the fourfold difference in total sequencing depth between the two cells.",
+    "Correct. Gene X maintains an identical 1% share of each library (20/2000 vs 80/8000), whereas Gene Y's share falls from 2% to 0.5% (40/2000 vs 40/8000).",
+    "Not quite. Gene X's proportion remains constant relative to library size, while Gene Y's proportion changes significantly.",
+    "Not quite. Library size differences alter observed counts, making relative proportions the critical metric for comparison here."
+   ],
+   "misconception": "Treating raw sequencing counts as absolute molecular abundances without accounting for library size."
+  }
+ },
+ "blocks": [
+  {
+   "type": "explanation",
+   "status": "established",
+   "text": "An observed UMI count $X_{ig}$ is not an absolute molecular census of a cell. It depends on capture efficiency, reverse transcription, sequencing depth, and sampling noise. A standard measurement model writes the expected count as $E[X_{ig}] = s_i q_{ig}$, where $s_i$ is a cell-specific scaling factor and $q_{ig}$ is the underlying relative expression quantity. From count matrices alone, $s_i$ and the global level of $q_i$ are fundamentally non-identifiable without external spike-ins or assumptions. Furthermore, total mRNA scales with cell volume through global transcriptional mechanisms (Padovan-Merhar et al. 2015), meaning a larger library size often reflects true biological variation in cell size rather than pure technical artifact. Total-count normalization scales every cell to a common sum, converting raw counts into estimated relative abundances.",
+   "terms": [
+    "library size",
+    "non-identifiability",
+    "total-count normalization"
+   ],
+   "deep": false
+  },
+  {
+   "type": "explanation",
+   "status": "empirical",
+   "text": "Because total-count normalization forces all cells to share a fixed total sum, it removes any global difference in total counts regardless of its biological or technical origin. If a cell genuinely contains four times more RNA with every gene scaled proportionally, normalization erases this global shift, making the scaled profile identical to a smaller cell's profile. Moreover, compositional effects arise because relative shares must sum to a constant: an absolute increase in a few highly expressed genes automatically depresses the apparent share of every other gene, even if their absolute molecular numbers remain completely unchanged. To address the fact that count variance grows with the mean, researchers frequently apply a log transformation like $\\log(1 + X')$. While this compresses large values for visualization, it does not guarantee constant variance, leaving residual depth dependence for highly expressed genes (Hafemeister & Satija 2019).",
+   "terms": [
+    "compositional effect",
+    "variance stabilization",
+    "compositional bias"
+   ],
+   "deep": false
+  },
+  {
+   "type": "explanation",
+   "status": "assumption",
+   "text": "The choice of expression representation must strictly match the architectural assumptions of your downstream model. Count-likelihood models, such as negative binomial formulations used in scVI, explicitly model sequencing depth and library size within their internal latent space; consequently, they expect unnormalized raw counts as direct input. Conversely, linear dimension reduction methods like PCA and many distance-based clustering algorithms expect continuous, variance-stabilized matrices, making log-transformed normalized counts appropriate. Preserving raw counts in a separate AnnData layer ensures you preserve the discrete count distribution required by probabilistic count models while still facilitating downstream exploratory analysis and visualization.",
+   "terms": [
+    "count likelihood",
+    "representation choice",
+    "layer"
+   ],
+   "deep": false
+  },
+  {
+   "type": "diagram",
+   "template": "scatter",
+   "data": {
+    "dataset": "pbmc3k",
+    "key": "meanvar"
+   },
+   "caption": "Mean-variance relationships across raw counts, CP10k, and log1p in pbmc3k data showing varying overdispersion.",
+   "alt": "Scatter plot showing the relationship between gene mean and variance across different transformations."
+  },
+  {
+   "type": "workedExample",
+   "title": "Normalizing Cell Counts to Counts Per 10k (CP10k)",
+   "dataset": "illustrative",
+   "inputs": {
+    "cell_a_total": 2000,
+    "cell_a_gene_x": 20,
+    "cell_a_gene_y": 40,
+    "cell_b_total": 8000,
+    "cell_b_gene_x": 80,
+    "cell_b_gene_y": 40,
+    "target_sum": 10000
+   },
+   "steps": [
+    {
+     "text": "Compute the normalized value for Gene X in Cell A by scaling its count to the target sum.",
+     "name": "norm_a_x",
+     "expr": "target_sum * cell_a_gene_x / cell_a_total",
+     "value": 100
+    },
+    {
+     "text": "Compute the normalized value for Gene Y in Cell A relative to the target sum.",
+     "name": "norm_a_y",
+     "expr": "target_sum * cell_a_gene_y / cell_a_total",
+     "value": 200
+    },
+    {
+     "text": "Compute the normalized value for Gene X in Cell B relative to the target sum.",
+     "name": "norm_b_x",
+     "expr": "target_sum * cell_b_gene_x / cell_b_total",
+     "value": 100
+    },
+    {
+     "text": "Compute the normalized value for Gene Y in Cell B relative to the target sum.",
+     "name": "norm_b_y",
+     "expr": "target_sum * cell_b_gene_y / cell_b_total",
+     "value": 50
+    }
+   ],
+   "result": "After scaling to 10k libraries, Cell A has 100 units of Gene X and 200 units of Gene Y, while Cell B has 100 units of Gene X and 50 units of Gene Y.",
+   "interpretation": "Total-count normalization places cells on a shared relative scale. It reveals that Gene Y occupies a fourfold smaller share of Cell B's library compared to Cell A, but this transformation does not test statistical significance or establish absolute molecular numbers."
+  },
+  {
+   "type": "fadedExample",
+   "prompt": "Calculate the normalized expression value for Gene Z in Cell D, given its library size and raw count.",
+   "inputs": {
+    "cell_c_total": 4000,
+    "cell_c_z": 12,
+    "cell_d_total": 10000,
+    "cell_d_z": 15,
+    "target_sum": 10000
+   },
+   "suppliedSteps": [
+    {
+     "text": "Compute Cell C's normalized value for Gene Z scaled to 10,000 total counts.",
+     "name": "norm_c_z",
+     "expr": "target_sum * cell_c_z / cell_c_total",
+     "value": 30
+    }
+   ],
+   "missingSteps": [
+    {
+     "prompt": "Compute Cell D's normalized value for Gene Z scaled to 10,000 total counts.",
+     "name": "norm_d_z",
+     "expr": "target_sum * cell_d_z / cell_d_total",
+     "answer": 15,
+     "tolerance": 0.02,
+     "unit": "CP10k"
+    }
+   ],
+   "hints": [
+    "Multiply the raw count of Gene Z in Cell D by 10,000 and divide by Cell D's total UMI count."
+   ],
+   "solution": "Cell D has 15 raw counts out of 10,000 total UMIs. Multiplying by 10,000 yields 15 CP10k units, whereas Cell C yields 30 CP10k units.",
+   "followUp": {
+    "prompt": "Can you conclude from these normalized values alone that Gene Z was biologically downregulated in Cell D?",
+    "choices": [
+     "Yes, because Cell D's normalized value is half that of Cell C.",
+     "No, because comparing single unreplicated cells cannot establish regulation.",
+     "Yes, provided that log transformation has successfully stabilized variance.",
+     "No, because raw counts must always be analyzed with linear regression first."
+    ],
+    "answer": 1,
+    "feedbackByChoice": [
+     "Not quite. A difference in relative proportions between two unreplicated cells does not establish a true biological downregulation.",
+     "Correct. Comparing shares across two cells without replicates cannot distinguish biological regulation from technical or compositional variation.",
+     "Not quite. Variance stabilization does not replace biological replication or prove downregulation.",
+     "Not quite. The limitation stems from comparing unreplicated shares and unaddressed technical factors, not the absence of linear regression."
+    ],
+    "misconception": "Interpreting normalized single-cell expression differences between isolated cells as definitive biological regulation."
+   }
+  },
+  {
+   "type": "check",
+   "prompt": "Suppose Cell B truly contains four times as much total RNA as Cell A, and every gene's absolute molecule count is scaled up proportionally. What happens after total-count normalization?",
+   "choices": [
+    "The global increase disappears and both normalized profiles become identical.",
+    "The global increase is preserved as an absolute scaling factor in the data.",
+    "The variance of highly expressed genes becomes completely stabilized to zero.",
+    "The compositional effect is eliminated, revealing true absolute expression."
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Correct. Total-count normalization forces every cell to sum to the same target, erasing any proportional global increase.",
+    "Not quite. Total-count normalization explicitly divides out total library size, destroying absolute global scaling differences.",
+    "Not quite. Normalization scales counts but does not eliminate variance or make it zero.",
+    "Not quite. Normalization introduces or exposes compositional dependencies rather than eliminating compositional effects."
+   ],
+   "misconception": "Believing that total-count normalization preserves global biological differences in total RNA content."
+  },
+  {
+   "type": "code",
+   "language": "python",
+   "fixture": "pbmc3k",
+   "source": "import numpy as np\nimport scanpy as sc\nadata.layers['counts'] = adata.X.copy()\nsc.pp.normalize_total(adata, target_sum=1e4)\nsc.pp.log1p(adata)\nprint(adata.layers['counts'][0, 0], np.expm1(adata.X[0, 0]))",
+   "explain": [
+    "Store a deep copy of the raw unnormalized count matrix in a dedicated AnnData layer.",
+    "Normalize total counts per cell to a target sum of 10,000 (CP10k).",
+    "Apply the natural logarithm with a pseudocount of 1 to the normalized matrix.",
+    "Print the original raw count alongside the exponentiated value to verify raw counts remain intact."
+   ],
+   "assumptions": "Assumes an input AnnData object containing raw integer UMI counts in `adata.X`.",
+   "deep": true,
+   "expectedOutput": "0.0 0.0",
+   "verified": {
+    "ok": true,
+    "digest": "a23e01e9969cd4c5",
+    "at": "2026-12-28T07:58:07+00:00",
+    "fixture": "pbmc3k",
+    "versions": {
+     "python": "3.12.16",
+     "numpy": "2.5.5",
+     "scipy": "1.18.1",
+     "pandas": "3.1.2",
+     "anndata": "0.13.5",
+     "scanpy": "1.12.6",
+     "sklearn": "1.10.0"
+    },
+    "matchedWriter": false
+   }
+  }
+ ],
+ "transfer": {
+  "scenario": "Two spatial transcriptomics capture spots are analyzed. Spot A yields 5,000 total UMIs (Gene ABC: 50 counts, Gene XYZ: 100 counts), while Spot B yields 10,000 total UMIs (Gene ABC: 100 counts, Gene XYZ: 100 counts).",
+  "task": "Determine which gene shows a change in relative abundance between Spot A and Spot B.",
+  "choices": [
+   "Gene ABC shows a true change because its absolute molecular count doubled across spots.",
+   "Gene XYZ shows a relative share drop because its proportion halved relative to total depth.",
+   "Both genes exhibit equal evidence of biological regulation because their absolute sums vary.",
+   "Neither gene exhibits a relative shift because spatial capture efficiency remains constant."
+  ],
+  "answer": 1,
+  "feedbackByChoice": [
+   "Not quite. You treated the raw count increase as absolute, ignoring the twofold increase in sequencing depth.",
+   "Correct. Gene ABC maintains a constant 1% share of each spot, whereas Gene XYZ's share drops from 2% to 1%.",
+   "Not quite. Gene ABC maintains a constant proportional share, while Gene XYZ changes its share significantly.",
+   "Not quite. Library size differences alter observed counts, making relative proportions critical here."
+  ],
+  "explanation": "Total-count normalization reveals that proportions matter: Gene ABC keeps its relative share constant while Gene XYZ's share drops due to the doubled depth.",
+  "rubric": [
+   "Identifies that Gene ABC has a constant proportional share.",
+   "Recognizes that Gene XYZ's relative share decreases as depth doubles.",
+   "Explains that total-count normalization exposes these proportional shifts."
+  ]
+ },
+ "applyToWork": {
+  "prompt": "Think about your most recent single-cell or multiomic dataset where you applied normalization or fed counts into a deep learning model.",
+  "options": [
+   "Did you feed raw counts or normalized counts into your latent variable models like scVI?",
+   "Did your normalization step inadvertently wipe out meaningful biological cell-size scaling?",
+   "Did you preserve raw counts in a separate layer for count-likelihood formulations?"
+  ],
+  "suggestedCheck": "Inspect your AnnData object layers to confirm that raw unpreserved counts are safely stored alongside normalized/transformed layers.",
+  "expectedObservation": "If set up correctly, count-based probabilistic models access raw integer counts, while visualization layers use log-transformed normalized values.",
+  "caveats": [
+   "Over-normalization can strip global physiological scaling factors linked to cell volume.",
+   "Using log-transformed values in count-likelihood models violates noise distribution assumptions."
+  ]
+ },
+ "teachBack": {
+  "prompt": "Explain to a computational biology colleague why total-count normalization can erase biological signals and why probabilistic models require raw counts.",
+  "referenceAnswer": "Total-count normalization scales every cell to a fixed sum, which removes global biological shifts in RNA content alongside technical depth variation. Probabilistic models like negative binomial architectures explicitly parameterize sequencing depth within their likelihood functions, requiring discrete raw counts rather than scaled or transformed values.",
+  "essentialPoints": [
+   "Total-count normalization removes global differences in total counts, masking true cell-size biology.",
+   "Compositional effects distort relative shares when dominant genes change.",
+   "Probabilistic count models require raw integer counts to properly model variance and depth parameters."
+  ]
+ },
+ "reviewItems": [
+  {
+   "skill": "normalization",
+   "kind": "recall",
+   "difficulty": 1,
+   "prompt": "What does total-count normalization force every cell to share?",
+   "choices": [
+    "A uniform total sum of expression values across all measured genes.",
+    "A fixed variance across all highly expressed genes in the dataset.",
+    "An identical capture efficiency and reverse transcription rate.",
+    "A zero-centered distribution for downstream principal components."
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Correct. Total-count normalization scales every cell to a common sum.",
+    "Not quite. Normalization scales sums, it does not enforce constant gene variance.",
+    "Not quite. Normalization adjusts observed counts mathematically, not capture efficiency.",
+    "Not quite. Zero-centering is a feature of scaling or mean subtraction, not total-count normalization."
+   ],
+   "explanation": "Total-count normalization forces all cells to share a fixed total sum, converting raw counts into estimated relative abundances.",
+   "id": "u04-04:r1"
+  },
+  {
+   "skill": "normalization",
+   "kind": "apply",
+   "difficulty": 2,
+   "prompt": "Cell A has 1,000 total UMIs and 10 counts for Gene G. Cell B has 4,000 total UMIs and 40 counts for Gene G. What are their CP10k values (target sum = 10,000)?",
+   "choices": [
+    "Cell A is 100 CP10k and Cell B is 100 CP10k units.",
+    "Cell A is 100 CP10k and Cell B is 400 CP10k units.",
+    "Cell A is 400 CP10k and Cell B is 100 CP10k units.",
+    "Cell A is 40 CP10k and Cell B is 160 CP10k units."
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Correct. Both cells have an identical relative proportion of 1% (10/1000 and 40/4000), yielding 100 CP10k each.",
+    "Not quite. You scaled Cell B incorrectly; its relative proportion remains identical to Cell A.",
+    "Not quite. You inverted the ratios between library size and raw counts.",
+    "Not quite. Check the arithmetic: multiplying the proportion by 10,000 gives 100 for both cells."
+   ],
+   "explanation": "Both cells maintain an identical relative proportion (1%), so their normalized CP10k values are equal despite different sequencing depths.",
+   "id": "u04-04:r2"
+  },
+  {
+   "skill": "normalization",
+   "kind": "transfer",
+   "difficulty": 3,
+   "prompt": "If a biological condition causes all cells to double their total transcript output, how does total-count normalization affect this global change?",
+   "choices": [
+    "It preserves the global change by scaling up all downstream latent dimensions.",
+    "It completely erases the global shift by forcing all cells to a shared sum.",
+    "It corrects for the variance inflation without altering the mean expression levels.",
+    "It converts the absolute increase into a linear component for downstream PCA."
+   ],
+   "answer": 1,
+   "feedbackByChoice": [
+    "Not quite. Total-count normalization divides out total library size, destroying absolute global scales.",
+    "Correct. Forcing all cells to a fixed sum erases global shifts regardless of whether they are biological or technical.",
+    "Not quite. Total-count normalization does not stabilize variance or correct variance inflation.",
+    "Not quite. Normalization alters proportions but does not preserve absolute global increases for PCA."
+   ],
+   "explanation": "Total-count normalization forces a common sum, thereby destroying global differences in total RNA content.",
+   "id": "u04-04:r3"
+  },
+  {
+   "skill": "normalization",
+   "kind": "critique",
+   "difficulty": 2,
+   "prompt": "A researcher claims that total-count normalization eliminates compositional bias. Why is this statement flawed?",
+   "choices": [
+    "Normalization forces constant variance, which actually introduces compositional bias.",
+    "Forced constant sums mean that dominant genes still artificially depress other shares.",
+    "Scaling cells to a fixed sum removes capture efficiency differences, not composition.",
+    "Compositional bias only affects bulk RNA-seq and vanishes in single-cell data."
+   ],
+   "answer": 1,
+   "feedbackByChoice": [
+    "Not quite. Variance stabilization addresses variance, but compositional bias stems from constant sum constraints.",
+    "Correct. Because relative shares must sum to a constant, an absolute increase in dominant genes depresses every other share.",
+    "Not quite. Capture efficiency is part of what normalization attempts to correct, but compositional constraints remain.",
+    "Not quite. Compositional bias is inherent to relative data and affects single-cell measurements severely."
+   ],
+   "explanation": "Constant sum constraints create compositional effects where changes in one gene automatically alter the apparent shares of others.",
+   "id": "u04-04:r4"
+  },
+  {
+   "skill": "representation-choice",
+   "kind": "recall",
+   "difficulty": 1,
+   "prompt": "Why do count-likelihood models like scVI expect raw unnormalized counts as input?",
+   "choices": [
+    "They explicitly model sequencing depth and library size within their latent space.",
+    "They require log-transformed variance-stabilized matrices to compute distances.",
+    "They automatically discard zero counts to prevent numerical instability issues.",
+    "They replace discrete count distributions with continuous Gaussian approximations."
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Correct. Probabilistic count models explicitly parameterize sequencing depth and library size internally.",
+    "Not quite. Log transformation destroys integer count distributions required by count models.",
+    "Not quite. Zero counts carry vital information in single-cell models and are not discarded.",
+    "Not quite. They use discrete distributions like negative binomial rather than Gaussian approximations."
+   ],
+   "explanation": "Count-likelihood models explicitly incorporate sequencing depth parameters, requiring discrete raw counts rather than normalized values.",
+   "id": "u04-04:r5"
+  },
+  {
+   "skill": "representation-choice",
+   "kind": "apply",
+   "difficulty": 2,
+   "prompt": "You are building a pipeline that feeds data into a standard Euclidean distance-based clustering algorithm. Which representation should you use?",
+   "choices": [
+    "Raw integer counts stored in the primary expression matrix slot.",
+    "Log-transformed normalized counts to stabilize the variance.",
+    "Binomial probability parameters estimated from sequencing depth.",
+    "Unscaled library size factors combined with raw UMI counts."
+   ],
+   "answer": 1,
+   "feedbackByChoice": [
+    "Not quite. Raw counts retain extreme mean-variance coupling that distorts Euclidean distances.",
+    "Correct. Distance-based algorithms expect continuous, variance-stabilized matrices like log-transformed normalized counts.",
+    "Not quite. Binomial parameters are used in specialized count models, not standard distance clustering.",
+    "Not quite. Unscaled raw counts will cause depth-driven artifacts to dominate distance metrics."
+   ],
+   "explanation": "Distance-based clustering methods require continuous, variance-stabilized representations to prevent library size from dominating distance calculations.",
+   "id": "u04-04:r6"
+  },
+  {
+   "skill": "representation-choice",
+   "kind": "diagnose",
+   "difficulty": 3,
+   "prompt": "A colleague feeds CP10k log-transformed data into a negative binomial count-likelihood model and gets distorted variance estimates. What went wrong?",
+   "choices": [
+    "The model expects raw integer counts to parameterize its internal depth scaling.",
+    "The log transformation removed all zero values required for the likelihood function.",
+    "The CP10k normalization artificially inflated the sample size beyond model capacity.",
+    "The linear scaling factor violated the assumption of Gaussian error distributions."
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Correct. Negative binomial count models require integer raw counts to model depth and overdispersion properly.",
+    "Not quite. Log1p retains zero values, but continuous scaled values violate count distribution assumptions.",
+    "Not quite. Normalization scales values but does not alter sample size dimensions.",
+    "Not quite. Negative binomial models do not assume Gaussian error distributions."
+   ],
+   "explanation": "Feeding normalized and transformed continuous values into a count-likelihood model breaks its internal depth-parameterization assumptions.",
+   "id": "u04-04:r7"
+  },
+  {
+   "skill": "representation-choice",
+   "kind": "transfer",
+   "difficulty": 2,
+   "prompt": "When storing multi-layer AnnData objects for a hybrid analysis pipeline, what is the best practice for expression representation?",
+   "choices": [
+    "Overwrite the primary matrix with log-transformed counts to save memory.",
+    "Keep raw integer counts in a separate layer and normalized data in the main slot.",
+    "Discard raw counts once normalization coefficients are successfully computed.",
+    "Store only variance-stabilized residuals to optimize downstream clustering."
+   ],
+   "answer": 1,
+   "feedbackByChoice": [
+    "Not quite. Overwriting raw counts prevents you from using probabilistic count models later.",
+    "Correct. Preserving raw integer counts in a dedicated layer ensures compatibility with count-likelihood models while allowing normalized data in the main slot.",
+    "Not quite. Discarding raw counts permanently limits your ability to run count-based generative models.",
+    "Not quite. Residuals are useful for specific linear models but should not replace raw counts."
+   ],
+   "explanation": "Maintaining raw counts in a separate AnnData layer preserves discrete count distributions for probabilistic models while supporting exploratory visualization.",
+   "id": "u04-04:r8"
+  }
+ ],
+ "glossary": [
+  {
+   "term": "library size",
+   "definition": "The total number of UMI counts or reads captured and sequenced in an individual cell."
+  },
+  {
+   "term": "total-count normalization",
+   "definition": "A scaling procedure that divides each cell's counts by its total library size and multiplies by a constant."
+  },
+  {
+   "term": "compositional effect",
+   "definition": "An artifact where changes in the relative abundance of a few genes alter the calculated shares of all other genes."
+  },
+  {
+   "term": "non-identifiability",
+   "definition": "A statistical condition where multiple distinct parameter combinations yield identical likelihoods from observed data."
+  },
+  {
+   "term": "variance stabilization",
+   "definition": "A mathematical transformation designed to make the variance of a variable independent of its mean."
+  }
+ ],
+ "sources": [
+  {
+   "id": "padovan2015",
+   "title": "Padovan-Merhar et al. (2015) Single mammalian cells compensate for differences in cellular volume and DNA copy number through independent global transcriptional mechanisms. Molecular Cell 58:339–352",
+   "url": "https://doi.org/10.1016/j.molcel.2015.03.005",
+   "locator": "Total mRNA per cell scales with cell volume via global transcription"
+  },
+  {
+   "id": "hafemeister2019",
+   "title": "Hafemeister & Satija (2019) Normalization and variance stabilization of single-cell RNA-seq data using regularized negative binomial regression. Genome Biology 20:296",
+   "url": "https://doi.org/10.1186/s13059-019-1874-1",
+   "locator": "Log-normalization leaves dependence of variance on depth for highly expressed genes"
+  },
+  {
+   "id": "scvi-docs",
+   "title": "scvi-tools documentation: scVI user guide",
+   "url": "https://docs.scvi-tools.org/en/stable/user_guide/models/scvi.html",
+   "locator": "scVI models raw UMI counts with count likelihood and expects unnormalized counts"
+  },
+  {
+   "id": "ahlmann2023",
+   "title": "Ahlmann-Eltze & Huber (2023) Comparison of transformations for single-cell RNA-seq data. Nature Methods 20:665–672",
+   "url": "https://doi.org/10.1038/s41592-023-01814-1",
+   "locator": "Shifted logarithm followed by PCA performed as well as complex alternatives"
+  }
+ ],
+ "paperLinks": [
+  {
+   "concept": "Count-based vs normalized model inputs",
+   "evidenceQuestion": "Does the model take raw integer counts as input or log-normalized expression values?",
+   "lookFor": [
+    "Explicit mention of input AnnData layers",
+    "Use of count likelihoods like negative binomial",
+    "Handling of library size as an explicit covariate or latent variable"
+   ]
+  }
+ ],
+ "meta": {
+  "created": "2026-12-28",
+  "models": {
+   "draft": "gemini-3.5-flash-lite",
+   "items": "gemini-3.5-flash-lite",
+   "critique": "gemini-3.5-flash-lite",
+   "repair": "gemini-3.5-flash-lite"
+  },
+  "numeric": {
+   "ok": true,
+   "checked": 6
+  },
+  "critique": {
+   "verdict": "repair",
+   "summary": "The lesson features a prohibited source ID tag in the text and an unbalanced multiple-choice option length in the faded example follow-up.",
+   "issues": 2,
+   "repaired": true
+  },
+  "warnings": [
+   "an explanation says \"guarantee\": is it literally true?"
+  ]
+ }
+}
