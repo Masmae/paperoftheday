@@ -93,6 +93,7 @@ export const close = (computed, claimed, rel = 0.01) =>
 function checkSteps(steps, scope, where, out) {
   (steps ?? []).forEach((s, i) => {
     if (s?.expr == null) return;
+    if (/^\s*[A-Za-z_]\w*\s*$/.test(s.expr) && s.expr.trim() in scope) out.push(`${where}[${i}]: only restates ${s.expr.trim()}; every computed step should compute something`);
     try {
       const v = evaluate(s.expr, scope);
       if (!close(v, s.value)) out.push(`${where}[${i}]: ${s.expr} = ${round(v)}, but the step says ${s.value}`);
@@ -115,15 +116,17 @@ export function checkNumbers(doc) {
     if (b.type === "workedExample") {
       const scope = { ...(b.inputs ?? {}) };
       const n = (b.steps ?? []).filter((s) => s.expr != null).length;
-      if (!n) problems.push(`${where}: the worked example has no computed steps (expr and value)`);
+      if (n < 2) problems.push(`${where}: the worked example needs at least 2 computed steps (expr and value)`);
       checked += n;
       checkSteps(b.steps, scope, `${where}.steps`, problems);
     } else if (b.type === "fadedExample") {
       const scope = { ...(b.inputs ?? {}) };
       checked += (b.suppliedSteps ?? []).filter((s) => s.expr != null).length;
       checkSteps(b.suppliedSteps, scope, `${where}.suppliedSteps`, problems);
+      const given = new Set((b.suppliedSteps ?? []).map((s) => String(s.expr ?? "").replace(/\s/g, "")));
       (b.missingSteps ?? []).forEach((m, j) => {
         checked++;
+        if (given.has(String(m.expr ?? "").replace(/\s/g, ""))) problems.push(`${where}.missingSteps[${j}]: the same computation is already supplied; ask for the next step instead`);
         try {
           const v = evaluate(m.expr, scope);
           if (!close(v, m.answer)) problems.push(`${where}.missingSteps[${j}]: ${m.expr} = ${round(v)}, but the answer says ${m.answer}`);
@@ -133,6 +136,40 @@ export function checkNumbers(doc) {
     }
   });
   return { ok: problems.length === 0, checked, problems };
+}
+
+/**
+ * Real numbers quoted in tables: every number in a table whose source is a dataset (opening data and
+ * table diagrams) must appear in that dataset's file, up to the rounding written. `datasets` is
+ * { id → parsed JSON }. Returns problems as strings.
+ */
+export function checkDataNumbers(doc, datasets) {
+  const problems = [];
+  const numbers = new Map();
+  const all = (id) => {
+    if (!numbers.has(id)) {
+      const out = [];
+      const walk = (v) => { if (typeof v === "number") out.push(v); else if (v && typeof v === "object") Object.values(v).forEach(walk); };
+      walk(datasets[id]);
+      numbers.set(id, out);
+    }
+    return numbers.get(id);
+  };
+  const tables = [["opening.data", doc.opening?.data], ...(doc.blocks ?? []).map((b, i) => [`blocks[${i}].data`, b.type === "diagram" && b.template === "table" ? b.data : null])];
+  for (const [where, t] of tables) {
+    const id = t?.source && Object.keys(datasets).find((d) => String(t.source).startsWith(d));
+    if (!id || t.illustrative) continue;
+    const known = all(id);
+    (t.rows ?? []).forEach((r, i) => r.forEach((x, j) => {
+      const text = String(x).trim();
+      if (typeof x !== "number" && !/^-?[\d.,]+%?$/.test(text)) return;
+      const pct = text.endsWith("%"), raw = text.replace(/[,%]/g, "");
+      const v = Number(raw), tol = halfUlp(raw) * 1.0001 + 1e-12;
+      // A percentage may quote a fraction (27.7% for 0.277); a plain number must match as written.
+      if (!known.some((d) => Math.abs(d - v) <= tol || (pct && Math.abs(d * 100 - v) <= tol))) problems.push(`${where}.rows[${i}][${j}]: ${x} isn't in data/datasets/${id}.json`);
+    }));
+  }
+  return problems;
 }
 
 /** Whether a learner's typed answer matches a missing step's answer (relative tolerance, default 2%). */

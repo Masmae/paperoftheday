@@ -19,7 +19,7 @@ export const lesson = () => ({
     { type: "explanation", status: "established", text: `A count is not an absolute measurement. ${words(160)}`, terms: ["library size"] },
     { type: "diagram", template: "flow", data: { steps: [{ label: "Two cells", detail: "Different RNA content." }, { label: "Raw counts", detail: "Depend on capture." }, { label: "Scaling", detail: "Common total." }] }, caption: "From cells to relative expression.", alt: "Two cells, their counts, and scaling to a common total." },
     { type: "explanation", status: "assumption", text: `Assuming $E[X_{ig}] = s_i q_{ig}$, ${words(160, "scale")}`, terms: ["scale factor"] },
-    { type: "check", ...choice("Cell B truly has four times more RNA, every gene scaled. After normalization?", ["The increase disappears", "It is preserved", "It doubles", "It halves"], 0), misconception: "Normalization only removes technical variation." },
+    { type: "check", ...choice("Cell B truly has four times more RNA, every gene scaled. After normalization?", ["The increase disappears", "The increase is preserved", "The increase doubles", "The increase halves"], 0), misconception: "Normalization only removes technical variation." },
     {
       type: "workedExample", title: "Normalize to 10,000", dataset: "illustrative", inputs: { xa: 20, ya: 40, na: 2000, xb: 80, yb: 40, nb: 8000 },
       steps: [

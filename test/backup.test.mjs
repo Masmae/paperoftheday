@@ -18,7 +18,17 @@ test("restoring merges: nothing here is lost, newer notes and further reading wi
   const n = mergeKey("notes", { h: { takeaway: "old", highlights: [{ text: "one" }], updated: "1" } }, { h: { takeaway: "new", highlights: [{ text: "one" }, { text: "two" }], updated: "2" } });
   assert.equal(n.h.takeaway, "new");
   assert.deepEqual(n.h.highlights.map((x) => x.text), ["one", "two"]);
-  const me = mergeKey("me", { learn: { bio: { done: ["bio-001"] } }, watch: { authors: ["A"] } }, { learn: { bio: { done: ["bio-002"] } }, watch: null });
-  assert.deepEqual(me.learn.bio.done, ["bio-001", "bio-002"]);
+  const me = mergeKey("me", { watch: { authors: ["A"] } }, { watch: null });
   assert.deepEqual(me.watch, { authors: ["A"] });
+});
+
+test("restoring learning: the further skill state wins, the latest review wins, notebooks are united", () => {
+  const sk = mergeKey("skills", { a: { state: "practicing", log: [] }, b: { state: "retained" } }, { a: { state: "understood", log: [1] }, b: { state: "introduced" }, c: { state: "introduced" } });
+  assert.deepEqual([sk.a.state, sk.b.state, sk.c.state], ["understood", "retained", "introduced"]);
+  const r = mergeKey("retrieval", { a: { box: 1, last: "2026-12-20" } }, { a: { box: 3, last: "2026-12-25" }, b: { box: 0 } });
+  assert.deepEqual([r.a.box, !!r.b], [3, true]);
+  const nb = mergeKey("notebook", { checks: [{ id: "x" }], entries: [] }, { checks: [{ id: "x" }, { id: "y" }], entries: [{ id: "teachBack:u04-04" }] });
+  assert.deepEqual(nb.checks.map((c) => c.id), ["x", "y"]);
+  assert.equal(nb.entries.length, 1);
+  assert.deepEqual(mergeKey("session", { day: "b" }, { day: "a" }), { day: "b" }, "this device's session in progress is kept");
 });

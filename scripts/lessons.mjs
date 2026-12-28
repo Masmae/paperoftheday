@@ -18,11 +18,11 @@
 // Requests are counted in the daily ledger (lib/ledger.mjs) and a run stops before the allowance.
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { chat, parseJSON, MATH_RULES, fullText, aiKey, AI_KEY_NAME } from "./lib/papers.mjs";
+import { chat, parseJSON, fullText, aiKey, AI_KEY_NAME } from "./lib/papers.mjs";
 import { trimForSummary } from "./lib/pick.mjs";
 import { openLedger, DAILY_CAP } from "./lib/ledger.mjs";
-import { validateLesson, validateReference, validateClub, TEMPLATES, DATASET_KEYS, KINDS, FIXTURES } from "../js/schema.js";
-import { checkNumbers } from "../js/numeric.js";
+import { validateLesson, validateReference, validateClub, DATASET_KEYS, KINDS, FIXTURES, setSourceIds } from "../js/schema.js";
+import { checkNumbers, checkDataNumbers } from "../js/numeric.js";
 import { tidyAll } from "../js/math.js";
 
 const ROOT = new URL("../", import.meta.url);
@@ -49,6 +49,8 @@ const MAX_ATTEMPTS = 3;          // per stage, across runs
 const course = readJSON("learn/course.json");
 const manifest = readJSON("learn/manifest.json");
 const catalog = new Map(readJSON("learn/sources.json").sources.map((s) => [s.id, s]));
+setSourceIds(catalog.keys());
+const datasets = Object.fromEntries(["pbmc3k", "simulations"].map((d) => [d, readJSON(`data/datasets/${d}.json`, null)]).filter(([, v]) => v));
 const specs = new Map(course.units.flatMap((u) => u.lessons.map((l) => [l.id, { ...l, unit: u }])));
 const skillLabel = new Map(course.skills.map((s) => [s.id, s.label]));
 const brief = (id) => readJSON(`learn/briefs/${id}.json`, null);
@@ -100,18 +102,38 @@ if (REINDEX) { reindex(); process.exit(0); }
 
 class Budget extends Error {}
 let ledger = null;
-/** One stage: the first model that returns parseable JSON wins. Counts toward the ledger. */
+
+/**
+ * JSON from a model, forgiving the slips models make in long answers: LaTeX backslashes left
+ * unescaped (\frac, \lambda, \text, whose \f, \t, \b would otherwise read as control characters)
+ * and trailing commas.
+ */
+export function lenientJSON(text) {
+  try { return parseJSON(text); } catch { /* repair below */ }
+  const body = text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)
+    .replace(/\\(frac|beta|bar|bf|binom|big[lr]?|boldsymbol|bullet|times|theta|tau|text\w*|tilde|top|to|tfrac|nu|nabla|neq|ne|not|rho|right\w*|rangle|rm|log|ln)(?![A-Za-z])/g, "\\\\$1")
+    .replace(/\\u(?![0-9a-fA-F]{4})/g, "\\\\u")
+    .replace(/\\(?!["\\/bfnrtu])/g, "\\\\")
+    .replace(/,(\s*[}\]])/g, "$1");
+  return JSON.parse(body);
+}
+
+/** One stage: the first model that returns parseable JSON wins (a garbled answer gets one more try). Counts toward the ledger. */
 async function ask(label, prompt, models, { maxTokens = 32000, effort = "medium" } = {}) {
   const errors = [];
   for (const model of models) {
-    if (ledger.left(RESERVE) <= 0) throw new Budget(`daily allowance reached (${ledger.used()} of ${DAILY_CAP}, ${RESERVE} kept for the paper)`);
-    const t0 = Date.now();
-    try {
-      const { text, usage } = await chat(model, [{ role: "user", content: prompt }], { maxTokens, effort, timeout: 6 * 60 * 1000 });
-      const out = tidyAll(parseJSON(text));
-      console.log(`  ${label}: ${model}, ${usage?.total_tokens ?? "?"} tokens, ${Math.round((Date.now() - t0) / 1000)}s`);
-      return { out, model, tokens: usage?.total_tokens ?? null };
-    } catch (e) { errors.push(`${model}: ${e.message}`); console.warn(`  ${label}: ${model}: ${e.message}`); }
+    for (let tryN = 1; tryN <= 2; tryN++) {
+      if (ledger.left(RESERVE) <= 0) throw new Budget(`daily allowance reached (${ledger.used()} of ${DAILY_CAP}, ${RESERVE} kept for the paper)`);
+      const t0 = Date.now();
+      let text, usage;
+      try { ({ text, usage } = await chat(model, [{ role: "user", content: prompt }], { maxTokens, effort, timeout: 6 * 60 * 1000 })); }
+      catch (e) { errors.push(`${model}: ${e.message}`); console.warn(`  ${label}: ${model}: ${e.message}`); break; }
+      try {
+        const out = tidyAll(lenientJSON(text));
+        console.log(`  ${label}: ${model}, ${usage?.total_tokens ?? "?"} tokens, ${Math.round((Date.now() - t0) / 1000)}s`);
+        return { out, model, tokens: usage?.total_tokens ?? null };
+      } catch (e) { errors.push(`${model}: ${e.message}`); console.warn(`  ${label}: ${model}: unreadable JSON (${e.message})${tryN === 1 ? ", trying again" : ""}`); }
+    }
   }
   throw new Error(errors.join("; "));
 }
@@ -120,9 +142,11 @@ async function ask(label, prompt, models, { maxTokens = 32000, effort = "medium"
 
 const LEARNER = `THE LEARNER: an experienced machine-learning researcher who works on AI for transcriptomics and multiomics. Fluent in linear algebra, probability, statistics, optimization and deep learning; reads Python. Their biology is practical but unsystematic: they use single-cell data daily without having studied the mechanisms and measurement processes behind it. Do not re-teach ML basics. Use their ML knowledge to explain biology and measurement, without pretending biology behaves like an ML abstraction.`;
 
+const LESSON_MATH = `MATH AND FORMATTING: use $…$ only for formulas, variables and symbols ($E[X_{ig}] = s_i q_{ig}$, $\\lambda$, $P(0) = e^{-\\lambda}$); put a central equation on its own line between $$…$$. Plain numbers, percentages, units and ends of molecules stay plain text: 12 UMIs, 10 bp, 27.7%, 3′ end, 0.56. Gene and protein names, code and identifiers go in backticks (\`GAPDH\`). Write money as "USD 5". In JSON, escape every backslash (\\\\frac).`;
+
 const RULES = `CONTENT RULES
 - The lesson serves ONE decision (the objective). Everything in it helps the learner make that decision; cut anything that doesn't.
-- Required explanation: 350–650 words in total across 3–5 explanation blocks (60–180 words each). Short paragraphs. Deeper material goes in blocks with "deep": true (shown only in the 20-minute session).
+- Required explanation: 400–600 words in total across 3–5 explanation blocks of 90–180 words each (count them; a program rejects fewer than 320). Short paragraphs. Deeper material goes in blocks with "deep": true (shown only in the 20-minute session).
 - Concrete before abstract: a specific case or number first, then the general idea. Explain WHY things happen (mechanism), not just definitions.
 - Define every unfamiliar biological term in plain language the first time, and list it in the block's "terms" and in the glossary.
 - Include at least one counterexample or failure condition: when the idea breaks or misleads.
@@ -132,21 +156,29 @@ const RULES = `CONTENT RULES
 - Numbers shown as data must come from the DATA section, quoted exactly and attributed (the dataset and that it is real or simulated). Any other numbers are illustrative: say "illustrative" in the text or caption, and set "illustrative": true on tables.
 - Cite only source ids from SOURCES, each with a locator saying what it supports. Never invent references, URLs or numbers.
 - Checks: exactly one defensible answer; plausible distractors of similar length (the right one must not be the longest); feedback for EVERY choice that names the specific misconception behind it ("Not quite. You treated the count as…"), and confirms the reasoning for the right one.
+- CHOICES ARE THE SAME LENGTH: write every choice of a question to within a few words of the others, equally specific and equally hedged. The right answer must NOT be the longest or the only detailed one (a program rejects questions where it is 15% longer than every other choice). Shorten the right answer or lengthen the others.
+- Distractors are real misconceptions a smart researcher could hold, never absurd ("UMIs only work at zero depth" is absurd).
+- Never write a source id (like squair2021) in any text. If you mention a study in prose, use authors and year in words ("Squair et al. 2021"). Citations go in "sources" only.
+- Never invent dataset names, accessions or numbers; describe hypothetical data in words ("a melanoma dataset", "a cohort of 8 donors").
+- Hedge what is empirical or debated ("suggests", "in these benchmarks", "often"); "proves", "confirms", "always" and "never" are almost never right in biology.
 - Tone: plain, precise, warm, no hype, no filler, no "In this lesson we will". Second person is fine.
-${MATH_RULES}`;
+${LESSON_MATH}`;
+
 
 const BLOCKS = `BLOCK TYPES (the "blocks" array, in teaching order)
 - {"type":"explanation","status":"established|assumption|empirical|open","text":"<markdown-lite: paragraphs separated by blank lines, **bold**, *italic*, \`code\`, $math$; no headings>","terms":["<terms defined here>"],"deep":false}
 - {"type":"diagram","template":"flow|bars|table|scatter|histogram","data":{...},"caption":"<one sentence; say 'illustrative' if the numbers are>","alt":"<a text alternative describing what it shows>","deep":false}
     flow: {"steps":[{"label":"<2-4 words>","detail":"<one sentence shown when tapped>"}, …2-6]}  (a process or causal chain)
     bars: {"unit":"<unit>","categories":["<label>",…≤10],"series":[{"label":"<series>","values":[<one number per category>]},…≤3]}
-    table: {"columns":["…"],"rows":[["text or number",…],…],"illustrative":true|false,"source":"<dataset if real>"}
+    table: {"columns":["…"],"rows":[["text or number",…],…],"illustrative":true} or, for real data copied exactly from DATA, {"columns":…,"rows":…,"source":"pbmc3k" or "simulations"} (a program checks every number against the data file)
     scatter / histogram: real data only, by reference: ${JSON.stringify(DATASET_KEYS)} as {"dataset":"pbmc3k","key":"meanvar"} (meanvar: mean–variance with views raw/cp10k/log1p; zeros: observed vs Poisson-expected zero fraction; libsize: histogram of library sizes; noiseCeiling: perfect-predictor correlation vs mean count)
 - {"type":"check","prompt":"…","choices":["…",…3-4],"answer":<index>,"feedbackByChoice":["…one per choice…"],"misconception":"<the misconception this check targets>"}
 - {"type":"workedExample","title":"…","dataset":"illustrative|pbmc3k|simulations","inputs":{"<name>":<number>,…},"steps":[{"text":"<what and why, may contain $math$>","name":"<identifier, optional>","expr":"<arithmetic over inputs and earlier step names, optional>","value":<number>},…≥3],"result":"…","interpretation":"<what it means and what it does NOT establish>"}
 - {"type":"fadedExample","prompt":"…","inputs":{…},"suppliedSteps":[<steps like above>],"missingSteps":[{"prompt":"<what to compute>","name":"<identifier>","expr":"<arithmetic>","answer":<number>,"tolerance":0.02,"unit":"<optional>"}],"hints":["<1-2 hints>"],"solution":"<the full reasoning>","followUp":<a check object>}
 - {"type":"code","language":"python","fixture":"${FIXTURES.join("|")}","source":"<≤15 lines that print a result>","explain":["<one note per important line>"],"assumptions":"<what the code assumes>","deep":true}
     fixtures: toy = numpy as np and rng = np.random.default_rng(0) already defined; tiny-adata = an AnnData \`adata\` (300 cells × 100 genes of counts; obs: donor, condition, batch, cell_type); pbmc3k = \`adata\` from scanpy.datasets.pbmc3k() (raw counts), scanpy imported as sc. Code is run on a server and only shown if it runs; print the key result.
+
+WORKED AND FADED EXAMPLES teach the decision, not just arithmetic: 3–5 steps, each with a reason; at least 2 steps compute something new (never a step that just restates an input). The faded example uses new numbers or a new case, supplies the first steps and asks for the NEXT step(s), never one already supplied.
 
 ARITHMETIC: every computed number in worked and faded examples has an "expr" a program recomputes from "inputs" and earlier named steps (operators + - * / ^ and parentheses; functions log (natural), log2, log10, exp, sqrt, abs, min, max, round(x, digits)). Write plain numbers in expr: 10000, not 10,000 (1e4 is also fine). "value"/"answer" is the result rounded sensibly. A mismatch blocks publishing.
 
@@ -228,7 +260,7 @@ Reply with JSON only:
  "opening": {"scenario": "<2-3 sentences that set up the decision>", "data": <a table object or null>, "prediction": <a check object: the learner commits before any teaching>},
  "blocks": [<block objects>],
  "glossary": [{"term": "…", "definition": "<1-2 plain sentences>"}, …4-8],
- "sources": [{"id": "<source id>", "locator": "<what it supports, e.g. 'Fig. 2: zeros match NB expectation'>"}, …],
+ "sources": [{"id": "<source id>", "locator": "<what it supports here, in a few words, e.g. 'zeros match a negative binomial without zero inflation'; no page numbers>"}, …],
  "paperLinks": [{"concept": "<the idea>", "evidenceQuestion": "<a question to ask of a real paper's methods or results>", "lookFor": ["<what a good answer considers>", …2-3]}, …1-2]}`;
 
 const itemsPrompt = (spec, draft) => `You are adding the practice parts to a lesson of a course for a researcher. The lesson (JSON) is below.
@@ -252,7 +284,7 @@ ${RULES}
 
 Reply with JSON only: {"transfer": {...}, "applyToWork": {...}, "teachBack": {...}, "reviewItems": [...]}`;
 
-const critiquePrompt = (spec, L, problems, b) => `You are a rigorous reviewer (a computational biologist and statistician) checking a lesson before it is published to a researcher who will rely on it. Be specific and strict; do not praise.
+const critiquePrompt = (spec, L, problems, b) => `You are a rigorous reviewer (a computational biologist and statistician) checking a lesson before it is published to a researcher who will rely on it. Be specific and strict; do not praise. Lessons written quickly usually contain several problems: find them. Quote the exact words you object to.
 
 ${specText(spec)}
 
@@ -266,7 +298,7 @@ LESSON (JSON):
 ${JSON.stringify(L)}
 
 Check, in order of importance:
-1. Scientific accuracy: anything false, outdated or misleading; mechanisms stated wrongly; numbers inconsistent with DATA or the sources.
+1. Scientific accuracy: anything false, outdated or misleading; mechanisms stated wrongly; numbers inconsistent with DATA or the sources. Check EVERY piece of feedback on every choice: feedback that explains a mechanism wrongly is a major issue.
 2. Overclaiming: unsupported causal statements, universal guarantees, false precision, hedges missing on empirical findings, assumptions missing next to equations, wrong status labels.
 3. Assessment validity: each check and review item has exactly one defensible answer; distractors aren't trick questions; feedback addresses the specific misconception; review items are genuinely different from the inline checks; the transfer scenario is genuinely new.
 4. Teaching: does it achieve the objective; concrete before abstract; a counterexample or failure condition present; terms defined before use; worked and faded examples teach the decision (not just arithmetic); length within limits.
@@ -308,7 +340,8 @@ function assemble(spec, content, prev) {
     schema: 1, id: spec.id, version: (prev?.version ?? 0) + 1,
     title: spec.title, question: spec.question, objective: spec.objective, skills: spec.skills, prerequisites: spec.prerequisites,
     minutes: Math.round(Number(c.minutes) || 8),
-    opening: c.opening, blocks: (c.blocks ?? []).map((b) => (b.type === "code" ? { ...b, deep: true } : b)),
+    opening: c.opening ? { ...c.opening, data: c.opening.data ? numericCells(c.opening.data) : null } : c.opening,
+    blocks: (c.blocks ?? []).map((b) => (b.type === "code" ? { ...b, deep: true } : b.type === "diagram" && b.template === "table" ? { ...b, data: numericCells(b.data) } : b)),
     transfer: c.transfer, applyToWork: c.applyToWork, teachBack: c.teachBack, reviewItems: items,
     glossary: c.glossary, sources, paperLinks: c.paperLinks,
   };
@@ -316,11 +349,17 @@ function assemble(spec, content, prev) {
 /** Strips the identity fields so a model sees (and returns) only the content. */
 const contentOf = (L) => { const { schema: _s, id: _i, version: _v, title: _t, question: _q, objective: _o, skills: _k, prerequisites: _p, meta: _m, ...rest } = L; return { ...rest, sources: (L.sources ?? []).map((s) => ({ id: s.id, locator: s.locator })) }; };
 
+const OVERCLAIM = /\b(proves?|proven|confirms?|guarantees?|always|never|undeniabl\w*|certainly)\b/i;
 function problemsOf(L, validate) {
   const v = validate(L);
   const n = checkNumbers(L);
-  return { errors: [...v.errors, ...n.problems], warnings: v.warnings, numeric: n };
+  const data = checkDataNumbers(L, datasets);
+  const hedges = (L.blocks ?? []).filter((b) => b.type === "explanation" && OVERCLAIM.test(b.text)).map((b) => `an explanation says "${b.text.match(OVERCLAIM)[0]}": is it literally true?`);
+  return { errors: [...v.errors, ...n.problems, ...data], warnings: [...v.warnings, ...hedges], numeric: n };
 }
+
+/** Numbers models write as strings in tables ("1,144") become numbers. */
+const numericCells = (t) => (t?.rows ? { ...t, rows: t.rows.map((r) => r.map((x) => (typeof x === "string" && /^-?\d[\d,]*(\.\d+)?$/.test(x.trim()) ? Number(x.replace(/,/g, "")) : x))) } : t);
 
 // Work files: the saved output of each stage.
 const workPath = (id) => `data/lessons/work/${id}.json`;
@@ -361,7 +400,7 @@ async function pipeline(id, specDigest, steps) {
   }
   let doc = steps.assemble(content);
   let p = problemsOf(doc, steps.validate);
-  const crit = await stage(w, "critique", () => ask(`${id} critique`, steps.critique(steps.contentOf(doc), p.errors), steps.criticModels ?? steps.models, { maxTokens: 12000 }));
+  const crit = await stage(w, "critique", () => ask(`${id} critique`, steps.critique(steps.contentOf(doc), [...p.errors, ...p.warnings.map((x) => `(warning) ${x}`)]), steps.criticModels ?? steps.models, { maxTokens: 16000, effort: "high" }));
   const serious = (crit.out.issues ?? []).filter((i) => i.severity === "critical" || i.severity === "major");
   const pass = (x) => !x.errors.length;
   if (crit.out.verdict === "publish" && !serious.length && pass(p)) return finish(w, doc, p, crit.out, steps);
@@ -455,7 +494,7 @@ ISSUES:
 ${issues.map((i) => `- [${i.severity ?? "required"}] ${i.where ?? ""}: ${i.problem}${i.fix ? ` FIX: ${i.fix}` : ""}`).join("\n")}
 ${sourcesText(null)}
 ${BLOCKS.replace(/REQUIRED:.*$/s, "REQUIRED: 1–3 explanation blocks, optionally 1 diagram, exactly 1 workedExample, 1–2 checks. No fadedExample, no code.")}
-${MATH_RULES}
+${LESSON_MATH}
 TOPIC (JSON): ${JSON.stringify(R)}
 Reply with the complete corrected topic as JSON only: {"summary","blocks","glossary","sources"}.`;
 
@@ -503,7 +542,7 @@ CORE LESSONS (link the concept primer to the best-fitting one by id, or null):
 ${[...specs.values()].map((l) => `${l.id}: ${l.title}`).join("\n")}
 
 RULES: quote numbers exactly as the paper reports them, with their figure or table; never invent a result; if something isn't reported, say so. Checks have exactly one defensible answer and feedback per choice naming the misconception. No overclaiming in your own text. "teachingValue" (1-5): how well this paper teaches a transferable judgment (5 = an exceptionally clear case of a general pitfall or principle); be honest.
-${MATH_RULES}
+${LESSON_MATH}
 
 Reply with JSON only:
 {"teachingValue": <1-5>, "teachingWhy": "<one sentence>",
@@ -528,7 +567,7 @@ ISSUES:
 ${issues.map((i) => `- [${i.severity ?? "required"}] ${i.where ?? ""}: ${i.problem}${i.fix ? ` FIX: ${i.fix}` : ""}`).join("\n")}
 FULL TEXT (may be truncated):
 ${text.slice(0, 60000)}
-${MATH_RULES}
+${LESSON_MATH}
 SESSION (JSON): ${JSON.stringify(C)}
 Reply with the complete corrected session as JSON only, with the same fields.`;
 

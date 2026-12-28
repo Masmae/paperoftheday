@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { topicTags, matchLessons, paperText, paperConcepts, lessonFor, conceptWeights } from "../js/topics.js";
+import { topicTags, matchLessons, paperText, paperConcepts, lessonFor, conceptWeights, courseCurriculum } from "../js/topics.js";
 
-const curriculum = JSON.parse(readFileSync(new URL("../learn/curriculum.json", import.meta.url), "utf8"));
+const curriculum = courseCurriculum(JSON.parse(readFileSync(new URL("../learn/course.json", import.meta.url), "utf8")));
 const ids = (xs) => xs.map((x) => x.id);
 
 const virtualST = {
@@ -35,13 +35,12 @@ test("a concept named in the title outweighs one mentioned in the abstract", () 
 
 test("lesson matching finds the lessons that explain a paper, deterministically", () => {
   const a = matchLessons(paperText(virtualST), curriculum);
-  assert.ok(ids(a).includes("bio-107"), `expected BIO-107, got ${ids(a)}`);
+  assert.equal(a[0]?.id, "u09-07", `expected the spatial predictor lesson first, got ${ids(a)}`);
   assert.ok(a.length <= 2);
   assert.notEqual(a[0]?.unit, a[1]?.unit, "at most one lesson per unit");
   assert.deepEqual(matchLessons(paperText(virtualST), curriculum), a, "same input, same answer");
   const b = matchLessons(paperText(cellBench), curriculum);
-  assert.ok(b.every((l) => l.track === "ml" || l.track === "bio"));
-  assert.ok(ids(b).some((id) => ["ml-087", "ml-088"].includes(id)), `expected a single-cell foundation model lesson, got ${ids(b)}`);
+  assert.equal(b[0]?.id, "u12-01", `expected the foundation-model lesson, got ${ids(b)}`);
 });
 
 test("nothing is matched for a paper with no vocabulary in it", () => {
@@ -53,14 +52,15 @@ test("concepts come from the summary when it has them, else from the vocabulary"
   const own = paperConcepts({ ...virtualST, summary: { concepts: [{ term: "Spatial transcriptomics", definition: "Measuring expression in place." }] } }, curriculum);
   assert.equal(own.length, 1);
   assert.equal(own[0].term, "Spatial transcriptomics");
-  assert.equal(own[0].lesson?.id, "bio-107");
+  assert.ok(own[0].lesson?.unit === "u09", `expected a spatial lesson, got ${own[0].lesson?.id}`);
   const vocab = paperConcepts(virtualST, curriculum);
   assert.equal(vocab[0].term, "spatial transcriptomics");
-  assert.equal(vocab[0].lesson?.id, "bio-107");
+  assert.equal(vocab[0].lesson?.unit, "u09");
   assert.ok(vocab[0].definition.length > 40);
 });
 
 test("a concept's lesson prefers the lesson about that one thing", () => {
-  assert.equal(lessonFor("scrna", curriculum)?.id, "bio-099");
-  assert.equal(lessonFor("histology", curriculum), null, "no lesson has it in its title");
+  assert.equal(lessonFor("leakage", curriculum)?.unit, "u11");
+  assert.equal(lessonFor("histology", curriculum)?.id, "u09-07");
+  assert.equal(lessonFor("agents", curriculum), null, "no lesson declares or names it");
 });

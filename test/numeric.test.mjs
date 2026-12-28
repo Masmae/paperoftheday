@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { evaluate, checkNumbers, close, answerMatches } from "../js/numeric.js";
+import { evaluate, checkNumbers, checkDataNumbers, close, answerMatches } from "../js/numeric.js";
 import { lesson } from "./fixtures/lesson.mjs";
 
 test("the expression language: precedence, power, functions, names", () => {
@@ -51,7 +51,24 @@ test("steps build on named earlier steps; an unknown name is a problem", () => {
 test("a worked example with no computed steps proves nothing and is flagged", () => {
   const L = lesson();
   L.blocks[4].steps = L.blocks[4].steps.map(({ text }) => ({ text }));
-  assert.ok(checkNumbers(L).problems.some((p) => /no computed steps/.test(p)));
+  assert.ok(checkNumbers(L).problems.some((p) => /at least 2 computed steps/.test(p)));
+});
+
+test("a step that only restates an input, or a missing step already supplied, is flagged", () => {
+  const L = lesson();
+  L.blocks[4].steps[0].expr = "xa"; L.blocks[4].steps[0].value = 20;
+  L.blocks[6].missingSteps[0].expr = "10000 * zc / nc"; L.blocks[6].missingSteps[0].answer = 30;
+  const p = checkNumbers(L).problems;
+  assert.ok(p.some((x) => /only restates xa/.test(x)), p.join("\n"));
+  assert.ok(p.some((x) => /already supplied/.test(x)));
+});
+
+test("numbers in a real-data table must be in the dataset file, up to the rounding written", () => {
+  const datasets = { pbmc3k: { libsize: { median: 2214, byType: [{ type: "B cells", median: 1772 }] }, states: { isgHigh: 0.277 } } };
+  const doc = (rows) => ({ opening: { data: { columns: ["", "v"], rows, source: "pbmc3k.libsize" } }, blocks: [] });
+  assert.deepEqual(checkDataNumbers(doc([["median", 2214], ["B cells", "1,772"], ["ISG-high", "27.7%"]]), datasets), []);
+  assert.equal(checkDataNumbers(doc([["median", 2241]]), datasets).length, 1, "a transposed digit is caught");
+  assert.deepEqual(checkDataNumbers({ opening: { data: { columns: ["a", "b"], rows: [["x", 99]], illustrative: true } }, blocks: [] }, datasets), [], "illustrative tables aren't checked");
 });
 
 test("typed answers: commas and spaces allowed, within tolerance", () => {

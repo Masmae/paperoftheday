@@ -32,8 +32,13 @@ export function standsOut(choices, answer) {
   return others.length > 0 && lens[answer] >= 1.15 * Math.max(...others);
 }
 
-/** Text a learner reads: no headings, no placeholders, balanced math. */
+/** Source ids (learn/sources.json) look like "squair2021" or "scvi-docs"; they belong in the sources list, not in text. */
+let SOURCE_IDS = null;
+export const setSourceIds = (ids) => { SOURCE_IDS = ids ? new RegExp(`\\b(${[...ids].map((x) => x.replace(/[-]/g, "\\-")).join("|")})\\b`) : null; };
+
+/** Text a learner reads: no headings, no placeholders, balanced math, no source ids. */
 function textIssues(s, where, out) {
+  if (SOURCE_IDS?.test(s)) out.push(`${where}: a source id in the text (${s.match(SOURCE_IDS)[0]}); name the study in words (Squair et al. 2021) or leave it to the sources list`);
   if (/^#{1,6} /m.test(s)) out.push(`${where}: no markdown headings in text`);
   if (/\b(TODO|TBD|lorem ipsum|\[citation needed\])\b/i.test(s)) out.push(`${where}: placeholder text`);
   const dollars = (String(s).replace(/\\\$/g, "").replace(/\$\$/g, "").match(/\$/g) ?? []).length;
@@ -49,14 +54,16 @@ function checkChoice(c, where, e, w, { needFeedback = true } = {}) {
     if (new Set(c.choices.map((x) => x.trim().toLowerCase())).size !== c.choices.length) e.push(`${where}.choices: duplicates`);
     if (needFeedback && (!Array.isArray(c.feedbackByChoice) || c.feedbackByChoice.length !== c.choices.length || !c.feedbackByChoice.every(str)))
       e.push(`${where}.feedbackByChoice: one piece of feedback per choice`);
-    if (Number.isInteger(c.answer) && c.choices.length > 2 && standsOut(c.choices, c.answer)) w.push(`${where}: the right choice is much longer than the others`);
+    if (Number.isInteger(c.answer) && c.choices.length > 2 && standsOut(c.choices, c.answer)) e.push(`${where}: the right choice is much longer than the others (it gives itself away); make the choices similar in length`);
   }
   for (const k of ["prompt", "misconception"]) if (str(c[k])) textIssues(c[k], `${where}.${k}`, e);
   (c.choices ?? []).forEach((x, i) => str(x) && textIssues(x, `${where}.choices[${i}]`, e));
   (c.feedbackByChoice ?? []).forEach((x, i) => str(x) && textIssues(x, `${where}.feedbackByChoice[${i}]`, e));
 }
 
+export const DATASETS = ["pbmc3k", "simulations"];
 function checkTable(t, where, e) {
+  if (t?.source != null && !DATASETS.some((d) => String(t.source).startsWith(d))) e.push(`${where}.source: real data comes from ${DATASETS.join(" or ")} (or mark the table illustrative)`);
   if (!t || !Array.isArray(t.columns) || t.columns.length < 2 || !t.columns.every((c) => typeof c === "string")) { e.push(`${where}.columns: at least 2 column names`); return; }
   if (!Array.isArray(t.rows) || !t.rows.length || !t.rows.every((r) => Array.isArray(r) && r.length === t.columns.length && r.every((x) => typeof x === "string" || num(x))))
     e.push(`${where}.rows: rows of ${t.columns.length} cells (text or numbers)`);
@@ -112,7 +119,7 @@ function checkBlock(b, where, e, w) {
       checkSteps(b.steps, `${where}.steps`, e);
       if (!str(b.result)) e.push(`${where}.result: missing`);
       if (!str(b.interpretation)) e.push(`${where}.interpretation: missing`);
-      if (!str(b.dataset)) e.push(`${where}.dataset: "illustrative" or a dataset id`);
+      if (!["illustrative", ...DATASETS].includes(b.dataset)) e.push(`${where}.dataset: "illustrative", ${DATASETS.join(" or ")}`);
       break;
     case "fadedExample":
       if (!str(b.prompt)) e.push(`${where}.prompt: missing`);
@@ -230,7 +237,7 @@ export function validateLesson(L, { course = null, sources = null } = {}) {
   if (at("workedExample") >= 0 && at("explanation") > at("workedExample")) e.push("blocks: explain before the worked example");
   if (at("fadedExample") >= 0 && at("fadedExample") < at("workedExample")) e.push("blocks: the faded example comes after the worked example");
   const n = type("explanation").reduce((s, b) => s + words(b.text), 0);
-  if (n < 250 || n > 900) e.push(`blocks: ${n} words of required explanation (250–900)`);
+  if (n < 320 || n > 900) e.push(`blocks: ${n} words of required explanation (320–900; aim for 350–650)`);
   else if (n < 350 || n > 650) w.push(`blocks: ${n} words of required explanation (aim for 350–650)`);
 
   // Transfer, application, explain-back.

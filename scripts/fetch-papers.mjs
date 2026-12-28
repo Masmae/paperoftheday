@@ -24,7 +24,7 @@
 //    non-zero after saving, so the Actions run turns red and GitHub sends an email.
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, appendFileSync } from "node:fs";
 import { getText, mapLimit, fullText, summarize, keyFigure, chat, parseJSON, checkAI, aiKey, AI_KEY_NAME, CURATOR_MODELS } from "./lib/papers.mjs";
-import { topicTags, matchLessons, paperText } from "../js/topics.js";
+import { topicTags, matchLessons, paperText, courseCurriculum } from "../js/topics.js";
 import { openLedger } from "./lib/ledger.mjs";
 import {
   clean, venueName, parsePubmed, parseArxiv, parseBiorxiv, parseOpenAlex, score, keyOf, seenFrom, isSeen, addToPool, isRevised, pickOrder,
@@ -181,8 +181,8 @@ Pick the paper with the best total (ties: prefer novelty and generality). Answer
 
 // ---------------------------------------------------------------- the day records
 
-// The syllabus, for the lessons that explain each paper (optional extras aren't matched).
-const curriculum = readJSON(new URL("../learn/curriculum.json", import.meta.url), { tracks: [] });
+// The core curriculum, for the lessons that explain each paper.
+const curriculum = courseCurriculum(readJSON(new URL("../learn/course.json", import.meta.url), { units: [] }));
 /** Topic tags (vocabulary ids) and the lessons that explain a paper, computed without AI. */
 const topicsOf = (p) => ({ tags: topicTags(p).map((t) => t.id), lessons: matchLessons(paperText(p), curriculum).map((l) => l.id) });
 
