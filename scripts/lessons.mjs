@@ -666,7 +666,8 @@ const published = (path) => existsSync(P(path));
 let todo = [];
 if (KIND === "core") {
   const order = [...course.pilot, ...[...specs.keys()].filter((id) => !course.pilot.includes(id))];
-  todo = (ONLY.length ? ONLY : order.filter((id) => !published(`data/lessons/${id}.json`) && readJSON(workPath(id), {}).status !== "needs-work").slice(0, COUNT))
+  // Only lessons with a researched brief (learn/briefs) are written, in course order.
+  todo = (ONLY.length ? ONLY : order.filter((id) => !published(`data/lessons/${id}.json`) && published(`learn/briefs/${id}.json`) && readJSON(workPath(id), {}).status !== "needs-work").slice(0, COUNT))
     .map((id) => specs.get(id)).filter(Boolean);
 } else if (KIND === "reference") {
   const refs = manifest.entries.filter((e) => e.reference);
