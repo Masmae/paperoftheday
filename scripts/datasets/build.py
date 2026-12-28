@@ -33,8 +33,10 @@ def sig(x, n=4):
     if isinstance(x, (list, tuple, np.ndarray)):
         return [sig(v, n) for v in x]
     x = float(x)
-    if not np.isfinite(x) or x == 0:
-        return 0.0 if x == 0 else None
+    if not np.isfinite(x):
+        return None
+    if abs(x) < 1e-12:
+        return 0.0
     return float(f"{x:.{n}g}")
 
 
@@ -115,7 +117,7 @@ def pbmc3k():
         Xs, ls = X[mask], lib[mask]
         tot = np.asarray(Xs.sum(0)).ravel()
         p = tot / ls.sum()
-        obs = 1 - np.asarray((Xs > 0).mean(0)).ravel()
+        obs = (mask.sum() - np.asarray((Xs > 0).sum(0)).ravel()) / mask.sum()
         exp = np.array([np.mean(np.exp(-p[j] * ls)) for j in idx])
         return obs[idx], exp, tot[idx] / mask.sum()
 
@@ -143,13 +145,16 @@ def pbmc3k():
     ml = lib[mono_idx]
     a = mono_idx[np.argmin(np.abs(ml - np.quantile(ml, .1)))]
     b = mono_idx[np.argmin(np.abs(ml - np.quantile(ml, .9)))]
-    pair_genes = [g for g in ["LYZ", "S100A9", "CD14", "FTL", "ACTB", "MALAT1"] if g in gi]
+    pair_genes = [g for g in ["LYZ", "S100A9", "CD14", "FTL", "ACTB", "MALAT1", "TMSB4X"] if g in gi]
+    ra, rb = np.asarray(X[a].todense()).ravel(), np.asarray(X[b].todense()).ravel()
+    assert ra.sum() == lib[a] and rb.sum() == lib[b]
     pair = {"type": zeros["population"], "cells": [str(cells[a]), str(cells[b])], "library": [int(lib[a]), int(lib[b])],
-            "genes": [{"gene": g, "counts": [int(X[a, gi[g]]), int(X[b, gi[g]])],
-                       "cp10k": [sig(1e4 * X[a, gi[g]] / lib[a], 3), sig(1e4 * X[b, gi[g]] / lib[b], 3)]} for g in pair_genes]}
+            "genes": [{"gene": g, "counts": [int(ra[gi[g]]), int(rb[gi[g]])],
+                       "cp10k": [sig(1e4 * ra[gi[g]] / lib[a], 3), sig(1e4 * rb[gi[g]] / lib[b], 3)]} for g in pair_genes]}
 
     # State programs across types: interferon-stimulated genes (ISGs), cell cycle, mitochondrial share.
-    isg = [g for g in ["ISG15", "IFI6", "IFIT1", "IFIT3", "MX1", "LY6E", "IFI44L", "IFITM3", "OAS1", "XAF1"] if g in gi]
+    # Interferon-induced genes with low constitutive expression in monocytes (LY6E and IFITM3 are left out for that reason).
+    isg = [g for g in ["ISG15", "IFI6", "IFIT1", "IFIT2", "IFIT3", "MX1", "IFI44L", "OAS1", "XAF1", "RSAD2"] if g in gi]
     isg_score = np.log1p(1e4 * np.asarray(X[:, [gi[g] for g in isg]].sum(1)).ravel() / lib)
     hi = np.quantile(isg_score, .9)
     cyc = [g for g in ["MKI67", "TOP2A", "TYMS", "STMN1", "TUBB"] if g in gi]
@@ -226,15 +231,15 @@ def pseudoreplication(rng):
 
 
 def donor_shortcut(rng):
-    """8 donors (4 disease, 4 control). Cells carry a donor signature; disease adds nothing (null) or a little (small effect)."""
+    """12 donors (6 disease, 6 control). Cells carry a donor signature; disease adds nothing (null) or a real shift on 10 features."""
     from sklearn.linear_model import LogisticRegression
     from sklearn.metrics import roc_auc_score
-    D, C, F = 8, 400, 50
-    res = {"design": f"{D} donors (4 disease, 4 control), {C} cells each, {F} features; donor shifts sd 0.5, cell noise sd 1"}
-    for name, eff in [("null", 0.0), ("smallEffect", 0.15)]:
+    D, C, F, H = 12, 300, 50, 6
+    res = {"design": f"{D} donors ({H} disease, {H} control), {C} cells each, {F} features; donor shifts sd 0.5, cell noise sd 1; held-out-donor folds hold out one disease and one control donor"}
+    for name, eff in [("null", 0.0), ("realEffect", 0.6)]:
         shifts = rng.normal(0, .5, (D, F))
-        y_d = np.array([1] * 4 + [0] * 4)
-        X = np.vstack([rng.normal(0, 1, (C, F)) + shifts[d] + (eff * (np.arange(F) < 5) if y_d[d] else 0) for d in range(D)])
+        y_d = np.array([1] * H + [0] * H)
+        X = np.vstack([rng.normal(0, 1, (C, F)) + shifts[d] + (eff * (np.arange(F) < 10) if y_d[d] else 0) for d in range(D)])
         y = np.repeat(y_d, C)
         g = np.repeat(np.arange(D), C)
         idx = rng.permutation(len(y))
@@ -243,15 +248,15 @@ def donor_shortcut(rng):
         clf = LogisticRegression(max_iter=2000).fit(X[tr], y[tr])
         random_auc = roc_auc_score(y[te], clf.predict_proba(X[te])[:, 1])
         folds = []
-        for k in range(4):
-            held = [k, 4 + k]
+        for k in range(H):
+            held = [k, H + k]
             te_m = np.isin(g, held)
             clf = LogisticRegression(max_iter=2000).fit(X[~te_m], y[~te_m])
             folds.append(roc_auc_score(y[te_m], clf.predict_proba(X[te_m])[:, 1]))
         # Can the same features identify the donor? (8-way accuracy on a random cell split)
         clf = LogisticRegression(max_iter=3000).fit(X[tr], g[tr])
         donor_acc = float(np.mean(clf.predict(X[te]) == g[te]))
-        res[name] = {"diseaseEffect": eff, "randomCellSplitAUROC": sig(random_auc, 3), "heldOutDonorAUROC": sig(np.mean(folds), 3),
+        res[name] = {"diseaseEffect": eff, "featuresAffected": 10 if eff else 0, "randomCellSplitAUROC": sig(random_auc, 3), "heldOutDonorAUROC": sig(np.mean(folds), 3),
                      "heldOutDonorFolds": sig(folds, 3), "donorIdentityAccuracy": sig(donor_acc, 3), "chanceDonorAccuracy": sig(1 / D, 3)}
     return res
 
