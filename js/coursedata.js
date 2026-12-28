@@ -52,6 +52,8 @@ export const loadGlossary = () => once("glossary", async () => {
   for (const v of VOCAB) if (!have.has(v.label.toLowerCase())) terms.push({ term: v.label, definition: v.def, from: [{ kind: "concept", id: v.id, title: v.label }] });
   return terms.sort((a, b) => a.term.localeCompare(b.term, undefined, { sensitivity: "base" }));
 });
+/** Papers that fit each lesson's evidence question: { lessonId → [{ date, also, title }] }, newest first. */
+export const loadPaperMatches = () => once("papers", async () => (await getJSON("data/lessons/papers.json").catch(() => ({ lessons: {} }))).lessons ?? {});
 /** The papers archive (rows with tags), newest first. */
 export const loadArchive = () => once("archive", async () => (await getJSON("data/archive.json")).papers ?? []);
 /** A term lookup for a lesson: its own glossary first, then the shared one. */

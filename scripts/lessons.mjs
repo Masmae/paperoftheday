@@ -23,6 +23,7 @@ import { trimForSummary } from "./lib/pick.mjs";
 import { openLedger, DAILY_CAP } from "./lib/ledger.mjs";
 import { validateLesson, validateReference, validateClub, DATASET_KEYS, KINDS, FIXTURES, setSourceIds } from "../js/schema.js";
 import { checkNumbers, checkDataNumbers } from "../js/numeric.js";
+import { paperMatches } from "../js/plan.js";
 import { tidyAll } from "../js/math.js";
 
 const ROOT = new URL("../", import.meta.url);
@@ -90,6 +91,19 @@ export function reindex() {
     index.clubs[C.id] = { date: C.date, title: C.paper.title, paperHref: C.paperHref, teachingValue: C.teachingValue ?? 3, version: C.version ?? 1 };
     for (const g of C.conceptPrimer.terms ?? []) if (g?.term && g?.definition) addTerm(g, { kind: "club", id: C.id, title: C.paper.title });
   }
+  // Papers that can carry each lesson's evidence question (scanned from every published day).
+  const days = readJSON("data/index.json", { days: [] }).days.map((d) => d.date);
+  const papers = {};
+  for (const date of days) {
+    const rec = readJSON(`data/${date}.json`, null);
+    if (!rec) continue;
+    [rec.paper, ...(rec.also ?? [])].forEach((p, i) => {
+      if (!p) return;
+      for (const id of Object.keys(index.lessons)) if (paperMatches(specs.get(id), p)) (papers[id] ??= []).push({ date, also: i ? i - 1 : null, title: p.title });
+    });
+  }
+  for (const id of Object.keys(papers)) papers[id] = papers[id].slice(0, 12);
+  writeJSON("data/lessons/papers.json", { updated: index.updated, lessons: papers });
   writeJSON("data/lessons/index.json", index);
   writeJSON("data/lessons/items.json", { updated: index.updated, items });
   writeJSON("data/lessons/glossary.json", { updated: index.updated, terms: [...glossary.values()].sort((a, b) => a.term.localeCompare(b.term)) });

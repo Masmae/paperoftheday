@@ -7,7 +7,7 @@ import { planSession, planClub, currentSession, nextLesson, offerClub, paperFor,
 import { reviewQueue, dueSkills, pickItem, nextDue, MORNING } from "./retrieval.js";
 import { STATE_LABEL } from "./mastery.js";
 import { skillOf } from "./course.js";
-import { loadCourse, loadLesson, loadItems, loadArchive, loadClub, termLookup } from "./coursedata.js";
+import { loadCourse, loadLesson, loadItems, loadPaperMatches, loadClub, termLookup } from "./coursedata.js";
 import * as P from "./progress.js";
 import { choice, reviewItem, explanation, diagram, workedExample, fadedExample, codeBlock, transfer, applyToWork, teachBack, inline, rich } from "./blocks.js";
 import { mathText as m } from "./math.js";
@@ -20,7 +20,7 @@ const APPLYISH = new Set(["apply", "transfer", "diagnose"]);
 async function today(latestDate) {
   const data = await loadCourse();
   const { course, index, specs } = data;
-  const [items, papers] = await Promise.all([loadItems(), loadArchive().catch(() => [])]);
+  const [items, matches] = await Promise.all([loadItems(), loadPaperMatches()]);
   const d = localToday(), sched = P.schedule(), recs = P.skillRecords();
   const areaOf = (s) => skillOf(course, s)?.area;
   const versions = Object.fromEntries(Object.entries(index.lessons).map(([id, l]) => [id, l.version]));
@@ -32,7 +32,7 @@ async function today(latestDate) {
     const learned = Object.keys(recs).filter((s) => recs[s].state !== "none" && !used.has(s) && items[s]?.some((it) => APPLYISH.has(it.kind)));
     const appSkill = learned.sort((a, b) => String(sched[a]?.last ?? "").localeCompare(String(sched[b]?.last ?? "")))[0];
     const application = appSkill ? { skill: appSkill, item: pickItem(sched[appSkill], items[appSkill].filter((it) => APPLYISH.has(it.kind))) } : null;
-    const row = lesson ? paperFor(specs.get(lesson.id), papers, latestDate) : null;
+    const row = lesson ? paperFor(matches[lesson.id], latestDate) : null;
     const link = lesson?.paperLinks?.[0];
     const paper = row && link ? { href: `#/day/${row.date}${row.also == null ? "" : `/${row.also}`}`, date: row.date, also: row.also ?? null, title: row.title, question: link.evidenceQuestion, lookFor: link.lookFor ?? [], concept: link.concept } : null;
     return planSession({ mode: P.mode(), lesson, recall, application, paper, backlog: dueSkills(sched, d).filter((s) => items[s]?.length).length });

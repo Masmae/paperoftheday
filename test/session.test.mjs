@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { planSession, planClub, currentSession, advance, nextLesson, offerClub, paperFor } from "../js/plan.js";
+import { planSession, planClub, currentSession, advance, nextLesson, offerClub, paperFor, paperMatches } from "../js/plan.js";
 import { lesson, course } from "./fixtures/lesson.mjs";
 
 const item = (id, kind = "recall") => ({ id, kind, skill: "umi-count" });
@@ -17,8 +17,10 @@ test("12 minutes: recall, predict, mechanism, worked, checks, faded, evidence, e
   assert.equal(new Set(p.steps.map((s) => s.key)).size, p.steps.length, "keys are unique");
 });
 
-test("12 minutes without a relevant paper simply skips the evidence step", () => {
-  assert.ok(!kinds(planSession({ mode: 12, lesson: lesson(), recall })).includes("evidence"));
+test("12 minutes without a paper that fits: a transfer case takes the evidence step's place", () => {
+  const k = kinds(planSession({ mode: 12, lesson: lesson(), recall }));
+  assert.ok(!k.includes("evidence"));
+  assert.equal(k[k.indexOf("teachBack") - 1], "transfer");
 });
 
 test("20 minutes adds the deeper material (code), a transfer case and applying it to your work", () => {
@@ -99,13 +101,16 @@ test("journal club: offered for a strong case today, else at least weekly from t
   assert.deepEqual(kinds(planClub({ id: "club-2026-12-27" })), ["club-predict", "club-evidence", "club-primer", "club-critique", "club-verdict", "club-finish"]);
 });
 
-test("evidence paper: today's pick if it shares a concept, else the newest matching summarized paper", () => {
-  const papers = [
-    { date: "2026-12-27", tags: ["spatial", "histology"], summary: true },
-    { date: "2026-12-26", tags: ["scrna"], summary: true },
-    { date: "2026-12-20", tags: ["scrna"], summary: false },
-  ];
-  assert.equal(paperFor({ concepts: ["spatial"] }, papers, "2026-12-27").date, "2026-12-27");
-  assert.equal(paperFor({ concepts: ["scrna"] }, papers, "2026-12-27").date, "2026-12-26");
-  assert.equal(paperFor({ concepts: ["atac"] }, papers, "2026-12-27"), null);
+test("evidence paper: only one that names the lesson's concept and shares its topic; today's pick first", () => {
+  const spec = { concepts: ["scrna"], paperMatch: ["\\bUMIs?\\b", "unique molecular identifier"] };
+  const summary = { tldr: "A model of counts.", findings: [] };
+  const umi = { title: "Correcting UMI collisions in droplet data", tags: ["scrna"], summary };
+  assert.ok(paperMatches(spec, umi));
+  assert.ok(!paperMatches(spec, { ...umi, summary: null }), "no summary, nothing to read the evidence from");
+  assert.ok(!paperMatches(spec, { title: "An atlas of human lung cells", tags: ["scrna", "cellatlas"], summary }), "a shared topic tag alone isn't enough");
+  assert.ok(!paperMatches(spec, { title: "UMI-free spatial imaging", tags: ["spatial"], summary }), "the concept term without the topic isn't enough");
+  const rows = [{ date: "2026-12-27", also: 1, title: "b" }, { date: "2026-12-27", also: null, title: "pick" }, { date: "2026-12-20", also: null, title: "old" }];
+  assert.equal(paperFor(rows, "2026-12-27").title, "pick");
+  assert.equal(paperFor(rows, "2026-12-30").title, "b", "else the newest match");
+  assert.equal(paperFor([], "2026-12-27"), null);
 });

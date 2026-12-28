@@ -8,7 +8,7 @@
 // - A new version installs at once and takes over open pages, which then reload into it (js/update.js).
 //   Bump SHELL with every change to the app's files: that changes this file, which is how the app
 //   (checking on launch and on every return to the screen) learns there's a new version.
-const SHELL = "potd-shell-v13";
+const SHELL = "potd-shell-v14";
 const DATA = "potd-data";
 const KATEX_FONTS = ["AMS-Regular", "Caligraphic-Bold", "Caligraphic-Regular", "Fraktur-Bold", "Fraktur-Regular", "Main-Bold", "Main-BoldItalic", "Main-Italic",
   "Main-Regular", "Math-BoldItalic", "Math-Italic", "SansSerif-Bold", "SansSerif-Italic", "SansSerif-Regular", "Script-Regular", "Size1-Regular", "Size2-Regular",
@@ -76,7 +76,7 @@ async function prefetch(url, res) {
     } else if (url.pathname.endsWith("/data/lessons/index.json")) {
       const idx = await res.json();
       for (const id of Object.keys(idx.lessons ?? {})) want.push(new URL(`${id}.json`, url).href);
-      want.push(new URL("items.json", url).href, new URL("glossary.json", url).href, new URL("../datasets/pbmc3k.json", url).href, new URL("../datasets/simulations.json", url).href);
+      want.push(new URL("items.json", url).href, new URL("glossary.json", url).href, new URL("papers.json", url).href, new URL("../datasets/pbmc3k.json", url).href, new URL("../datasets/simulations.json", url).href);
       for (const c of Object.values(idx.clubs ?? {})) want.push(new URL(`../club/${c.date}.json`, url).href);
     }
   } catch { return; }

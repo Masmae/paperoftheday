@@ -3,7 +3,8 @@
 // A session is a list of steps, each with a stable key, so an interruption resumes at the same
 // step with the same answers. Three lengths:
 //   5 min   two recalls and one fresh application of a skill you've learned
-//   12 min  recall, prediction, mechanism, worked example, checks, faded example, today's evidence, explain-back
+//   12 min  recall, prediction, mechanism, worked example, checks, faded example, today's evidence
+//           (or a transfer case when no paper fits the lesson), explain-back
 //   20 min  the 12 plus the deeper material (mechanism, code), a transfer case, applying it to your work, a critique
 // With too many reviews due, the morning reviews instead of adding a new lesson.
 import { MORNING, BACKLOG, addDays } from "./retrieval.js";
@@ -69,8 +70,10 @@ export function planSession({ mode = DEFAULT_MODE, lesson = null, recall = [], a
     ...rec(MORNING),
     { key: "predict", kind: "predict" },
     ...blockSteps(lesson, deep),
+    // Today's evidence when a paper fits the lesson's concept; otherwise a new case to decide.
     ...(paper ? [{ key: "evidence", kind: "evidence", paper }] : []),
-    ...(deep ? [{ key: "transfer", kind: "transfer" }, { key: "apply", kind: "apply" }] : []),
+    ...(deep || !paper ? [{ key: "transfer", kind: "transfer" }] : []),
+    ...(deep ? [{ key: "apply", kind: "apply" }] : []),
     { key: "teachBack", kind: "teachBack" },
     { key: "finish", kind: "finish" },
   ];
@@ -127,15 +130,28 @@ export function offerClub(clubs, today, done = {}) {
   return recent[0]?.id ?? null;
 }
 
+/** A paper's own text, for matching it to lessons: title, abstract and AI summary. */
+export const paperText = (p) => [p.title, p.abstract, p.summary?.tldr, p.summary?.approach, ...(p.summary?.findings ?? []), p.summary?.result,
+  ...Object.values(p.summary?.evidence ?? {})].filter((x) => typeof x === "string").join(" \n ");
+
 /**
- * A paper to read evidence from: today's pick if it shares a concept with the lesson, else the most
- * recent summarized paper in the archive that does. `papers` are archive rows ({ date, also, tags,
- * summary }), newest first. Returns the row or null.
+ * Whether a paper can carry a lesson's evidence question: it has an AI summary (the step reads its
+ * evidence), its text names the lesson's specific concept (the spec's `paperMatch` patterns, such
+ * as "unique molecular identifier" or "H&E"), and its topic tags share one of the lesson's concepts.
  */
-export function paperFor(lesson, papers, todayDate = null) {
-  const want = new Set(lesson?.concepts ?? []);
-  if (!want.size) return null;
-  const hit = (p) => p.summary && (p.tags ?? []).some((t) => want.has(t));
-  const today = papers.find((p) => p.date === todayDate && p.also == null && hit(p));
-  return today ?? papers.find(hit) ?? null;
+export function paperMatches(spec, paper) {
+  if (!paper?.summary || !spec?.paperMatch?.length) return false;
+  if (paper.tags && spec.concepts?.length && !paper.tags.some((t) => spec.concepts.includes(t))) return false;   // and its broad topic
+  const text = paperText(paper);
+  return spec.paperMatch.some((re) => new RegExp(re, "i").test(text));
+}
+
+/**
+ * The paper for a lesson's evidence step: today's pick if it matches, else the newest matching
+ * paper (`matches` are { date, also, title } rows, newest first, from data/lessons/papers.json).
+ * Null when nothing matches: the session then uses a transfer case instead.
+ */
+export function paperFor(matches, todayDate = null) {
+  if (!matches?.length) return null;
+  return matches.find((p) => p.date === todayDate && p.also == null) ?? matches[0];
 }
