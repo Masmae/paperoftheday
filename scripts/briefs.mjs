@@ -45,7 +45,7 @@ For EACH lesson write:
 - ideaSeeds: 2–3 concrete research ideas {"idea": what to build or test, "test": what data or experiment would show whether it works}.
 - cautions: 2–5 things the writer must not overstate or get wrong.
 
-References must be real papers you are confident exist, with exact titles; they are checked against Crossref and arXiv and anything unverifiable is discarded. Do not invent DOIs: omit a DOI rather than guess it.
+References must be real papers you are confident exist: prefer the classic, highly cited original papers and major reviews you know best, and give each title exactly as published (the check compares titles word by word against Crossref and arXiv, and anything that doesn't match is discarded, so a paraphrased title loses the reference). Do not invent DOIs: omit a DOI rather than guess it.
 
 Reply with JSON only: {"briefs": [{"id": "<lesson id>", "keyPoints": [...], "misconceptions": [...], "derivation": "...", "landmarks": [...], "reviews": [...], "frontier": [...], "modelAngle": {...}, "ideaSeeds": [...], "cautions": [...]}]}`;
 

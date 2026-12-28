@@ -25,13 +25,29 @@ export const RESERVE = 40;              // requests a day left for the paper run
  * and trailing commas.
  */
 export function lenientJSON(text) {
-  const latex = text.replace(/(?<!\\)\\(frac|beta|bar|bf|binom|big[lr]?|boldsymbol|bullet|times|theta|tau|text\w*|tilde|top|to|tfrac|nu|nabla|neq|ne|not|rho|right\w*|rangle|rm|log|ln)(?![A-Za-z])/g, "\\\\$1");
-  try { return parseJSON(latex); } catch { /* repair below */ }
-  const body = latex.slice(latex.indexOf("{"), latex.lastIndexOf("}") + 1)
-    .replace(/\\u(?![0-9a-fA-F]{4})/g, "\\\\u")
-    .replace(/\\(?!["\\/bfnrtu])/g, "\\\\")
-    .replace(/,(\s*[}\]])/g, "$1");
+  try { return parseJSON(fixEscapes(text)); } catch { /* repair below */ }
+  const body = fixEscapes(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)).replace(/,(\s*[}\]])/g, "$1");
   return JSON.parse(body);
+}
+
+/**
+ * Backslashes made valid JSON: an escaped backslash (\\) and \" \/ \uXXXX stay; \b \f \n \r \t stay
+ * unless they start a LaTeX command (\beta, \frac, \nabla, \rho, \theta, …); any other backslash
+ * (\lambda, \sum, \mathbb) is doubled. A single left-to-right pass, so "\\lambda" isn't doubled twice.
+ */
+const LATEX_BFNRT = /^(beta|bar|binom|bf|big[glr]?|Big[glr]?|boldsymbol|bullet|bmod|bot|frac|forall|flat|nabla|nu|neq|ne|not|nonumber|newline|neg|notin|rho|right\w*|rangle|rm|rceil|rfloor|theta|tau|text\w*|times|top|to|tilde|tfrac|tanh|tr|triangle\w*)(?![a-zA-Z])/;
+export function fixEscapes(text) {
+  let out = "";
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c !== "\\") { out += c; continue; }
+    const n = text[i + 1] ?? "";
+    if (n === "\\" || n === "\"" || n === "/") { out += c + n; i++; continue; }
+    if (n === "u" && /^[0-9a-fA-F]{4}$/.test(text.slice(i + 2, i + 6)) && !/[a-zA-Z]/.test(text[i + 6] ?? "")) { out += c; continue; }
+    if ("bfnrt".includes(n) && n !== "" && !LATEX_BFNRT.test(text.slice(i + 1, i + 16))) { out += c; continue; }
+    out += "\\\\";
+  }
+  return out;
 }
 
 /** \( … \) and \[ … \] math becomes $ … $ and $$ … $$ (the app reads dollar delimiters). */

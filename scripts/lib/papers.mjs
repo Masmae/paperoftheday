@@ -128,7 +128,7 @@ export async function chat(model, messages, { maxTokens = 8000, timeout = 4 * 60
     break;
   }
   if (!res.ok) {
-    if ([404, 429].includes(res.status)) deadModels.add(model);
+    if ([402, 403, 404, 429].includes(res.status)) deadModels.add(model);
     if (res.status === 503) busyUntil.set(model, Date.now() + 10 * 60 * 1000);
     if (res.status === 429 && /PerDay/i.test(JSON.stringify(data))) throw new Error(`429 daily quota used up for ${model}`);
     throw new Error(redact(`${res.status} ${apiError(data) || res.statusText || ""}`.trim()));
