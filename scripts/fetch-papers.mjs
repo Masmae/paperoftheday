@@ -290,8 +290,9 @@ async function enrich(limit) {
     for (const p of [rec.paper, ...(rec.also ?? [])]) {
       if (out.tried >= limit || timeLeft() < 4 * 60 * 1000) break;
       if (!needsEnrich(p)) continue;
-      const redo = p.summary && (p.summary.v ?? 1) < 2;
-      if (redo && aiDown()) continue;
+      // While the AI is down, an old summary stays as it is, but the paper can still get its figure.
+      const redo = p.summary && (p.summary.v ?? 1) < 2 && !aiDown();
+      if (!redo && (p.figure || p.figureChecked)) continue;
       out.tried++;
       const ft = await fullText(p);
       if (!ft) { p.figureChecked = TODAY; changed = true; continue; }

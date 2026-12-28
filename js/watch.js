@@ -1,27 +1,69 @@
-// Watching: papers matching your rules (authors, journals + title keywords, keywords),
-// collected by the daily run into data/watch.json. Rules are edited here and saved to data/me.json.
-import { h, store, getJSON, fmtShort, masthead, kids, goBack, loading, isSaved, toggleSaved, announce, saveLabel, icon } from "./dom.js";
+// Watching: papers matching your rules (authors, journals + title keywords, keywords), collected
+// by the daily run into data/watch.json. An inbox: New (not seen or dismissed yet) and All, each
+// paper opening in the same reader as the daily papers. Seen and dismissed are kept in this browser;
+// rules are edited here and saved to data/me.json.
+import { h, store, getJSON, fmtShort, masthead, kids, goBack, loading, isSaved, toggleSaved, announce, icon, authorLine, toast } from "./dom.js";
 import { viridis } from "./look.js";
 import { writeControl, loadGenerated } from "./ondemand.js";
+import { readerView } from "./reader.js";
 
 /** Same rule as scripts/ondemand.mjs: the file holding a paper's on-demand summary. */
 const summaryPath = (key) => `data/summaries/${key.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 120)}.json`;
+const paperHref = (key) => `#/watching/paper/${encodeURIComponent(key)}`;
 
-let filter = "all";
+let filter = "all", mode = "new";
+let feedLoad = null;
+const loadFeed = () => (feedLoad ??= getJSON("data/watch.json").catch((e) => { feedLoad = null; throw e; }));
 
-export async function showWatching(ctx, arg) {
+/**
+ * Each paper's place in the inbox: { key → "seen" | "dismissed" }. The first time, papers older
+ * than your last visit with the old version (or a week) count as seen, so New starts small.
+ */
+function inbox(feed) {
+  let st = store.get("watchState", null);
+  if (!st) {
+    const before = store.get("watchSeen", "") || new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10);
+    st = Object.fromEntries(feed.items.filter((it) => (it.firstSeen ?? "") <= before).map((it) => [it.key, "seen"]));
+    store.set("watchState", st);
+  }
+  return st;
+}
+function setInbox(key, value) {
+  const st = store.get("watchState", {});
+  if (value) st[key] = value; else delete st[key];
+  store.set("watchState", st);
+}
+
+/** Why a paper matched, in words: "Nature · title has “spatial”", "author Fabian Theis", "title has “perturbation”". */
+function reasons(it, rules) {
+  const title = it.title.toLowerCase();
+  return it.rules.map((label) => {
+    const j = rules?.journals?.find((x) => x.name === label);
+    if (j) { const k = (j.keywords ?? []).find((w) => title.includes(w.toLowerCase())); return k ? `${label} · title has “${k}”` : label; }
+    if (rules?.authors?.includes(label)) return `author ${label}`;
+    if (/^“.*”$/.test(label)) return `title has ${label}`;
+    return label;
+  });
+}
+
+export async function showWatching(ctx, arg, sub) {
   const { view, sync } = ctx;
   if (arg === "edit") return editRules(ctx);
+  if (arg === "paper" && sub) return paperPage(ctx, decodeURIComponent(sub));
+  if (arg === "new" || arg === "all") mode = arg;
   const wait = loading();
   view.replaceChildren(masthead("Watching", "", sync.getStatus()), wait);
-  let feed, failed = false;
-  try { feed = await getJSON("data/watch.json"); } catch { feed = { items: [], rules: [] }; failed = true; }
-  if (!ctx.alive()) return;          // you went to another page while this loaded
+  let feed;
+  try { feed = await loadFeed(); } catch {
+    if (ctx.alive()) wait.replaceWith(h("p", { class: "empty" }, "Couldn't load Watching. Check your connection."));
+    return;
+  }
+  await ctx.meReady.catch(() => {});
+  if (!ctx.alive()) return;
   wait.remove();
-  if (failed) { view.append(h("p", { class: "empty" }, "Couldn't load Watching. Check your connection.")); return; }
-  const lastSeen = store.get("watchSeen", "");
-  store.set("watchSeen", feed.updated ?? "");
-  const isNew = (it) => lastSeen && (it.firstSeen ?? "") > lastSeen;
+  const rules = sync.getMe().watch;
+  const st = inbox(feed);
+  const isNew = (it) => !st[it.key];
 
   const counts = {};
   for (const it of feed.items) for (const r of it.rules) counts[r] = (counts[r] ?? 0) + 1;
@@ -32,78 +74,107 @@ export async function showWatching(ctx, arg) {
   const all = (feed.rules ?? []).map((r) => r.label);
   const colour = (label) => viridis(all.length > 1 ? Math.max(0, all.indexOf(label)) / (all.length - 1) * 0.85 : 0.4);
   const list = h("div", {});
+  const segs = h("div", { class: "segmented wide", role: "group", "aria-label": "Show" });
+  const visible = () => feed.items.filter((it) => (filter === "all" || it.rules.includes(filter)) && (mode === "all" || isNew(it)));
+  const drawSegs = () => {
+    const fresh = feed.items.filter(isNew).length;
+    segs.replaceChildren(...[["new", `New ${fresh || ""}`.trim()], ["all", `All ${feed.items.length}`]].map(([k, label]) =>
+      h("button", { class: "seg", "aria-pressed": String(mode === k), onclick: () => { mode = k; history.replaceState(history.state, "", `#/watching/${k}`); drawSegs(); draw(); } }, label)));
+  };
   const draw = () => {
-    const items = feed.items.filter((it) => filter === "all" || it.rules.includes(filter));
-    list.replaceChildren(...(items.length ? items.map((it) => item(it, isNew(it), sync, colour))
-      : [h("p", { class: "empty" }, feed.items.length ? "Nothing for this rule yet." : "No matches yet. They arrive with the next daily run.")]));
+    const items = visible();
+    if (!items.length) {
+      list.replaceChildren(h("div", { class: "empty" }, h("p", {}, mode === "new" ? "You're up to date. Nothing new since you last looked."
+        : feed.items.length ? "Nothing for this rule yet." : "No matches yet. They arrive with the next daily run."),
+        mode === "new" && feed.items.length ? h("button", { class: "btn", onclick: () => { mode = "all"; drawSegs(); draw(); } }, `See all ${feed.items.length}`) : null));
+      return;
+    }
+    list.replaceChildren(...items.map((it) => row(it)));
+  };
+  /** One paper: tap to read it; Save and Dismiss (or Seen) right on the row. */
+  const row = (it) => {
+    const save = h("button", { class: "icon-btn", "aria-pressed": String(isSaved(it.url)), "aria-label": `Save “${it.title}”`, onclick: () => {
+      const on = toggleSaved(saveEntry(it));
+      save.setAttribute("aria-pressed", String(on));
+      save.replaceChildren(icon(on ? "starOn" : "star"));
+      announce(on ? "Saved. It's in Library, under Saved." : "Removed from Saved.");
+    } }, icon(isSaved(it.url) ? "starOn" : "star"));
+    const state = st[it.key];
+    const dismiss = h("button", { class: "icon-btn", "aria-label": state === "dismissed" ? `Bring back “${it.title}”` : `Dismiss “${it.title}”`, onclick: () => {
+      const back = st[it.key] === "dismissed";
+      st[it.key] = back ? undefined : "dismissed";
+      setInbox(it.key, back ? null : "dismissed");
+      drawSegs(); draw();
+      if (!back) toast("Dismissed. It's still under All.");
+    } }, icon(state === "dismissed" ? "back" : "cross"));
+    const why = reasons(it, rules);
+    return h("div", { class: "item watch" + (state === "dismissed" ? " dismissed" : "") },
+      h("a", { class: "watch-link", href: paperHref(it.key) },
+        h("div", { class: "t" }, isNew(it) ? h("span", { class: "new" }, "New") : null, it.title),
+        h("div", { class: "m" }, [it.venue, it.preprint && it.venue !== "Preprint" ? "preprint" : null, it.date ? fmtShort(it.date) : null, state === "dismissed" ? "dismissed" : null].filter(Boolean).join(" · ")),
+        h("div", { class: "rules" }, it.rules.map((r, i) => h("span", { class: "rule" }, key_(colour(r)), why[i])))),
+      h("div", { class: "row-actions" }, save, dismiss));
   };
   const chips = h("div", { class: "chips filter" });
   const drawChips = () => chips.replaceChildren(
-    ...[["all", `All ${feed.items.length}`], ...labels.map((l) => [l, `${l} ${counts[l]}`])].map(([key, text]) =>
-      h("button", { class: "chip" + (filter === key ? " on" : ""), onclick: () => { filter = key; drawChips(); draw(); } }, key === "all" ? null : key_(colour(key)), text)));
-  drawChips(); draw();
+    ...[["all", "Every rule"], ...labels.map((l) => [l, `${l} ${counts[l]}`])].map(([key, text]) =>
+      h("button", { class: "chip" + (filter === key ? " on" : ""), "aria-pressed": String(filter === key), onclick: () => { filter = key; drawChips(); draw(); } }, key === "all" ? null : key_(colour(key)), text)));
+  drawSegs(); drawChips(); draw();
+  const markAll = h("button", { class: "link", onclick: () => {
+    for (const it of visible()) if (isNew(it)) { st[it.key] = "seen"; setInbox(it.key, "seen"); }
+    drawSegs(); draw(); announce("Marked as seen.");
+  } }, "Mark these seen");
 
-  const fresh = feed.items.filter(isNew).length;
   view.append(...kids(
-    h("p", { class: "note" }, `${fresh ? `${fresh} new since your last visit · ` : ""}Updated ${feed.updated ? fmtShort(feed.updated) : "—"} · last 60 days`),
-    h("div", { class: "actions" }, h("a", { class: "btn", href: "#/watching/edit" }, "Edit what to watch")),
+    segs,
+    h("p", { class: "note" }, `Updated ${feed.updated ? fmtShort(feed.updated) : "—"} · matches from the last 60 days`),
     labels.length ? chips : null,
+    h("div", { class: "actions inbox-actions" }, h("a", { class: "btn", href: "#/watching/edit" }, "Edit what to watch"), mode === "new" ? markAll : null),
     list));
+}
+
+/** What Save keeps for a Watching paper: enough to open and cite it after it leaves the feed. */
+const saveEntry = (it) => ({ url: it.url, title: it.title, venue: it.venue, date: it.date ?? it.firstSeen, from: "watching", href: paperHref(it.key),
+  key: it.key, authors: it.authors, authorCount: it.authorCount, doi: it.doi ?? (/^10\./.test(it.key) ? it.key : undefined), preprint: it.preprint, abstract: it.abstract });
+
+/** A Watching paper in the shared reader, with its on-demand AI summary when there is one. */
+async function paperPage(ctx, key) {
+  const { view, sync } = ctx;
+  const head = masthead("Watching", "", sync.getStatus(), { href: "#/watching" });
+  const wait = loading();
+  view.replaceChildren(head, wait);
+  let feed = null;
+  try { feed = await loadFeed(); } catch { /* offline: a saved copy may do */ }
+  await ctx.meReady.catch(() => {});
+  if (!ctx.alive()) return;
+  const it = feed?.items.find((x) => x.key === key) ?? store.get("saved", []).find((s) => s.key === key || s.href === paperHref(key));
+  if (!it) { wait.replaceWith(h("p", { class: "empty" }, "This paper isn't in Watching any more (matches stay 60 days).")); return; }
+  setInbox(key, "seen");
+  const file = await loadGenerated(sync, summaryPath(key));
+  if (!ctx.alive()) return;
+  const p = { ...it, authors: it.authors ?? [], authorCount: it.authorCount ?? it.authors?.length ?? 0, doi: it.doi ?? (/^10\./.test(key) ? key : null),
+    summary: file?.status === "ok" ? file.summary : null, ...(file?.figure ? { figure: file.figure } : {}) };
+  const control = () => h("div", { class: "ai-box" }, writeControl(sync, {
+    kind: "summary", id: key, path: summaryPath(key), label: "AI summary from the full text",
+    done: (f, since) => f && (f.status !== "failed" || (f.at ?? 0) > since),     // an old failure doesn't count
+    onReady: () => { if (ctx.alive()) paperPage(ctx, key); },
+  }), file?.status === "failed" ? h("p", { class: "note" }, `The last try didn't work${file.error ? ` (${file.error})` : ""}. You can try again.`) : null);
+  const noSummary = file?.status === "nofulltext" ? "No AI summary: there's no free full text."
+    : sync.getToken() ? control() : "No AI summary yet. Connect GitHub in Settings to have one written from the free full text.";
+  const why = feed?.items.includes(it) ? reasons(it, sync.getMe().watch) : [];
+  const nodes = readerView(ctx, p, {
+    href: paperHref(key), date: it.date ?? it.firstSeen, shareUrl: p.url, saveEntry: saveEntry(it),
+    head: h("div", { class: "paper-head" },
+      h("p", { class: "chips kicker" }, h("span", { class: "chip" }, "Watching"), h("span", { class: "chip venue" }, it.venue || "Journal"), it.preprint ? h("span", { class: "chip" }, "Preprint") : null, it.date ? h("span", { class: "chip" }, fmtShort(it.date)) : null),
+      h("h2", { class: "title" }, it.title), h("p", { class: "authors" }, authorLine(p)),
+      why.length ? h("p", { class: "note matched-why" }, "Matched: ", why.join("; ")) : null),
+    noSummary,
+  });
+  wait.replaceWith(...nodes.flat(3).filter(Boolean));
 }
 
 /** A legend key: a small dot in a rule's colour. */
 function key_(color) { const k = h("span", { class: "key", "aria-hidden": "true" }); k.style.background = color; return k; }
-
-function item(it, fresh, sync, colour) {
-  const aiBox = h("div", { class: "ai-box" });
-  let aiLoaded = false;
-  const loadAI = async () => {
-    if (aiLoaded) return;
-    aiLoaded = true;
-    const file = await loadGenerated(sync, summaryPath(it.key));
-    showAI(file);
-  };
-  const showAI = (file) => {
-    if (file?.status === "ok") return aiBox.replaceChildren(summaryEl(file.summary));
-    if (file?.status === "nofulltext") return aiBox.replaceChildren(h("p", { class: "note" }, "No free full text for this paper, so there's no AI summary."));
-    aiBox.replaceChildren(...kids(writeControl(sync, {
-      kind: "summary", id: it.key, path: summaryPath(it.key), label: "AI summary from the full text",
-      done: (f, since) => f && (f.status !== "failed" || (f.at ?? 0) > since),     // an old failure doesn't count
-      onReady: showAI,
-    }), file?.status === "failed" ? h("p", { class: "note" }, `The last try didn't work${file.error ? ` (${file.error})` : ""}. You can try again.`) : null));
-  };
-  const save = h("button", { class: "btn", "aria-pressed": String(isSaved(it.url)), onclick: () => {
-    const on = toggleSaved({ url: it.url, title: it.title, venue: it.venue, date: it.date ?? it.firstSeen, from: "watching" });
-    save.setAttribute("aria-pressed", String(on));
-    save.replaceChildren(...saveLabel(on));
-    announce(on ? "Saved. It's in Archive, under Saved." : "Removed from Saved.");
-  } }, saveLabel(isSaved(it.url)));
-  const detail = h("div", { class: "detail", hidden: true },
-    aiBox,
-    it.authors?.length ? h("div", { class: "authors" }, it.authors.join(", ") + (it.authorCount > it.authors.length ? ` +${it.authorCount - it.authors.length} more` : "")) : null,
-    it.abstract ? h("p", { class: "abstract" }, it.abstract) : null,
-    h("div", { class: "actions" }, h("a", { class: "btn primary", href: it.url, target: "_blank", rel: "noopener noreferrer" }, "Read the paper", icon("out")), save));
-  const head = h("button", { class: "item-head", "aria-expanded": "false", onclick: () => {
-    detail.hidden = !detail.hidden; head.setAttribute("aria-expanded", String(!detail.hidden));
-    if (!detail.hidden) loadAI();
-  } },
-    h("div", { class: "t" }, fresh ? h("span", { class: "new" }, "New") : null, it.title),
-    h("div", { class: "m" }, [it.venue, it.preprint && it.venue !== "Preprint" ? "preprint" : null, it.date ? fmtShort(it.date) : null].filter(Boolean).join(" · ")),
-    h("div", { class: "rules" }, it.rules.map((r) => h("span", { class: "rule" }, key_(colour(r)), r))));
-  return h("div", { class: "item watch" }, head, detail);
-}
-
-/** The structured summary (same parts as Paper of the Day's). */
-function summaryEl(sm) {
-  const part = (title, body) => h("div", { class: "panel" }, h("h4", {}, title), body);
-  return h("section", { class: "summary panels" },
-    h("div", { class: "panel lead" }, h("div", { class: "panel-head" }, h("b", {}, "AI summary"), h("span", { class: "src" }, `from the ${sm.source}`)), h("p", { class: "tldr" }, sm.tldr)),
-    part("Background", h("p", {}, sm.background)),
-    part("What they did", h("p", {}, sm.approach)),
-    part("Key findings", h("ul", {}, (sm.findings ?? []).map((f) => h("li", {}, f)))),
-    part("Why it matters", h("p", {}, sm.why)),
-    part("Limitations", h("p", {}, sm.limitations)));
-}
 
 function editRules(ctx) {
   const { view, sync } = ctx;

@@ -4,9 +4,9 @@ One app, three visual worlds, each used where it fits. They share the same token
 
 | World | Where | Idea |
 |---|---|---|
-| **Issue** | Today's cover, any day's cover, the Archive | Every morning is a new issue of a journal: a full-colour cover in the weekday's ink, with an issue number. The Archive lists back issues as small covers. |
-| **Figure** | Reading a paper (summary, abstract, matched terms), "Also worth a look", Watching, Settings → Daily run | The page is set like a scientific figure. The summary's parts are lettered panels (a, b, c…) with an axis bracket. The day's candidates appear as a viridis strip plot. Watching rules are coloured like a plot legend. The sources are a bar chart. |
-| **Stain** | Learn: tracks, lessons, quizzes, review, and the Learn card on Today | Lessons are teaching slides. Each track is a slide with a frosted label (Biology pink, AI/ML blue) and a stained specimen (H&E, or hematoxylin only). A lesson's header is its slide label plus the unit's tray of slides; done slides are checked and the current one is raised. |
+| **Issue** | Today's cover, any day's cover, the Library | Every morning is a new issue of a journal: a full-colour cover in the weekday's ink, with an issue number. The Library lists back issues as small covers. |
+| **Figure** | The paper reader (summary, evidence, key figure, abstract), "Also worth a look", Watching papers, Settings → Daily run | The page is set like a scientific figure. The summary's parts are lettered panels (a, b, c…) with an axis bracket. A paper's key figure sits under a figure rule with its caption and credit. The day's candidates appear as a viridis strip plot. Watching rules are coloured like a plot legend. The sources are a bar chart. |
+| **Stain** | Learn: tracks, lessons, quizzes, review, concepts; and the two Learn cards on a paper (Understand this paper, Continue learning) | Lessons are teaching slides. Each track is a slide with a frosted label (Biology pink, AI/ML blue) and a stained specimen (H&E, or hematoxylin only). A lesson's header is its slide label plus the unit's tray of slides; done slides are checked and the current one is raised. |
 
 The specimens are drawn per track from a seed and are decorative. The strip plot's x is the real rank and its count is the real number of candidates; the y position is jitter.
 
@@ -22,8 +22,8 @@ Each section sets `--accent` (see the `body[data-section]` rules in `style.css`)
 
 | Section | `--accent` |
 |---|---|
-| Today, a day's cover, Archive | `--day`: the weekday's ink, tuned for text on the ground |
-| Also worth a look, Watching, Settings | `--teal` (Figure) |
+| Today, a day's cover, Library | `--day`: the weekday's ink, tuned for text on the ground |
+| Also worth a look, Watching (and its papers), Settings | `--teal` (Figure) |
 | Learn | `--eosin-text` (Stain) |
 
 ### Tokens
@@ -57,6 +57,27 @@ Defined in `js/look.js`.
 
 - White on every cover is ≥ 5:1; ink on saffron is 8.3:1.
 - The issue number is the day's position among all days with a paper. The first day (2026-10-12) is No. 1.
+
+## Components
+
+All new parts are built from the tokens above and work in both themes. The paper reader (`js/reader.js`) is the same for every paper, from Today, any day, the Library or Watching.
+
+| Component | Where | Notes |
+|---|---|---|
+| Source line (`.src-line`) | First line of the reader | "AI summary · from the bioRxiv full text · 3 min read", or "Authors' abstract · 2 min read" with a quiet reason in `--ink-3`. Reading time is for the summary or the abstract, never the paper. |
+| Reader order | Paper pages | Takeaway (panel a) → Strongest result with its caveat (panel b), or the abstract at once when there's no summary → actions (Read the paper, Save, Mark read, Add takeaway) → key figure → Understand this paper → the evidence → folds (Full summary, Abstract) → topics → Your notes → Finished? row → Share, cite and listen → more papers. |
+| Fold (`details.fold`) | Full summary, Abstract, tools, How this paper was picked, Connect GitHub | A 52px row between rules, "Show"/"Hide" in the accent. |
+| Evidence (`.evidence dl`) | Reader | Two columns (label in display 13.5px, value in Literata); stacked under 520px. |
+| Key figure (`.key-figure`) | Reader | Under a 1.5px ink rule. The image is a button that opens a full-screen `dialog.zoom` (fit or actual size, pinch to zoom). Caption folds; credit and licence in 12.5px `--ink-3`. A figure that can't be shown is a link in a `--ground-2` box. |
+| Understand this paper (`.card.understand`) | Reader | Stain card: each concept in bold with a plain definition, then its lesson as a hook row with its label and "ready" or "not written yet". |
+| Your notes (`.notes`) | Reader, lessons | A one-line takeaway field and the highlights list (quotes with a 3px accent bar). Highlighted text is `mark.hl` (accent at 22%). The floating Highlight pill (`.hl-btn`) appears above the tab bar while text is selected. |
+| Finished row (`.done-row`) | End of a paper | "Finished with this paper?" and the Mark read toggle. |
+| Toast (`.toast`) | Anywhere | Ink pill above the tab bar, rises 12px and fades; also read to screen readers. |
+| Wide segmented control (`.segmented.wide`) | Library (Saved · History · All papers), Watching (New · All) | Full width, equal segments, so nothing scrolls sideways. |
+| Filter chips (`.chips.facets`) | Library | Toggle chips that combine and wrap. |
+| This week row (`.week-row`) and stats (`.stat`) | Library, This week | Accent wash row; four stat tiles with an 800-weight number. No streaks. |
+| Inbox row (`.item.watch`) | Watching | The paper opens in the reader; Save (star) and Dismiss (×) are 44px icon buttons on the row; dismissed rows fade. |
+| Next line (`.next-line`) | Learn track cards | Mono label ("Next · BIO·001"), the title, the unit and readiness ("ready · 6 min"). |
 
 ## Type
 
@@ -95,7 +116,8 @@ Motion uses transform, opacity and clip-path only, with ease-out `cubic-bezier(.
 
 | What | Motion |
 |---|---|
-| Every page | Rises into place on navigation: 8px and fade, 320ms |
+| Every page | Rises into place on navigation: 8px and fade, 320ms. Back returns to the same scroll position. |
+| Toast | Rises 12px and fades in, 320ms |
 | The cover | The issue numeral rises in, 700ms, once per cover |
 | The strip plot | Plots from left to right (clip-path, 900ms), once |
 | Buttons | Press to 0.97 |

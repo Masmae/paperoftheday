@@ -4,7 +4,7 @@ One genuinely interesting paper every morning: AI for transcriptomics and multio
 
 **Read it:** https://masmae.github.io/paperoftheday/. On iPhone, open it in Safari, then tap Share → Add to Home Screen.
 
-**The look:** each day is a new issue with its own cover colour (one per weekday) and an issue number, and the Archive lists the back issues. A paper's summary reads like a figure, with lettered panels, and Learn is a tray of teaching slides. Light and dark follow your device, or pick one in **⚙ Settings → Appearance**. The design system is in [DESIGN.md](DESIGN.md).
+**The look:** each day is a new issue with its own cover colour (one per weekday) and an issue number, and the Library lists the back issues. A paper's summary reads like a figure, with lettered panels, and Learn is a tray of teaching slides. Light and dark follow your device, or pick one in **⚙ Settings → Appearance**. The design system is in [DESIGN.md](DESIGN.md).
 
 ## How it works
 
@@ -27,16 +27,20 @@ One genuinely interesting paper every morning: AI for transcriptomics and multio
   - **How it judges:** it scores each candidate on novelty, generality, rigor, relevance and impact.
   - **Models:** Gemini 3.6 Flash, with 3.5 Flash and 3.5 Flash-Lite as backups. Lessons use the same order; summaries start with Flash-Lite.
   - **Usage:** about 12K tokens, one request a day.
-- **AI summary:** the pick and the three "Also worth a look" papers each get their own page with a structured summary of about 300–400 words: TL;DR, background, what they did, key findings, why it matters, and limitations.
+- **AI summary:** the pick and the three "Also worth a look" papers each get their own page with a structured summary of about 400–550 words: the takeaway, the strongest result, background, what they did, key findings, why it matters and limitations, plus the evidence (data and scale, what it was compared with, validation, the main metric, what it means in practice, and the biggest limitation, citing figures or tables where the paper does), one or two concepts to explain, and which figure shows the main result. All of it comes from the same single request per paper.
+  - **Topics and lessons, no AI:** each paper's topic tags (biology, data, method) and the syllabus lessons that explain it come from a fixed vocabulary in `js/topics.js`, matched against the paper and against `learn/curriculum.json`.
+  - **Key figure (pilot):** taken only from structured full text that names each figure's image and caption: bioRxiv/medRxiv XML, Europe PMC open access, or arXiv HTML. Each keeps its label, caption, source and licence. Openly licensed figures (Creative Commons) are shown with their credit; anything else is linked, not shown. PDFs are never cropped and figures are never generated.
+  - **Bringing older papers up to date:** each run updates up to 10 older papers a day (newest first, last 60 days) with the new summary fields and a key figure, one Flash-Lite request each; it carries on where it stopped. To run it by hand, choose **Run workflow** and tick "enrich", or `node scripts/fetch-papers.mjs --enrich 10`.
+  - **Authors:** full author lists are kept (older papers have the first 12), so citations are complete.
   - Summaries are written **only from the open full text**, never from the abstract alone. Sources: bioRxiv/medRxiv XML, falling back to the PDF and then to older versions; arXiv HTML, falling back to the PDF; and Europe PMC open access. PDFs are read with `pdftotext`, which the workflow installs.
   - Papers with free full text are preferred. If the curator's choice has none, the next-best paper that does is picked instead. A paper with no free full text shows no summary.
   - A paper without a summary says why: no free full text, or the AI didn't answer (it's then added later).
-  - About 15K tokens per summary, so roughly 60–75K tokens and 15–20 requests a day in total, within the free tier.
+  - About 15–17K tokens per summary, so roughly 15–20 requests a day for new papers, plus up to 10 for older ones, within the free tier.
   - **Catching up:** once the AI answers again after an outage, each run adds up to 8 of the summaries it couldn't write.
   - **Backfill:** on the Actions tab, choose **Run workflow** and tick "backfill". This adds every missing summary to days that are already published. It runs on GitHub, never on your device.
 - **When something breaks:** each run writes `data/status.json` (sources, curator, summaries) and a summary on the Actions run page; the app shows it in **⚙ Settings → Daily run**. If the AI is set up but neither the curator nor any summary worked, the run still saves the day and then fails, so it turns red and GitHub emails you. The usual cause is the Gemini key: revoked, or a daily limit used up (see **Usage** in Google AI Studio).
-- **Publish:** it writes `data/<date>.json`, `data/index.json`, `data/archive.json` (every paper shown, for the Archive) and `data/status.json`, commits them, and redeploys Pages. Papers are never repeated.
-- **Tests:** `npm test` checks the scoring, dedupe and parsing rules (Node's built-in test runner, no packages). The daily run runs them before picking.
+- **Publish:** it writes `data/<date>.json`, `data/index.json`, `data/archive.json` (every paper shown, with authors, DOIs and topic tags, for the Library's search) and `data/status.json`, commits them, and redeploys Pages. Papers are never repeated.
+- **Tests:** `npm test` checks the scoring, dedupe and parsing rules, topic tags and lesson matching, summary fields, citations, figure extraction, the lesson backlog and review sessions (Node's built-in test runner, no packages). The daily run runs them before picking.
 
 ## Watching and Learn
 
@@ -47,14 +51,15 @@ Both keep your data in **`data/me.json`**: watch rules, and which lessons you've
   - Without a token, everything still works, but it stays on that device and the daily run can't see it.
 - **Watching** (`scripts/watch.mjs`): new papers from the last 60 days that match your rules: a journal plus title keywords, authors or labs, or keywords in any venue.
   - It uses the free Europe PMC API, which covers journals and preprints. No AI and no tokens. It searches once a day (again only if the rules changed).
-  - Edit the rules in the app with **Edit what to watch**. Open a paper to save it (Save, with the star); saved papers are in **Archive → Saved**.
+  - Edit the rules in the app with **Edit what to watch**. Open a paper to save it (Save, with the star); Watching is an inbox: **New** holds what you haven't seen or dismissed, **All** holds everything; each paper opens in the same reader as the daily papers, and says which rule it matched and why ("Nature · title has “spatial”").
 - **Learn** (`scripts/learn.mjs`): two tracks.
   - **Biology:** systematic, from the foundations up to omics technologies.
   - **AI/ML:** research level.
-  - The syllabus is fixed, in `learn/curriculum.json`. Each daily run writes lessons up to 3 ahead of your progress (at most 4 per track per run, about 7K tokens each) into `data/learn/`. Each lesson has key ideas, an "In your data" section, and a 4-question quiz.
-  - Finishing the quiz marks the lesson done. Questions then come back for spaced review, which is kept on each device.
+  - The syllabus is fixed, in `learn/curriculum.json`: 110 core Biology lessons and 89 AI/ML ones. Each daily run writes the next 3 lessons from your place in the course (the first unfinished one) and the 3 after each lesson you finished, at most 4 per track per run (about 7K tokens each), into `data/learn/`. Finishing a lesson far ahead, for example one opened from a paper, adds only the few after it, never the whole course before it. Lessons opened from a paper are written on demand. Each lesson has key ideas, an "In your data" section, and a 4-question quiz.
+  - Finishing the quiz marks the lesson done. Questions then come back for spaced review, kept on each device, in sessions of 5: missed and most overdue first, with how many are left, when the next review is due, and a link from each answer back to its lesson.
+  - **Learn's first screen** is about what's next: resume a lesson, a short review, and each track's next lesson with whether it's ready and how long it takes. **Explore concepts** leads from topics in your papers to their lessons and papers.
   - Quiz options are shown in a new random order each time, so the position of the right answer gives nothing away. The writer is asked for options of similar length; a quiz whose right answers stand out by length is rejected, and the daily run rewrites up to 2 older ones a day.
-  - **Today** shows the next lesson of each track, with its reading time, and how many reviews are due. Lessons show their reading time and a reading-progress bar, with **Skip to the quiz** at the top.
+  - **On a paper**, **Understand this paper** explains one or two concepts it assumes, each with the lesson that teaches it. A lesson opened from there has **Back to the paper**, which returns to the same place on the page. Today ends with **Continue learning**: the next lesson of each track and a short review. Lessons show their reading time and a reading-progress bar, with **Skip to the quiz** at the top.
 
 ### On demand: write it now
 
@@ -74,18 +79,23 @@ Both keep your data in **`data/me.json`**: watch rules, and which lessons you've
 ## Run it locally
 
 ```sh
-npm test                                         # scoring, dedupe, parsing and text tests
+npm test                                         # scoring, dedupe, parsing, topics, citations, figures, review and text tests
 node scripts/fetch-papers.mjs --dry-run          # show today's pick without saving
 node scripts/fetch-papers.mjs --date 2026-10-15  # pick for a past day that has no paper
 node scripts/fetch-papers.mjs --reindex          # rebuild data/index.json and data/archive.json
+node scripts/fetch-papers.mjs --enrich 10        # bring up to 10 older papers up to date (key figures work without a key)
 node scripts/watch.mjs --dry-run                 # what the watch rules would find
 node scripts/learn.mjs --dry-run                 # which lessons would be written next
 ```
 
-The web app (`index.html`, `app.js`, `style.css`) has no build step and no external requests. Saved papers stay in your browser.
+The web app (`index.html`, `app.js`, `style.css`) has no build step. Its only outside requests are key-figure images, loaded from bioRxiv, medRxiv, arXiv or PubMed Central without a referrer.
 
-- **Archive:** every day's pick and its three runner-ups, by month, with search (title, journal, topic) and filters: Picks, All papers, AI summary, Classic, and Saved. A dot marks papers you haven't opened yet.
-- **Share:** Share sends the title, the TL;DR, a link to the paper's page in the app and the paper's DOI. Where sharing isn't available, **Copy link** copies the same. **Copy citation** copies authors, year, title, journal and DOI.
+- **Reading a paper:** the takeaway, the strongest result and its caveat come first, then **Read the paper**, **Save**, **Mark read** and **Add takeaway**. Without an AI summary, the authors' abstract is shown at once, with a quiet note on why. The reading time is for the summary or the abstract, never the whole paper. Opening a paper isn't the same as reading it: the Library's History shows what you opened, what's in progress and what you marked read, and a paper you left halfway offers **Continue where you left off**. **Back** returns to the same list, search and scroll position.
+- **Notes:** a one-line takeaway per paper, and highlights: select a passage in a summary, abstract or lesson and tap **Highlight**.
+- **Library** (was Archive; old links still work): **Saved**, **History** and **All papers**, one search over titles, authors, journals, topics, DOIs, lesson titles and your notes, and filters that combine (picks only, AI summary, key figure, classic, not opened, with notes). **This week** is a recap: papers read, your takeaways, recurring topics, lessons finished, and picks you haven't opened. No streaks.
+- **Citations:** **Copy citation**, or download **BibTeX** or **RIS** for one paper (under Share, cite and listen), or for everything in Saved at once.
+- **Share:** Share sends the title, the takeaway, a link to the paper's page in the app and the paper's DOI. Where sharing isn't available, **Copy link** copies the same.
+- **Your data stays in your browser:** saved papers, reading history, notes, highlights and review questions are never published. **⚙ Settings → Data and backup** exports them to a file and restores (merges) them on another device. `data/me.json` (watch rules and lesson progress, only with a GitHub connection) is public.
 - **Offline:** the app's files open from the cache at once and update in the background; papers and lessons come from the network, or from the cache after 3 seconds.
 
 **Listen** reads either the **AI summary** or the **abstract** aloud with your device's built-in voice. It's free and works offline, and nothing runs unless you tap it. An AI voice would need the API key inside this public web page, where anyone could take it.

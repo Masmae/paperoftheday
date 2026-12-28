@@ -1,7 +1,8 @@
-// Settings: connect this device to GitHub so watch rules and learning progress
-// are saved to data/me.json, where the daily run reads them; and how the daily run is doing
-// (data/status.json, written by each run).
-import { h, masthead, kids, getJSON, fmtShort, loading, store, announce } from "./dom.js";
+// Settings: appearance; your data in this browser (back up and restore); connecting this device to
+// GitHub so watch rules and learning progress are saved to data/me.json, where the daily run reads
+// them; and how the daily run is doing (data/status.json, written by each run).
+import { h, masthead, kids, getJSON, fmtShort, loading, store, announce, download, toast, savedList, readingAll, notesAll, localToday } from "./dom.js";
+import { makeBackup, mergeKey, readBackup } from "./backup.js";
 
 const SYNC = {
   synced: "Synced: your watch rules and learning progress are saved to GitHub.",
@@ -27,6 +28,36 @@ function appearance() {
     h("p", { class: "note" }, "Automatic follows your device's light or dark setting.")];
 }
 
+/** Data and backup: what this browser keeps, and a file to move it to another device. */
+function dataBackup(ctx) {
+  const n = { saved: savedList().length, read: Object.keys(readingAll()).length, notes: Object.keys(notesAll()).length, cards: Object.keys(store.get("srs", {})).length };
+  const msg = h("p", { class: "note", role: "status" });
+  const file = h("input", { type: "file", accept: "application/json,.json", class: "sr-only", tabindex: "-1", "aria-hidden": "true", onchange: async () => {
+    const f = file.files?.[0];
+    if (!f) return;
+    try {
+      const data = readBackup(JSON.parse(await f.text()));
+      for (const [k, v] of Object.entries(data)) {
+        if (k === "me") { await ctx.sync.update((m) => Object.assign(m, mergeKey("me", m, v)), "Restore progress from a backup"); continue; }
+        store.set(k, mergeKey(k, store.get(k, null), v));
+      }
+      toast("Restored. Your saved papers, notes and history are merged in.");
+      if (ctx.alive()) showSettings(ctx);
+    } catch (e) { msg.textContent = `Couldn't restore: ${e.message}.`; }
+    file.value = "";
+  } });
+  return [h("h2", { class: "section-title", id: "data-h" }, "Data and backup"),
+    h("p", { class: "note" }, `This browser keeps ${n.saved} saved paper${n.saved === 1 ? "" : "s"}, the reading history of ${n.read}, notes on ${n.notes} and ${n.cards} review question${n.cards === 1 ? "" : "s"}. None of it is published.`),
+    h("div", { class: "actions" },
+      h("button", { class: "btn primary", onclick: () => {
+        download(`paperoftheday-backup-${localToday()}.json`, JSON.stringify(makeBackup((k) => store.get(k, null)), null, 1), "application/json");
+        msg.textContent = "Backup downloaded. It has no GitHub token in it.";
+      } }, "Export backup"),
+      h("button", { class: "btn", onclick: () => file.click() }, "Restore from a file"), file),
+    msg,
+    h("p", { class: "note" }, "Restoring merges the file with what's here, so nothing is lost. Citations of saved papers export from Library → Saved.")];
+}
+
 export function showSettings(ctx) {
   const { view, sync } = ctx;
   const st = sync.getStatus();
@@ -43,15 +74,18 @@ export function showSettings(ctx) {
   const pipeline = h("div", {}, loading());
   view.replaceChildren(...kids(
     masthead("Settings", "", st, { href: "#/", label: "Back" }),
-    h("h2", { class: "section-title" }, "Sync to GitHub"),
+    appearance(),
+    dataBackup(ctx),
+    h("h2", { class: "section-title" }, "GitHub connection"),
     h("p", { class: st.state === "error" ? "warn" : "" }, st.state === "error" ? `⚠ Not saved to GitHub: ${st.message}.` : SYNC[st.state] ?? ""),
     h("p", {}, hasToken
-      ? "Watch rules and learning progress are saved to data/me.json, which the daily run uses."
-      : "Right now your watch rules and learning progress stay on this device. Connect a GitHub token so they're saved to the repo, where the daily run uses them to fill Watching and write your next lessons."),
+      ? "Watch rules and learning progress are saved to data/me.json, which the daily run uses. Notes, history and saved papers are never sent."
+      : "Optional. Everything works without it. Connecting lets the daily run see your watch rules and lesson progress (saved to the public data/me.json), and lets you have lessons and summaries written on demand."),
     hasToken
       ? [h("p", { class: "note" }, "Fine-grained tokens expire on the date you chose when you made yours. When saving starts failing with “token rejected”, make a new one with the same steps and paste it here."),
         h("div", { class: "actions" }, h("button", { class: "btn", onclick: async () => { await sync.setToken(""); if (ctx.alive()) showSettings(ctx); } }, "Disconnect this device"))]
-      : h("div", {},
+      : h("details", { class: "fold connect", open: st.state === "error" },
+        h("summary", {}, "Connect GitHub"),
         h("ol", { class: "steps" },
           h("li", {}, "Open ", h("a", { href: "https://github.com/settings/personal-access-tokens/new", target: "_blank", rel: "noopener noreferrer" }, "GitHub → new fine-grained token"), "."),
           h("li", {}, "Name it ", h("b", {}, "paperoftheday app"), ", and set an expiration (up to a year)."),
@@ -61,8 +95,6 @@ export function showSettings(ctx) {
         h("label", { class: "label", for: "token" }, "GitHub token"),
         h("div", { class: "row" }, input, save), msg,
         h("p", { class: "note" }, "The token is stored only in this browser. It can edit only this one repo, and you can revoke it on GitHub anytime.")),
-    h("p", { class: "note" }, "data/me.json is public, like the rest of the repo and the site. Saved papers and your review history stay in this browser."),
-    appearance(),
     h("h2", { class: "section-title" }, "Daily run"),
     pipeline));
   getJSON("data/status.json").then((s) => { if (ctx.alive()) pipeline.replaceChildren(...pipelineRows(s)); })
@@ -86,6 +118,7 @@ function pipelineRows(s) {
     const sm = s.summaries, total = sm.ok + sm.nofulltext + sm.failed + (sm.nokey ?? 0) + (sm.unchecked ?? 0);
     row("AI summaries", `${sm.ok} of ${total} papers on ${fmtShort(sm.date)}${sm.nofulltext ? ` (${sm.nofulltext} without free full text)` : ""}.`);
   }
+  if (s.enrich?.tried) row("Brought up to date", `${s.enrich.ok} older summaries and ${s.enrich.figures} key figures on ${fmtShort(s.enrich.date)}.`);
   if (s.summariesMissing) row("Still missing", `${s.summariesMissing} summaries that failed. They're added a few each day once the AI answers again.`);
   if (s.sources) {
     // The sources as a small bar chart: one bar per source, scaled to the biggest.
