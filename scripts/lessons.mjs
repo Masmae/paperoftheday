@@ -176,6 +176,8 @@ const RULES = `CONTENT RULES
 - No universal guarantees ("always", "ensures", "proves", "guarantees") unless literally true. No unsupported causal claims. No false precision: give empirical numbers with their context (which data, which method).
 - Numbers shown as data must come from the DATA section, quoted exactly and attributed (the dataset and that it is real or simulated). Any other numbers are illustrative: say "illustrative" in the text or caption, and set "illustrative": true on tables.
 - Cite only source ids from SOURCES, each with a locator saying what it supports. Never invent references, URLs or numbers.
+- Attribute to a study only what its SOURCE PACKET entry says, in its strength ("found", "in their data"). Do not hang "as shown by …" on textbook background the study did not show.
+- Words for zeros: in UMI data a zero is a sampling zero (non-detection); do not call it "dropout" or "zero inflation" except when discussing that debate.
 - Checks: exactly one defensible answer; plausible distractors of similar length (the right one must not be the longest); feedback for EVERY choice that names the specific misconception behind it ("Not quite. You treated the count as…"), and confirms the reasoning for the right one.
 - CHOICES ARE THE SAME LENGTH: write every choice of a question to within a few words of the others, equally specific and equally hedged. The right answer must NOT be the longest or the only detailed one (a program rejects questions where it is 15% longer than every other choice). Shorten the right answer or lengthen the others.
 - Distractors are real misconceptions a smart researcher could hold, never absurd ("UMIs only work at zero depth" is absurd).
