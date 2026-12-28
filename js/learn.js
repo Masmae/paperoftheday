@@ -11,6 +11,7 @@ import { writeControl, loadGenerated, runningSince } from "./ondemand.js";
 import { reviewSession, gradeCard, SESSION } from "./srs.js";
 import { conceptById, lessonsForConcept, topicTags, VOCAB, KIND_LABEL } from "./topics.js";
 import { notesBox, enableHighlights } from "./reader.js";
+import { splitMath, mathNode, glue, speakable } from "./math.js";
 
 // Review days follow this device's calendar, so "tomorrow" starts at midnight, not at UTC midnight.
 const today = localToday;
@@ -199,19 +200,29 @@ function moreControl(ctx, track, unit) {
   }), failure ? h("p", { class: "note" }, `The last try didn't work (${failure.error}). You can try again.`) : null);
 }
 
-/** Tiny safe renderer: paragraphs, "- " bullets, **bold**, *italics*, `code`. Builds DOM nodes, never HTML strings. */
+/**
+ * One line of AI text: **bold**, *italics*, `code` and $math$. The math is set aside first (as
+ * private-use markers), so a * or ` inside a formula isn't read as formatting.
+ */
+function inline(s) {
+  const math = [];
+  const marked = splitMath(s).map((p) => p.text ?? `\uE000${math.push(p) - 1}\uE001`).join("");
+  const withMath = (t) => glue(t.split(/\uE000(\d+)\uE001/).map((x, i) => (i % 2 ? mathNode(math[x].tex, math[x].display) : x)));
+  return marked.split(/(\*\*[^*]+\*\*|\*[^*\s](?:[^*]*[^*\s])?\*|`[^`]+`)/).filter(Boolean).map((part) =>
+    part.startsWith("**") && part.endsWith("**") ? h("b", {}, withMath(part.slice(2, -2)))
+      : part.length > 2 && part.startsWith("*") && part.endsWith("*") ? h("i", {}, withMath(part.slice(1, -1)))
+        : part.startsWith("`") && part.endsWith("`") ? h("code", {}, part.slice(1, -1)) : withMath(part));
+}
+
+/** Tiny safe renderer: paragraphs, "- " bullets, and inline(). Builds DOM nodes, never HTML strings. */
 function rich(text) {
-  const inline = (s) => s.split(/(\*\*[^*]+\*\*|\*[^*\s](?:[^*]*[^*\s])?\*|`[^`]+`)/).filter(Boolean).map((part) =>
-    part.startsWith("**") && part.endsWith("**") ? h("b", {}, part.slice(2, -2))
-      : part.length > 2 && part.startsWith("*") && part.endsWith("*") ? h("i", {}, part.slice(1, -1))
-        : part.startsWith("`") && part.endsWith("`") ? h("code", {}, part.slice(1, -1)) : part);
   return text.split(/\n\s*\n/).map((block) => {
     const lines = block.split("\n").map((l) => l.trim()).filter(Boolean);
     if (lines.length && lines.every((l) => /^[-•*] /.test(l))) return h("ul", { "data-hl": "" }, lines.map((l) => h("li", {}, inline(l.replace(/^[-•*] /, "")))));
     return h("p", { "data-hl": "" }, inline(lines.join(" ")));
   });
 }
-const plain = (s) => s.replace(/\*\*|\*|`/g, "");
+const plain = (s) => speakable(s).replace(/\*\*|\*|`/g, "");
 
 /** When you came to this lesson from a paper: the way back, and the concept you were after. */
 function fromPaper(id) {
@@ -259,7 +270,7 @@ async function lessonPage(ctx, id) {
   const lessons = flat(track), i = lessons.findIndex((l) => l.id === id), next = nextOf(sync, track)?.id === id ? lessons.slice(i + 1).find((l) => !l.extra) : nextOf(sync, track);
 
   const listen = h("div", { class: "listen" });
-  const text = [L.title + ".", L.summary, ...L.sections.flatMap((s) => [s.heading + ".", plain(s.body)]), "Key ideas. " + L.keyIdeas.join(" ")];
+  const text = [L.title + ".", plain(L.summary), ...L.sections.flatMap((s) => [s.heading + ".", plain(s.body)]), "Key ideas. " + plain(L.keyIdeas.join(" "))];
   const drawListen = () => {
     if (!speech) return listen.replaceChildren();
     if (isSpeaking()) return listen.replaceChildren(h("button", { class: "btn on", onclick: () => { stopSpeaking(); drawListen(); } }, icon("stop"), "Stop"));
@@ -318,11 +329,11 @@ async function lessonPage(ctx, id) {
   const href = `#/learn/lesson/${id}`, meta = { title: L.title, venue: track.title, date: null, kind: "lesson" };
   const notes = notesBox(href, meta);
   const body = h("div", { class: "lesson-body" },
-    h("p", { class: "tldr", "data-hl": "" }, L.summary),
+    h("p", { class: "tldr", "data-hl": "" }, inline(L.summary)),
     h("div", { class: "lesson-tools" }, listen, skip),
     ...L.sections.flatMap((s) => [h("h3", { class: "lesson-h" }, s.heading), ...rich(s.body)]),
-    h("section", { class: "summary" }, h("h3", { class: "summary-head" }, "Key ideas"), h("ul", { "data-hl": "" }, L.keyIdeas.map((k) => h("li", {}, k)))),
-    L.inYourData ? h("div", { class: "why" }, h("b", {}, "In your data"), h("p", { "data-hl": "" }, L.inYourData)) : null);
+    h("section", { class: "summary" }, h("h3", { class: "summary-head" }, "Key ideas"), h("ul", { "data-hl": "" }, L.keyIdeas.map((k) => h("li", {}, inline(k))))),
+    L.inYourData ? h("div", { class: "why" }, h("b", {}, "In your data"), h("p", { "data-hl": "" }, inline(L.inYourData))) : null);
   view.append(...kids(
     progress,
     backToPaper(from),
@@ -345,8 +356,8 @@ async function lessonPage(ctx, id) {
  * `after` (optional) is shown with the explanation, e.g. a link back to the lesson.
  */
 function question(q, cardId, onAnswer, after = null) {
-  const box = h("div", { class: "q", role: "group", "aria-label": q.q });
-  const explain = h("div", { class: "explain", hidden: true }, q.explain ? h("p", {}, q.explain) : null, after);
+  const box = h("div", { class: "q", role: "group", "aria-label": plain(q.q) });
+  const explain = h("div", { class: "explain", hidden: true }, q.explain ? h("p", {}, inline(q.explain)) : null, after);
   const correct = q.options[q.answer];
   const order = q.options.map((_, i) => i);
   for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
@@ -368,12 +379,12 @@ function question(q, cardId, onAnswer, after = null) {
       const all = srs();
       all[cardId] = gradeCard(all[cardId], q, right, today());
       store.set("srs", all);
-      announce(right ? "Right." : `Not quite. The answer is: ${correct}`);
+      announce(right ? "Right." : `Not quite. The answer is: ${plain(correct)}`);
       onAnswer(right);
-    } }, mark, h("span", { class: "otext" }, text), note);
+    } }, mark, h("span", { class: "otext" }, inline(text)), note);
     return { el: b, text, mark };
   });
-  box.append(h("p", { class: "qtext" }, q.q), ...opts.map((o) => o.el), explain);
+  box.append(h("p", { class: "qtext" }, inline(q.q)), ...opts.map((o) => o.el), explain);
   return box;
 }
 

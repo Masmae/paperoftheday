@@ -7,6 +7,7 @@ import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { normalizeSummary, trimForSummary } from "./pick.mjs";
+import { tidyAll } from "../../js/math.js";
 import { jatsFigures, jatsLicense, biorxivImage, pmcImage, arxivFigures, arxivLicense, licenseFrom, chooseFigure, figureRecord } from "./figure.mjs";
 
 // Gemini through its OpenAI-compatible endpoint, with a key from Google AI Studio (GEMINI_API_KEY).
@@ -237,6 +238,12 @@ export function keyFigure(p, ft, wanted = null) {
   });
 }
 
+/**
+ * How the writers set math and code (lessons, quizzes, summaries). The app draws $…$ and $$…$$ with
+ * KaTeX by pandoc's rules (js/math.js), so no space just inside the dollars, and no $ for money.
+ */
+export const MATH_RULES = `Math: write every formula, variable, symbol and number with an exponent or unit in LaTeX between dollar signs, with no space just inside them: $k_B T$, $1.38 \\times 10^{-23}\\text{ J/K}$, $37^\\circ\\text{C}$, $\\Delta G < 0$. Put a long or central equation on its own line between double dollar signs: $$\\mathcal{L} = -\\sum_i y_i \\log p_i$$. Write money as "USD 5", never with a dollar sign. Use \`backticks\` only for code, gene and protein names, and identifiers (\`TP53\`, \`scanpy.pp.normalize_total\`), never for math. In the JSON, escape every backslash (write \\\\frac, \\\\Delta).`;
+
 /** Main figures for the prompt, so the summary can name the key one: "Figure 2: Model design and performance". */
 const figureList = (ft) => (ft?.figures ?? []).filter((f) => !/^Figure S/.test(f.label)).slice(0, 8)
   .map((f) => `${f.label}: ${(f.title || f.caption).slice(0, 140)}`).join("\n");
@@ -252,6 +259,8 @@ Abstract: ${p.abstract}
 ${figs ? `\nFigures:\n${figs}\n` : ""}
 Full text (may be truncated):
 ${trimForSummary(ft.text)}
+
+${MATH_RULES}
 
 Reply with JSON only, no other text. Where the text says where a number comes from, cite it in parentheses, like (Fig. 3) or (Table 2). Use null for an evidence field the paper doesn't report; never guess.
 {"tldr": "<one sentence>", "background": "<2 sentences: the problem and why it is hard>", "approach": "<2-4 sentences: what they built or did>", "findings": ["<3-5 key results, each one sentence, with numbers where given>"], "why": "<2 sentences: why it matters for the field / for this reader>", "limitations": "<1-2 sentences: caveats or open questions>",
@@ -275,7 +284,7 @@ export async function summarize(p, ft = undefined) {
   for (const model of SUMMARY_MODELS) {
     try {
       const { text, usage } = await chat(model, [{ role: "user", content: prompt }]);
-      const out = normalizeSummary(parseJSON(text));
+      const out = normalizeSummary(tidyAll(parseJSON(text)));
       if (!out) throw new Error("incomplete summary (a field was missing)");
       console.log(`summary: ${model} from ${ft.source} (${usage?.total_tokens ?? "?"} tokens)`);
       const { keyFigure: wanted, ...rest } = out;

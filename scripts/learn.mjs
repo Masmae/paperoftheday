@@ -14,7 +14,8 @@
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
 import { quizBalanced, shuffleQuiz } from "./lib/quiz.mjs";
 import { lessonsToWrite } from "./lib/learnplan.mjs";
-import { AI_URL, AI_KEY_NAME, aiKey, aiHeaders, apiError } from "./lib/papers.mjs";
+import { AI_URL, AI_KEY_NAME, aiKey, aiHeaders, apiError, MATH_RULES } from "./lib/papers.mjs";
+import { tidyAll } from "../js/math.js";
 
 const ROOT = new URL("../", import.meta.url);
 const OUT = new URL("data/learn/", ROOT);
@@ -61,7 +62,7 @@ if (!ONLY && !EXTEND && !DRY) writeFileSync(indexUrl, JSON.stringify(index, null
 const LEARNER = `The learner has a computer science degree and has passed advanced CS and machine-learning courses (linear algebra, probability, optimization, classic ML, deep learning). They have worked for a few years in bioinformatics, applying AI to transcriptomics and multiomics, so they know biology concepts loosely but never studied biology systematically.`;
 const STYLE = {
   bio: `Teach biology systematically and precisely, like an excellent textbook chapter compressed for a sharp reader: mechanisms, not just vocabulary. Define every term the first time. Give concrete numbers and examples (sizes, rates, counts, named genes/proteins). Where natural, use analogies to computing, but never at the cost of accuracy. End sections by connecting to what this looks like in omics data when relevant.`,
-  ml: `Teach at research level: skip basics the learner knows. Be mathematically precise using plain-text/Unicode math (e.g. softmax(QKᵀ/√d)V, ∇θ L, p(x|z)); no LaTeX. Explain why methods work, their assumptions, failure modes and trade-offs, and name the key papers (authors, year) in prose. Connect to biological applications (single-cell, spatial, proteins, genomics) where it fits.`,
+  ml: `Teach at research level: skip basics the learner knows. Be mathematically precise: write the math in LaTeX, e.g. $\\mathrm{softmax}(QK^\\top/\\sqrt{d})V$, $\\nabla_\\theta \\mathcal{L}$, $p(x \\mid z)$, and give the central equations on their own lines. Explain why methods work, their assumptions, failure modes and trade-offs, and name the key papers (authors, year) in prose. Connect to biological applications (single-cell, spatial, proteins, genomics) where it fits.`,
 };
 
 function prompt(track, unit, lesson, prev, next) {
@@ -80,7 +81,9 @@ Write like the best textbook authors: open the first section with why this topic
 
 Accuracy matters more than anything: state only well-established facts; if something is debated or uncertain, say so. Do not invent citations, numbers or URLs.
 
-Body text format: paragraphs separated by blank lines; "- " for bullet points; **bold** for key terms on first use; \`backticks\` for formulas, gene names or code. No headings inside a section body, no tables, no LaTeX.
+Body text format: paragraphs separated by blank lines; "- " for bullet points; **bold** for key terms on first use. No headings inside a section body, no tables.
+
+${MATH_RULES}
 
 ${QUIZ_RULES}
 
@@ -205,7 +208,8 @@ async function ask(tag, content, ok, prefer = () => true) {
 async function write(track, unit, lesson, prev, next) {
   const r = await ask(lesson.id, prompt(track, unit, lesson, prev, next), valid, (o) => quizBalanced(o.quiz));
   console.log(`  ${lesson.title}`);
-  return { id: lesson.id, track: track.id, unit: unit.id, title: lesson.title, model: r.model, created: new Date().toISOString().slice(0, 10), ...r.out, quiz: shuffleQuiz(r.out.quiz) };
+  const out = tidyAll(r.out);
+  return { id: lesson.id, track: track.id, unit: unit.id, title: lesson.title, model: r.model, created: new Date().toISOString().slice(0, 10), ...out, quiz: shuffleQuiz(out.quiz) };
 }
 
 /** A new quiz for a written lesson whose right answers give themselves away by length. */
@@ -220,10 +224,12 @@ ${text}
 
 Write a new 4-question multiple-choice quiz on this lesson that tests understanding, not recall of trivia. ${QUIZ_RULES}
 
+${MATH_RULES}
+
 Reply with JSON only, no other text:
 {"quiz": [{"q": "<question>", "options": ["<4 options>"], "answer": <index 0-3>, "explain": "<1-2 sentences why>"}, ... 4 questions]}`;
   const r = await ask(`${L.id} quiz`, content, (o) => validQuiz(o.quiz) && quizBalanced(o.quiz));
-  return { ...L, quiz: shuffleQuiz(r.out.quiz), requizzed: new Date().toISOString().slice(0, 10) };
+  return { ...L, quiz: shuffleQuiz(tidyAll(r.out.quiz)), requizzed: new Date().toISOString().slice(0, 10) };
 }
 
 // ---- "+ Add more advanced lessons": outlines for 3 new lessons at the end of a unit ----

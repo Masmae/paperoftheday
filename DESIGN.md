@@ -89,6 +89,8 @@ All three faces are self-hosted from `fonts/`: OFL, latin subset, woff2, `font-d
 | Literata (variable: optical size and weight 400–700) | `literata.woff2`, `literata-italic.woff2` | 79 KB + 80 KB | Reading: TL;DR, summaries, abstracts, lessons, quiz explanations |
 | Atkinson Hyperlegible Mono | `atkinson-mono.woff2` | 17 KB | Slide labels, counts, figure axis labels (data only) |
 
+Math in lessons, quizzes, summaries and abstracts (`$…$` inline, `$$…$$` on its own line) is set with KaTeX, self-hosted from `vendor/katex/` and precached. It takes the colour of the text around it and is scaled to 1.1em so its x-height meets the reading face's. Display math scrolls sideways on a narrow screen. A short formula stays on one line with the punctuation touching it. `Code` styling is only for code, gene names and identifiers.
+
 Type scale:
 
 | Element | Setting |

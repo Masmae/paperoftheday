@@ -11,6 +11,7 @@ import { readingEstimate, summaryParts } from "./text.js";
 import { topicTags, paperConcepts, matchLessons, paperText } from "./topics.js";
 import { citation, bibtex, ris, citeKey } from "./cite.js";
 import { loadCourse } from "./learn.js";
+import { mathText as m, speakable } from "./math.js";
 
 const paperLink = (p) => (p.doi ? `https://doi.org/${p.doi}` : p.url);
 const SOURCE = (sm) => (sm.source === "abstract only" ? "from the abstract" : `from the ${sm.source}`);
@@ -89,29 +90,29 @@ export function readerView(ctx, p, o) {
   const result = sm?.result ?? sm?.findings?.[0];
   const caveat = sm?.evidence?.limitation ?? sm?.limitations;
   const lead = sm ? [
-    panel("lead", "Takeaway", h("p", { class: "tldr", "data-hl": "" }, sm.tldr)),
-    result ? panel("result", "Strongest result", h("p", { "data-hl": "" }, result), caveat ? h("p", { class: "caveat", "data-hl": "" }, h("b", {}, "Caveat. "), caveat) : null) : null,
+    panel("lead", "Takeaway", h("p", { class: "tldr", "data-hl": "" }, m(sm.tldr))),
+    result ? panel("result", "Strongest result", h("p", { "data-hl": "" }, m(result)), caveat ? h("p", { class: "caveat", "data-hl": "" }, h("b", {}, "Caveat. "), m(caveat)) : null) : null,
   ] : [
     o.tldr ? panel("lead", null, h("p", { class: "tldr", "data-hl": "" }, o.tldr)) : null,
     h("h3", { class: "section-title first" }, "Abstract"),
-    h("p", { class: "abstract", "data-hl": "" }, p.abstract || "No abstract available."),
+    h("p", { class: "abstract", "data-hl": "" }, p.abstract ? m(p.abstract) : "No abstract available."),
     o.why ? panel("why", "Why it matters", h("p", { "data-hl": "" }, o.why)) : null,
     o.noSummary instanceof Node ? o.noSummary : null,
   ];
 
   const evidence = sm?.evidence && EVIDENCE.some(([k]) => sm.evidence[k])
     ? h("section", { class: "evidence", "aria-labelledby": "ev-h" }, h("h3", { class: "section-title", id: "ev-h" }, "The evidence"),
-      h("dl", { "data-hl": "" }, EVIDENCE.filter(([k]) => sm.evidence[k]).map(([k, label]) => [h("dt", {}, label), h("dd", {}, sm.evidence[k])])))
+      h("dl", { "data-hl": "" }, EVIDENCE.filter(([k]) => sm.evidence[k]).map(([k, label]) => [h("dt", {}, label), h("dd", {}, m(sm.evidence[k]))])))
     : null;
 
   const rest = sm ? h("details", { class: "fold" }, h("summary", {}, "Full summary", h("span", { class: "hint" }, "background, method, findings")),
     h("div", { class: "summary-rest" },
-      sm.background ? panel("", "Background", h("p", { "data-hl": "" }, sm.background)) : null,
-      sm.approach ? panel("", "What they did", h("p", { "data-hl": "" }, sm.approach)) : null,
-      sm.findings?.length ? panel("", "Key findings", h("ul", { "data-hl": "" }, sm.findings.map((f) => h("li", {}, f)))) : null,
-      (sm.why || o.why) ? panel("why", "Why it matters", h("p", { "data-hl": "" }, o.why || sm.why)) : null,
-      sm.limitations ? panel("", "Limitations", h("p", { "data-hl": "" }, sm.limitations)) : null)) : null;
-  const abstractFold = sm ? h("details", { class: "fold" }, h("summary", {}, "Abstract"), h("p", { class: "abstract", "data-hl": "" }, p.abstract)) : null;
+      sm.background ? panel("", "Background", h("p", { "data-hl": "" }, m(sm.background))) : null,
+      sm.approach ? panel("", "What they did", h("p", { "data-hl": "" }, m(sm.approach))) : null,
+      sm.findings?.length ? panel("", "Key findings", h("ul", { "data-hl": "" }, sm.findings.map((f) => h("li", {}, m(f))))) : null,
+      (sm.why || o.why) ? panel("why", "Why it matters", h("p", { "data-hl": "" }, m(o.why || sm.why))) : null,
+      sm.limitations ? panel("", "Limitations", h("p", { "data-hl": "" }, m(sm.limitations))) : null)) : null;
+  const abstractFold = sm ? h("details", { class: "fold" }, h("summary", {}, "Abstract"), h("p", { class: "abstract", "data-hl": "" }, m(p.abstract))) : null;
 
   const tags = topicTags(p);
   const tagRow = tags.length ? h("div", { class: "chips topics" }, h("span", { class: "chips-label" }, "Topics"),
@@ -129,8 +130,8 @@ export function readerView(ctx, p, o) {
     if (isSpeaking()) return listen.replaceChildren(h("button", { class: "btn on", onclick: () => { stopSpeaking(); drawListen(); } }, icon("stop"), "Stop"));
     const play = (parts) => { speak(parts, drawListen); drawListen(); };
     listen.replaceChildren(h("span", { class: "label" }, icon("play"), "Listen:"),
-      sm ? h("button", { class: "btn", onclick: () => play([p.title + ".", ...summaryParts(sm)]) }, "AI summary") : null,
-      h("button", { class: "btn", onclick: () => play([p.title + ".", "Abstract. " + p.abstract]) }, "Abstract"));
+      sm ? h("button", { class: "btn", onclick: () => play([p.title + ".", ...summaryParts(sm).map(speakable)]) }, "AI summary") : null,
+      h("button", { class: "btn", onclick: () => play([p.title + ".", "Abstract. " + speakable(p.abstract)]) }, "Abstract"));
   };
   drawListen();
   const tools = h("details", { class: "fold tools" }, h("summary", {}, "Share, cite and listen"),
@@ -247,7 +248,7 @@ function understand(ctx, p, href) {
       h("h3", { class: "hook-head", id: "und-h" }, "Understand this paper"),
       h("p", { class: "note" }, "It assumes you know:"),
       ...concepts.map((c) => h("div", { class: "concept" },
-        h("p", {}, h("b", {}, c.term[0].toUpperCase() + c.term.slice(1)), " ", c.definition),
+        h("p", {}, h("b", {}, c.term[0].toUpperCase() + c.term.slice(1)), " ", m(c.definition)),
         c.lesson ? lessonLink(c.lesson, c) : null)),
       ...related.map((l) => [h("p", { class: "note also" }, "Also relevant"), lessonLink(l, null)]).flat());
   })();
@@ -298,7 +299,7 @@ export function applyHighlights(root, texts) {
       let node, done = false;
       while ((node = walker.nextNode())) {
         const i = node.data.indexOf(text);
-        if (i < 0 || node.parentElement.closest("mark")) continue;
+        if (i < 0 || node.parentElement.closest("mark, .math")) continue;
         const mid = node.splitText(i);
         mid.splitText(text.length);
         mid.replaceWith(h("mark", { class: "hl" }, text));
