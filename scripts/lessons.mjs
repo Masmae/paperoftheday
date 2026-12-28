@@ -43,7 +43,7 @@ const DRY = args.includes("--dry-run");
 const REINDEX = args.includes("--reindex");
 
 // Flash-Lite first for drafting and repairs (the largest daily allowance).
-const LITE = ["gemini-3.5-flash-lite", "gemini-3.6-flash"];
+const LITE = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.6-flash"];
 // The critique is the scientific check, so it gets the strongest Flash available; Flash-Lite only as a fallback.
 const CRITIC = ["gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite"];
 const RESERVE = 40;              // requests left for the day's paper runs
@@ -142,6 +142,13 @@ const dollars = (v) => (typeof v === "string" ? v.replace(/\\\((.+?)\\\)/g, (_, 
 /** One stage: the first model that returns parseable JSON wins (a garbled answer gets one more try). Counts toward the ledger. */
 async function ask(label, prompt, models, { maxTokens = 32000, effort = "medium" } = {}) {
   const errors = [];
+  // "High demand" (503) on every model usually passes within minutes: one more round after a pause.
+  for (let round = 1; round <= 2; round++) {
+  if (round === 2) {
+    if (!errors.length || !errors.every((e) => / 503 |skipped/.test(e))) break;
+    console.warn(`  ${label}: every model is busy; trying again in 2 minutes`);
+    await new Promise((r) => setTimeout(r, 120_000));
+  }
   for (const model of models) {
     for (let tryN = 1; tryN <= 2; tryN++) {
       if (ledger.left(RESERVE) <= 0) throw new Budget(`daily allowance reached (${ledger.used()} of ${DAILY_CAP}, ${RESERVE} kept for the paper)`);
@@ -156,6 +163,7 @@ async function ask(label, prompt, models, { maxTokens = 32000, effort = "medium"
         return { out, model, tokens: usage?.total_tokens ?? null };
       } catch (e) { errors.push(`${model}: ${e.message}`); console.warn(`  ${label}: ${model}: unreadable JSON (${e.message})${tryN === 1 ? ", trying again" : ""}`); }
     }
+  }
   }
   throw new Error(errors.join("; "));
 }
