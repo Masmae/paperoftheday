@@ -8,7 +8,7 @@
 // - A new version installs at once and takes over open pages, which then reload into it (js/update.js).
 //   Bump SHELL with every change to the app's files: that changes this file, which is how the app
 //   (checking on launch and on every return to the screen) learns there's a new version.
-const SHELL = "potd-shell-v12";
+const SHELL = "potd-shell-v13";
 const DATA = "potd-data";
 const KATEX_FONTS = ["AMS-Regular", "Caligraphic-Bold", "Caligraphic-Regular", "Fraktur-Bold", "Fraktur-Regular", "Main-Bold", "Main-BoldItalic", "Main-Italic",
   "Main-Regular", "Math-BoldItalic", "Math-Italic", "SansSerif-Bold", "SansSerif-Italic", "SansSerif-Regular", "Script-Regular", "Size1-Regular", "Size2-Regular",
