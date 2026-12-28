@@ -33,7 +33,8 @@ const writeJSON = (p, v) => { mkdirSync(new URL(".", P(p)), { recursive: true })
 
 const args = process.argv.slice(2);
 const arg = (n, d = null) => { const i = args.indexOf(n); return i < 0 ? d : args[i + 1]; };
-const KIND = arg("--kind", "core");
+// --kind course: the next core lessons, or Reference topics once every core lesson with a brief is written.
+let KIND = arg("--kind", "core");
 const COUNT = Math.max(1, parseInt(arg("--count", "4"), 10) || 4);
 const ONLY = (arg("--only", "") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
 const REDO = arg("--redo", null);
@@ -682,23 +683,31 @@ if (!DRY && !aiKey()) { console.error(`${AI_KEY_NAME} isn't set`); process.exit(
 ledger = DRY ? { left: () => Infinity, used: () => 0 } : openLedger(KIND === "club" ? "club" : "lessons");
 const published = (path) => existsSync(P(path));
 let todo = [];
-if (KIND === "core") {
+const coreTodo = () => {
   const order = [...course.pilot, ...[...specs.keys()].filter((id) => !course.pilot.includes(id))];
   // Only lessons with a researched brief (learn/briefs) are written, in course order.
-  todo = (ONLY.length ? ONLY : order.filter((id) => !published(`data/lessons/${id}.json`) && published(`learn/briefs/${id}.json`) && readJSON(workPath(id), {}).status !== "needs-work").slice(0, COUNT))
+  return (ONLY.length ? ONLY : order.filter((id) => !published(`data/lessons/${id}.json`) && published(`learn/briefs/${id}.json`) && readJSON(workPath(id), {}).status !== "needs-work").slice(0, COUNT))
     .map((id) => specs.get(id)).filter(Boolean);
-} else if (KIND === "reference") {
+};
+const referenceTodo = () => {
   const refs = manifest.entries.filter((e) => e.reference);
-  todo = ONLY.length ? refs.filter((e) => ONLY.includes(e.reference) || ONLY.includes(e.id))
+  return ONLY.length ? refs.filter((e) => ONLY.includes(e.reference) || ONLY.includes(e.id))
     : refs.filter((e) => !published(`data/reference/${e.reference}.json`)).slice(0, COUNT);
-} else if (KIND === "club") {
+};
+if (KIND === "course") { todo = coreTodo(); KIND = todo.length ? "core" : "reference"; if (KIND === "reference") todo = referenceTodo(); }
+else if (KIND === "core") todo = coreTodo();
+else if (KIND === "reference") todo = referenceTodo();
+else if (KIND === "club") {
   todo = [DATE ?? readJSON("data/index.json").days[0].date];
 } else { console.error(`unknown --kind ${KIND}`); process.exit(2); }
 
 console.log(`${KIND}: ${todo.length} to write${DRY ? " (dry run)" : `; ${ledger.used()} of ${DAILY_CAP} requests used today`}`);
 let failed = 0;
+// A time budget, so a slow run stops between items and its work still gets committed (WRITE_MINUTES, default 55).
+const deadline = Date.now() + Number(process.env.WRITE_MINUTES || 55) * 60_000;
 for (const t of todo) {
   const label = t.id ?? t.reference ?? t;
+  if (!DRY && Date.now() > deadline) { console.log(`stopping: time budget used; ${label} and later wait for the next run`); break; }
   console.log(`${label}: ${t.title ?? ""}`);
   if (DRY) continue;
   try {
