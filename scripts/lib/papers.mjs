@@ -88,6 +88,8 @@ export const apiError = (data) => redact((Array.isArray(data) ? data[0] : data)?
 // Models that timed out, don't exist or are out of quota in this run: later calls skip them
 // instead of waiting minutes for the same failure.
 const deadModels = new Set();
+// Models still "high demand" (503) after the retries: skipped for 10 minutes instead of costing minutes per call.
+const busyUntil = new Map();
 
 // Called once per request actually sent (retries included), so the daily ledger (lib/ledger.mjs) counts attempts.
 let onRequest = null;
@@ -98,6 +100,7 @@ export async function chat(model, messages, { maxTokens = 8000, timeout = 4 * 60
   const pv = providerFor(model);
   if (!pv.key) throw new Error(`${pv.keyName} isn't set`);
   if (deadModels.has(model)) throw new Error("skipped: it failed earlier in this run");
+  if ((busyUntil.get(model) ?? 0) > Date.now()) throw new Error("503 skipped: busy (high demand) a few minutes ago");
   let res, data;
   for (let attempt = 1; ; attempt++) {
     onRequest?.(model);
@@ -122,6 +125,7 @@ export async function chat(model, messages, { maxTokens = 8000, timeout = 4 * 60
   }
   if (!res.ok) {
     if ([404, 429].includes(res.status)) deadModels.add(model);
+    if (res.status === 503) busyUntil.set(model, Date.now() + 10 * 60 * 1000);
     if (res.status === 429 && /PerDay/i.test(JSON.stringify(data))) throw new Error(`429 daily quota used up for ${model}`);
     throw new Error(redact(`${res.status} ${apiError(data) || res.statusText || ""}`.trim()));
   }
