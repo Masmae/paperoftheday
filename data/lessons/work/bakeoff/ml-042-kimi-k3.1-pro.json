@@ -1,0 +1,970 @@
+{
+ "id": "bakeoff/ml-042-kimi-k3.1-pro",
+ "spec": "a44ed5c406ec",
+ "stages": {
+  "draft": {
+   "at": "2026-12-28T16:09:03.496Z",
+   "model": "opencode/kimi-k3.1-pro",
+   "tokens": 26381,
+   "usd": 0,
+   "out": {
+    "question": "How can regression on easy conditional interpolants learn a marginal generative flow, and when do straight paths, optimal transport, and reflow actually make sampling cheaper?",
+    "hook": "Draw two endpoints, place a point partway along the segment between them, and train a network to predict the segment’s direction. Training needs no ODE solve. Yet the learned network subsequently defines an ODE that transports an entire noise cloud into data—and, after an idealized refit called reflow, one Euler step can reproduce the preceding generator. The puzzle is why regression on pairwise segments constructs a coherent population flow at all. It is also where careless language begins: straight segments need not become straight learned trajectories, and neither straightness nor low sampling cost establishes optimal transport. For unpaired cell snapshots, the further distinction between a numerical route and a biological history becomes essential.",
+    "sections": [
+     {
+      "heading": "The generator is a velocity field, not a sample trajectory",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "A flow generator starts with a simple base law $p_0$, often $N(0,I)$, and moves samples by an ODE. Its learned object is the **velocity field** $v_\\theta(t,x)$: the direction and speed assigned to location $x$ at normalized time $t$. If $p_t$ is the law of $X_t$, generation requires\n\n$$\\frac{dX_t}{dt}=v_\\theta(t,X_t),\\qquad \\partial_t p_t+\\operatorname{div}_x(p_tv_t)=0,$$\n\nwith endpoint pushforward $p_1=q$, the data law. Here $x$ has data- or latent-space units, while $v$ has units of $x$ per unit of dimensionless $t$. The second equation, the **continuity equation**, says that probability density changes only because probability mass flows into or out of each region.\n\nIts weak form is often the cleaner meaning: for smooth compactly supported test functions $\\varphi$, $(d/dt)\\int\\varphi\\,dp_t=\\int v_t\\cdot\\nabla\\varphi\\,dp_t$. This also accommodates singular paths made from point masses. The modeling target is therefore a field that transports the whole law correctly, not a field that reproduces any particular sample’s route.\n\nSuppose we have already chosen an intermediate probability path $p_t$ and a field $u_t$ that generates it. The ideal flow-matching objective is weighted regression,\n\n$$\\mathcal L_{\\rm FM}(\\theta)=\\mathbb E_{t\\sim w}\\,\\mathbb E_{x\\sim p_t}\\|v_\\theta(t,x)-u_t(x)\\|^2,$$\n\nwhere $w$ is a positive time-sampling density. This is ordinarily intractable: $p_t$ and $u_t$ are unknown mixtures over data-dependent conditioning choices. Nevertheless, the objective contains no ODE solve. Unlike simulation-based continuous-normalizing-flow training, it suggests that integration might be deferred entirely to generation."
+       },
+       {
+        "type": "diagram",
+        "template": "flow",
+        "data": {
+         "steps": [
+          {
+           "label": "Sample a path",
+           "detail": "Draw a conditioning tuple and a state on an analytically samplable path."
+          },
+          {
+           "label": "Compute the target",
+           "detail": "Evaluate the conditional velocity without integrating an ODE."
+          },
+          {
+           "label": "Regress the field",
+           "detail": "Update the vector field at the sampled time and state."
+          },
+          {
+           "label": "Integrate to generate",
+           "detail": "Solve the learned ODE only when samples or likelihoods are requested."
+          }
+         ]
+        },
+        "caption": "Flow matching turns training into regression and defers numerical integration to inference.",
+        "alt": "Four stages connect conditional path sampling and velocity regression during training to ODE integration during generation."
+       }
+      ]
+     },
+     {
+      "heading": "Conditional regression secretly constructs the marginal field",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Conditional flow matching makes the regression tractable. Draw a conditioning variable $z\\sim r(z)$, sample $x\\sim p_t(\\cdot|z)$, and regress toward a conditional field $u_t(x|z)$. Different conditional paths may pass through the same $(t,x)$ with different velocities. Their pairwise targets then need not form a globally consistent vector field, even though each is easy to compute."
+       },
+       {
+        "type": "check",
+        "kind": "predict",
+        "prompt": "At a fixed $(t,x)$ reached by several conditional paths, what does population least squares predict before we derive the theorem?",
+        "choices": [
+         "A sampled path's velocity, since a consistent field cannot average incompatible continuations at one point.",
+         "The posterior-weighted mean velocity, with weights set by each path's conditional density at that point.",
+         "The optimal-transport velocity, since regression selects the least-curved continuation among the crossing paths.",
+         "An unweighted mean velocity, since the conditioning variable contributes no information once the state is fixed."
+        ],
+        "answer": 1,
+        "feedbackByChoice": [
+         "This treats one pairwise target as the field. Least squares averages a random target; consistency belongs to the learned marginal field, not to each conditional target.",
+         "Correct. The weights are the posterior probabilities of the conditioning choices given $X_t=x$, so the prediction is a density-weighted average of possible continuations.",
+         "Generic least squares does not minimize curvature or transport cost. An optimal-transport conclusion requires an appropriate optimal coupling and additional regularity.",
+         "The weights generally depend on the conditioning variable through its posterior at $x$. Ignoring those weights would generally generate a different marginal path."
+        ],
+        "misconception": "Regressing conditional velocities is mistaken for learning only pairwise transport, rather than the posterior-averaged marginal field."
+       },
+       {
+        "type": "text",
+        "text": "To prove this, define the marginal density and its momentum by\n\n$$p_t(x)=\\int p_t(x|z)r(z)\\,dz,\\qquad p_t(x)u_t(x)=\\int u_t(x|z)p_t(x|z)r(z)\\,dz.$$\n\nThus, where $p_t(x)>0$, $u_t$ is a posterior-weighted average of conditional velocities. Assume every conditional pair satisfies its continuity equation weakly, differentiation and marginalization may be interchanged, and all target second moments are finite. Integrating the conditional equations then gives $\\partial_t p_t+\\operatorname{div}(p_tu_t)=0$: the averaged field generates exactly the intended marginal path.\n\nFor the loss comparison, fix $t$, write $v=v_\\theta(t,x)$ and $U=u_t(x|z)$, and expand both squares:\n\n$$\\begin{aligned}\\mathcal L_{\\rm CFM}&=\\mathbb E\\|v\\|^2-2\\mathbb E[v^\\top U]+\\mathbb E\\|U\\|^2,\\\\ \\mathcal L_{\\rm FM}&=\\mathbb E\\|v\\|^2-2\\mathbb E[v^\\top u_t]+\\mathbb E\\|u_t\\|^2.\\end{aligned}$$\n\nThe first terms agree because both objectives sample $x$ from the same marginal $p_t$. Fubini’s theorem equates the cross terms, since $\\int v(x)\\cdot[\\int u_t(x|z)p_t(x|z)r(z)dz]dx=\\int v(x)\\cdot u_t(x)p_t(x)dx$. The remaining terms do not depend on $\\theta$.\n\nMore informatively, after restoring the time expectation,\n\n$$\\mathcal L_{\\rm CFM}-\\mathcal L_{\\rm FM}=\\mathbb E_t\\mathbb E_{x\\sim p_t}\\operatorname{tr}\\operatorname{Cov}(u_t(x|Z)\\mid X_t=x)\\geq0.$$\n\nThis is conditional target variance: the squared dispersion of possible continuations around their mean. Consequently the losses have identical $\\theta$-gradients and population minimizers, but **not equal numerical values**. With unlimited capacity,\n\n$$v^*(t,x)=\\int u_t(x|z)q_t(z|x)\\,dz=u_t(x),\\qquad q_t(z|x)=\\frac{r(z)p_t(x|z)}{p_t(x)}.$$\n\nNo simulation is needed to obtain a target, although the conditional path can still change optimization variance and finite-capacity behavior.\n\nA standard analytically samplable bridge draws $x_1\\sim q$ independently of $\\varepsilon\\sim N(0,I)$ and sets $X_t=tx_1+\\sigma_t\\varepsilon$, with $\\sigma_t=1-(1-\\sigma_{\\min})t$. Then $p_0=N(0,I)$, while $p_1$ is $q$ convolved with $N(0,\\sigma_{\\min}^2I)$. Direct differentiation gives\n\n$$u_t(x|x_1)=\\frac{x_1-(1-\\sigma_{\\min})x}{\\sigma_t}.$$\n\nMore generally, for $X_t=\\mu_t(z)+\\sigma_t(z)\\varepsilon$, the target is $\\mu_t'+(\\sigma_t'/\\sigma_t)(X_t-\\mu_t)$ while $\\sigma_t>0$. Taking $\\sigma_{\\min}=0$ reaches $q$ exactly but makes this bridge singular at $t=1$; positive $\\sigma_{\\min}$ instead smooths the endpoint. Gaussian diffusion probability paths are special cases, not a restriction on flow matching."
+       }
+      ]
+     },
+     {
+      "heading": "Straight segments become optimal transport only under an optimal coupling",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Rectified flow exposes the straight interpolation directly. A **coupling** $\\pi$ is a joint law for $(X_0,X_1)$ with the required endpoint marginals. Set $X_t=(1-t)X_0+tX_1$ and $D=X_1-X_0$. Training is ordinary regression,\n\n$$\\mathcal L_{\\rm CFM}=\\mathbb E\\|v_\\theta(t,(1-t)X_0+tX_1)-D\\|^2,\\qquad v^*(t,x)=\\mathbb E[D\\mid X_t=x].$$\n\nThe original construction commonly uses the independent coupling $p_0\\otimes q$; reflow later supplies learned pairs. Although the conditional kernel is a point mass, the weak continuity equation follows directly:\n\n$$\\frac{d}{dt}\\mathbb E\\varphi(X_t)=\\mathbb E[D\\cdot\\nabla\\varphi(X_t)]=\\int v_t^*(x)\\cdot\\nabla\\varphi(x)\\,p_t(dx).$$\n\nConditioning on $X_t$ can remain ambiguous, so straight pairwise segments do not imply straight **characteristics**, meaning trajectories of the marginal ODE.\n\nOptimal transport supplies the precise exception. Assume finite second moments and, for quadratic Euclidean cost, an optimal Monge map $T$, as under standard absolute-continuity assumptions. Let $F_t(x)=(1-t)x+tT(x)$ and couple each $x$ to $T(x)$. The displacement interpolation $p_t=(F_t)_\\#p_0$ is a **Wasserstein geodesic**, a constant-speed shortest path between endpoint laws in transport geometry. Where the required inverse and regularity exist, $v_t=(T-I)\\circ F_t^{-1}$, and along each characteristic,\n\n$$v_t(F_t(x))=T(x)-x,\\qquad \\int_0^1\\!\\int\\|v_t\\|^2dp_t\\,dt=\\mathbb E\\|T(X_0)-X_0\\|^2=W_2^2(p_0,p_1).$$\n\nThe velocity is constant, and the kinetic energy equals the squared Wasserstein distance. This equality is the Benamou–Brenier identity, which characterizes $W_2^2$ as minimum kinetic energy among paths satisfying the continuity equation. An independent coupling, an OT-inspired Gaussian bridge, or OT solved within a minibatch does not by itself establish this global conclusion. Minibatch OT also depends on batch size and on whether the chosen cost geometry is meaningful.\n\nStraightness matters chiefly to the numerical solver. Along a characteristic, the material acceleration is $a=\\partial_tv+(v\\cdot\\nabla)v$, which vanishes for constant-velocity transport. Every realized trajectory obeys\n\n$$\\int_0^1\\|\\dot X_t\\|dt\\geq\\|X_1-X_0\\|,$$\n\nwith equality only for straight monotone travel; Cauchy–Schwarz gives the corresponding kinetic-energy inequality. Curved or stiff fields generally require more integration work. Low curvature alone still does not guarantee few evaluations: spatial derivatives, solver order and tolerance, endpoint singularities, and approximation error also matter."
+       },
+       {
+        "type": "check",
+        "kind": "concept",
+        "prompt": "An independent coupling uses $X_t=(1-t)X_0+tX_1$. Which conclusion is justified?",
+        "choices": [
+         "Every pairwise segment is straight, but learned ODE characteristics can bend because $X_t$ does not reveal its endpoints.",
+         "Every characteristic is straight, because the population regressor must inherit the geometry of each pairwise segment.",
+         "The marginal path is a Wasserstein geodesic, because independent pairing minimizes squared displacement between its endpoint laws.",
+         "The sampling cost is one function evaluation, because straight pairwise segments eliminate endpoint ambiguity and integration error."
+        ],
+        "answer": 0,
+        "feedbackByChoice": [
+         "Correct. The ideal target averages $X_1-X_0$ over all pairs compatible with $X_t=x$, and that averaged field can vary along its own characteristics.",
+         "Conditional averaging need not preserve pairwise geometry. Straight learned characteristics require additional structure, not merely linear interpolation during training.",
+         "Independent pairing is generally not optimal for quadratic cost. The Wasserstein-geodesic conclusion requires an optimal coupling and suitable regularity.",
+         "Generation still uses numerical integration, and endpoint ambiguity can remain. Straight training segments neither remove approximation error nor imply one-step sampling."
+        ],
+        "misconception": "Linear interpolation, straight learned flow, one-step generation, and a Wasserstein geodesic are treated as interchangeable."
+       },
+       {
+        "type": "experiment",
+        "title": "Rectified flow: Liu and colleagues, 2022",
+        "source": "liu2022",
+        "question": "Could linear endpoint interpolation and iterative straightening produce useful generators with few vector-field evaluations?",
+        "design": "The authors learned a marginal velocity by regression on linearly interpolated coupled endpoints, then constructed new pairs with the preceding flow for reflow. Their experiments evaluated generation, data transfer, few-step sampling, and distillation.",
+        "result": "Straight interpolants plus reflow produced useful low-NFE generators in the tested settings. Their idealized analysis also clarified the mechanisms behind transport improvement and one-step reproduction.",
+        "logic": "This supports trajectory curvature as a computational lever without relying on a gradually noised diffusion process. The experiments show that the mechanism can survive approximate fitting; they do not show that an arbitrary rectified flow is straight, globally optimal, or lossless in one step."
+       }
+      ]
+     },
+     {
+      "heading": "Reflow trades integration for an ideal reproduction argument",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "**Reflow** reuses a learned generator to make better training pairs. Let $\\Psi$ be the exact base-to-endpoint map of an existing flow. Draw $(X_0,\\Psi(X_0))$, interpolate linearly, and fit a new rectified flow. At $t=0$, $X_t=X_0$, so there is no crossing ambiguity:\n\n$$v_{\\rm new}(0,x)=\\mathbb E[\\Psi(X_0)-X_0\\mid X_0=x]=\\Psi(x)-x.$$\n\nConsequently, ideal one-step Euler integration returns $x+v_{\\rm new}(0,x)=\\Psi(x)$. The appeal is exact—but so are the limitations. This copies the old map without certifying its accuracy, finite-capacity refitting introduces error, repeated reflow need not approach an OT map, and distillation is a distinct operation that can further reduce diversity or lose modes."
+       },
+       {
+        "type": "check",
+        "kind": "concept",
+        "prompt": "Suppose reflow uses an exact previous endpoint map $\\Psi$ and the new population regressor is fitted exactly. What follows?",
+        "choices": [
+         "A unit Euler step from $x$ at $t=0$ returns $\\Psi(x)$, even if $\\Psi$ itself approximates the data poorly.",
+         "A unit Euler step from $x$ at $t=0$ returns an exact data sample, regardless of error already present in $\\Psi$.",
+         "Repeated ideal reflows converge to the optimal-transport map, because every refit reduces the global quadratic transport cost.",
+         "One-step sampling retains all modes, because reflow and distillation impose the same constraints on endpoint coverage."
+        ],
+        "answer": 0,
+        "feedbackByChoice": [
+         "Correct. This is the ideal reflow identity. It reproduces the preceding generator, without guaranteeing that generator’s accuracy or a finite-capacity refit.",
+         "This confuses reproducing $\\Psi$ with matching the data law. Any endpoint error already present in $\\Psi$ remains.",
+         "The identity provides no contraction in global quadratic transport cost. Repeated reflow therefore has no general guarantee of convergence to an OT map.",
+         "Reflow and distillation are different operations. Low evaluation counts do not ensure endpoint coverage, and approximate few-step students can lose modes."
+        ],
+        "misconception": "Rectified flow is treated as an architecture with inherent exact one-step generation, monotone reflow improvement, and guaranteed mode coverage."
+       },
+       {
+        "type": "text",
+        "text": "Training normally costs one interpolation and one or a few field evaluations per sampled tuple. Generation still integrates an ODE, and **NFE**, the number of vector-field evaluations, measures inference cost rather than sample quality. Exact likelihood evaluation adds a reverse solve and a divergence integral because, along a characteristic,\n\n$$\\frac{d}{dt}\\log p_t(X_t)=-\\operatorname{div}_x v(t,X_t),$$\n\nin nats per unit $t$. The divergence is often estimated with a noisy Hutchinson trace estimator, which approximates a Jacobian trace using random probes.\n\nThe recipe became widespread because simulation-free regression, deterministic ODE sampling, flexible non-diffusion paths, and large transformers compose cleanly. It is not merely a diffusion discretization. For a diffusion SDE, the **probability-flow ODE** can reproduce the same one-time marginals while defining a different joint trajectory law; **stochastic interpolants** make this distinction explicit by unifying deterministic and stochastic constructions.\n\nThe empirical evidence has a specific scope. Lipman and colleagues compared probability paths and sampling procedures in image generation; Liu and colleagues studied few-step generation and transfer; Pooladian and colleagues developed minibatch couplings to reduce ambiguity and curvature; Esser and colleagues demonstrated high-resolution text-to-image rectified-flow transformers under a substantial training budget. These results establish practical scalability in their tested architectures and budgets, not universal superiority over SDE sampling or reliability on small, noisy biological datasets. Path, coupling, time weighting, architecture, sampler, and distillation remain separate design choices and should be ablated separately."
+       }
+      ]
+     }
+    ],
+    "models": {
+     "process": "In transcriptomics, the same construction can couple a Gaussian base to a learned cell-state law, a control population to a perturbed population, or successive snapshot distributions. The observation for cell $c$ is a UMI count vector $y_c$, whereas $x$ is usually a scaled expression coordinate or dimensionless latent. Capture depth changes its size factor; sampling noise and gene-specific overdispersion remain after normalization; ambient RNA, doublets, donor effects, batch effects, and differential survival add structured bias.\n\nMost single-cell assays destroy the cell, so source and target cells are unpaired, and RNA–ATAC or other multiomic counterparts may also be missing. Endpoint population laws are therefore identified much more readily than individual cell histories. Unless collection times, lineage measurements, or additional dynamics identify more, a fitted path is population transport and its dimensionless $t$ is a generation coordinate—not physical time, ancestry, or a causal counterfactual.",
+     "biases": [
+      {
+       "name": "Representation geometry",
+       "why": "Linear interpolation and kinetic energy are meaningful only where distances and nearby states are biologically meaningful. Avoid interpolating raw counts, or a batch-corrected latent whose correction has removed the perturbation of interest."
+      },
+      {
+       "name": "Count observation noise",
+       "why": "A useful decoder is $y_{gc}\\sim\\mathrm{NB}(\\mu_{gc}=s_c\\exp[f_g(z_c,\\mathrm{condition})],\\theta_g)$, with variance $\\mu_{gc}+\\mu_{gc}^2/\\theta_g$ and an explicit size factor $s_c$. Poisson or multinomial models may suffice when their assumptions hold, but latent-space fit alone does not establish count-space calibration."
+      },
+      {
+       "name": "Coupling nonidentifiability",
+       "why": "Many couplings produce the same endpoint laws while implying different histories. Respect measured collection time, donor structure, lineage constraints, and perturbation labels rather than treating all cells as exchangeable."
+      },
+      {
+       "name": "Fixed population mass",
+       "why": "The deterministic continuity equation conserves total mass, whereas proliferation, death, and selection can change cell numbers. Absolute population changes require source or sink terms, and even normalized transport does not by itself identify those mechanisms."
+      }
+     ],
+     "tools": [
+      {
+       "name": "CellOT",
+       "how": "Learns an endpoint neural optimal-transport map between unpaired control and perturbation populations.",
+       "breaks": "The endpoint map does not by itself identify intermediate dynamics or individual counterfactuals. Its fixed-mass formulation is problematic when growth and death materially change population mass."
+      },
+      {
+       "name": "TrajectoryNet",
+       "how": "Connects dynamic optimal transport and continuous normalizing flows for snapshot data.",
+       "breaks": "Simulation-based CNF training can be expensive, and its regularized trajectory remains a model construction rather than an observed lineage."
+      },
+      {
+       "name": "scVI and scvi-tools",
+       "how": "Provide count decoders and latent representations that can serve as baselines or spaces for OT and flow matching.",
+       "breaks": "Transport inherits posterior approximation, batch-correction, and latent-geometry choices. A smoother latent path can coexist with poor biological validation when decoded back to counts."
+      },
+      {
+       "name": "torchdiffeq",
+       "how": "Supplies practical fixed-step and adaptive ODE solvers for generation and likelihood calculations.",
+       "breaks": "Tolerance and NFE describe numerical behavior, not biological accuracy. Stiff or poorly approximated fields can cause failures, while one-step rectified or distilled generators can lose modes."
+      }
+     ],
+     "design": "Hold the latent representation, count decoder, architecture, time weighting, and training budget fixed when comparing independent-coupling CFM with minibatch-OT CFM, so differences can be attributed to the coupling. Record conditional-target variance, trajectory acceleration, validation loss by $t$, NFE at fixed solver tolerances, and sample quality before and after reflow or distillation; ablate path, sampler, and coupling separately. Use a Gaussian base for unconditional generation. For perturbation response, a control-population base is reasonable, but evaluate population-level predictions unless genuine paired counterfactuals exist. Anchor $t$ in hours or days only when modeling measured dynamics. Validate on held-out donors and perturbations and, where possible, genuinely measured intermediate times withheld from training. Use depth-matched count mean–variance calibration, several distributional metrics, perturbation-marker effects, and mode coverage. If total cell numbers demonstrate growth or depletion, replace fixed-mass transport with an unnormalized model such as $\\partial_t\\rho+\\operatorname{div}(\\rho v)=g_t(x)\\rho$, where $g$ is net proliferation minus death in units such as day⁻¹."
+    },
+    "ideas": [
+     {
+      "title": "Separate numerical straightness from biological identification",
+      "idea": "Build a coupling benchmark comparing independent pairing, Euclidean minibatch OT, and a coupling regularized by noisy RNA-velocity or lineage side information, using the same CFM architecture and decoder. Test explicitly whether lower curvature and NFE coincide with better held-out biology rather than treating the cheapest coupling as the most causal one.",
+      "test": "Use a multi-donor perturbation time course with several measured collection times, one intermediate time withheld from training, and lineage barcodes in a subset if available. At fixed training compute, compare decoded held-out population distributions, depth-matched count statistics, perturbation effects, velocity consistency, acceleration, and NFE. If OT improves only NFE, the result supports numerical benefit without improved trajectory identification.",
+      "risk": "Velocity and lineage signals may be too noisy or sparse to improve coupling, while Euclidean latent cost may already dominate the comparison. Side information can also leak held-out structure unless its use is carefully restricted."
+     },
+     {
+      "title": "Growth-aware unbalanced flow matching",
+      "idea": "Learn velocity and state-dependent source terms for an unnormalized population measure using both cell-state snapshots and total or subpopulation counts. Define how mass creation and destruction change endpoint pairing before attempting any unbalanced analogue of reflow.",
+      "test": "First recover velocity, growth, and mass in branching simulations with known state-dependent growth, including a fixed-mass model as a misspecified control. Then use a real time course with total counts and held-out intermediate or clonal measurements, evaluating held-out mass, state distributions, and sensitivity to misspecified $g$.",
+      "risk": "Movement, proliferation, and death may remain nonidentifiable from the available snapshots, allowing several $(v,g)$ pairs to fit equally well. Count noise and unobserved selection can further dominate the apparent source term."
+     },
+     {
+      "title": "Straighten biology without transporting sequencing noise",
+      "idea": "Train a latent rectified flow jointly with a count-likelihood decoder and explicit depth and technical-noise terms, rather than straightening paths through normalized expression. Study whether OT couplings computed after denoising improve both integration and biological calibration.",
+      "test": "Use controlled UMI downsampling to create known sequencing depths, an unseen-depth condition, and a held-out perturbation. Compare against raw-PCA interpolation and a frozen scVI-style latent using held-out count prediction, mean–dispersion calibration, depth and ambient-RNA sensitivity, few-step mode coverage, curvature, and NFE. Improved straightness without count-space calibration counts as failure of the biological objective.",
+      "risk": "Downsampling does not reproduce every technical artifact, and the decoder may compensate for an unsuitable latent geometry. Joint training can also make depth correction and biological denoising difficult to distinguish."
+     }
+    ],
+    "glossary": [
+     {
+      "term": "Velocity field",
+      "definition": "The vector $v(t,x)$ giving the direction and speed of transport at each state and time. Its units are state units per unit of normalized time."
+     },
+     {
+      "term": "Continuity equation",
+      "definition": "The local mass-conservation equation $\\partial_t p+\\operatorname{div}(pv)=0$. Its weak form describes how expectations of test functions change and can accommodate point masses."
+     },
+     {
+      "term": "Conditional flow matching",
+      "definition": "Regression toward velocities along easily sampled conditional probability paths. Under regularity assumptions, its population gradient and minimizers match those of marginal flow matching."
+     },
+     {
+      "term": "Coupling",
+      "definition": "A joint law for endpoint variables with prescribed marginal laws. Independent and optimal-transport couplings generally describe different pairings."
+     },
+     {
+      "term": "Characteristic",
+      "definition": "A trajectory obtained by integrating the marginal ODE velocity field. It can curve even when every conditional training segment is straight."
+     },
+     {
+      "term": "Wasserstein geodesic",
+      "definition": "A constant-speed shortest path between probability laws under Wasserstein transport geometry. For quadratic cost, its minimum kinetic energy equals $W_2^2$."
+     },
+     {
+      "term": "Reflow",
+      "definition": "Retraining a rectified flow on pairs formed from a base sample and the preceding flow’s generated endpoint. Ideally, it permits one-step reproduction of that preceding endpoint map."
+     },
+     {
+      "term": "Number of function evaluations (NFE)",
+      "definition": "The number of vector-field evaluations used by a numerical sampler. It measures computational work, not sample quality or biological validity."
+     },
+     {
+      "term": "Probability-flow ODE",
+      "definition": "A deterministic ODE associated with a diffusion SDE that can share its one-time marginal laws. It does not share the SDE’s stochastic joint trajectory law."
+     },
+     {
+      "term": "Stochastic interpolant",
+      "definition": "A framework for constructing deterministic or stochastic processes with designed interpolating marginals. It clarifies how models can share marginals while having different path laws."
+     }
+    ],
+    "sources": [
+     {
+      "id": "lipman2022",
+      "locator": "Conditional-flow-matching theorem, Gaussian and OT-inspired paths, and image-generation comparisons without ODE solves during training.",
+      "role": "landmark"
+     },
+     {
+      "id": "liu2022",
+      "locator": "Linear rectified interpolation, reflow, the ideal one-step argument, and few-step generation and transfer experiments.",
+      "role": "landmark"
+     },
+     {
+      "id": "albergo2023",
+      "locator": "Continuity-equation construction and the distinction between shared one-time marginals and different stochastic path laws.",
+      "role": "review"
+     },
+     {
+      "id": "lipman2024",
+      "locator": "Probability paths, conditional velocity targets, implementation details, and ODE sampling.",
+      "role": "review"
+     },
+     {
+      "id": "pooladian2023",
+      "locator": "Minibatch OT couplings, conditional-target ambiguity, estimator variance, curvature, and the gap from global OT.",
+      "role": "frontier"
+     },
+     {
+      "id": "esser2024",
+      "locator": "Large-budget transformer evidence for rectified-flow scalability in high-resolution text-to-image generation.",
+      "role": "frontier"
+     }
+    ]
+   }
+  },
+  "assess": {
+   "at": "2026-12-28T16:11:01.744Z",
+   "model": "opencode/kimi-k3.1-pro",
+   "tokens": 19097,
+   "usd": 0,
+   "out": {
+    "recap": [
+     "Conditional flow matching learns the posterior-weighted mean velocity at each $(t,x)$, and this averaged field generates the marginal probability path; its population gradients and minimizers match ideal flow matching, although its loss is larger by a $\\theta$-independent conditional-target variance.",
+     "Straight pairwise segments do not imply straight learned characteristics, and equality of kinetic energy with $W_2^2$ requires an optimal coupling and suitable regularity, not independent or minibatch-OT pairing alone.",
+     "Ideal reflow gives $v_{\\rm new}(0,x)=\\Psi(x)-x$, so one unit Euler step reproduces the previous generator $\\Psi$ without correcting its endpoint errors or guaranteeing convergence toward an optimal-transport map.",
+     "Low trajectory curvature can reduce integration work, but NFE also depends on spatial stiffness, endpoint behavior, solver settings, and approximation error, and it measures inference cost rather than sample quality or biological validity.",
+     "For destructive, unpaired cell assays, endpoint population laws are identified much more readily than individual histories, while physical time, lineage, and growth or death require additional measurements or explicit modeling."
+    ],
+    "quiz": [
+     {
+      "kind": "recall",
+      "prompt": "Suppose you could evaluate both $\\mathcal L_{\\rm FM}$ and $\\mathcal L_{\\rm CFM}$ for the same probability path and time weighting. Which statement about their population values and optimization is correct?",
+      "choices": [
+       "They share $\\theta$-gradients and minimizers, but their values differ by expected conditional-target variance.",
+       "They share numerical values at every $\\theta$, but conditional sampling changes only the gradient noise.",
+       "They generally have different minimizers, because conditional regression need not generate the marginal path.",
+       "They share minimizers only when each state determines a unique conditional velocity."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. Expanding both squares leaves the same $v_\\theta$-dependent terms; the remaining gap is an expected conditional covariance trace and does not depend on $\\theta$.",
+       "This misses the target-energy terms. CFM contains $\\mathbb E\\lVert U\\rVert^2$, whereas FM contains $\\mathbb E\\lVert u_t\\rVert^2$, so their numerical values usually differ.",
+       "This confuses pairwise targets with the fitted field. Posterior averaging makes the population minimizer generate the intended marginal path.",
+       "Deterministic targets can make the loss gap vanish, but they are not required for identical gradients and population minimizers."
+      ],
+      "explanation": "At fixed $(t,x)$, the excess conditional loss is the trace of $\\operatorname{Cov}(U\\mid X_t=x)$. Averaging over states and times gives a nonnegative, $\\theta$-independent gap, so the two losses optimize the same field but should not be expected to have equal values."
+     },
+     {
+      "kind": "apply",
+      "prompt": "A latent-audio model uses $X_t=t x_1+\\sigma_t\\varepsilon$, where $\\sigma_t=1-(1-\\sigma_{\\min})t$. You consider setting $\\sigma_{\\min}=0$ to avoid adding noise at the data end. What trade-off should you expect?",
+      "choices": [
+       "The endpoint becomes exactly $q$, while the conditional-field expression becomes singular at $t=1$.",
+       "The endpoint remains a smoothed $q$, while the conditional-field expression becomes constant in $t$.",
+       "The base law stops being $N(0,I)$, while the data endpoint becomes exactly $q$.",
+       "The bridge becomes a Wasserstein geodesic, while its marginal characteristics become straight."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. At $t=1$, $\\sigma_t=0$ and $X_1=x_1$, but the denominator in $u_t(x\\mid x_1)=[x_1-(1-\\sigma_{\\min})x]/\\sigma_t$ vanishes.",
+       "This reverses the endpoint effect. Positive $\\sigma_{\\min}$ smooths $q$; setting it to zero removes that convolution and exposes the endpoint singularity.",
+       "At $t=0$, $X_0=\\varepsilon$ for either value of $\\sigma_{\\min}$, so the base law remains standard Gaussian.",
+       "Changing endpoint noise supplies neither an optimal coupling nor straight marginal characteristics; those conclusions require additional structure."
+      ],
+      "explanation": "Positive $\\sigma_{\\min}$ keeps the conditional-field formula regular but gives $p_1=q\\ast N(0,\\sigma_{\\min}^2I)$. Setting it to zero reaches $q$ exactly at the cost of a singular bridge at the data endpoint."
+     },
+     {
+      "kind": "apply",
+      "prompt": "Your rectified-flow generator trains without simulation and produces useful samples with eight NFE. You now need exact log-likelihoods for validation examples. What additional computation is intrinsic to that request?",
+      "choices": [
+       "Integrate the ODE in reverse and accumulate $\\operatorname{div}_x v$ along each characteristic.",
+       "Re-run conditional regression with an optimal coupling and then use one Euler step.",
+       "Estimate conditional-target variance and subtract it from the sample's velocity norm.",
+       "Compute only the base density, since deterministic transport makes its Jacobian constant."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. Likelihood evaluation needs the reverse transport and the log-density change along it, which is governed by the velocity divergence.",
+       "A new coupling changes the training construction; it does not eliminate the reverse solve and density calculation required for likelihood evaluation.",
+       "Conditional-target variance concerns the difference between training losses, not the change of variables induced by a learned flow.",
+       "Determinism does not make a flow volume-preserving. A general velocity field has nonzero divergence and a nonconstant Jacobian."
+      ],
+      "explanation": "Along a characteristic, $\\frac{d}{dt}\\log p_t(X_t)=-\\operatorname{div}_x v(t,X_t)$. Hutchinson probes can estimate the divergence in practice, but they introduce estimator noise and do not remove the need for integration."
+     },
+     {
+      "kind": "transfer",
+      "prompt": "A latent rectified flow is fitted to unpaired zebrafish embryo snapshots at 8, 10, and 12 hours. It predicts a withheld 11-hour population distribution well and samples with four NFE. Which biological claim is warranted?",
+      "choices": [
+       "It supports population-level transport under the chosen model, not identified individual cell lineages.",
+       "It identifies individual ancestry, because an accurate intermediate marginal rules out rival couplings.",
+       "It identifies physical cell velocities, because interpolation in collection time identifies each cell's route.",
+       "It identifies net population growth, because normalized state marginals determine total cell-number changes."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. The result supports predictive population transport and inexpensive sampling in this setting, but unpaired snapshots do not by themselves identify ancestry.",
+       "Many couplings can share the same one-time marginals while implying different individual histories, so an accurate intermediate marginal does not select a unique ancestry.",
+       "Interpolation between measured times does not reveal which source cell becomes which target cell, nor does it by itself validate a physical velocity interpretation.",
+       "Normalized state distributions omit absolute population size, and fixed-mass transport cannot infer net growth from those normalized marginals."
+      ],
+      "explanation": "The withheld-time result is evidence for held-out population prediction under the model's representation and coupling. Lineage claims need lineage or other dynamical evidence, while growth claims need absolute-count information and a mass-changing model."
+     }
+    ],
+    "reviewItems": [
+     {
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "Without deriving equations, why can crossing conditional training paths still produce one coherent marginal generator?",
+      "answer": "Population least squares averages all conditional velocities compatible with each $(t,x)$, weighting them by the posterior $q_t(z\\mid x)$. The resulting momentum $p_tu_t$ makes the conditional continuity equations add up to the marginal continuity equation, so the learned field transports $p_t$ even when individual pairwise targets disagree.",
+      "explanation": "The learned object is a coherent marginal field, not a selected pairwise continuation."
+     },
+     {
+      "kind": "apply",
+      "difficulty": 2,
+      "prompt": "A new speech model uses the analytic bridge $X_t=\\mu_t(z)+\\sigma_t(z)\\varepsilon$, with scalar $\\sigma_t(z)>0$. Which conditional regression target follows before any marginal averaging?",
+      "choices": [
+       "Differentiate at fixed $z,\\varepsilon$: use $\\mu_t'+(\\sigma_t'/\\sigma_t)(x-\\mu_t)$.",
+       "Differentiate only the center: use $\\mu_t'$, because noise scaling changes width but not velocity.",
+       "Use the normalized residual $(x-\\mu_t)/\\sigma_t$, because it already contains the full path derivative.",
+       "Use the endpoint displacement $x_1-x_0$, because every affine bridge reduces to linear interpolation."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. Holding $z$ and $\\varepsilon$ fixed gives $\\dot X_t=\\mu_t'+\\sigma_t'\\varepsilon$, and $\\varepsilon=(X_t-\\mu_t)/\\sigma_t$.",
+       "Changing the noise scale moves points even when the center is fixed, so omitting $\\sigma_t'\\varepsilon$ discards part of the conditional velocity.",
+       "The normalized residual recovers $\\varepsilon$, not $\\dot X_t$; it still needs multiplication by $\\sigma_t'$ and addition of $\\mu_t'$.",
+       "General affine bridges need not have endpoint pairs or linear interpolation, so their target must come from differentiating the actual path."
+      ],
+      "explanation": "The target is obtained by differentiating the sample path and expressing the noise draw in terms of the observed state $x$. Marginal posterior averaging comes afterward."
+     },
+     {
+      "kind": "apply",
+      "difficulty": 2,
+      "prompt": "You want to attribute a change in sampler cost specifically to replacing independent coupling with minibatch-OT coupling. Which experimental comparison is strongest?",
+      "choices": [
+       "Change only the coupling, holding the rest of training fixed, and compare NFE at the same solver tolerance.",
+       "Change the coupling, architecture and distillation together, then compare each system's best sample quality and NFE.",
+       "Apply reflow to both systems, then attribute any difference in one-step validation loss to the original coupling.",
+       "Choose the coupling with lower training time, since solver cost and coupling effects can then be compared directly."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. Holding the other design choices fixed isolates the coupling, and a common solver tolerance makes the inference-cost comparison interpretable.",
+       "Architecture and distillation can independently change both sample quality and NFE, so this comparison confounds their effects with the coupling.",
+       "Reflow and one-step fitting introduce additional error mechanisms, and validation loss is not a direct measurement of solver cost.",
+       "Training time does not measure generation NFE, and an overall winner cannot identify which design choice caused the difference."
+      ],
+      "explanation": "Also record sample quality, conditional-target variance, and trajectory acceleration rather than treating the lowest NFE as evidence of either better generation or global optimal transport."
+     },
+     {
+      "kind": "critique",
+      "difficulty": 2,
+      "prompt": "Critique this claim: “A diffusion SDE and its probability-flow ODE reproduce the same one-time marginals, so the ODE gives the diffusion model's underlying joint trajectory law; if I fit that ODE to cell snapshots, its paths are the observed biological histories.”",
+      "answer": "Matching one-time marginals does not match the coupling or joint law across times: the SDE is stochastic, whereas the probability-flow ODE defines a different deterministic trajectory construction. Snapshot fit alone does not identify cell histories; lineage measurements or additional dynamics are needed, and measured collection times must be modeled explicitly before interpreting $t$ physically.",
+      "explanation": "This is a trajectory-nonidentifiability problem, not something a smaller ODE-solver error can repair."
+     },
+     {
+      "kind": "diagnose",
+      "difficulty": 3,
+      "prompt": "A perturbed organoid experiment doubles total cell number. Your fixed-mass latent rectified flow fits held-out normalized state distributions well, but decoded UMI mean–variance calibration fails at new sequencing depths, and a one-step reflow student omits a rare resistant state. Diagnose the distinct issues and state the first checks or model changes you would make.",
+      "answer": "Fixed-mass transport cannot represent the observed net growth, so bring in total or subpopulation counts, consider an unnormalized source term $g$, and test whether movement and growth are separately identifiable. Depth-dependent calibration failure points to the count observation model: check explicit size factors and depth-matched mean–dispersion calibration instead of changing only latent geometry. The omitted resistant state is a coverage failure, so compare decoded mode coverage in the original teacher, the multi-step refitted flow, and the one-step student rather than using NFE as evidence of coverage.",
+      "explanation": "Good normalized marginals, straight trajectories, and low NFE leave mass changes, observation noise, and rare-state coverage as separate possible failures."
+     }
+    ]
+   }
+  },
+  "critique": {
+   "at": "2026-12-28T16:13:26.232Z",
+   "model": "gemini-4-hydrogen",
+   "tokens": 26409,
+   "usd": 0.2989,
+   "out": {
+    "verdict": "repair",
+    "issues": [
+     {
+      "where": "sections[1].blocks[2].text",
+      "severity": "major",
+      "problem": "Automatic check flagged \"prove\" in \"To prove this, define the marginal density and its momentum by\". What follows is a formal derivation under unverified assumptions (requiring densities $p_t(x|z)$ rather than singular kernels, interchange of differentiation and integration, $u_t$ defined only on $\\{p_t>0\\}$, and omitting well-posedness/uniqueness conditions needed for $u_t$ to actually generate $p_t$).",
+      "fix": "Replace \"To prove this, define the marginal density and its momentum by\" with \"To derive this under regularity assumptions, define the marginal density and its momentum by\" and note that $u_t$ generates $p_t$ uniquely only when the continuity equation (or ODE) is well-posed."
+     },
+     {
+      "where": "sections[2].blocks[0].text",
+      "severity": "minor",
+      "problem": "Automatic check flagged \"guarantee\" in \"Low curvature alone still does not guarantee few evaluations\".",
+      "fix": "Replace \"Low curvature alone still does not guarantee few evaluations\" with \"Low curvature alone does not ensure few evaluations\"."
+     },
+     {
+      "where": "sections[3].blocks[1].feedbackByChoice[0]",
+      "severity": "minor",
+      "problem": "Automatic check flagged \"guaranteeing\" in \"without guaranteeing that generator’s accuracy or a finite-capacity refit.\".",
+      "fix": "Replace \"without guaranteeing that generator’s accuracy or a finite-capacity refit.\" with \"without certifying that generator’s accuracy or preserving it under a finite-capacity refit.\"."
+     },
+     {
+      "where": "sections[3].blocks[1].feedbackByChoice[2]",
+      "severity": "minor",
+      "problem": "Automatic check flagged \"guarantee\" in \"The identity provides no contraction in global quadratic transport cost. Repeated reflow therefore has no general guarantee of convergence to an OT map.\" In addition, ideal reflow monotonically non-increases convex transport costs (so quadratic cost does not increase), but fails to converge to the $W_2$ OT map in general because non-OT deterministic couplings with non-crossing straight segments are fixed points.",
+      "fix": "Replace with \"While ideal reflow does not increase global quadratic transport cost, it is not a strict contraction toward the OT map (non-OT non-crossing maps can be fixed points), so repeated reflow need not converge to an OT map.\"."
+     },
+     {
+      "where": "sections[3].blocks[1].misconception",
+      "severity": "minor",
+      "problem": "Automatic check flagged \"guaranteed\" in \"guaranteed mode coverage.\".",
+      "fix": "Replace \"guaranteed mode coverage.\" with \"preserved mode coverage.\"."
+     },
+     {
+      "where": "recap[2]",
+      "severity": "minor",
+      "problem": "Automatic check flagged \"guaranteeing\" in \"without correcting its endpoint errors or guaranteeing convergence toward an optimal-transport map.\".",
+      "fix": "Replace \"without correcting its endpoint errors or guaranteeing convergence toward an optimal-transport map.\" with \"without correcting its endpoint errors or converging in general toward an optimal-transport map.\"."
+     },
+     {
+      "where": "sections[0].blocks[0].text",
+      "severity": "minor",
+      "problem": "The governing equation mixes velocity symbols in \"If $p_t$ is the law of $X_t$, generation requires\\n\\n$$\\\\frac{dX_t}{dt}=v_\\\\theta(t,X_t),\\\\qquad \\\\partial_t p_t+\\\\operatorname{div}_x(p_tv_t)=0,$$\\n\\nwith endpoint pushforward $p_1=q$, the data law.\" Here $v_t$ is used without relating it to $v_\\theta$ (and right below, $u_t$ is introduced as the field generating the target path $p_t$).",
+      "fix": "Write $v_\\theta(t,x)$ consistently in both equations (or explicitly write $p_t^\\theta$ and $\\partial_t p_t^\\theta+\\operatorname{div}_x(p_t^\\theta v_\\theta)=0$ with $p_1^\\theta=q$) so the learned field's induced law is clearly distinguished from the target path $(p_t, u_t)$."
+     },
+     {
+      "where": "sections[1].blocks[2].text",
+      "severity": "minor",
+      "problem": "In \"For the loss comparison, fix $t$, write $v=v_\\theta(t,x)$ and $U=u_t(x|z)$, and expand both squares:\\n\\n$$\\\\begin{aligned}\\\\mathcal L_{\\\\rm CFM}&=\\\\mathbb E\\\\|v\\\\|^2-2\\\\mathbb E[v^\\\\top U]+\\\\mathbb E\\\\|U\\\\|^2,\\\\\\\\ \\\\mathcal L_{\\\\rm FM}&=\\\\mathbb E\\\\|v\\\\|^2-2\\\\mathbb E[v^\\\\top u_t]+\\\\mathbb E\\\\|u_t\\\\|^2.\\\\end{aligned}$$\", the text fixes $t$ while reusing the time-averaged symbols $\\mathcal L_{\\rm CFM}$ and $\\mathcal L_{\\rm FM}$, and omits the assumption $\\mathbb E\\|v_\\theta(t,X_t)\\|^2<\\infty$ needed for the expanded expectations to be finite.",
+      "fix": "Index the fixed-$t$ losses as $\\mathcal L_{\\rm CFM}(t)$ and $\\mathcal L_{\\rm FM}(t)$ before taking $\\mathbb E_{t\\sim w}$, and state that $v_\\theta(t,\\cdot)\\in L^2(p_t)$ (or $\\mathbb E\\|v\\|^2<\\infty$) is assumed alongside finite target second moments."
+     },
+     {
+      "where": "sections[3].blocks[0].text",
+      "severity": "minor",
+      "problem": "In \"At $t=0$, $X_t=X_0$, so there is no crossing ambiguity:\", straight lines from distinct $X_0$ never cross at $t=0$ regardless of the coupling; what vanishes under $(X_0,\\Psi(X_0))$ relative to an independent coupling is stochastic endpoint/pairing ambiguity given $X_0=x$.",
+      "fix": "Change \"so there is no crossing ambiguity:\" to \"and because $\\Psi(X_0)$ is deterministic given $X_0$, there is no endpoint pairing ambiguity at $t=0$:\"."
+     }
+    ],
+    "summary": "Mathematically rigorous and unusually careful on identifiability, OT/straightness distinctions, and single-cell caveats, needing only fixes for the flagged \"prove\" and \"guarantee\" wording plus three minor notation and precision edits."
+   }
+  },
+  "repair": {
+   "at": "2026-12-28T16:15:02.555Z",
+   "model": "opencode/kimi-k3.1-pro",
+   "tokens": 31724,
+   "usd": 0,
+   "out": {
+    "question": "How can regression on easy conditional interpolants learn a marginal generative flow, and when do straight paths, optimal transport, and reflow actually make sampling cheaper?",
+    "hook": "Draw two endpoints, place a point partway along the segment between them, and train a network to predict the segment’s direction. Training needs no ODE solve. Yet the learned network subsequently defines an ODE that transports an entire noise cloud into data—and, after an idealized refit called reflow, one Euler step can reproduce the preceding generator. The puzzle is why regression on pairwise segments constructs a coherent population flow at all. It is also where careless language begins: straight segments need not become straight learned trajectories, and neither straightness nor low sampling cost establishes optimal transport. For unpaired cell snapshots, the further distinction between a numerical route and a biological history becomes essential.",
+    "sections": [
+     {
+      "heading": "The generator is a velocity field, not a sample trajectory",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "A flow generator starts with a simple base law $p_0$, often $N(0,I)$, and moves samples by an ODE. Its learned object is the **velocity field** $v_\\theta(t,x)$: the direction and speed assigned to location $x$ at normalized time $t$. If $p_t^\\theta$ is the law of $X_t$ induced by the learned field, generation requires\n\n$$\\frac{dX_t}{dt}=v_\\theta(t,X_t),\\qquad \\partial_t p_t^\\theta+\\operatorname{div}_x(p_t^\\theta v_\\theta)=0,$$\n\nwith endpoint pushforward $p_1^\\theta=q$, the data law. Here $x$ has data- or latent-space units, while $v_\\theta$ has units of $x$ per unit of dimensionless $t$. The second equation, the **continuity equation**, says that probability density changes only because probability mass flows into or out of each region.\n\nIts weak form is often the cleaner meaning: for smooth compactly supported test functions $\\varphi$, $(d/dt)\\int\\varphi\\,dp_t^\\theta=\\int v_\\theta(t,x)\\cdot\\nabla\\varphi(x)\\,dp_t^\\theta(x)$. This also accommodates singular paths made from point masses. The modeling target is therefore a field that transports the whole law correctly, not a field that reproduces any particular sample’s route.\n\nSuppose we have already chosen an intermediate probability path $p_t$ and a field $u_t$ that generates it. The ideal flow-matching objective is weighted regression,\n\n$$\\mathcal L_{\\rm FM}(\\theta)=\\mathbb E_{t\\sim w}\\,\\mathbb E_{x\\sim p_t}\\|v_\\theta(t,x)-u_t(x)\\|^2,$$\n\nwhere $w$ is a positive time-sampling density. This is ordinarily intractable: $p_t$ and $u_t$ are unknown mixtures over data-dependent conditioning choices. Nevertheless, the objective contains no ODE solve. Unlike simulation-based continuous-normalizing-flow training, it suggests that integration might be deferred entirely to generation."
+       },
+       {
+        "type": "diagram",
+        "template": "flow",
+        "data": {
+         "steps": [
+          {
+           "label": "Sample a path",
+           "detail": "Draw a conditioning tuple and a state on an analytically samplable path."
+          },
+          {
+           "label": "Compute the target",
+           "detail": "Evaluate the conditional velocity without integrating an ODE."
+          },
+          {
+           "label": "Regress the field",
+           "detail": "Update the vector field at the sampled time and state."
+          },
+          {
+           "label": "Integrate to generate",
+           "detail": "Solve the learned ODE only when samples or likelihoods are requested."
+          }
+         ]
+        },
+        "caption": "Flow matching turns training into regression and defers numerical integration to inference.",
+        "alt": "Four stages connect conditional path sampling and velocity regression during training to ODE integration during generation."
+       }
+      ]
+     },
+     {
+      "heading": "Conditional regression secretly constructs the marginal field",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Conditional flow matching makes the regression tractable. Draw a conditioning variable $z\\sim r(z)$, sample $x\\sim p_t(\\cdot|z)$, and regress toward a conditional field $u_t(x|z)$. Different conditional paths may pass through the same $(t,x)$ with different velocities. Their pairwise targets then need not form a globally consistent vector field, even though each is easy to compute."
+       },
+       {
+        "type": "check",
+        "kind": "predict",
+        "prompt": "At a fixed $(t,x)$ reached by several conditional paths, what does population least squares predict before we derive the theorem?",
+        "choices": [
+         "A sampled path's velocity, since a consistent field cannot average incompatible continuations at one point.",
+         "The posterior-weighted mean velocity, with weights set by each path's conditional density at that point.",
+         "The optimal-transport velocity, since regression selects the least-curved continuation among the crossing paths.",
+         "An unweighted mean velocity, since the conditioning variable contributes no information once the state is fixed."
+        ],
+        "answer": 1,
+        "feedbackByChoice": [
+         "This treats one pairwise target as the field. Least squares averages a random target; consistency belongs to the learned marginal field, not to each conditional target.",
+         "Correct. The weights are the posterior probabilities of the conditioning choices given $X_t=x$, so the prediction is a density-weighted average of possible continuations.",
+         "Generic least squares does not minimize curvature or transport cost. An optimal-transport conclusion requires an appropriate optimal coupling and additional regularity.",
+         "The weights generally depend on the conditioning variable through its posterior at $x$. Ignoring those weights would generally generate a different marginal path."
+        ],
+        "misconception": "Regressing conditional velocities is mistaken for learning only pairwise transport, rather than the posterior-averaged marginal field."
+       },
+       {
+        "type": "text",
+        "text": "To derive this under regularity assumptions, define the marginal density and its momentum by\n\n$$p_t(x)=\\int p_t(x|z)r(z)\\,dz,\\qquad p_t(x)u_t(x)=\\int u_t(x|z)p_t(x|z)r(z)\\,dz.$$\n\nThus, where $p_t(x)>0$, $u_t$ is a posterior-weighted average of conditional velocities. Assume every conditional pair satisfies its continuity equation weakly, differentiation and marginalization may be interchanged, and all target second moments are finite. Integrating the conditional equations then gives $\\partial_t p_t+\\operatorname{div}(p_tu_t)=0$: the averaged field generates exactly the intended marginal path. The field $u_t$ generates $p_t$ uniquely only when this continuity equation, or the corresponding ODE, is well-posed.\n\nFor the loss comparison, fix $t$, additionally assume $v_\\theta(t,\\cdot)\\in L^2(p_t)$ (so $\\mathbb E\\|v_\\theta(t,X_t)\\|^2<\\infty$), write $v=v_\\theta(t,x)$ and $U=u_t(x|z)$, and expand both squares before taking $\\mathbb E_{t\\sim w}$:\n\n$$\\begin{aligned}\\mathcal L_{\\rm CFM}(t)&=\\mathbb E\\|v\\|^2-2\\mathbb E[v^\\top U]+\\mathbb E\\|U\\|^2,\\\\ \\mathcal L_{\\rm FM}(t)&=\\mathbb E\\|v\\|^2-2\\mathbb E[v^\\top u_t]+\\mathbb E\\|u_t\\|^2.\\end{aligned}$$\n\nThe first terms agree because both objectives sample $x$ from the same marginal $p_t$. Fubini’s theorem equates the cross terms, since $\\int v(x)\\cdot[\\int u_t(x|z)p_t(x|z)r(z)dz]dx=\\int v(x)\\cdot u_t(x)p_t(x)dx$. The remaining terms do not depend on $\\theta$.\n\nMore informatively, after restoring the time expectation,\n\n$$\\mathcal L_{\\rm CFM}-\\mathcal L_{\\rm FM}=\\mathbb E_t\\mathbb E_{x\\sim p_t}\\operatorname{tr}\\operatorname{Cov}(u_t(x|Z)\\mid X_t=x)\\geq0.$$\n\nThis is conditional target variance: the squared dispersion of possible continuations around their mean. Consequently the losses have identical $\\theta$-gradients and population minimizers, but **not equal numerical values**. With unlimited capacity,\n\n$$v^*(t,x)=\\int u_t(x|z)q_t(z|x)\\,dz=u_t(x),\\qquad q_t(z|x)=\\frac{r(z)p_t(x|z)}{p_t(x)}.$$\n\nNo simulation is needed to obtain a target, although the conditional path can still change optimization variance and finite-capacity behavior.\n\nA standard analytically samplable bridge draws $x_1\\sim q$ independently of $\\varepsilon\\sim N(0,I)$ and sets $X_t=tx_1+\\sigma_t\\varepsilon$, with $\\sigma_t=1-(1-\\sigma_{\\min})t$. Then $p_0=N(0,I)$, while $p_1$ is $q$ convolved with $N(0,\\sigma_{\\min}^2I)$. Direct differentiation gives\n\n$$u_t(x|x_1)=\\frac{x_1-(1-\\sigma_{\\min})x}{\\sigma_t}.$$\n\nMore generally, for $X_t=\\mu_t(z)+\\sigma_t(z)\\varepsilon$, the target is $\\mu_t'+(\\sigma_t'/\\sigma_t)(X_t-\\mu_t)$ while $\\sigma_t>0$. Taking $\\sigma_{\\min}=0$ reaches $q$ exactly but makes this bridge singular at $t=1$; positive $\\sigma_{\\min}$ instead smooths the endpoint. Gaussian diffusion probability paths are special cases, not a restriction on flow matching."
+       }
+      ]
+     },
+     {
+      "heading": "Straight segments become optimal transport only under an optimal coupling",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Rectified flow exposes the straight interpolation directly. A **coupling** $\\pi$ is a joint law for $(X_0,X_1)$ with the required endpoint marginals. Set $X_t=(1-t)X_0+tX_1$ and $D=X_1-X_0$. Training is ordinary regression,\n\n$$\\mathcal L_{\\rm CFM}=\\mathbb E\\|v_\\theta(t,(1-t)X_0+tX_1)-D\\|^2,\\qquad v^*(t,x)=\\mathbb E[D\\mid X_t=x].$$\n\nThe original construction commonly uses the independent coupling $p_0\\otimes q$; reflow later supplies learned pairs. Although the conditional kernel is a point mass, the weak continuity equation follows directly:\n\n$$\\frac{d}{dt}\\mathbb E\\varphi(X_t)=\\mathbb E[D\\cdot\\nabla\\varphi(X_t)]=\\int v_t^*(x)\\cdot\\nabla\\varphi(x)\\,p_t(dx).$$\n\nConditioning on $X_t$ can remain ambiguous, so straight pairwise segments do not imply straight **characteristics**, meaning trajectories of the marginal ODE.\n\nOptimal transport supplies the precise exception. Assume finite second moments and, for quadratic Euclidean cost, an optimal Monge map $T$, as under standard absolute-continuity assumptions. Let $F_t(x)=(1-t)x+tT(x)$ and couple each $x$ to $T(x)$. The displacement interpolation $p_t=(F_t)_\\#p_0$ is a **Wasserstein geodesic**, a constant-speed shortest path between endpoint laws in transport geometry. Where the required inverse and regularity exist, $v_t=(T-I)\\circ F_t^{-1}$, and along each characteristic,\n\n$$v_t(F_t(x))=T(x)-x,\\qquad \\int_0^1\\!\\int\\|v_t\\|^2dp_t\\,dt=\\mathbb E\\|T(X_0)-X_0\\|^2=W_2^2(p_0,p_1).$$\n\nThe velocity is constant, and the kinetic energy equals the squared Wasserstein distance. This equality is the Benamou–Brenier identity, which characterizes $W_2^2$ as minimum kinetic energy among paths satisfying the continuity equation. An independent coupling, an OT-inspired Gaussian bridge, or OT solved within a minibatch does not by itself establish this global conclusion. Minibatch OT also depends on batch size and on whether the chosen cost geometry is meaningful.\n\nStraightness matters chiefly to the numerical solver. Along a characteristic, the material acceleration is $a=\\partial_tv+(v\\cdot\\nabla)v$, which vanishes for constant-velocity transport. Every realized trajectory obeys\n\n$$\\int_0^1\\|\\dot X_t\\|dt\\geq\\|X_1-X_0\\|,$$\n\nwith equality only for straight monotone travel; Cauchy–Schwarz gives the corresponding kinetic-energy inequality. Curved or stiff fields generally require more integration work. Low curvature alone does not ensure few evaluations: spatial derivatives, solver order and tolerance, endpoint singularities, and approximation error also matter."
+       },
+       {
+        "type": "check",
+        "kind": "concept",
+        "prompt": "An independent coupling uses $X_t=(1-t)X_0+tX_1$. Which conclusion is justified?",
+        "choices": [
+         "Every pairwise segment is straight, but learned ODE characteristics can bend because $X_t$ does not reveal its endpoints.",
+         "Every characteristic is straight, because the population regressor must inherit the geometry of each pairwise segment.",
+         "The marginal path is a Wasserstein geodesic, because independent pairing minimizes squared displacement between its endpoint laws.",
+         "The sampling cost is one function evaluation, because straight pairwise segments eliminate endpoint ambiguity and integration error."
+        ],
+        "answer": 0,
+        "feedbackByChoice": [
+         "Correct. The ideal target averages $X_1-X_0$ over all pairs compatible with $X_t=x$, and that averaged field can vary along its own characteristics.",
+         "Conditional averaging need not preserve pairwise geometry. Straight learned characteristics require additional structure, not merely linear interpolation during training.",
+         "Independent pairing is generally not optimal for quadratic cost. The Wasserstein-geodesic conclusion requires an optimal coupling and suitable regularity.",
+         "Generation still uses numerical integration, and endpoint ambiguity can remain. Straight training segments neither remove approximation error nor imply one-step sampling."
+        ],
+        "misconception": "Linear interpolation, straight learned flow, one-step generation, and a Wasserstein geodesic are treated as interchangeable."
+       },
+       {
+        "type": "experiment",
+        "title": "Rectified flow: Liu and colleagues, 2022",
+        "source": "liu2022",
+        "question": "Could linear endpoint interpolation and iterative straightening produce useful generators with few vector-field evaluations?",
+        "design": "The authors learned a marginal velocity by regression on linearly interpolated coupled endpoints, then constructed new pairs with the preceding flow for reflow. Their experiments evaluated generation, data transfer, few-step sampling, and distillation.",
+        "result": "Straight interpolants plus reflow produced useful low-NFE generators in the tested settings. Their idealized analysis also clarified the mechanisms behind transport improvement and one-step reproduction.",
+        "logic": "This supports trajectory curvature as a computational lever without relying on a gradually noised diffusion process. The experiments show that the mechanism can survive approximate fitting; they do not show that an arbitrary rectified flow is straight, globally optimal, or lossless in one step."
+       }
+      ]
+     },
+     {
+      "heading": "Reflow trades integration for an ideal reproduction argument",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "**Reflow** reuses a learned generator to make better training pairs. Let $\\Psi$ be the exact base-to-endpoint map of an existing flow. Draw $(X_0,\\Psi(X_0))$, interpolate linearly, and fit a new rectified flow. At $t=0$, $X_t=X_0$, and because $\\Psi(X_0)$ is deterministic given $X_0$, there is no endpoint pairing ambiguity at $t=0$:\n\n$$v_{\\rm new}(0,x)=\\mathbb E[\\Psi(X_0)-X_0\\mid X_0=x]=\\Psi(x)-x.$$\n\nConsequently, ideal one-step Euler integration returns $x+v_{\\rm new}(0,x)=\\Psi(x)$. The appeal is exact—but so are the limitations. This copies the old map without certifying its accuracy, finite-capacity refitting introduces error, repeated reflow need not approach an OT map, and distillation is a distinct operation that can further reduce diversity or lose modes."
+       },
+       {
+        "type": "check",
+        "kind": "concept",
+        "prompt": "Suppose reflow uses an exact previous endpoint map $\\Psi$ and the new population regressor is fitted exactly. What follows?",
+        "choices": [
+         "A unit Euler step from $x$ at $t=0$ returns $\\Psi(x)$, even if $\\Psi$ itself approximates the data poorly.",
+         "A unit Euler step from $x$ at $t=0$ returns an exact data sample, regardless of error already present in $\\Psi$.",
+         "Repeated ideal reflows converge to the optimal-transport map, because every refit reduces the global quadratic transport cost.",
+         "One-step sampling retains all modes, because reflow and distillation impose the same constraints on endpoint coverage."
+        ],
+        "answer": 0,
+        "feedbackByChoice": [
+         "Correct. This is the ideal reflow identity. It reproduces the preceding generator, without certifying that generator’s accuracy or preserving it under a finite-capacity refit.",
+         "This confuses reproducing $\\Psi$ with matching the data law. Any endpoint error already present in $\\Psi$ remains.",
+         "While ideal reflow does not increase global quadratic transport cost, it is not a strict contraction toward the OT map (non-OT non-crossing maps can be fixed points), so repeated reflow need not converge to an OT map.",
+         "Reflow and distillation are different operations. Low evaluation counts do not ensure endpoint coverage, and approximate few-step students can lose modes."
+        ],
+        "misconception": "Rectified flow is treated as an architecture with inherent exact one-step generation, monotone reflow improvement, and preserved mode coverage."
+       },
+       {
+        "type": "text",
+        "text": "Training normally costs one interpolation and one or a few field evaluations per sampled tuple. Generation still integrates an ODE, and **NFE**, the number of vector-field evaluations, measures inference cost rather than sample quality. Exact likelihood evaluation adds a reverse solve and a divergence integral because, along a characteristic,\n\n$$\\frac{d}{dt}\\log p_t(X_t)=-\\operatorname{div}_x v(t,X_t),$$\n\nin nats per unit $t$. The divergence is often estimated with a noisy Hutchinson trace estimator, which approximates a Jacobian trace using random probes.\n\nThe recipe became widespread because simulation-free regression, deterministic ODE sampling, flexible non-diffusion paths, and large transformers compose cleanly. It is not merely a diffusion discretization. For a diffusion SDE, the **probability-flow ODE** can reproduce the same one-time marginals while defining a different joint trajectory law; **stochastic interpolants** make this distinction explicit by unifying deterministic and stochastic constructions.\n\nThe empirical evidence has a specific scope. Lipman and colleagues compared probability paths and sampling procedures in image generation; Liu and colleagues studied few-step generation and transfer; Pooladian and colleagues developed minibatch couplings to reduce ambiguity and curvature; Esser and colleagues demonstrated high-resolution text-to-image rectified-flow transformers under a substantial training budget. These results establish practical scalability in their tested architectures and budgets, not universal superiority over SDE sampling or reliability on small, noisy biological datasets. Path, coupling, time weighting, architecture, sampler, and distillation remain separate design choices and should be ablated separately."
+       }
+      ]
+     }
+    ],
+    "models": {
+     "process": "In transcriptomics, the same construction can couple a Gaussian base to a learned cell-state law, a control population to a perturbed population, or successive snapshot distributions. The observation for cell $c$ is a UMI count vector $y_c$, whereas $x$ is usually a scaled expression coordinate or dimensionless latent. Capture depth changes its size factor; sampling noise and gene-specific overdispersion remain after normalization; ambient RNA, doublets, donor effects, batch effects, and differential survival add structured bias.\n\nMost single-cell assays destroy the cell, so source and target cells are unpaired, and RNA–ATAC or other multiomic counterparts may also be missing. Endpoint population laws are therefore identified much more readily than individual cell histories. Unless collection times, lineage measurements, or additional dynamics identify more, a fitted path is population transport and its dimensionless $t$ is a generation coordinate—not physical time, ancestry, or a causal counterfactual.",
+     "biases": [
+      {
+       "name": "Representation geometry",
+       "why": "Linear interpolation and kinetic energy are meaningful only where distances and nearby states are biologically meaningful. Avoid interpolating raw counts, or a batch-corrected latent whose correction has removed the perturbation of interest."
+      },
+      {
+       "name": "Count observation noise",
+       "why": "A useful decoder is $y_{gc}\\sim\\mathrm{NB}(\\mu_{gc}=s_c\\exp[f_g(z_c,\\mathrm{condition})],\\theta_g)$, with variance $\\mu_{gc}+\\mu_{gc}^2/\\theta_g$ and an explicit size factor $s_c$. Poisson or multinomial models may suffice when their assumptions hold, but latent-space fit alone does not establish count-space calibration."
+      },
+      {
+       "name": "Coupling nonidentifiability",
+       "why": "Many couplings produce the same endpoint laws while implying different histories. Respect measured collection time, donor structure, lineage constraints, and perturbation labels rather than treating all cells as exchangeable."
+      },
+      {
+       "name": "Fixed population mass",
+       "why": "The deterministic continuity equation conserves total mass, whereas proliferation, death, and selection can change cell numbers. Absolute population changes require source or sink terms, and even normalized transport does not by itself identify those mechanisms."
+      }
+     ],
+     "tools": [
+      {
+       "name": "CellOT",
+       "how": "Learns an endpoint neural optimal-transport map between unpaired control and perturbation populations.",
+       "breaks": "The endpoint map does not by itself identify intermediate dynamics or individual counterfactuals. Its fixed-mass formulation is problematic when growth and death materially change population mass."
+      },
+      {
+       "name": "TrajectoryNet",
+       "how": "Connects dynamic optimal transport and continuous normalizing flows for snapshot data.",
+       "breaks": "Simulation-based CNF training can be expensive, and its regularized trajectory remains a model construction rather than an observed lineage."
+      },
+      {
+       "name": "scVI and scvi-tools",
+       "how": "Provide count decoders and latent representations that can serve as baselines or spaces for OT and flow matching.",
+       "breaks": "Transport inherits posterior approximation, batch-correction, and latent-geometry choices. A smoother latent path can coexist with poor biological validation when decoded back to counts."
+      },
+      {
+       "name": "torchdiffeq",
+       "how": "Supplies practical fixed-step and adaptive ODE solvers for generation and likelihood calculations.",
+       "breaks": "Tolerance and NFE describe numerical behavior, not biological accuracy. Stiff or poorly approximated fields can cause failures, while one-step rectified or distilled generators can lose modes."
+      }
+     ],
+     "design": "Hold the latent representation, count decoder, architecture, time weighting, and training budget fixed when comparing independent-coupling CFM with minibatch-OT CFM, so differences can be attributed to the coupling. Record conditional-target variance, trajectory acceleration, validation loss by $t$, NFE at fixed solver tolerances, and sample quality before and after reflow or distillation; ablate path, sampler, and coupling separately. Use a Gaussian base for unconditional generation. For perturbation response, a control-population base is reasonable, but evaluate population-level predictions unless genuine paired counterfactuals exist. Anchor $t$ in hours or days only when modeling measured dynamics. Validate on held-out donors and perturbations and, where possible, genuinely measured intermediate times withheld from training. Use depth-matched count mean–variance calibration, several distributional metrics, perturbation-marker effects, and mode coverage. If total cell numbers demonstrate growth or depletion, replace fixed-mass transport with an unnormalized model such as $\\partial_t\\rho+\\operatorname{div}(\\rho v)=g_t(x)\\rho$, where $g$ is net proliferation minus death in units such as day⁻¹."
+    },
+    "ideas": [
+     {
+      "title": "Separate numerical straightness from biological identification",
+      "idea": "Build a coupling benchmark comparing independent pairing, Euclidean minibatch OT, and a coupling regularized by noisy RNA-velocity or lineage side information, using the same CFM architecture and decoder. Test explicitly whether lower curvature and NFE coincide with better held-out biology rather than treating the cheapest coupling as the most causal one.",
+      "test": "Use a multi-donor perturbation time course with several measured collection times, one intermediate time withheld from training, and lineage barcodes in a subset if available. At fixed training compute, compare decoded held-out population distributions, depth-matched count statistics, perturbation effects, velocity consistency, acceleration, and NFE. If OT improves only NFE, the result supports numerical benefit without improved trajectory identification.",
+      "risk": "Velocity and lineage signals may be too noisy or sparse to improve coupling, while Euclidean latent cost may already dominate the comparison. Side information can also leak held-out structure unless its use is carefully restricted."
+     },
+     {
+      "title": "Growth-aware unbalanced flow matching",
+      "idea": "Learn velocity and state-dependent source terms for an unnormalized population measure using both cell-state snapshots and total or subpopulation counts. Define how mass creation and destruction change endpoint pairing before attempting any unbalanced analogue of reflow.",
+      "test": "First recover velocity, growth, and mass in branching simulations with known state-dependent growth, including a fixed-mass model as a misspecified control. Then use a real time course with total counts and held-out intermediate or clonal measurements, evaluating held-out mass, state distributions, and sensitivity to misspecified $g$.",
+      "risk": "Movement, proliferation, and death may remain nonidentifiable from the available snapshots, allowing several $(v,g)$ pairs to fit equally well. Count noise and unobserved selection can further dominate the apparent source term."
+     },
+     {
+      "title": "Straighten biology without transporting sequencing noise",
+      "idea": "Train a latent rectified flow jointly with a count-likelihood decoder and explicit depth and technical-noise terms, rather than straightening paths through normalized expression. Study whether OT couplings computed after denoising improve both integration and biological calibration.",
+      "test": "Use controlled UMI downsampling to create known sequencing depths, an unseen-depth condition, and a held-out perturbation. Compare against raw-PCA interpolation and a frozen scVI-style latent using held-out count prediction, mean–dispersion calibration, depth and ambient-RNA sensitivity, few-step mode coverage, curvature, and NFE. Improved straightness without count-space calibration counts as failure of the biological objective.",
+      "risk": "Downsampling does not reproduce every technical artifact, and the decoder may compensate for an unsuitable latent geometry. Joint training can also make depth correction and biological denoising difficult to distinguish."
+     }
+    ],
+    "glossary": [
+     {
+      "term": "Velocity field",
+      "definition": "The vector $v(t,x)$ giving the direction and speed of transport at each state and time. Its units are state units per unit of normalized time."
+     },
+     {
+      "term": "Continuity equation",
+      "definition": "The local mass-conservation equation $\\partial_t p+\\operatorname{div}(pv)=0$. Its weak form describes how expectations of test functions change and can accommodate point masses."
+     },
+     {
+      "term": "Conditional flow matching",
+      "definition": "Regression toward velocities along easily sampled conditional probability paths. Under regularity assumptions, its population gradient and minimizers match those of marginal flow matching."
+     },
+     {
+      "term": "Coupling",
+      "definition": "A joint law for endpoint variables with prescribed marginal laws. Independent and optimal-transport couplings generally describe different pairings."
+     },
+     {
+      "term": "Characteristic",
+      "definition": "A trajectory obtained by integrating the marginal ODE velocity field. It can curve even when every conditional training segment is straight."
+     },
+     {
+      "term": "Wasserstein geodesic",
+      "definition": "A constant-speed shortest path between probability laws under Wasserstein transport geometry. For quadratic cost, its minimum kinetic energy equals $W_2^2$."
+     },
+     {
+      "term": "Reflow",
+      "definition": "Retraining a rectified flow on pairs formed from a base sample and the preceding flow’s generated endpoint. Ideally, it permits one-step reproduction of that preceding endpoint map."
+     },
+     {
+      "term": "Number of function evaluations (NFE)",
+      "definition": "The number of vector-field evaluations used by a numerical sampler. It measures computational work, not sample quality or biological validity."
+     },
+     {
+      "term": "Probability-flow ODE",
+      "definition": "A deterministic ODE associated with a diffusion SDE that can share its one-time marginal laws. It does not share the SDE’s stochastic joint trajectory law."
+     },
+     {
+      "term": "Stochastic interpolant",
+      "definition": "A framework for constructing deterministic or stochastic processes with designed interpolating marginals. It clarifies how models can share marginals while having different path laws."
+     }
+    ],
+    "sources": [
+     {
+      "id": "lipman2022",
+      "locator": "Conditional-flow-matching theorem, Gaussian and OT-inspired paths, and image-generation comparisons without ODE solves during training.",
+      "role": "landmark"
+     },
+     {
+      "id": "liu2022",
+      "locator": "Linear rectified interpolation, reflow, the ideal one-step argument, and few-step generation and transfer experiments.",
+      "role": "landmark"
+     },
+     {
+      "id": "albergo2023",
+      "locator": "Continuity-equation construction and the distinction between shared one-time marginals and different stochastic path laws.",
+      "role": "review"
+     },
+     {
+      "id": "lipman2024",
+      "locator": "Probability paths, conditional velocity targets, implementation details, and ODE sampling.",
+      "role": "review"
+     },
+     {
+      "id": "pooladian2023",
+      "locator": "Minibatch OT couplings, conditional-target ambiguity, estimator variance, curvature, and the gap from global OT.",
+      "role": "frontier"
+     },
+     {
+      "id": "esser2024",
+      "locator": "Large-budget transformer evidence for rectified-flow scalability in high-resolution text-to-image generation.",
+      "role": "frontier"
+     }
+    ],
+    "recap": [
+     "Conditional flow matching learns the posterior-weighted mean velocity at each $(t,x)$, and this averaged field generates the marginal probability path; its population gradients and minimizers match ideal flow matching, although its loss is larger by a $\\theta$-independent conditional-target variance.",
+     "Straight pairwise segments do not imply straight learned characteristics, and equality of kinetic energy with $W_2^2$ requires an optimal coupling and suitable regularity, not independent or minibatch-OT pairing alone.",
+     "Ideal reflow gives $v_{\\rm new}(0,x)=\\Psi(x)-x$, so one unit Euler step reproduces the previous generator $\\Psi$ without correcting its endpoint errors or converging in general toward an optimal-transport map.",
+     "Low trajectory curvature can reduce integration work, but NFE also depends on spatial stiffness, endpoint behavior, solver settings, and approximation error, and it measures inference cost rather than sample quality or biological validity.",
+     "For destructive, unpaired cell assays, endpoint population laws are identified much more readily than individual histories, while physical time, lineage, and growth or death require additional measurements or explicit modeling."
+    ],
+    "quiz": [
+     {
+      "kind": "recall",
+      "prompt": "Suppose you could evaluate both $\\mathcal L_{\\rm FM}$ and $\\mathcal L_{\\rm CFM}$ for the same probability path and time weighting. Which statement about their population values and optimization is correct?",
+      "choices": [
+       "They share $\\theta$-gradients and minimizers, but their values differ by expected conditional-target variance.",
+       "They share numerical values at every $\\theta$, but conditional sampling changes only the gradient noise.",
+       "They generally have different minimizers, because conditional regression need not generate the marginal path.",
+       "They share minimizers only when each state determines a unique conditional velocity."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. Expanding both squares leaves the same $v_\\theta$-dependent terms; the remaining gap is an expected conditional covariance trace and does not depend on $\\theta$.",
+       "This misses the target-energy terms. CFM contains $\\mathbb E\\lVert U\\rVert^2$, whereas FM contains $\\mathbb E\\lVert u_t\\rVert^2$, so their numerical values usually differ.",
+       "This confuses pairwise targets with the fitted field. Posterior averaging makes the population minimizer generate the intended marginal path.",
+       "Deterministic targets can make the loss gap vanish, but they are not required for identical gradients and population minimizers."
+      ],
+      "explanation": "At fixed $(t,x)$, the excess conditional loss is the trace of $\\operatorname{Cov}(U\\mid X_t=x)$. Averaging over states and times gives a nonnegative, $\\theta$-independent gap, so the two losses optimize the same field but should not be expected to have equal values."
+     },
+     {
+      "kind": "apply",
+      "prompt": "A latent-audio model uses $X_t=t x_1+\\sigma_t\\varepsilon$, where $\\sigma_t=1-(1-\\sigma_{\\min})t$. You consider setting $\\sigma_{\\min}=0$ to avoid adding noise at the data end. What trade-off should you expect?",
+      "choices": [
+       "The endpoint becomes exactly $q$, while the conditional-field expression becomes singular at $t=1$.",
+       "The endpoint remains a smoothed $q$, while the conditional-field expression becomes constant in $t$.",
+       "The base law stops being $N(0,I)$, while the data endpoint becomes exactly $q$.",
+       "The bridge becomes a Wasserstein geodesic, while its marginal characteristics become straight."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. At $t=1$, $\\sigma_t=0$ and $X_1=x_1$, but the denominator in $u_t(x\\mid x_1)=[x_1-(1-\\sigma_{\\min})x]/\\sigma_t$ vanishes.",
+       "This reverses the endpoint effect. Positive $\\sigma_{\\min}$ smooths $q$; setting it to zero removes that convolution and exposes the endpoint singularity.",
+       "At $t=0$, $X_0=\\varepsilon$ for either value of $\\sigma_{\\min}$, so the base law remains standard Gaussian.",
+       "Changing endpoint noise supplies neither an optimal coupling nor straight marginal characteristics; those conclusions require additional structure."
+      ],
+      "explanation": "Positive $\\sigma_{\\min}$ keeps the conditional-field formula regular but gives $p_1=q\\ast N(0,\\sigma_{\\min}^2I)$. Setting it to zero reaches $q$ exactly at the cost of a singular bridge at the data endpoint."
+     },
+     {
+      "kind": "apply",
+      "prompt": "Your rectified-flow generator trains without simulation and produces useful samples with eight NFE. You now need exact log-likelihoods for validation examples. What additional computation is intrinsic to that request?",
+      "choices": [
+       "Integrate the ODE in reverse and accumulate $\\operatorname{div}_x v$ along each characteristic.",
+       "Re-run conditional regression with an optimal coupling and then use one Euler step.",
+       "Estimate conditional-target variance and subtract it from the sample's velocity norm.",
+       "Compute only the base density, since deterministic transport makes its Jacobian constant."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. Likelihood evaluation needs the reverse transport and the log-density change along it, which is governed by the velocity divergence.",
+       "A new coupling changes the training construction; it does not eliminate the reverse solve and density calculation required for likelihood evaluation.",
+       "Conditional-target variance concerns the difference between training losses, not the change of variables induced by a learned flow.",
+       "Determinism does not make a flow volume-preserving. A general velocity field has nonzero divergence and a nonconstant Jacobian."
+      ],
+      "explanation": "Along a characteristic, $\\frac{d}{dt}\\log p_t(X_t)=-\\operatorname{div}_x v(t,X_t)$. Hutchinson probes can estimate the divergence in practice, but they introduce estimator noise and do not remove the need for integration."
+     },
+     {
+      "kind": "transfer",
+      "prompt": "A latent rectified flow is fitted to unpaired zebrafish embryo snapshots at 8, 10, and 12 hours. It predicts a withheld 11-hour population distribution well and samples with four NFE. Which biological claim is warranted?",
+      "choices": [
+       "It supports population-level transport under the chosen model, not identified individual cell lineages.",
+       "It identifies individual ancestry, because an accurate intermediate marginal rules out rival couplings.",
+       "It identifies physical cell velocities, because interpolation in collection time identifies each cell's route.",
+       "It identifies net population growth, because normalized state marginals determine total cell-number changes."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. The result supports predictive population transport and inexpensive sampling in this setting, but unpaired snapshots do not by themselves identify ancestry.",
+       "Many couplings can share the same one-time marginals while implying different individual histories, so an accurate intermediate marginal does not select a unique ancestry.",
+       "Interpolation between measured times does not reveal which source cell becomes which target cell, nor does it by itself validate a physical velocity interpretation.",
+       "Normalized state distributions omit absolute population size, and fixed-mass transport cannot infer net growth from those normalized marginals."
+      ],
+      "explanation": "The withheld-time result is evidence for held-out population prediction under the model's representation and coupling. Lineage claims need lineage or other dynamical evidence, while growth claims need absolute-count information and a mass-changing model."
+     }
+    ],
+    "reviewItems": [
+     {
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "Without deriving equations, why can crossing conditional training paths still produce one coherent marginal generator?",
+      "answer": "Population least squares averages all conditional velocities compatible with each $(t,x)$, weighting them by the posterior $q_t(z\\mid x)$. The resulting momentum $p_tu_t$ makes the conditional continuity equations add up to the marginal continuity equation, so the learned field transports $p_t$ even when individual pairwise targets disagree.",
+      "explanation": "The learned object is a coherent marginal field, not a selected pairwise continuation.",
+      "id": "ml-042:r1"
+     },
+     {
+      "kind": "apply",
+      "difficulty": 2,
+      "prompt": "A new speech model uses the analytic bridge $X_t=\\mu_t(z)+\\sigma_t(z)\\varepsilon$, with scalar $\\sigma_t(z)>0$. Which conditional regression target follows before any marginal averaging?",
+      "choices": [
+       "Differentiate at fixed $z,\\varepsilon$: use $\\mu_t'+(\\sigma_t'/\\sigma_t)(x-\\mu_t)$.",
+       "Differentiate only the center: use $\\mu_t'$, because noise scaling changes width but not velocity.",
+       "Use the normalized residual $(x-\\mu_t)/\\sigma_t$, because it already contains the full path derivative.",
+       "Use the endpoint displacement $x_1-x_0$, because every affine bridge reduces to linear interpolation."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. Holding $z$ and $\\varepsilon$ fixed gives $\\dot X_t=\\mu_t'+\\sigma_t'\\varepsilon$, and $\\varepsilon=(X_t-\\mu_t)/\\sigma_t$.",
+       "Changing the noise scale moves points even when the center is fixed, so omitting $\\sigma_t'\\varepsilon$ discards part of the conditional velocity.",
+       "The normalized residual recovers $\\varepsilon$, not $\\dot X_t$; it still needs multiplication by $\\sigma_t'$ and addition of $\\mu_t'$.",
+       "General affine bridges need not have endpoint pairs or linear interpolation, so their target must come from differentiating the actual path."
+      ],
+      "explanation": "The target is obtained by differentiating the sample path and expressing the noise draw in terms of the observed state $x$. Marginal posterior averaging comes afterward.",
+      "id": "ml-042:r2"
+     },
+     {
+      "kind": "apply",
+      "difficulty": 2,
+      "prompt": "You want to attribute a change in sampler cost specifically to replacing independent coupling with minibatch-OT coupling. Which experimental comparison is strongest?",
+      "choices": [
+       "Change only the coupling, holding the rest of training fixed, and compare NFE at the same solver tolerance.",
+       "Change the coupling, architecture and distillation together, then compare each system's best sample quality and NFE.",
+       "Apply reflow to both systems, then attribute any difference in one-step validation loss to the original coupling.",
+       "Choose the coupling with lower training time, since solver cost and coupling effects can then be compared directly."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. Holding the other design choices fixed isolates the coupling, and a common solver tolerance makes the inference-cost comparison interpretable.",
+       "Architecture and distillation can independently change both sample quality and NFE, so this comparison confounds their effects with the coupling.",
+       "Reflow and one-step fitting introduce additional error mechanisms, and validation loss is not a direct measurement of solver cost.",
+       "Training time does not measure generation NFE, and an overall winner cannot identify which design choice caused the difference."
+      ],
+      "explanation": "Also record sample quality, conditional-target variance, and trajectory acceleration rather than treating the lowest NFE as evidence of either better generation or global optimal transport.",
+      "id": "ml-042:r3"
+     },
+     {
+      "kind": "critique",
+      "difficulty": 2,
+      "prompt": "Critique this claim: “A diffusion SDE and its probability-flow ODE reproduce the same one-time marginals, so the ODE gives the diffusion model's underlying joint trajectory law; if I fit that ODE to cell snapshots, its paths are the observed biological histories.”",
+      "answer": "Matching one-time marginals does not match the coupling or joint law across times: the SDE is stochastic, whereas the probability-flow ODE defines a different deterministic trajectory construction. Snapshot fit alone does not identify cell histories; lineage measurements or additional dynamics are needed, and measured collection times must be modeled explicitly before interpreting $t$ physically.",
+      "explanation": "This is a trajectory-nonidentifiability problem, not something a smaller ODE-solver error can repair.",
+      "id": "ml-042:r4"
+     },
+     {
+      "kind": "diagnose",
+      "difficulty": 3,
+      "prompt": "A perturbed organoid experiment doubles total cell number. Your fixed-mass latent rectified flow fits held-out normalized state distributions well, but decoded UMI mean–variance calibration fails at new sequencing depths, and a one-step reflow student omits a rare resistant state. Diagnose the distinct issues and state the first checks or model changes you would make.",
+      "answer": "Fixed-mass transport cannot represent the observed net growth, so bring in total or subpopulation counts, consider an unnormalized source term $g$, and test whether movement and growth are separately identifiable. Depth-dependent calibration failure points to the count observation model: check explicit size factors and depth-matched mean–dispersion calibration instead of changing only latent geometry. The omitted resistant state is a coverage failure, so compare decoded mode coverage in the original teacher, the multi-step refitted flow, and the one-step student rather than using NFE as evidence of coverage.",
+      "explanation": "Good normalized marginals, straight trajectories, and low NFE leave mass changes, observation noise, and rare-state coverage as separate possible failures.",
+      "id": "ml-042:r5"
+     }
+    ]
+   }
+  },
+  "recheck": {
+   "at": "2026-12-28T16:15:26.074Z",
+   "model": "gemini-helium",
+   "tokens": 16300,
+   "usd": 0.0649,
+   "out": {
+    "verdict": "publish",
+    "issues": [
+     {
+      "where": "sections[1].blocks[1].choices[1]",
+      "severity": "minor",
+      "problem": "Describes the posterior weights as 'set by each path's conditional density at that point', omitting the conditioning prior r(z) that also enters the posterior q_t(z|x) = r(z)p_t(x|z)/p_t(x) (the feedback and formula in the next block state this correctly).",
+      "fix": "Change to 'The posterior-weighted mean velocity, weighted by each path's prior times conditional density at that point.' (or simply 'The posterior-weighted mean velocity given X_t = x.')."
+     }
+    ],
+    "summary": "The earlier critical/major issue in sections[1].blocks[2].text is properly fixed: the text now frames the argument as a derivation under explicit regularity assumptions (weak conditional continuity equations, interchange of differentiation and marginalization, finite target second moments, and v_theta(t,·) in L^2(p_t) justifying Fubini's theorem), defines u_t as the posterior average on {p_t > 0}, and notes that u_t generates p_t uniquely only when the continuity equation or ODE is well-posed. All equations (including the continuity equation weak form, Gaussian bridge target, Benamou–Brenier identity, material acceleration, ideal reflow identity, and divergence-based log-likelihood ODE), examples, biology framing, and quiz items were checked and are scientifically accurate, with only one minor wording imprecision noted in the predict-check choice."
+   }
+  }
+ },
+ "attempts": {
+  "draft": 1,
+  "assess": 1,
+  "critique": 1,
+  "repair": 1,
+  "recheck": 1
+ },
+ "status": "published",
+ "usd": 0.3638,
+ "problems": [],
+ "published": "2026-12-28"
+}
