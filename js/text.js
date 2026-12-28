@@ -43,3 +43,17 @@ function shorten(sentence) {
 
 /** About how many minutes a text takes to read (230 words a minute), at least 1. */
 export const readingMinutes = (text) => Math.max(1, Math.round(String(text ?? "").split(/\s+/).filter(Boolean).length / 230));
+
+/** The text of an AI summary, in reading order (for reading time and Listen). */
+export const summaryParts = (sm) => (sm ? [sm.tldr, sm.result, sm.background, sm.approach, ...(sm.findings ?? []), sm.why, sm.limitations,
+  ...Object.values(sm.evidence ?? {})].filter((x) => typeof x === "string" && x) : []);
+
+/**
+ * How long a paper's page takes to read: the AI summary when there is one, else the abstract.
+ * Never the full paper. Returns { minutes, of: "summary" | "abstract" } or null with neither.
+ */
+export function readingEstimate(p) {
+  const parts = summaryParts(p?.summary);
+  if (parts.length) return { minutes: readingMinutes(parts.join(" ")), of: "summary" };
+  return p?.abstract ? { minutes: readingMinutes(p.abstract), of: "abstract" } : null;
+}

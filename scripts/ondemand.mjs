@@ -19,8 +19,10 @@ mkdirSync(OUT, { recursive: true });
 export const summaryFile = (k) => k.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 120) + ".json";
 
 const feed = JSON.parse(readFileSync(new URL("watch.json", DATA), "utf8"));
-const item = feed.items.find((it) => it.key === key);
-if (!item) { console.error(`not in the Watching feed: ${key}`); process.exit(1); }
+const found = feed.items.find((it) => it.key === key);
+if (!found) { console.error(`not in the Watching feed: ${key}`); process.exit(1); }
+// Older feed items have no doi field; their key is the DOI when they have one.
+const item = { ...found, doi: found.doi ?? (/^10\./.test(found.key) ? found.key : undefined) };
 const out = new URL(summaryFile(key), OUT);
 if (existsSync(out) && JSON.parse(readFileSync(out, "utf8")).status === "ok") { console.log("already summarized"); process.exit(0); }
 
@@ -33,7 +35,7 @@ if (!ft || ft.text.length < 5000) {
 }
 const r = await summarize(item, ft).catch((e) => ({ status: "failed", error: e.message }));
 if (r.status === "ok") {
-  writeFileSync(out, JSON.stringify({ ...base, status: "ok", summary: r.summary }));
+  writeFileSync(out, JSON.stringify({ ...base, status: "ok", summary: r.summary, ...(r.figure ? { figure: r.figure } : {}) }));
   console.log(`summarized from ${r.summary.source}: ${item.title}`);
 } else {
   writeFileSync(out, JSON.stringify({ ...base, status: "failed", error: r.error ?? r.status }));

@@ -5,6 +5,7 @@
 //   node scripts/fetch-papers.mjs --dry-run          show the pick without saving
 //   node scripts/fetch-papers.mjs --force            re-pick a day that already has a paper
 //   node scripts/fetch-papers.mjs --backfill         add missing AI summaries to published days
+//   node scripts/fetch-papers.mjs --enrich [10]      bring up to N older summaries up to date (evidence, concepts, key figure)
 //   node scripts/fetch-papers.mjs --reindex          rebuild data/index.json and data/archive.json
 //
 // 1. Collects recent papers from bioRxiv/medRxiv (preprints), arXiv (ML + quantitative biology),
@@ -13,12 +14,17 @@
 // 3. If GEMINI_API_KEY is set, a Gemini model reads the top candidates, picks
 //    the most interesting one and writes "why it matters"; every paper shown gets an AI summary
 //    from its open full text. Otherwise the best score wins.
+//    The same request names the paper's strongest result, its evidence (data, comparator, validation,
+//    metric, implication, limitation), concepts to explain and its key figure. Topic tags and the
+//    lessons that explain a paper are computed without AI (js/topics.js). Older summaries are brought
+//    up to date a few a day (ENRICH_PER_DAY), newest first.
 // 4. Writes data/<date>.json, data/index.json, data/archive.json and data/status.json (what worked
 //    and what didn't, shown in the app's Settings). Never repeats a paper.
 // 5. Fails loudly: when the AI is set up but neither the curator nor any summary worked, it exits
 //    non-zero after saving, so the Actions run turns red and GitHub sends an email.
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, appendFileSync } from "node:fs";
-import { getText, mapLimit, fullText, summarize, chat, parseJSON, checkAI, aiKey, AI_KEY_NAME, CURATOR_MODELS } from "./lib/papers.mjs";
+import { getText, mapLimit, fullText, summarize, keyFigure, chat, parseJSON, checkAI, aiKey, AI_KEY_NAME, CURATOR_MODELS } from "./lib/papers.mjs";
+import { topicTags, matchLessons, paperText } from "../js/topics.js";
 import {
   clean, venueName, parsePubmed, parseArxiv, parseBiorxiv, parseOpenAlex, score, keyOf, seenFrom, isSeen, addToPool, isRevised, pickOrder,
 } from "./lib/pick.mjs";
@@ -29,6 +35,7 @@ const DRY = args.includes("--dry-run");
 const FORCE = args.includes("--force");
 const BACKFILL = args.includes("--backfill");
 const REINDEX = args.includes("--reindex");
+const ENRICH = args.includes("--enrich") ? Math.max(1, parseInt(argVal("--enrich"), 10) || 10) : 0;
 const TODAY = new Date().toISOString().slice(0, 10);
 const DATE_ARG = argVal("--date") || null;
 if (DATE_ARG && (!/^\d{4}-\d{2}-\d{2}$/.test(DATE_ARG) || Number.isNaN(Date.parse(DATE_ARG)) || DATE_ARG > TODAY)) {
@@ -44,6 +51,8 @@ const timeLeft = () => BUDGET - (Date.now() - STARTED);
 const GAP_DAYS = 45;                    // look this far back for days without a paper
 const MAX_GAPS = 2;                     // missed days filled per run
 const AUTO_BACKFILL = 8;                // failed summaries retried per daily run once the AI answers again
+const ENRICH_PER_DAY = 10;              // older summaries brought up to date per day (one Flash-Lite request each)
+const ENRICH_DAYS = 60;                 // …from days this recent
 
 const shift = (date, n) => { const d = new Date(date + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const readJSON = (url, fallback) => { try { return JSON.parse(readFileSync(url, "utf8")); } catch { return fallback; } };
@@ -170,6 +179,11 @@ Pick the paper with the best total (ties: prefer novelty and generality). Answer
 
 // ---------------------------------------------------------------- the day records
 
+// The syllabus, for the lessons that explain each paper (optional extras aren't matched).
+const curriculum = readJSON(new URL("../learn/curriculum.json", import.meta.url), { tracks: [] });
+/** Topic tags (vocabulary ids) and the lessons that explain a paper, computed without AI. */
+const topicsOf = (p) => ({ tags: topicTags(p).map((t) => t.id), lessons: matchLessons(paperText(p), curriculum).map((l) => l.id) });
+
 const records = new Map();
 for (const f of readdirSync(DATA)) {
   const m = f.match(/^(\d{4}-\d{2}-\d{2})\.json$/);
@@ -189,19 +203,23 @@ function writeIndex() {
     papers: days.flatMap((r) => [r.paper, ...(r.also ?? [])].map((p, i) => ({
       date: r.date, ...(i ? { also: i - 1 } : {}), title: p.title, venue: venueName(p.venue),
       ...(p.summary ? { summary: true } : {}), ...(p.classic ? { classic: true } : {}), ...(p.preprint ? { preprint: true } : {}), topics: p.reasons ?? [],
+      tags: p.tags ?? topicsOf(p).tags, authors: p.authors ?? [], ...(p.doi ? { doi: p.doi } : {}), ...(p.figure ? { figure: true } : {}),
     }))),
   }));
 }
 
 const slim = (p) => ({
-  title: p.title, authors: p.authors.slice(0, 12), authorCount: p.authors.length, venue: venueName(p.venue), preprint: !!p.preprint,
+  title: p.title, authors: p.authors, authorCount: p.authors.length, venue: venueName(p.venue), preprint: !!p.preprint,
   date: p.date, doi: p.doi, url: p.url, abstract: p.abstract, reasons: p.reasons, score: Math.round(p.score * 10) / 10,
   ...((p.version ?? 1) > 1 && p.firstPosted ? { version: p.version, firstPosted: p.firstPosted } : {}),
   ...(p.publishedDoi ? { publishedDoi: p.publishedDoi } : {}),
   ...(p.classic ? { classic: true, citations: p.citations, year: p.year } : {}),
 });
-/** A paper as stored: its summary, or why it has none. */
-const withSummary = (p, r) => ({ ...slim(p), summary: r?.summary ?? null, ...(r && r.status !== "ok" ? { summaryStatus: r.status } : {}) });
+/** A paper as stored: its summary (or why it has none), its key figure, topic tags and matching lessons. */
+function withSummary(p, r) {
+  const out = { ...slim(p), summary: r?.summary ?? null, ...(r && r.status !== "ok" ? { summaryStatus: r.status } : {}), ...(r?.figure ? { figure: r.figure } : {}) };
+  return { ...out, ...topicsOf(out) };
+}
 
 // ---------------------------------------------------------------- summaries
 
@@ -209,15 +227,28 @@ let ai = { ok: false, state: "unchecked" };
 let aiFailures = 0;                       // summary calls that failed in a row because of the AI itself
 const aiDown = () => !ai.ok || aiFailures >= 3;
 
-/** Full text, then the AI summary. While the AI is unavailable this still tells "no free full text" from "AI failed". */
+/**
+ * Full text, then the AI summary and key figure. While the AI is unavailable this still tells "no
+ * free full text" from "AI failed", and still finds the key figure (without the summary's choice).
+ */
 async function summaryFor(p) {
   if (timeLeft() < 4 * 60 * 1000) return { status: "failed", error: "out of time in this run" };
   const ft = await fullText(p);
   if (!ft) return { status: "nofulltext" };
-  if (aiDown()) return { status: ai.state === "nokey" ? "nokey" : "failed", error: ai.error ?? "the AI didn't answer earlier in this run" };
+  if (aiDown()) return { status: ai.state === "nokey" ? "nokey" : "failed", error: ai.error ?? "the AI didn't answer earlier in this run", figure: keyFigure(p, ft) };
   const r = await summarize(p, ft);
   aiFailures = r.status === "failed" ? aiFailures + 1 : 0;
-  return r;
+  return r.status === "failed" ? { ...r, figure: keyFigure(p, ft) } : r;
+}
+
+/** Stores a fresh summary result on a published paper (and refreshes its tags and lessons). */
+function applySummary(p, r, isPick) {
+  if (r.status === "ok") {
+    p.summary = r.summary; delete p.summaryStatus;
+    if (isPick) { p.tldr ||= r.summary.tldr; p.why ||= r.summary.why; }
+  } else if (!p.summary) p.summaryStatus = r.status;
+  if (r.figure) { p.figure = r.figure; delete p.figureChecked; }
+  Object.assign(p, topicsOf(p));
 }
 // The manual backfill retries every paper without a summary (open full text can appear later) and
 // redoes summaries made from the abstract, or from bioRxiv XML before the full-text checks existed.
@@ -235,15 +266,50 @@ async function backfill(limit, which) {
       out.tried++;
       const r = await summaryFor(p);
       out[r.status === "ok" ? "ok" : r.status === "nofulltext" ? "nofulltext" : "failed"]++;
-      if (r.status === "ok") {
-        p.summary = r.summary; delete p.summaryStatus;
-        if (p === rec.paper) { p.tldr ||= r.summary.tldr; p.why ||= r.summary.why; }
-        console.log(`${rec.date}: summarized — ${p.title}`);
-      } else if (r.status !== p.summaryStatus) p.summaryStatus = r.status;
-      else continue;
+      if (r.status === "ok") console.log(`${rec.date}: summarized — ${p.title}`);
+      else if (r.status === p.summaryStatus && !r.figure) continue;
+      applySummary(p, r, p === rec.paper);
       changed = true;
     }
     if (changed && !DRY) writeFileSync(dayUrl(rec.date), JSON.stringify(rec, null, 1));
+  }
+  return out;
+}
+
+// Summaries written before the evidence fields (summary.v < 2) are redone with the current request,
+// newest first; papers from structured full text that have no key figure yet get one (no AI needed).
+// Bounded per day (status.json → enrich) and resumable: each paper is updated in its day file as
+// soon as it's done, so an interrupted run loses nothing and the next one continues.
+const needsEnrich = (p) => (p.summary && (p.summary.v ?? 1) < 2) || (!p.figure && !p.figureChecked && p.summaryStatus !== "nofulltext");
+
+async function enrich(limit) {
+  const out = { tried: 0, ok: 0, figures: 0, failed: 0 };
+  const since = shift(TODAY, -ENRICH_DAYS);
+  for (const rec of [...records.values()].filter((r) => r.date >= since).sort(byDateDesc)) {
+    let changed = false;
+    for (const p of [rec.paper, ...(rec.also ?? [])]) {
+      if (out.tried >= limit || timeLeft() < 4 * 60 * 1000) break;
+      if (!needsEnrich(p)) continue;
+      const redo = p.summary && (p.summary.v ?? 1) < 2;
+      if (redo && aiDown()) continue;
+      out.tried++;
+      const ft = await fullText(p);
+      if (!ft) { p.figureChecked = TODAY; changed = true; continue; }
+      let r = { status: "nofulltext" };
+      if (redo) {
+        r = await summarize(p, ft);
+        aiFailures = r.status === "failed" ? aiFailures + 1 : 0;
+        if (r.status === "failed") out.failed++;
+      }
+      if (r.status === "ok") { out.ok++; p.summary = r.summary; }
+      const fig = r.figure ?? keyFigure(p, ft, null);
+      if (fig) { p.figure = fig; delete p.figureChecked; out.figures++; } else p.figureChecked = TODAY;
+      Object.assign(p, topicsOf(p));
+      console.log(`${rec.date}: enriched — ${p.title.slice(0, 70)}${r.status === "ok" ? " (summary)" : ""}${fig ? ` (${fig.label}${fig.embed ? "" : ", link only"})` : ""}`);
+      changed = true;
+    }
+    if (changed && !DRY) writeFileSync(dayUrl(rec.date), JSON.stringify(rec, null, 1));
+    if (out.tried >= limit) break;
   }
   return out;
 }
@@ -339,8 +405,11 @@ const picks = [], pickErrors = [];
 ai = DRY ? { ok: false, state: "dry run" } : await checkAI();
 console.log(`AI: ${ai.state}${ai.error ? ` — ${ai.error}` : ""}`);
 
-let backfilled = null;
-if (BACKFILL) {
+let backfilled = null, enriched = null;
+if (ENRICH) {
+  enriched = DRY ? null : await enrich(ENRICH);
+  if (enriched) console.log(`enrich: ${enriched.ok} summaries and ${enriched.figures} figures from ${enriched.tried} papers`);
+} else if (BACKFILL) {
   backfilled = await backfill(Infinity, needsSummary);
   console.log(`backfill: ${backfilled.ok} of ${backfilled.tried} summarized, ${backfilled.nofulltext} without free full text, ${backfilled.failed} failed`);
 } else {
@@ -361,6 +430,12 @@ if (BACKFILL) {
     backfilled = await backfill(AUTO_BACKFILL, (p) => !p.summary && p.summaryStatus === "failed");
     if (backfilled.tried) console.log(`backfill: ${backfilled.ok} of ${backfilled.tried} missing summaries added`);
   }
+  // Then a few older papers get the newer summary fields and a key figure, within the day's allowance.
+  const usedToday = status.enrich?.date === TODAY ? status.enrich.tried ?? 0 : 0;
+  if (!DRY && !aiDown() && timeLeft() > 6 * 60 * 1000 && usedToday < ENRICH_PER_DAY) {
+    enriched = await enrich(ENRICH_PER_DAY - usedToday);
+    if (enriched.tried) console.log(`enrich: ${enriched.ok} summaries and ${enriched.figures} figures brought up to date`);
+  }
 }
 if (DRY) process.exit(pickErrors.length ? 1 : 0);
 
@@ -374,10 +449,10 @@ const curatorOk = picks.some((r) => r.curated.ok);
 const summariesOk = picks.reduce((n, r) => n + r.counts.ok, 0) + (backfilled?.ok ?? 0);
 const missing = days.flatMap((r) => [r.paper, ...(r.also ?? [])]).filter((p) => !p.summary && p.summaryStatus === "failed").length;
 // A catch-up run that found nothing to do (and no change in the AI's state) leaves the report as it was.
-const changed = picks.length || pickErrors.length || backfilled?.tried || BACKFILL || status.ai?.state !== ai.state || status.ai?.error !== ai.error;
+const changed = picks.length || pickErrors.length || backfilled?.tried || enriched?.tried || BACKFILL || ENRICH || status.ai?.state !== ai.state || status.ai?.error !== ai.error;
 status.updated = new Date().toISOString();
 status.run = {
-  at: status.updated, seconds: Math.round((Date.now() - STARTED) / 1000), mode: BACKFILL ? "backfill" : DATE_ARG ? "date" : "daily",
+  at: status.updated, seconds: Math.round((Date.now() - STARTED) / 1000), mode: ENRICH ? "enrich" : BACKFILL ? "backfill" : DATE_ARG ? "date" : "daily",
   picked: picks.map((r) => r.rec.date), ...(pickErrors.length ? { error: pickErrors.join("; ") } : {}),
 };
 status.ai = { configured: !!aiKey(), provider: "Gemini", state: ai.state, ...(ai.error ? { error: ai.error } : {}) };
@@ -391,6 +466,7 @@ if (latest) {
 }
 status.summariesMissing = missing;
 if (backfilled?.tried) status.backfill = { at: status.updated, ...backfilled };
+if (enriched?.tried) status.enrich = { date: TODAY, ...enriched, tried: enriched.tried + (status.enrich?.date === TODAY ? status.enrich.tried ?? 0 : 0) };
 if (changed) writeFileSync(statusUrl, JSON.stringify(status, null, 1) + "\n");
 
 const fmt = (r) => `**${r.rec.date}:** ${r.rec.paper.title} (${r.rec.paper.venue}) — picked by ${r.curated.ok ? `the AI curator (${r.curated.model})` : "relevance score"} from ${r.rec.candidates} candidates; AI summaries ${r.counts.ok} of ${r.rec.also.length + 1}`;
@@ -400,10 +476,12 @@ report.push(`**AI (Gemini):** ${ai.state}${ai.error ? ` — ${ai.error}` : ""}`)
 if (latest && !latest.curated.ok) report.push(`**Curator:** ${latest.curated.error}${lastCurated ? ` (last AI pick: ${lastCurated})` : ""}`);
 if (latest) report.push(`**Sources:** ${Object.entries(latest.sources).map(([n, s]) => `${n} ${s.count}${s.error ? ` ⚠ ${s.error}` : ""}`).join(" · ")}`);
 if (backfilled?.tried) report.push(`**Backfill:** ${backfilled.ok} of ${backfilled.tried} summaries added`);
+if (enriched?.tried) report.push(`**Brought up to date:** ${enriched.ok} summaries and ${enriched.figures} key figures (${enriched.tried} papers)`);
 if (missing) report.push(`**Summaries still missing:** ${missing}`);
 if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, report.join("\n\n") + "\n");
 if (process.env.GITHUB_OUTPUT) {
-  const message = BACKFILL ? `Backfill AI summaries: ${backfilled?.ok ?? 0} added`
+  const message = ENRICH ? `Bring summaries up to date: ${enriched?.ok ?? 0} summaries, ${enriched?.figures ?? 0} figures`
+    : BACKFILL ? `Backfill AI summaries: ${backfilled?.ok ?? 0} added`
     : picks.length ? `Paper of the Day: ${picks.map((r) => r.rec.date).join(", ")}` : `Daily run: ${TODAY}`;
   appendFileSync(process.env.GITHUB_OUTPUT, `message=${message}\n`);
 }
@@ -412,7 +490,7 @@ console.log("saved.");
 let failed = false;
 for (const e of pickErrors) { annotate("error", "No paper", e); failed = true; }
 if (BACKFILL && aiDown()) { annotate("error", "Backfill", `The AI isn't available: ${ai.error ?? "it stopped answering"}`); failed = true; }
-const aiTried = BACKFILL ? (backfilled?.tried ?? 0) > 0 : picks.length > 0;
+const aiTried = ENRICH ? false : BACKFILL ? (backfilled?.tried ?? 0) > 0 : picks.length > 0;
 if (status.ai.configured && aiTried && !curatorOk && summariesOk === 0) {
   annotate("error", "AI curator and summaries", `Nothing from the AI worked: ${latest?.curated.error ?? ai.error ?? "every summary failed"}`);
   failed = true;

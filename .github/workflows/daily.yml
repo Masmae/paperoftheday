@@ -20,6 +20,10 @@ on:
         description: "Only add missing full-text AI summaries to already-published days"
         type: boolean
         default: false
+      enrich:
+        description: "Only bring up to 10 older summaries up to date (evidence, concepts, key figure), newest first"
+        type: boolean
+        default: false
 
 permissions:
   contents: write             # commit the new day
@@ -42,25 +46,27 @@ jobs:
         run: npm test
       - name: Install pdftotext (reads PDFs when there is no XML full text)
         run: command -v pdftotext || (sudo apt-get update -q && sudo apt-get install -y -q poppler-utils)
-      - name: ${{ inputs.backfill && 'Backfill AI summaries' || 'Pick the paper' }}
+      - name: ${{ inputs.backfill && 'Backfill AI summaries' || inputs.enrich && 'Bring summaries up to date' || 'Pick the paper' }}
         id: pick
         env:
           # Optional: a GEMINI_API_KEY repository secret (from Google AI Studio) lets a Gemini
           # model choose the most interesting paper and write "why it matters".
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           BACKFILL: ${{ inputs.backfill }}
+          ENRICH: ${{ inputs.enrich }}
           DATE_INPUT: ${{ inputs.date }}
         run: |
           args=()
           if [ "$BACKFILL" = "true" ]; then args+=(--backfill); fi
+          if [ "$ENRICH" = "true" ]; then args+=(--enrich 10); fi
           if [ -n "$DATE_INPUT" ]; then args+=(--date "$DATE_INPUT"); fi
           node scripts/fetch-papers.mjs "${args[@]}"
       - name: Watching (journals, authors, keywords)
-        if: ${{ !inputs.backfill && !cancelled() }}
+        if: ${{ !inputs.backfill && !inputs.enrich && !cancelled() }}
         continue-on-error: true
         run: node scripts/watch.mjs
       - name: Learn (write the next lessons)
-        if: ${{ !inputs.backfill && !cancelled() }}
+        if: ${{ !inputs.backfill && !inputs.enrich && !cancelled() }}
         continue-on-error: true
         timeout-minutes: 25
         env:

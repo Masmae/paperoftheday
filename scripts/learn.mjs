@@ -1,5 +1,7 @@
 // Learn: writes the next lessons of each track (learn/curriculum.json) a few steps ahead of
-// your progress (data/me.json → learn.<track>.done), into data/learn/<lesson-id>.json.
+// your progress (data/me.json → learn.<track>.done), into data/learn/<lesson-id>.json: the next
+// few from the first unfinished lesson, and the few after each finished one, never the whole gap
+// up to a lesson finished far ahead. Lessons opened from a paper are written on demand (--only).
 //
 //   node scripts/learn.mjs [--dry-run] [--only bio-001]
 //   node scripts/learn.mjs --extend bio-u05      add 3 more advanced lessons (outlines) to a unit
@@ -11,6 +13,7 @@
 // status "failed", or extras.json → failures), then exit non-zero.
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
 import { quizBalanced, shuffleQuiz } from "./lib/quiz.mjs";
+import { lessonsToWrite } from "./lib/learnplan.mjs";
 import { AI_URL, AI_KEY_NAME, aiKey, aiHeaders, apiError } from "./lib/papers.mjs";
 
 const ROOT = new URL("../", import.meta.url);
@@ -20,7 +23,7 @@ const DRY = args.includes("--dry-run");
 const ONLY = args.includes("--only") ? args[args.indexOf("--only") + 1] : null;
 const EXTEND = args.includes("--extend") ? args[args.indexOf("--extend") + 1] : null;
 const REWRITE = args.includes("--rewrite") ? (args[args.indexOf("--rewrite") + 1] === "all" ? "all" : "old") : null;
-const AHEAD = 3;                 // lessons ready beyond your furthest finished one
+const AHEAD = 3;                 // lessons ready from your place in the course, and after each finished one (lib/learnplan.mjs)
 const MAX_PER_RUN = 4;           // per track, so a long break doesn't burn tokens in one go
 const REQUIZ_PER_RUN = 2;        // older quizzes rebalanced per daily run
 // First that writes a complete lesson wins: writing quality and accuracy matter most here, so the
@@ -285,9 +288,9 @@ if (REWRITE) {
 for (const track of curriculum.tracks) {
   const flat = track.units.flatMap((u) => u.lessons.map((l) => ({ unit: u, lesson: l })));
   const done = new Set(me.learn?.[track.id]?.done ?? []);
-  const furthest = flat.reduce((m, x, i) => (done.has(x.lesson.id) ? i : m), -1);
+  const byId = new Map(flat.map((x) => [x.lesson.id, x]));
   const want = ONLY ? flat.filter((x) => x.lesson.id === ONLY && !index.lessons[ONLY])        // on demand: any lesson
-    : flat.slice(0, furthest + 1 + AHEAD).filter((x) => !index.lessons[x.lesson.id]);
+    : lessonsToWrite(flat.map((x) => x.lesson.id), done, new Set(Object.keys(index.lessons)), AHEAD).map((id) => byId.get(id));
   console.log(`${track.id}: ${done.size} done, ${Object.keys(index.lessons).filter((id) => id.startsWith(track.id + "-")).length} written, ${want.length} to write`);
   for (const { unit, lesson } of want.slice(0, MAX_PER_RUN)) {
     if (DRY) { console.log(`  would write ${lesson.id}: ${lesson.title}`); continue; }

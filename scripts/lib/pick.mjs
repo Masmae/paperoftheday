@@ -172,7 +172,7 @@ export function parseBiorxiv(rows, server, categories = null) {
       authors: clean(p.authors).split(";").map((a) => a.trim()).filter(Boolean),
       venue: server === "medrxiv" ? "medRxiv" : "bioRxiv", category: p.category, date: p.date,
       doi: p.doi, url: `https://doi.org/${p.doi}`, preprint: true, jatsxml: p.jatsxml || null,
-      version, firstPosted: firstPostedFromDoi(p.doi), ...(published ? { publishedDoi: published } : {}),
+      version, firstPosted: firstPostedFromDoi(p.doi), ...(published ? { publishedDoi: published } : {}), ...(p.license ? { license: p.license } : {}),
     });
   }
   return [...byDoi.values()];
@@ -292,11 +292,49 @@ export function pickOrder(shortlist, curated) {
   return [...new Set([...(curated ? [curated.pick, ...curated.runner_ups] : []), ...rest])].map((i) => shortlist[i]).filter(Boolean);
 }
 
-/** The six summary fields the page and Listen read; a summary missing any is rejected. */
+const str = (x) => typeof x === "string" && x.trim().length > 0;
+
+/**
+ * The six summary fields every summary has (the page and Listen read them); a summary missing any
+ * is rejected. The newer fields (result, evidence, concepts, keyFigure) are optional, so summaries
+ * written before them stay valid.
+ */
 export function validSummary(s) {
-  const str = (x) => typeof x === "string" && x.trim().length > 0;
   return !!s && str(s.tldr) && str(s.background) && str(s.approach) && str(s.why) && str(s.limitations)
     && Array.isArray(s.findings) && s.findings.length > 0 && s.findings.every(str);
+}
+
+/** The evidence a summary reports, in the order the page shows it. */
+export const EVIDENCE_FIELDS = ["data", "comparator", "validation", "metric", "implication", "limitation"];
+// "Not reported", "N/A", "none": the paper didn't say, so the field is left out.
+const said = (x) => str(x) && !/^(n\/?a|none|null|unknown|not (stated|reported|given|applicable|specified|mentioned|available)[^.]*)\.?$/i.test(x.trim());
+const tidy = (x, max) => { const s = x.replace(/\s+/g, " ").trim(); return s.length > max ? `${s.slice(0, max - 1)}…` : s; };
+
+/**
+ * A model's summary answer, reduced to what's kept: the six core fields, plus the optional ones
+ * that are well-formed: `result` (the strongest result), `evidence` (data, comparator, validation,
+ * metric, implication, limitation), `concepts` (up to 3 terms with definitions) and `keyFigure`
+ * ({ label: "Figure 2", why }). Anything malformed is dropped, never invented. Null if the core is incomplete.
+ */
+export function normalizeSummary(out) {
+  if (!validSummary(out)) return null;
+  const s = { tldr: out.tldr.trim(), background: out.background.trim(), approach: out.approach.trim(), findings: out.findings.map((f) => f.trim()), why: out.why.trim(), limitations: out.limitations.trim() };
+  if (said(out.result)) s.result = tidy(out.result, 400);
+  if (out.evidence && typeof out.evidence === "object") {
+    const ev = {};
+    for (const k of EVIDENCE_FIELDS) if (said(out.evidence[k])) ev[k] = tidy(out.evidence[k], 400);
+    if (Object.keys(ev).length) s.evidence = ev;
+  }
+  if (Array.isArray(out.concepts)) {
+    const cs = out.concepts.filter((c) => said(c?.term) && said(c?.definition) && c.term.length <= 60)
+      .slice(0, 3).map((c) => ({ term: tidy(c.term, 60), definition: tidy(c.definition, 320) }));
+    if (cs.length) s.concepts = cs;
+  }
+  const label = String(out.keyFigure?.label ?? out.keyFigure ?? "").match(/\b(?:fig(?:ure)?\.?\s*)?(S?\d+)[A-Za-z]?\b/i);
+  if (out.keyFigure && label && /fig/i.test(String(out.keyFigure?.label ?? out.keyFigure))) {
+    s.keyFigure = { label: `Figure ${label[1].toUpperCase()}`, ...(said(out.keyFigure?.why) ? { why: tidy(out.keyFigure.why, 300) } : {}) };
+  }
+  return s;
 }
 
 /** Full text for the summary: references and back matter dropped before the length cut. */

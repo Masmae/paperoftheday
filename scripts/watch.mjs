@@ -68,11 +68,12 @@ function toItem(r) {
   return {
     key: doi ?? `${r.source}:${r.id}`,
     title: strip(r.title).replace(/\.$/, ""),
-    authors: (r.authorList?.author ?? []).slice(0, 8).map((a) => a.fullName).filter(Boolean),
+    authors: (r.authorList?.author ?? []).map((a) => a.fullName).filter(Boolean),
     authorCount: r.authorList?.author?.length ?? 0,
     venue,
     preprint: r.source === "PPR",
     date: r.firstPublicationDate ?? today,
+    ...(doi ? { doi } : {}),
     url: doi ? `https://doi.org/${doi}` : `https://europepmc.org/article/${r.source}/${r.id}`,
     abstract: strip(r.abstractText).slice(0, 2500),
   };
