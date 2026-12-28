@@ -332,6 +332,7 @@ Reply with JSON only:
 {"verdict": "publish" | "repair", "issues": [{"where": "<path, e.g. blocks[3].text>", "severity": "critical|major|minor", "problem": "…", "fix": "<the concrete change>"}], "summary": "<one sentence>"}
 Use "publish" only if there are no critical or major issues and no automatic-check problems.`;
 
+const explanationWords = (L) => (L.blocks ?? []).filter((x) => x.type === "explanation" && !x.deep).reduce((n, x) => n + String(x.text ?? "").split(/\s+/).filter(Boolean).length, 0);
 const repairPrompt = (spec, L, issues, b) => `You are revising a lesson so it can be published. Fix every listed issue precisely; keep everything else (wording, structure, ids) unchanged unless a fix requires it.
 
 ${specText(spec)}
@@ -344,6 +345,8 @@ ${sourcesText(b?.packet?.map((p) => p.source))}
 
 ISSUES TO FIX:
 ${issues.map((i) => `- [${i.severity ?? "required"}] ${i.where ?? ""}: ${i.problem}${i.fix ? ` FIX: ${i.fix}` : ""}`).join("\n")}
+
+LENGTH: the explanation blocks outside the deeper material now total ${explanationWords(L)} words. After your fixes they must total 400–600 words (a program rejects fewer than 320). If a fix removes or shortens text, add explanation elsewhere: a concrete example, a mechanism step or a failure condition.
 
 ${RULES}
 
@@ -380,6 +383,19 @@ function problemsOf(L, validate) {
   const data = checkDataNumbers(L, datasets);
   const hedges = (L.blocks ?? []).filter((b) => b.type === "explanation" && OVERCLAIM.test(b.text)).map((b) => `an explanation says "${b.text.match(OVERCLAIM)[0]}": is it literally true?`);
   return { errors: [...v.errors, ...n.problems, ...data], warnings: [...v.warnings, ...hedges], numeric: n };
+}
+
+/**
+ * Source ids that slip into prose ("(bakken2018)") become authors and year in words ("(Bakken et al. 2018)"),
+ * from the catalogue's titles, so a model's habit doesn't cost a repair. Ids in "sources" stay as they are.
+ */
+const SOURCE_WORD = new RegExp(`\\b(${[...catalog.keys()].map((k) => k.replace(/[.*+?^${}()|[\]\\-]/g, "\\$&")).join("|")})\\b`, "g");
+const inWords = (id) => catalog.get(id).title.match(/^(.+?) \((\d{4})\)/)?.slice(1, 3).join(" ") ?? id;
+export function citeInWords(x, key = "") {
+  if (typeof x === "string") return key === "id" || key === "url" ? x : x.replace(SOURCE_WORD, inWords);
+  if (Array.isArray(x)) return x.map((v) => citeInWords(v, key));
+  if (x && typeof x === "object") return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, k === "sources" ? v : citeInWords(v, k)]));
+  return x;
 }
 
 /** Numbers models write as strings in tables ("1,144") become numbers. */
@@ -422,7 +438,7 @@ async function pipeline(id, specDigest, steps) {
     const items = await stage(w, "items", () => ask(`${id} items`, steps.items(content), steps.models));
     content = { ...content, ...items.out };
   }
-  let doc = steps.assemble(content);
+  let doc = citeInWords(steps.assemble(content));
   let p = problemsOf(doc, steps.validate);
   const crit = await stage(w, "critique", () => ask(`${id} critique`, steps.critique(steps.contentOf(doc), [...p.errors, ...p.warnings.map((x) => `(warning) ${x}`)]), steps.criticModels ?? steps.models, { maxTokens: 16000, effort: "high" }));
   // The findings go into the run log (and stay in the work file).
@@ -432,12 +448,12 @@ async function pipeline(id, specDigest, steps) {
   if (crit.out.verdict === "publish" && !serious.length && pass(p)) return finish(w, doc, p, crit.out, steps);
   const issues = [...p.errors.map((e) => ({ severity: "required", problem: e })), ...serious, ...(crit.out.issues ?? []).filter((i) => i.severity === "minor")];
   const rep = await stage(w, "repair", () => ask(`${id} repair`, steps.repair(steps.contentOf(doc), issues), steps.models));
-  doc = steps.assemble(rep.out);
+  doc = citeInWords(steps.assemble(rep.out));
   p = problemsOf(doc, steps.validate);
   if (!pass(p)) {
     // Only deterministic problems are left: one more, narrower repair.
     const rep2 = await stage(w, "repair2", () => ask(`${id} repair 2`, steps.repair(steps.contentOf(doc), p.errors.map((e) => ({ severity: "required", problem: e }))), steps.models));
-    doc = steps.assemble(rep2.out);
+    doc = citeInWords(steps.assemble(rep2.out));
     p = problemsOf(doc, steps.validate);
   }
   if (!pass(p)) {
@@ -496,7 +512,7 @@ ${refBrief(b)}
 ${sourcesText(b?.packet?.map((p) => p.source) ?? null)}
 If none of these sources supports the topic, cite only what fits; you may cite zero sources only if a textbook-level statement is all you make, but prefer citing.
 
-${RULES.replace("350–650 words in total across 3–5 explanation blocks (60–180 words each)", "150–400 words in total across 1–3 explanation blocks")}
+${RULES.replace("Required explanation: 400–600 words in total across 3–5 explanation blocks of 90–180 words each (count them; a program rejects fewer than 320).", "Explanation: 150–400 words in total across 1–3 explanation blocks.")}
 
 ${BLOCKS.replace(/REQUIRED:.*$/s, "REQUIRED: 1–3 explanation blocks (the mechanism), optionally 1 diagram, exactly 1 workedExample (with computed steps), and 1–2 check blocks. No fadedExample, no code.")}
 
