@@ -306,7 +306,8 @@ function challenge(p, href) {
   const generic = [{
     question: `The strongest result: “${sm.result ?? sm.findings?.[0] ?? sm.tldr}” What would you need to know before trusting it beyond this study?`,
     answer: "Look at how it was validated and what limits it.",
-    explanation: [ev.validation ? `Validation: ${ev.validation}` : null, ev.comparator ? `Compared with: ${ev.comparator}.` : null, ev.limitation ?? sm.limitations ? `Biggest limitation: ${ev.limitation ?? sm.limitations}` : null].filter(Boolean).join(" ") || "The summary doesn't report the validation; read the methods.",
+    explanation: [ev.validation ? `Validation: ${ev.validation}` : null, ev.comparator ? `Compared with: ${ev.comparator}` : null, ev.limitation ?? sm.limitations ? `Biggest limitation: ${ev.limitation ?? sm.limitations}` : null]
+      .filter(Boolean).map((x) => x.replace(/[.\s]+$/, ".")).join(" ") || "The summary doesn't report the validation; read the methods.",
   }];
   draw(generic);
   loadCourse().then(async (c) => {

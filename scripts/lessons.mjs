@@ -120,6 +120,9 @@ export function lenientJSON(text) {
   return JSON.parse(body);
 }
 
+const dollars = (v) => (typeof v === "string" ? v.replace(/\\\((.+?)\\\)/g, (_, x) => `$${x.trim()}$`).replace(/\\\[([\s\S]+?)\\\]/g, (_, x) => `$$${x.trim()}$$`)
+  : Array.isArray(v) ? v.map(dollars) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, dollars(x)])) : v);
+
 /** One stage: the first model that returns parseable JSON wins (a garbled answer gets one more try). Counts toward the ledger. */
 async function ask(label, prompt, models, { maxTokens = 32000, effort = "medium" } = {}) {
   const errors = [];
@@ -131,7 +134,8 @@ async function ask(label, prompt, models, { maxTokens = 32000, effort = "medium"
       try { ({ text, usage } = await chat(model, [{ role: "user", content: prompt }], { maxTokens, effort, timeout: 6 * 60 * 1000 })); }
       catch (e) { errors.push(`${model}: ${e.message}`); console.warn(`  ${label}: ${model}: ${e.message}`); break; }
       try {
-        const out = tidyAll(lenientJSON(text));
+        // \( … \) and \[ … \] math becomes $ … $ and $$ … $$ (the app reads dollar delimiters).
+      const out = tidyAll(dollars(lenientJSON(text)));
         console.log(`  ${label}: ${model}, ${usage?.total_tokens ?? "?"} tokens, ${Math.round((Date.now() - t0) / 1000)}s`);
         return { out, model, tokens: usage?.total_tokens ?? null };
       } catch (e) { errors.push(`${model}: ${e.message}`); console.warn(`  ${label}: ${model}: unreadable JSON (${e.message})${tryN === 1 ? ", trying again" : ""}`); }
