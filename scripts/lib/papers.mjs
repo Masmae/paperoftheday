@@ -26,6 +26,8 @@ export const SUMMARY_MODELS = ["gemini-3.5-flash-lite", "gemini-3.6-flash"];
 // lessons' scientific review and for drafting important lessons; Flash-Lite does the bulk work.
 export const STRONG_MODELS = ["gemini-helium", "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash"];
 export const LITE_MODELS = ["gemini-3.5-flash-lite"];
+// Bulk work (briefs, assessment, repairs): Flash-Lite, and when it is busy the newest models, which have their own quotas.
+export const BULK_MODELS = ["gemini-3.5-flash-lite", "gemini-4-hydrogen", "gemini-helium"];
 // OpenCode Go (optional, OPENCODE_API_KEY): models named "opencode/<model>", e.g. "opencode/glm-5.3",
 // "opencode/kimi-k3.1-pro", "opencode/gemini-4-argon". Listed in OPENCODE_MODELS (comma-separated)
 // they join the end of the strong list.
@@ -90,6 +92,8 @@ export const apiError = (data) => redact((Array.isArray(data) ? data[0] : data)?
 const deadModels = new Set();
 // Models still "high demand" (503) after the retries: skipped for 10 minutes instead of costing minutes per call.
 const busyUntil = new Map();
+/** Forget which models were busy (before trying a list again after a pause). */
+export const clearBusy = () => busyUntil.clear();
 
 // Called once per request actually sent (retries included), so the daily ledger (lib/ledger.mjs) counts attempts.
 let onRequest = null;

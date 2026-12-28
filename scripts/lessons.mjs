@@ -20,7 +20,7 @@
 //   --dry-run prints the plan.
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { aiKey, AI_KEY_NAME, STRONG_MODELS, LITE_MODELS, opencodeModels, redact } from "./lib/papers.mjs";
+import { aiKey, AI_KEY_NAME, STRONG_MODELS, LITE_MODELS, BULK_MODELS, opencodeModels, redact } from "./lib/papers.mjs";
 import { openLedger } from "./lib/ledger.mjs";
 import { ask, setLedger, Budget } from "./lib/ask.mjs";
 import { LEARNER, BIO_DEPTH, ML_DEPTH, MATH, bookLine } from "./lib/guide.mjs";
@@ -338,7 +338,7 @@ async function writeLesson(spec) {
   const prev = readJSON(path, null);
   const w = loadWork(spec.id, digest({ id: spec.id, title: spec.title, focus: spec.focus, b, v: 2 }));
   const draft = await stage(w, "draft", () => ask(`${spec.id} draft`, draftPrompt(spec, b), DRAFT, { maxTokens: 32000, effort: "high" }));
-  const assess = await stage(w, "assess", () => ask(`${spec.id} assess`, assessPrompt(spec, draft.out), LITE_MODELS, { maxTokens: 16000 }));
+  const assess = await stage(w, "assess", () => ask(`${spec.id} assess`, assessPrompt(spec, draft.out), BULK_MODELS, { maxTokens: 16000 }));
   let C = citeInWords(assemble(spec, { ...draft.out, ...assess.out }, prev));
   let p = problemsOf(C);
   const crit = await stage(w, "critique", () => strongCall(`${spec.id} critique`, critiquePrompt(spec, contentOf(C), [...p.errors, ...p.warnings.map((x) => `(warning) ${x}`)], b), draft.model));
@@ -347,11 +347,11 @@ async function writeLesson(spec) {
   const critical = serious.filter((i) => i.severity === "critical");
   if (crit.out.verdict === "publish" && !serious.length && !p.errors.length) return finish(w, C, p, crit.out, path);
   const issues = [...p.errors.map((e) => ({ severity: "required", problem: e })), ...serious, ...(crit.out.issues ?? []).filter((i) => i.severity === "minor")];
-  const rep = await stage(w, "repair", () => ask(`${spec.id} repair`, repairPrompt(spec, contentOf(C), issues, b), LITE_MODELS, { maxTokens: 32000 }));
+  const rep = await stage(w, "repair", () => ask(`${spec.id} repair`, repairPrompt(spec, contentOf(C), issues, b), BULK_MODELS, { maxTokens: 32000 }));
   C = citeInWords(assemble(spec, rep.out, prev));
   p = problemsOf(C);
   if (p.errors.length) {
-    const rep2 = await stage(w, "repair2", () => ask(`${spec.id} repair 2`, repairPrompt(spec, contentOf(C), p.errors.map((e) => ({ severity: "required", problem: e })), b), LITE_MODELS, { maxTokens: 32000 }));
+    const rep2 = await stage(w, "repair2", () => ask(`${spec.id} repair 2`, repairPrompt(spec, contentOf(C), p.errors.map((e) => ({ severity: "required", problem: e })), b), BULK_MODELS, { maxTokens: 32000 }));
     C = citeInWords(assemble(spec, rep2.out, prev));
     p = problemsOf(C);
   }
@@ -403,7 +403,7 @@ ITS LESSONS (don't repeat them):
 ${u.lessons.map((l) => `- ${l.title}: ${l.focus}`).join("\n")}
 
 Each proposal goes deeper than the unit (current research, a harder mechanism or theory, an important case), is distinct from the others and from the unit, and would take 8–15 minutes. Reply with JSON only: {"items": [{"title": "<lesson title>", "focus": "<3–5 sentences: what it teaches, the landmark evidence, and what it means for models>"}, 3]}`;
-  const r = await ask(`outline ${unitId}`, prompt, LITE_MODELS, { maxTokens: 6000 });
+  const r = await ask(`outline ${unitId}`, prompt, BULK_MODELS, { maxTokens: 6000 });
   const items = (r.out.items ?? []).filter((x) => x?.title && x?.focus).slice(0, 3);
   writeJSON(`data/learn/proposals/${unitId}.json`, { unit: unitId, at: Date.now(), model: r.model, items });
   console.log(`proposals for ${unitId}:\n${items.map((x) => `- ${x.title}`).join("\n")}`);

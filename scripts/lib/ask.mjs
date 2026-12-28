@@ -3,7 +3,7 @@
 // each model has its own daily cap there (MODEL_CAPS), so lessons never use the daily paper's share.
 // A model out of its daily quota (429 per day) is dropped for the run; "high demand" (503) is
 // retried (in chat()) and, if every model is busy, the whole list is tried once more after a pause.
-import { chat, parseJSON, redact } from "./papers.mjs";
+import { chat, parseJSON, redact, clearBusy } from "./papers.mjs";
 import { tidyAll } from "../../js/math.js";
 
 export class Budget extends Error {}
@@ -46,6 +46,7 @@ export async function ask(label, prompt, models, { maxTokens = 32000, effort = "
       if (!errors.length || !errors.some((e) => / 503 |high demand|overloaded|UNAVAILABLE/i.test(e)) || !errors.every((e) => / 503 |high demand|overloaded|UNAVAILABLE|skipped/i.test(e))) break;
       console.warn(`  ${label}: every model is busy; trying again in 2 minutes`);
       await new Promise((r) => setTimeout(r, 120_000));
+      clearBusy();
       errors.length = 0;
     }
     for (const model of models) {
