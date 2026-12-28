@@ -6,7 +6,7 @@
 // also records why and exits non-zero (after writing), so the app can say so and the run turns red.
 // Summaries come only from open full text (never the abstract).
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
-import { fullText, summarize } from "./lib/papers.mjs";
+import { fullText, summarize, redact } from "./lib/papers.mjs";
 
 const [kind, key] = process.argv.slice(2);
 if (kind !== "summary" || !key) { console.error("usage: ondemand.mjs summary <key>"); process.exit(2); }
@@ -37,7 +37,7 @@ if (r.status === "ok") {
   writeFileSync(out, JSON.stringify({ ...base, status: "ok", summary: r.summary, ...(r.figure ? { figure: r.figure } : {}) }));
   console.log(`summarized from ${r.summary.source}: ${item.title}`);
 } else {
-  writeFileSync(out, JSON.stringify({ ...base, status: "failed", error: r.error ?? r.status }));
-  console.log(`::error title=Summary failed::${String(r.error ?? r.status).replace(/\r?\n/g, " ")}`);
+  writeFileSync(out, JSON.stringify({ ...base, status: "failed", error: redact(r.error ?? r.status) }));
+  console.log(`::error title=Summary failed::${redact(String(r.error ?? r.status)).replace(/\r?\n/g, " ")}`);
   process.exitCode = 1;
 }

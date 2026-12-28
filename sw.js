@@ -2,21 +2,22 @@
 // - The app's own files: from the cache at once, refreshed in the background (stale-while-revalidate).
 // - Papers, lessons and other data: from the network, but after 3 s the cached copy is used (the
 //   network answer still updates the cache). Query strings (?t=…) don't make new cache entries.
-// - Today's paper, every written lesson, the review items and the glossary are cached as soon as
-//   the index naming them is fetched, so a morning session works offline.
+// - Today's paper (and its open full text for Listen), every written lesson and Methods note, the
+//   review prompts and the glossary are cached as soon as the index naming them is fetched, so
+//   reading and review work offline.
 // - Old caches are deleted when a new version takes over; only page loads fall back to index.html.
 // - A new version installs at once and takes over open pages, which then reload into it (js/update.js).
 //   Bump SHELL with every change to the app's files: that changes this file, which is how the app
 //   (checking on launch and on every return to the screen) learns there's a new version.
-const SHELL = "potd-shell-v14";
+const SHELL = "potd-shell-v15";
 const DATA = "potd-data";
 const KATEX_FONTS = ["AMS-Regular", "Caligraphic-Bold", "Caligraphic-Regular", "Fraktur-Bold", "Fraktur-Regular", "Main-Bold", "Main-BoldItalic", "Main-Italic",
   "Main-Regular", "Math-BoldItalic", "Math-Italic", "SansSerif-Bold", "SansSerif-Italic", "SansSerif-Regular", "Script-Regular", "Size1-Regular", "Size2-Regular",
   "Size3-Regular", "Size4-Regular", "Typewriter-Regular"].map((f) => `vendor/katex/fonts/KaTeX_${f}.woff2`);
 const FILES = ["./", "index.html", "style.css", "app.js", "js/theme-boot.js", "js/dom.js", "js/look.js", "js/art.js", "js/text.js", "js/sync.js", "js/speech.js",
   "js/watch.js", "js/learn.js", "js/settings.js", "js/library.js", "js/reader.js", "js/topics.js", "js/cite.js", "js/backup.js", "js/ondemand.js",
-  "js/math.js", "js/update.js", "js/session.js", "js/blocks.js", "js/diagram.js", "js/coursedata.js", "js/progress.js", "js/plan.js", "js/mastery.js",
-  "js/retrieval.js", "js/course.js", "js/schema.js", "js/numeric.js", "manifest.webmanifest", "icons/icon.svg", "icons/icon-180.png", "icons/icon-192.png",
+  "js/math.js", "js/update.js", "js/blocks.js", "js/diagram.js", "js/coursedata.js", "js/progress.js", "js/curriculum.js", "js/chapter.js",
+  "js/notebook.js", "js/redact.js", "js/retrieval.js", "js/schema.js", "js/numeric.js", "manifest.webmanifest", "icons/icon.svg", "icons/icon-180.png", "icons/icon-192.png",
   "fonts/bricolage.woff2", "fonts/literata.woff2", "fonts/literata-italic.woff2", "fonts/atkinson-mono.woff2",
   "vendor/katex/katex.min.js", "vendor/katex/katex.min.css", ...KATEX_FONTS];
 // Versions before v11 had no reload on takeover, so pages still running one are reloaded from here.
@@ -72,12 +73,12 @@ async function prefetch(url, res) {
   try {
     if (url.pathname.endsWith("/data/index.json")) {
       const day = (await res.json()).days?.[0]?.date;
-      if (day) want.push(new URL(`${day}.json`, url).href);
+      if (day) want.push(new URL(`${day}.json`, url).href, new URL(`fulltext/${day}.json`, url).href);
     } else if (url.pathname.endsWith("/data/lessons/index.json")) {
       const idx = await res.json();
       for (const id of Object.keys(idx.lessons ?? {})) want.push(new URL(`${id}.json`, url).href);
-      want.push(new URL("items.json", url).href, new URL("glossary.json", url).href, new URL("papers.json", url).href, new URL("../datasets/pbmc3k.json", url).href, new URL("../datasets/simulations.json", url).href);
-      for (const c of Object.values(idx.clubs ?? {})) want.push(new URL(`../club/${c.date}.json`, url).href);
+      for (const id of Object.keys(idx.methods ?? {})) want.push(new URL(`../methods/${id}.json`, url).href);
+      want.push(new URL("items.json", url).href, new URL("glossary.json", url).href, new URL("../datasets/pbmc3k.json", url).href, new URL("../datasets/simulations.json", url).href);
     }
   } catch { return; }
   for (const href of want) {

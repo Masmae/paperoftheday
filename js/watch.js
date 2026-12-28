@@ -1,5 +1,5 @@
-// Watching: papers matching your rules (authors, journals + title keywords, keywords), collected
-// by the daily run into data/watch.json. An inbox: New (not seen or dismissed yet) and All, each
+// Watching (in Library): papers matching your rules (authors, journals + title keywords, keywords),
+// collected by the daily run into data/watch.json. An inbox: New (not seen or dismissed yet) and All, each
 // paper opening in the same reader as the daily papers. Seen and dismissed are kept in this browser;
 // rules are edited here and saved to data/me.json.
 import { h, store, getJSON, fmtShort, masthead, kids, goBack, loading, isSaved, toggleSaved, announce, icon, authorLine, toast } from "./dom.js";
@@ -46,13 +46,13 @@ function reasons(it, rules) {
   });
 }
 
-export async function showWatching(ctx, arg, sub) {
+/** The Watching inbox (shown in Library under Watching, below `header`), a Watching paper, or the rules. */
+export async function showWatching(ctx, arg, sub, header = null) {
   const { view, sync } = ctx;
   if (arg === "edit") return editRules(ctx);
   if (arg === "paper" && sub) return paperPage(ctx, decodeURIComponent(sub));
-  if (arg === "new" || arg === "all") mode = arg;
   const wait = loading();
-  view.replaceChildren(masthead("Watching", "", sync.getStatus()), wait);
+  view.replaceChildren(...(header ?? [masthead("Watching", "", sync.getStatus())]), wait);
   let feed;
   try { feed = await loadFeed(); } catch {
     if (ctx.alive()) wait.replaceWith(h("p", { class: "empty" }, "Couldn't load Watching. Check your connection."));
@@ -74,12 +74,12 @@ export async function showWatching(ctx, arg, sub) {
   const all = (feed.rules ?? []).map((r) => r.label);
   const colour = (label) => viridis(all.length > 1 ? Math.max(0, all.indexOf(label)) / (all.length - 1) * 0.85 : 0.4);
   const list = h("div", {});
-  const segs = h("div", { class: "segmented wide", role: "group", "aria-label": "Show" });
+  const segs = h("div", { class: "segmented", role: "group", "aria-label": "Watching" });
   const visible = () => feed.items.filter((it) => (filter === "all" || it.rules.includes(filter)) && (mode === "all" || isNew(it)));
   const drawSegs = () => {
     const fresh = feed.items.filter(isNew).length;
     segs.replaceChildren(...[["new", `New ${fresh || ""}`.trim()], ["all", `All ${feed.items.length}`]].map(([k, label]) =>
-      h("button", { class: "seg", "aria-pressed": String(mode === k), onclick: () => { mode = k; history.replaceState(history.state, "", `#/watching/${k}`); drawSegs(); draw(); } }, label)));
+      h("button", { class: "seg", "aria-pressed": String(mode === k), onclick: () => { mode = k; drawSegs(); draw(); } }, label)));
   };
   const draw = () => {
     const items = visible();
@@ -140,7 +140,7 @@ const saveEntry = (it) => ({ url: it.url, title: it.title, venue: it.venue, date
 /** A Watching paper in the shared reader, with its on-demand AI summary when there is one. */
 async function paperPage(ctx, key) {
   const { view, sync } = ctx;
-  const head = masthead("Watching", "", sync.getStatus(), { href: "#/watching" });
+  const head = masthead("Watching", "", sync.getStatus(), { href: "#/library/watching" });
   const wait = loading();
   view.replaceChildren(head, wait);
   let feed = null;
@@ -196,7 +196,7 @@ function editRules(ctx) {
   rows.append(...w.journals.map(journalRow));
   const msg = h("p", { class: "note" });
   view.replaceChildren(...kids(
-    masthead("What to watch", "", sync.getStatus(), { href: "#/watching", label: "Watching" }),
+    masthead("What to watch", "", sync.getStatus(), { href: "#/library/watching" }),
     sync.getToken() ? null : h("p", { class: "warn" }, "This device isn't connected to GitHub, so the daily run won't see these changes. Connect it in ", h("a", { href: "#/settings" }, "Settings"), "."),
     h("h2", { class: "section-title" }, "Journals + title keywords"),
     h("p", { class: "note" }, "A paper matches if it's in the journal and its title contains any keyword. Use the journal's full name, like “Nature Biotechnology”."),
@@ -218,6 +218,6 @@ function editRules(ctx) {
           : sync.getToken() ? "Saved. New rules are searched in the next daily run (back 60 days)."
             : "Saved on this device only. The daily run won't see these rules until you connect GitHub in Settings.";
       } }, "Save"),
-      h("button", { class: "btn", onclick: () => goBack("#/watching") }, "Back")),
+      h("button", { class: "btn", onclick: () => goBack("#/library/watching") }, "Back")),
     msg));
 }

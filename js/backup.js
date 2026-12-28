@@ -1,12 +1,14 @@
 // Back up and restore what this browser keeps (no DOM): saved papers, reading history, notes and
-// highlights, your learning (skill states, review schedule, finished lessons, sessions, research
-// notebook, misconceptions), the old course's history, Watching's seen/dismissed, and your watch
-// rules. Never the GitHub token. Restoring merges with what's already here; nothing is lost.
-import { STATES } from "./mastery.js";
+// highlights, your notebook (ideas, research checks), your learning (lessons read, answers, the
+// review schedule), the history kept from older versions (skill states, sessions, the first
+// syllabus), Watching's seen/dismissed, and your watch rules. Never the GitHub token. Restoring
+// merges with what's already here; nothing is lost. Old backup files restore too.
+const STATES = ["none", "introduced", "practicing", "understood", "retained"];
 
 /** The localStorage keys (under "potd.") a backup holds. */
-export const KEYS = ["saved", "reading", "notes", "skills", "retrieval", "finished", "session", "clubs", "clubLog", "sessionLog", "notebook", "misses",
-  "sessionMode", "readerDepth", "challengeSeen", "legacy", "legacyMe", "migrated", "srs", "lessonLog", "watchState", "savedHint", "theme", "me"];
+export const KEYS = ["saved", "reading", "notes", "ideas", "chapters", "answers", "lastTrack", "listenRate", "retrieval", "finished", "notebook",
+  "skills", "session", "clubs", "clubLog", "sessionLog", "misses", "sessionMode", "readerDepth", "challengeSeen",
+  "legacy", "legacyMe", "migrated", "srs", "lessonLog", "watchState", "savedHint", "theme", "me"];
 
 /** A backup file's contents from a getter for each key. */
 export function makeBackup(get, now = new Date().toISOString()) {
@@ -68,8 +70,15 @@ export function mergeKey(key, cur, inc) {
       const have = { checks: ids(cur.checks), entries: ids(cur.entries) };
       return { ...inc, ...cur, checks: [...(cur.checks ?? []), ...(inc.checks ?? []).filter((x) => !have.checks.has(x.id))], entries: [...(cur.entries ?? []), ...(inc.entries ?? []).filter((x) => !have.entries.has(x.id))] };
     }
+    case "ideas": { const ids = new Map(cur.map((x) => [x.id, x])); for (const x of inc) if (!ids.has(x.id) || String(x.updated ?? "") > String(ids.get(x.id).updated ?? "")) ids.set(x.id, x); return [...ids.values()].sort((a, b) => String(b.at ?? "").localeCompare(String(a.at ?? ""))); }
+    case "chapters": {
+      const out = { ...cur };
+      for (const [id, c] of Object.entries(inc)) out[id] = { ...c, ...out[id], read: out[id]?.read ?? c.read ?? null, opened: [out[id]?.opened, c.opened].filter(Boolean).sort()[0] ?? null };
+      return out;
+    }
+    case "answers": { const out = { ...cur }; for (const [id, a] of Object.entries(inc)) out[id] = { ...a, ...out[id] }; return out; }
     case "misses": { const key = (x) => `${x.d}|${x.where}|${x.text}`; const seen = new Set(cur.map(key)); return [...inc.filter((x) => !seen.has(key(x))), ...cur].slice(-150); }
-    case "theme": case "savedHint": case "session": case "clubs": case "legacy": case "legacyMe": case "migrated": case "sessionMode": case "readerDepth": return cur;
+    case "lastTrack": case "listenRate": case "theme": case "savedHint": case "session": case "clubs": case "legacy": case "legacyMe": case "migrated": case "sessionMode": case "readerDepth": return cur;
     default: return typeof cur === "object" && !Array.isArray(cur) ? { ...inc, ...cur } : cur;
   }
 }

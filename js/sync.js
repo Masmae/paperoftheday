@@ -112,7 +112,10 @@ export async function setToken(token) {
 
 // ---- On demand: ask GitHub Actions to write something now (.github/workflows/ondemand.yml) ----
 
-/** Start a job: kind "summary" (id = Watching paper key). Needs the token. */
+/**
+ * Start a job (needs the token): kind "summary" (id = a Watching paper key), "outline" (id = a unit:
+ * propose three advanced lessons) or "lesson" (id = a lesson: write it now).
+ */
 export async function requestWrite(kind, id) {
   const token = getToken();
   if (!token) throw new Error("connect GitHub in Settings first");
@@ -121,6 +124,29 @@ export async function requestWrite(kind, id) {
     body: JSON.stringify({ event_type: "ondemand", client_payload: { kind, id } }),
   });
   if (res.status !== 204) throw new Error(res.status === 401 || res.status === 403 || res.status === 404 ? "this token can't start jobs" : `GitHub ${res.status}`);
+}
+
+/**
+ * Changes a JSON file in the repo: `mutate(copy)` edits the current copy (or `fallback` when the file
+ * doesn't exist yet), retried on top of a newer copy if someone committed meanwhile. Returns the new content.
+ */
+export async function commitJSON(path, mutate, message, fallback = {}) {
+  const token = getToken();
+  if (!token) throw new Error("connect GitHub in Settings first");
+  const url = `https://api.github.com/repos/${REPO}/contents/${path}`;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const cur = await fetch(`${url}?ref=main&t=${Date.now()}`, { headers: headers(token), cache: "no-store" });
+    if (!cur.ok && cur.status !== 404) throw new Error(`GitHub ${cur.status}`);
+    const j = cur.ok ? await cur.json() : null;
+    const data = j ? JSON.parse(b64decode(j.content)) : structuredClone(fallback);
+    mutate(data);
+    const res = await fetch(url, { method: "PUT", headers: { ...headers(token), "Content-Type": "application/json" },
+      body: JSON.stringify({ message, content: b64encode(JSON.stringify(data, null, 1) + "\n"), branch: "main", ...(j ? { sha: j.sha } : {}) }) });
+    if (res.status === 409 || res.status === 422) continue;
+    if (!res.ok) throw new Error(res.status === 401 || res.status === 403 ? "this token can't write to the repo" : `GitHub ${res.status}`);
+    return data;
+  }
+  throw new Error("couldn't save, try again");
 }
 
 /** A data file read straight from the repo (fresh, before the site redeploys); null if it isn't there. */

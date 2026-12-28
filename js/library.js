@@ -1,8 +1,7 @@
-// Library: your research memory. Saved, Notebook (research checks, explanations, evidence answers,
-// verdicts), History and All papers, with one search (titles, authors, journals, topics, DOIs,
-// lessons and everything you wrote) and filters that combine. Every day's papers come from
-// data/archive.json (written by the daily run); everything else is this browser's. "This week" is a
-// reflection: what you can now explain, applied, still confuse, and what to check and compare.
+// Library: every paper in one place. Saved, All papers and Watching (the inbox of papers matching
+// your rules, js/watch.js), with one search (titles, authors, journals, topics, DOIs, lessons and
+// your notes) and filters that combine, including History (what you opened, latest first). Every
+// day's papers come from data/archive.json (written by the daily run); everything else is this browser's.
 import {
   h, kids, masthead, fmtShort, fmtMonth, getJSON, loading, savedList, toggleSaved, readingAll, notesAll, notesText, store,
   localToday, localDay, announce, icon, download, toast,
@@ -12,9 +11,8 @@ import { topicTags, conceptById } from "./topics.js";
 import { bibtexAll, risAll } from "./cite.js";
 import { addDays } from "./retrieval.js";
 import { loadCourse } from "./coursedata.js";
-import { skillOf } from "./course.js";
-import * as P from "./progress.js";
-import { STATE_LABEL, struggling } from "./mastery.js";
+import { TRACKS } from "./curriculum.js";
+import { showWatching } from "./watch.js";
 
 /** A back issue's small cover: the weekday's ink and the issue number (a runner-up gets an outline). */
 function miniCover(date, issue, also) {
@@ -25,9 +23,8 @@ function miniCover(date, issue, also) {
   return el;
 }
 
-const VIEWS = [["saved", "Saved"], ["notebook", "Notebook"], ["history", "History"], ["all", "All papers"]];
-const ENTRY = { teachBack: "Explanation", evidence: "Evidence answer", verdict: "Verdict" };
-const FACETS = [["picks", "Picks only"], ["summary", "AI summary"], ["figure", "Key figure"], ["classic", "Classic"], ["unopened", "Not opened"], ["notes", "With notes"]];
+const VIEWS = [["saved", "Saved"], ["all", "All papers"], ["watching", "Watching"]];
+const FACETS = [["history", "History"], ["picks", "Picks only"], ["summary", "AI summary"], ["figure", "Key figure"], ["classic", "Classic"], ["unopened", "Not opened"], ["notes", "With notes"]];
 // Kept while you move around the app, so Back returns to the same list and search.
 let query = "";
 const facets = new Set();
@@ -37,10 +34,12 @@ const STATE = { read: "Read", reading: "In progress", opened: "Opened" };
 
 export async function showLibrary(ctx, arg = "", loadIndex) {
   const { view, sync } = ctx;
-  if (arg === "week") return recap(ctx, loadIndex);
   // Old Archive filters (#/archive/summary …) arrive as views here.
   if (["picks", "summary", "classic"].includes(arg)) { facets.clear(); facets.add(arg); arg = "all"; }
   let mode = VIEWS.some(([k]) => k === arg) ? arg : savedList().length ? "saved" : "all";
+  const segsFor = (current) => h("div", { class: "segmented wide", role: "group", "aria-label": "Show" }, VIEWS.map(([k, label]) =>
+    h("a", { class: "seg", href: `#/library/${k}`, "aria-current": current === k ? "page" : null, onclick: (e) => { if (k === "watching" || current === "watching") return; e.preventDefault(); mode = k; history.replaceState(history.state, "", `#/library/${k}`); drawSegs(); drawFacets(); draw(); } }, label)));
+  if (mode === "watching") return showWatching(ctx, null, null, [masthead("Library", "", sync.getStatus()), segsFor("watching")]);
   const wait = loading();
   view.replaceChildren(masthead("Library", "", sync.getStatus()), wait);
   let papers = null;
@@ -57,15 +56,11 @@ export async function showLibrary(ctx, arg = "", loadIndex) {
   const issues = issueNumbers(papers.filter((p) => p.also == null).map((p) => p.date));
   const tagLabels = (p) => (p.tags ?? topicTags(p).map((t) => t.id)).map((id) => conceptById(id)?.label ?? id);
 
-  const segs = h("div", { class: "segmented wide", role: "group", "aria-label": "Show" });
-  const drawSegs = () => segs.replaceChildren(...VIEWS.map(([k, label]) => h("button", { class: "seg", "aria-pressed": String(mode === k), onclick: () => {
-    mode = k;
-    history.replaceState(history.state, "", `#/library/${k}`);
-    drawSegs(); drawFacets(); draw();
-  } }, label)));
-  const input = h("input", { id: "library-q", class: "field search", type: "search", placeholder: "Papers, lessons, your notes and notebook…", autocomplete: "off", value: query });
+  let segs = segsFor(mode);
+  const drawSegs = () => { const fresh = segsFor(mode); segs.replaceWith(fresh); segs = fresh; };
+  const input = h("input", { id: "library-q", class: "field search", type: "search", placeholder: "Papers, authors, topics, lessons, your notes…", autocomplete: "off", value: query });
   const facetBox = h("div", { class: "chips facets", role: "group", "aria-label": "Filters" });
-  const drawFacets = () => facetBox.replaceChildren(...(mode === "notebook" ? [] : FACETS).filter(([k]) => mode === "all" || !["picks", "unopened"].includes(k)).map(([k, label]) =>
+  const drawFacets = () => facetBox.replaceChildren(...FACETS.filter(([k]) => mode === "all" || !["picks", "unopened", "history"].includes(k)).map(([k, label]) =>
     h("button", { class: "chip" + (facets.has(k) ? " on" : ""), "aria-pressed": String(facets.has(k)), onclick: () => {
       if (facets.has(k)) facets.delete(k); else facets.add(k);
       drawFacets(); draw();
@@ -81,65 +76,30 @@ export async function showLibrary(ctx, arg = "", loadIndex) {
   };
   const facetOk = (row) => {
     const p = row.paper ?? {}, reading = readingAll(), notes = notesAll();
-    return (!facets.has("picks") || (p.date && p.also == null)) && (!facets.has("summary") || p.summary) && (!facets.has("figure") || p.figure)
+    return (!facets.has("history") || reading[row.href]) && (!facets.has("picks") || (p.date && p.also == null)) && (!facets.has("summary") || p.summary) && (!facets.has("figure") || p.figure)
       && (!facets.has("classic") || p.classic) && (!facets.has("unopened") || !reading[row.href]) && (!facets.has("notes") || notes[row.href]);
   };
 
   function rowsFor() {
     if (mode === "saved") return savedList().map((s) => ({ href: s.href ?? `#/day/${s.date}`, title: s.title, venue: s.venue, date: s.date, saved: s, paper: byHref.get(s.href) ?? s }));
-    if (mode === "history") {
-      return Object.entries(readingAll()).filter(([href]) => href.startsWith("#/")).map(([href, r]) => {
-        const p = byHref.get(href);
-        return { href, title: r.title ?? p?.title ?? href, venue: r.venue ?? p?.venue, date: r.date ?? p?.date, reading: r, paper: p ?? r };
-      }).filter((r) => r.title && !r.href.startsWith("#/learn")).sort((a, b) => String(b.reading.seen ?? "").localeCompare(String(a.reading.seen ?? "")));
-    }
-    return papers.map((p) => ({ href: hrefOf(p), title: p.title, venue: p.venue, date: p.date, paper: p }));
-  }
-
-  /** The notebook: research checks to run (tick when done) and what you wrote in sessions. */
-  function drawNotebook(words) {
-    const nb = P.notebook();
-    const match = (t) => !words.length || words.every((w) => t.toLowerCase().includes(w));
-    const checks = nb.checks.filter((c) => match(`${c.text} ${c.title}`));
-    const entries = nb.entries.filter((e) => match(`${e.title} ${e.prompt} ${e.text}`));
-    count.textContent = words.length ? `${checks.length + entries.length} entr${checks.length + entries.length === 1 ? "y" : "ies"}` : "";
-    drawTools([]);
-    if (!checks.length && !entries.length) {
-      list.replaceChildren(h("div", { class: "empty" }, h("p", {}, words.length ? `Nothing in your notebook matches “${query.trim()}”.` : "Research checks you save and what you write in sessions (explanations, evidence answers, verdicts) collect here, on this device."), h("a", { class: "btn", href: "#/session" }, "Today's session")));
-      return;
-    }
-    list.replaceChildren(...kids(
-      checks.length ? [h("h2", { class: "section-title month" }, "Research checks"), checks.map((c) => h("div", { class: "item check-row" + (c.done ? " done" : "") },
-        h("label", { class: "tick" }, h("input", { type: "checkbox", checked: !!c.done, onchange: (e) => { P.toggleCheck(c.id, e.target.checked); announce(e.target.checked ? "Marked done." : "Not done."); } }), h("span", { class: "t" }, c.text)),
-        h("div", { class: "m" }, h("a", { href: `#/learn/lesson/${c.from}` }, c.title), ` · saved ${fmtShort(c.at)}${c.done ? ` · done ${fmtShort(c.done)}` : ""}`),
-        h("button", { class: "link remove", "aria-label": `Remove “${c.text}”`, onclick: () => { P.removeCheck(c.id); announce("Removed."); draw(); } }, "Remove")))] : null,
-      entries.length ? [h("h2", { class: "section-title month" }, "What you wrote"), entries.map((e) => h("div", { class: "item entry-row" },
-        h("div", { class: "m" }, `${ENTRY[e.kind] ?? e.kind} · ${fmtShort(e.at)}${e.rating ? ` · ${e.rating}` : ""}`),
-        h("div", { class: "t" }, e.title), e.prompt ? h("p", { class: "note" }, e.prompt) : null, e.text ? h("p", { class: "takeaway" }, `“${e.text}”`) : null))] : null));
+    const rows = papers.map((p) => ({ href: hrefOf(p), title: p.title, venue: p.venue, date: p.date, paper: p }));
+    if (!facets.has("history")) return rows;
+    const r = readingAll();
+    return rows.filter((x) => r[x.href]).sort((x, y) => String(r[y.href].seen ?? r[y.href].opened ?? "").localeCompare(String(r[x.href].seen ?? r[x.href].opened ?? "")));
   }
 
   function draw() {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-    if (mode === "notebook") return drawNotebook(words);
     const all = rowsFor();
     const rows = all.filter((r) => facetOk(r) && (!words.length || words.every((w) => haystack(r).includes(w))));
     count.textContent = words.length || facets.size ? `${rows.length} paper${rows.length === 1 ? "" : "s"}` : "";
     drawTools(rows);
-    const lessonHits = words.length && course ? [...course.specs.values()].filter((l) => words.every((w) => `${l.title} ${l.question} ${l.id}`.toLowerCase().includes(w))).slice(0, 3) : [];
+    const lessonHits = words.length && course ? [...course.specs.values()].filter((l) => words.every((w) => `${l.title} ${l.focus ?? ""} ${l.id}`.toLowerCase().includes(w))).slice(0, 3) : [];
     const lessons = lessonHits.length ? [h("h2", { class: "section-title month" }, "Lessons"),
-      lessonHits.map((l) => h("a", { class: "item", href: `#/learn/lesson/${l.id}` }, h("div", { class: "t" }, l.title), h("div", { class: "m" }, `Unit ${l.unit.n} · ${course.written.lessons.has(l.id) ? "ready" : "coming"}`)))] : [];
+      lessonHits.map((l) => h("a", { class: "item", href: `#/learn/lesson/${l.id}` }, h("div", { class: "t" }, l.title), h("div", { class: "m" }, `${TRACKS[l.track]} · ${l.unit.title} · ${course.written.lessons.has(l.id) ? "ready" : "planned"}`)))] : [];
     if (!rows.length) return list.replaceChildren(...kids(lessons, emptyState(all.length, words.length > 0)));
     const out = [];
-    if (mode === "history") {
-      let group = "";
-      const t = localToday(), week = addDays(t, -6);
-      for (const r of rows) {
-        const day = r.reading.opened ?? "";
-        const g = day === t ? "Today" : day >= week ? "This week" : "Earlier";
-        if (g !== group) { group = g; out.push(h("h2", { class: "section-title month" }, g)); }
-        out.push(paperRow(r));
-      }
-    } else if (mode === "saved") out.push(...rows.map(savedRow));
+    if (mode === "saved") out.push(...rows.map(savedRow));
     else {
       let month = "";
       for (const r of rows) {
@@ -188,7 +148,6 @@ export async function showLibrary(ctx, arg = "", loadIndex) {
         h("div", { class: "actions" }, mode !== "all" ? h("button", { class: "btn primary", onclick: () => { mode = "all"; history.replaceState(history.state, "", "#/library/all"); drawSegs(); drawFacets(); draw(); } }, "Search all papers") : null, clear));
     }
     if (mode === "saved") return h("div", { class: "empty" }, h("p", {}, "Nothing saved yet. Tap ☆ Save on a paper to keep it here, in this browser."), h("a", { class: "btn", href: "#/" }, "Today's paper"));
-    if (mode === "history") return h("div", { class: "empty" }, h("p", {}, "Papers you open appear here, with where you got to."), h("a", { class: "btn", href: "#/" }, "Today's paper"));
     return h("div", { class: "empty" }, h("p", {}, "No papers yet."));
   }
 
@@ -208,9 +167,7 @@ export async function showLibrary(ctx, arg = "", loadIndex) {
   }
 
   input.addEventListener("input", () => { query = input.value; draw(); });
-  const week = weekSummary();
   wait.replaceWith(...kids(segs,
-    h("a", { class: "week-row", href: "#/library/week" }, h("span", { class: "k" }, "This week"), h("span", { class: "t" }, week), icon("next")),
     h("label", { class: "sr-only", for: "library-q" }, "Search the library"), input, facetBox, count, tools, list));
   drawSegs(); drawFacets(); draw();
 }
@@ -230,62 +187,4 @@ async function fullPapers(rows) {
     out.push({ authors: [], ...r.saved, title: r.title, venue: r.venue, date: r.date });
   }
   return out;
-}
-
-// ---------------------------------------------------------------- this week
-
-const inWeek = (t) => !!t && localDay(t) >= addDays(localToday(), -6);
-function weekSummary() {
-  const sessions = Object.keys(P.sessionLog()).filter(inWeek).length;
-  const read = Object.values(readingAll()).filter((r) => r.state === "read" && inWeek(r.readAt)).length;
-  const skills = Object.values(P.skillRecords()).filter((r) => ["understood", "retained"].includes(r.state) && (inWeek(r.at?.understood) || inWeek(r.at?.retained))).length;
-  const parts = [sessions ? `${sessions} session${sessions === 1 ? "" : "s"}` : null, skills ? `${skills} skill${skills === 1 ? "" : "s"} shown` : null, read ? `${read} read` : null].filter(Boolean);
-  return parts.length ? parts.join(" · ") : "Your reflection";
-}
-
-/**
- * A reflection on the last 7 days: what you can now explain, what you applied independently, what
- * you're still confusing, one idea to check in your research, and two papers worth comparing. No streaks.
- */
-async function recap(ctx, loadIndex) {
-  const { view, sync } = ctx;
-  view.replaceChildren(masthead("This week", `${fmtShort(addDays(localToday(), -6))} – ${fmtShort(localToday())}`, sync.getStatus(), { href: "#/library" }), loading());
-  let papers = [], course = null;
-  try { papers = (await getJSON("data/archive.json")).papers; } catch { /* offline */ }
-  try { course = await loadCourse(); } catch { /* offline */ }
-  if (!ctx.alive()) return;
-  view.lastChild.remove();
-  const label = (s) => (course ? skillOf(course.course, s)?.label : null) ?? s;
-  const recs = P.skillRecords();
-  const explain = Object.entries(recs).filter(([, r]) => ["understood", "retained"].includes(r.state) && (inWeek(r.at?.understood) || inWeek(r.at?.retained)));
-  const applied = Object.entries(recs).filter(([, r]) => (r.log ?? []).some((x) => x.independent && x.ok && !x.hinted && inWeek(x.d)));
-  const confusing = [...new Set(P.misses().filter((x) => inWeek(x.d)).map((x) => x.text))].slice(0, 4);
-  const stuck = struggling(recs);
-  const check = P.notebook().checks.find((c) => !c.done);
-  const reading = readingAll();
-  const opened = papers.filter((p) => inWeek(reading[hrefOf(p)]?.seen ?? reading[hrefOf(p)]?.opened));
-  // Two papers worth comparing: recent ones (opened first) sharing the most topics.
-  const pool = (opened.length >= 2 ? opened : papers.slice(0, 20)).filter((p) => p.tags?.length);
-  let pair = null, best = 0;
-  for (let i = 0; i < pool.length; i++) for (let j = i + 1; j < pool.length; j++) {
-    const n = pool[i].tags.filter((t) => pool[j].tags.includes(t)).length;
-    if (n > best) { best = n; pair = [pool[i], pool[j]]; }
-  }
-  const sessions = Object.entries(P.sessionLog()).filter(([d]) => inWeek(d));
-  const stat = (n, what) => h("div", { class: "stat" }, h("b", {}, String(n)), h("span", {}, what));
-  const link = (href, title, m) => h("a", { class: "item", href }, h("div", { class: "t" }, title), m ? h("div", { class: "m" }, m) : null);
-  view.append(...kids(
-    h("div", { class: "stats" }, stat(sessions.length, "sessions"), stat(explain.length, "skills shown"), stat(applied.length, "applied"), stat(Object.values(reading).filter((r) => r.state === "read" && inWeek(r.readAt)).length, "papers read")),
-    h("h2", { class: "section-title" }, "What you can now explain"),
-    explain.length ? h("ul", { class: "skill-states" }, explain.map(([s, r]) => h("li", {}, h("span", {}, label(s)), h("span", { class: `state ${r.state}` }, STATE_LABEL[r.state]))))
-      : h("p", { class: "note" }, "Nothing shown independently yet this week. A skill counts as understood when you solve a new problem on it without hints."),
-    h("h2", { class: "section-title" }, "What you applied independently"),
-    applied.length ? h("ul", { class: "plain" }, applied.map(([s]) => h("li", {}, label(s)))) : h("p", { class: "note" }, "No unaided applications this week."),
-    h("h2", { class: "section-title" }, "What you're still confusing"),
-    confusing.length || stuck.length ? h("ul", { class: "plain" }, [...confusing.map((t) => h("li", {}, t)), ...stuck.filter((s) => !confusing.length).map((s) => h("li", {}, `${label(s)} (recent misses)`))])
-      : h("p", { class: "note" }, "No repeated misses this week."),
-    h("h2", { class: "section-title" }, "One idea to check in your research"),
-    check ? h("div", { class: "card" }, h("p", {}, check.text), h("a", { class: "link", href: "#/library/notebook" }, "In your notebook", icon("next"))) : h("p", { class: "note" }, "Save a research check from a lesson's “Apply it to your work”."),
-    h("h2", { class: "section-title" }, "Two papers worth comparing"),
-    pair ? [pair.map((p) => link(hrefOf(p), p.title, `${fmtShort(p.date)} · ${p.venue}`)), h("p", { class: "note" }, `Both on ${pair[0].tags.filter((t) => pair[1].tags.includes(t)).map((t) => conceptById(t)?.label ?? t).join(", ")}.`)] : h("p", { class: "note" }, "Not enough papers yet.")));
 }

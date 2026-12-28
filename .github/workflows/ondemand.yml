@@ -1,7 +1,7 @@
-# Writes a Watching summary when you tap "AI summary" in the app. (Lessons are no longer written on
-# demand: the course is written ahead, in checked batches, by lessons.yml.)
-# The app sends a repository_dispatch (with your GitHub token, from ⚙ Settings); the OpenCode key
-# stays in this repo's secrets. A summary adds only its own file, so runs never conflict.
+# Writes something when you ask for it in the app: a Watching paper's AI summary ("summary"), three
+# proposed advanced lessons for a unit ("outline"), or a lesson now ("lesson", the full checked
+# pipeline of lessons.yml for one lesson). The app sends a repository_dispatch (with your GitHub token,
+# from ⚙ Settings); the model keys stay in this repo's secrets.
 name: On demand
 
 on:
@@ -15,7 +15,7 @@ permissions:
 jobs:
   write:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 35
     concurrency:
       group: ${{ format('ondemand-{0}', github.run_id) }}
       cancel-in-progress: false
@@ -33,10 +33,17 @@ jobs:
       - name: Write it
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         run: |
           case "$KIND" in
             summary)
               node scripts/ondemand.mjs summary "$ID" ;;
+            outline)
+              [[ "$ID" =~ ^(bio|ml)-u[0-9]+$ ]] || { echo "bad unit id"; exit 1; }
+              node scripts/lessons.mjs --outline "$ID" ;;
+            lesson)
+              [[ "$ID" =~ ^(bio|ml)-[a-z0-9-]+$ ]] || { echo "bad lesson id"; exit 1; }
+              WRITE_MINUTES=25 node scripts/lessons.mjs --only "$ID" ;;
             *) echo "unknown request: $KIND"; exit 1 ;;
           esac
       - name: Commit
@@ -44,7 +51,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A data
+          git add -A data learn/briefs learn/sources.json
           if git diff --cached --quiet; then echo "nothing new"; exit 0; fi
           git commit -q -m "On demand: $KIND"
           for i in 1 2 3 4 5; do git pull --rebase -q origin main && git push -q && exit 0; sleep $((i * 3)); done

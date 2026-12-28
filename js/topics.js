@@ -3,8 +3,8 @@
 // - topicTags(text): a paper's biological domain, assay and ML method, from a fixed vocabulary
 //   (these are topics, unlike the scoring signals shown as "Matched on").
 // - matchLessons(text, curriculum): the lessons that best explain a paper, found by matching the
-//   same vocabulary against each lesson's title and declared concepts (3×) and its focus.
-//   courseCurriculum(course) adapts learn/course.json to the shape it reads.
+//   same vocabulary against each lesson's title and declared concepts (3×) and its focus, in
+//   learn/curriculum.json (tracks → units → lessons).
 // - concepts(...): one or two concepts to explain on a paper's page, each with a plain definition
 //   and its best lesson.
 
@@ -174,17 +174,6 @@ function lessonConcepts(curriculum) {
   return list;
 }
 const publicLesson = ({ w: _w, n: _n, ...rest }) => rest;
-
-/** The core curriculum (learn/course.json) in the shape the matchers read: one track of units, each lesson's focus its question and objective. */
-const courseCache = new WeakMap();
-export function courseCurriculum(course) {
-  let c = courseCache.get(course);
-  if (!c) {
-    c = { tracks: [{ id: "core", units: course.units.map((u) => ({ id: u.id, lessons: u.lessons.map((l) => ({ id: l.id, title: l.title, focus: `${l.question} ${l.objective}`, concepts: l.concepts })) })) }] };
-    courseCache.set(course, c);
-  }
-  return c;
-}
 
 /**
  * The syllabus lessons that best explain a text ({ title, body } or a string): [{ id, title, track,

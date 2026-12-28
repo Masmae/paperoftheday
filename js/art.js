@@ -27,6 +27,12 @@ const ICONS = {
   cross: `<path ${STROKE} stroke-width="2.4" d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>`,
   down: `<path ${STROKE} stroke-width="2.2" d="M12 4.5v15M5.5 13l6.5 6.5 6.5-6.5"/>`,
   warn: `<g ${STROKE}><path d="M12 3.5L2.5 20h19z"/><path d="M12 10v4.5"/></g><circle fill="currentColor" cx="12" cy="17.3" r="1.1"/>`,
+  plus: `<path ${STROKE} stroke-width="2.2" d="M12 5v14M5 12h14"/>`,
+  pause: `<g fill="currentColor"><rect x="6.5" y="5" width="4" height="14" rx="1.2"/><rect x="13.5" y="5" width="4" height="14" rx="1.2"/></g>`,
+  rewind: `<path ${STROKE} stroke-width="2" d="M11 7l-5 5 5 5M18 7l-5 5 5 5"/>`,
+  forward: `<path ${STROKE} stroke-width="2" d="M6 7l5 5-5 5M13 7l5 5-5 5"/>`,
+  headphones: `<g ${STROKE}><path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3.5" y="14" width="4.5" height="6.5" rx="1.6"/><rect x="16" y="14" width="4.5" height="6.5" rx="1.6"/></g>`,
+  bulb: `<g ${STROKE}><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.6 10.8c.7.5 1.1 1.3 1.1 2.2h5c0-.9.4-1.7 1.1-2.2A6 6 0 0 0 12 3z"/></g>`,
 };
 /** An icon from the set, sized by CSS (1em by default). */
 export const icon = (name, cls = "") => svg("0 0 24 24", ICONS[name], `icon ${cls}`.trim());

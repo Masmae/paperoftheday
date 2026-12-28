@@ -6,7 +6,7 @@ One app, three visual worlds, each used where it fits. They share the same token
 |---|---|---|
 | **Issue** | Today's cover, any day's cover, the Library | Every morning is a new issue of a journal: a full-colour cover in the weekday's ink, with an issue number. The Library lists back issues as small covers. |
 | **Figure** | The paper reader (summary, evidence, key figure, abstract), "Also worth a look", Watching papers, Settings → Daily run | The page is set like a scientific figure. The summary's parts are lettered panels (a, b, c…) with an axis bracket. A paper's key figure sits under a figure rule with its caption and credit. The day's candidates appear as a viridis strip plot. Watching rules are coloured like a plot legend. The sources are a bar chart. |
-| **Stain** | Learn, the morning session, journal club, and Understand this paper | Learning is a teaching slide: the session card on Today carries a frosted label (the session and unit) and a stained H&E specimen. Steps are labelled in eosin mono caps; skill states are chips (Introduced saffron, Practicing pink, Understood hematoxylin wash, Retained solid hematoxylin). |
+| **Stain** | Learn, a lesson, the Notebook, Continue on Today, and Understand this paper | Learning wears eosin and hematoxylin: the Continue line is an eosin wash, a lesson's landmark experiment sits on a hematoxylin wash, progress and read marks are hematoxylin, and the "What this means for models" section opens under a 2px ink rule. A lesson reads like a chapter: Literata at 18px, section headings in Bricolage. |
 
 The specimens are drawn per lesson from a seed and are decorative. Lesson diagrams are never decorative: they are hand-made templates (tappable flow, bars, tables) filled with validated data, or plots of real data from `data/datasets/` with a provenance line and a data table. The strip plot's x is the real rank and its count is the real number of candidates; the y position is jitter.
 
@@ -24,7 +24,7 @@ Each section sets `--accent` (see the `body[data-section]` rules in `style.css`)
 |---|---|
 | Today, a day's cover, Library | `--day`: the weekday's ink, tuned for text on the ground |
 | Also worth a look, Watching (and its papers), Settings | `--teal` (Figure) |
-| Learn | `--eosin-text` (Stain) |
+| Learn, Notebook | `--eosin-text` (Stain) |
 
 ### Tokens
 
@@ -65,7 +65,7 @@ All new parts are built from the tokens above and work in both themes. The paper
 | Component | Where | Notes |
 |---|---|---|
 | Source line (`.src-line`) | First line of the reader | "AI summary · from the bioRxiv full text · 3 min read", or "Authors' abstract · 2 min read" with a quiet reason in `--ink-3`. Reading time is for the summary or the abstract, never the paper. |
-| Reader order | Paper pages | Takeaway (panel a) → Strongest result with its caveat (panel b), or the abstract at once when there's no summary → actions (Read the paper, Save, Mark read, Add takeaway) → key figure → Understand this paper → the evidence → folds (Full summary, Abstract) → topics → Your notes → Finished? row → Share, cite and listen → more papers. |
+| Reader order | Paper pages | One flowing article: Takeaway (panel a) → Strongest evidence with its main limitation (panel b), or the abstract at once when there's no summary → actions (Read the paper, Save, Listen, Idea) → the summary in order (question, what they did, what they found, why it matters) → key figure → Understand this paper → folds (The evidence in detail with a critical question, Authors' abstract) → topics → Your notes → Finished? row → Share and cite → more papers. |
 | Fold (`details.fold`) | Full summary, Abstract, tools, How this paper was picked, Connect GitHub | A 52px row between rules, "Show"/"Hide" in the accent. |
 | Evidence (`.evidence dl`) | Reader | Two columns (label in display 13.5px, value in Literata); stacked under 520px. |
 | Key figure (`.key-figure`) | Reader | Under a 1.5px ink rule. The image is a button that opens a full-screen `dialog.zoom` (fit or actual size, pinch to zoom). Caption folds; credit and licence in 12.5px `--ink-3`. A figure that can't be shown is a link in a `--ground-2` box. |
@@ -73,14 +73,16 @@ All new parts are built from the tokens above and work in both themes. The paper
 | Your notes (`.notes`) | Reader, lessons | A one-line takeaway field and the highlights list (quotes with a 3px accent bar). Highlighted text is `mark.hl` (accent at 22%). The floating Highlight pill (`.hl-btn`) appears above the tab bar while text is selected. |
 | Finished row (`.done-row`) | End of a paper | "Finished with this paper?" and the Mark read toggle. |
 | Toast (`.toast`) | Anywhere | Ink pill above the tab bar, rises 12px and fades; also read to screen readers. |
-| Wide segmented control (`.segmented.wide`) | Library (Saved · History · All papers), Watching (New · All) | Full width, equal segments, so nothing scrolls sideways. |
+| Wide segmented control (`.segmented.wide`) | Learn (Biology · AI), Library (Saved · All papers · Watching), Notebook (Ideas · Notes & highlights) | Full width, equal segments, so nothing scrolls sideways. Library's segments are links (`aria-current`). |
 | Filter chips (`.chips.facets`) | Library | Toggle chips that combine and wrap. |
-| This week row (`.week-row`) and stats (`.stat`) | Library, This week | Accent wash row; four stat tiles with an 800-weight number. No streaks. |
 | Inbox row (`.item.watch`) | Watching | The paper opens in the reader; Save (star) and Dismiss (×) are 44px icon buttons on the row; dismissed rows fade. |
-| Session card (`.session-card`) | Today | Stain slide label and specimen, the lesson's question, Start or Resume, what it contains, and the length (5/12/20). |
-| Session (`.sess-bar`, `.stage`, `.step-nav`) | #/session | A sticky progress bar with Close; one step at a time; Back and Continue (Continue waits for an answer on interactive steps). |
-| Teaching blocks (`.block`, `.wstep`, `.q`) | Sessions, lesson pages, Reference | Explanations carry a status label (Established, Modeling assumption, Empirical finding, Open question) and tappable terms; worked steps reveal one at a time; faded examples take typed numbers; code drawers show only code that ran. |
-| Reading depth (`.segmented.depth`) | Reader | Understand (1 min), Evaluate (3 min), Investigate; remembered. Evaluate adds the evidence challenge card. |
+| Today paper (`.today-paper`) | Today | The day's paper first: kicker, title, takeaway, one line on why it matters, then Read summary (with minutes), Listen and Save. |
+| Continue (`.continue`) | Today, Learn, end of a lesson | One eosin-wash row: "Continue Biology", the lesson title, its unit and minutes. Only one per screen. |
+| Unit rows (`.unit-row`, `.unit-bar`) | Learn | Mono unit number, title, counts, and a thin hematoxylin bar for read lessons. |
+| Chapter (`.chapter`, `.sec-h`, `.experiment`, `.chap-models`, `.tool`, `.idea`) | A lesson | Hook as a large lede; sections with Bricolage headings; the landmark experiment as a hematoxylin-wash figure (Question, What they did, What they saw, Why it matters); questions inside the text; the models section under an ink rule with tool cards ("Where it breaks" in `--bad`); idea seeds as outlined cards with Save to Notebook. |
+| Listen panel (`.listen-panel`, `.player`) | Reader | Summary / Full paper / Abstract; a player with position bar, back and ahead 5 sentences, play/pause (a filled circle), speed and stop. Full paper says whose text and which licence, or why it isn't available. |
+| Notebook (`.nb-new`, `.idea-row`, `.idea-edit`) | Notebook | A capture box at the top; ideas as reading-face text that opens in place into the three research questions and tags. |
+| Teaching blocks (`.block`, `.wstep`, `.q`) | Methods notes, archived reference topics | The December 2026 format, kept for its lessons: status labels, worked and faded examples, code drawers that show only code that ran. |
 
 ## Type
 

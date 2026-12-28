@@ -107,23 +107,6 @@ test("a journal-club session needs its five steps and the reader's evidence chal
   assert.ok(validateClub(C).errors.some((e) => e.startsWith("challenge")));
 });
 
-test("the real course file is consistent: 12 units of 8, known skills, known prerequisites, a pilot of 8", () => {
-  const real = JSON.parse(readFileSync(new URL("../learn/course.json", import.meta.url), "utf8"));
-  assert.equal(real.units.length, 12);
-  for (const u of real.units) assert.equal(u.lessons.length, 8, u.id);
-  const ids = new Set(real.units.flatMap((u) => u.lessons.map((l) => l.id)));
-  const skills = new Set(real.skills.map((s) => s.id));
-  assert.equal(ids.size, 96);
-  for (const l of real.units.flatMap((u) => u.lessons)) {
-    for (const k of ["title", "question", "objective"]) assert.ok(l[k]?.length > 10, `${l.id}.${k}`);
-    for (const s of l.skills) assert.ok(skills.has(s), `${l.id}: ${s}`);
-    for (const p of l.prerequisites) assert.ok(ids.has(p), `${l.id}: ${p}`);
-  }
-  assert.equal(real.pilot.length, 8);
-  for (const id of real.pilot) assert.ok(ids.has(id));
-  assert.ok(real.skills.every((s) => real.areas.some((a) => a.id === s.area)));
-});
-
 test("word overlap finds a reworded copy but not a different question", () => {
   assert.ok(overlap("What does total-count normalization discard?", "What does total count normalization discard") > 0.7);
   assert.ok(overlap("What does total-count normalization discard?", "Which split tests new patients?") < 0.2);

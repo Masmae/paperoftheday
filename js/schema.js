@@ -1,9 +1,11 @@
-// The lesson format (no DOM): validators for core lessons, reference topics and journal-club
-// sessions. Shared by the writer (scripts/lessons.mjs publishes only what passes), the tests and
-// the app (which refuses a file that doesn't validate rather than drawing half a lesson).
+// The lesson formats (no DOM). Shared by the writer (scripts/lessons.mjs publishes only what
+// passes), the tests and the app (which refuses a file that doesn't validate rather than drawing
+// half a lesson).
 //
-// validateLesson(L, { course, sources }) → { errors: [string], warnings: [string] }
-// See learn/FORMAT.md for the fields.
+// validateChapter(C, { curriculum, sources }) → { errors, warnings }: a lesson of learn/curriculum.json
+//   (schema 2), a short chapter for a model builder. See the comment above validateChapter.
+// validateLesson / validateReference / validateClub: the archived formats of December 2026 (Methods
+//   notes in data/methods/, reference topics, journal clubs), still read by the app.
 
 export const SCHEMA = 1;
 export const TEMPLATES = ["flow", "bars", "table", "scatter", "histogram"];
@@ -15,7 +17,7 @@ export const STATUS = ["established", "assumption", "empirical", "open"];
 
 const str = (x) => typeof x === "string" && x.trim().length > 0;
 const num = (x) => typeof x === "number" && Number.isFinite(x);
-const words = (s) => String(s ?? "").split(/\s+/).filter(Boolean).length;
+const words = (s) => String(s ?? "").replace(/\$\$[\s\S]*?\$\$/g, " x ").split(/\s+/).filter(Boolean).length;
 const norm = (s) => String(s ?? "").toLowerCase().replace(/\$[^$]*\$/g, " ").replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter((w) => w.length > 2);
 /** Word overlap of two texts (Jaccard over words of 3+ letters). */
 export function overlap(a, b) {
@@ -37,15 +39,16 @@ let SOURCE_IDS = null;
 export const setSourceIds = (ids) => { SOURCE_IDS = ids ? new RegExp(`\\b(${[...ids].map((x) => x.replace(/[-]/g, "\\-")).join("|")})\\b`) : null; };
 
 /** Text a learner reads: no headings, no placeholders, balanced math, no source ids. */
-function textIssues(s, where, out) {
+export function textIssues(s, where, out) {
   if (SOURCE_IDS?.test(s)) out.push(`${where}: a source id in the text (${s.match(SOURCE_IDS)[0]}); name the study in words (Squair et al. 2021) or leave it to the sources list`);
   if (/^#{1,6} /m.test(s)) out.push(`${where}: no markdown headings in text`);
   if (/\b(TODO|TBD|lorem ipsum|\[citation needed\])\b/i.test(s)) out.push(`${where}: placeholder text`);
   const dollars = (String(s).replace(/\\\$/g, "").replace(/\$\$/g, "").match(/\$/g) ?? []).length;
   if (dollars % 2) out.push(`${where}: unbalanced $ math delimiters`);
+  if (((String(s).match(/\$\$/g) ?? []).length) % 2) out.push(`${where}: unbalanced $$ display math`);
 }
 
-function checkChoice(c, where, e, w, { needFeedback = true } = {}) {
+export function checkChoice(c, where, e, w, { needFeedback = true } = {}) {
   if (!c || typeof c !== "object") { e.push(`${where}: missing`); return; }
   if (!str(c.prompt)) e.push(`${where}.prompt: missing`);
   if (!Array.isArray(c.choices) || c.choices.length < 2 || c.choices.length > 5 || !c.choices.every(str)) e.push(`${where}.choices: 2–5 non-empty choices`);
@@ -69,7 +72,7 @@ function checkTable(t, where, e) {
     e.push(`${where}.rows: rows of ${t.columns.length} cells (text or numbers)`);
 }
 
-function checkDiagram(b, where, e) {
+export function checkDiagram(b, where, e) {
   if (!TEMPLATES.includes(b.template)) { e.push(`${where}.template: one of ${TEMPLATES.join(", ")}`); return; }
   if (!str(b.caption)) e.push(`${where}.caption: missing`);
   if (!str(b.alt)) e.push(`${where}.alt: missing (a text alternative)`);
@@ -146,7 +149,7 @@ function checkBlock(b, where, e, w) {
   }
 }
 
-function checkSources(list, where, e, catalog) {
+export function checkSources(list, where, e, catalog) {
   if (!Array.isArray(list) || !list.length) { e.push(`${where}: at least 1 source`); return; }
   list.forEach((s, i) => {
     if (!str(s?.id) || !str(s?.title) || !/^https?:\/\//.test(s?.url ?? "")) e.push(`${where}[${i}]: id, title and an http(s) url`);
@@ -155,7 +158,7 @@ function checkSources(list, where, e, catalog) {
   });
 }
 
-function checkGlossary(list, where, e, min) {
+export function checkGlossary(list, where, e, min) {
   if (!Array.isArray(list) || list.length < min || !list.every((g) => str(g?.term) && str(g?.definition))) e.push(`${where}: at least ${min} terms with definitions`);
 }
 
@@ -188,7 +191,7 @@ function checkReviewItems(items, L, e, w, inlinePrompts) {
     if (str(items[i]?.prompt) && overlap(items[i].prompt, items[j]?.prompt) > 0.8) w.push(`reviewItems[${i}] and [${j}] are nearly the same question`);
 }
 
-/** Validates a core lesson. `course` (learn/course.json) and `sources` (learn/sources.json) make the checks stricter. */
+/** Validates a lesson of the December 2026 course (now a Methods note). `course` (learn/archive/course.json) and `sources` (learn/sources.json) make the checks stricter. */
 export function validateLesson(L, { course = null, sources = null } = {}) {
   const e = [], w = [];
   if (!L || typeof L !== "object") return { errors: ["not an object"], warnings: [] };
@@ -197,7 +200,7 @@ export function validateLesson(L, { course = null, sources = null } = {}) {
   if (!Number.isInteger(L.version) || L.version < 1) e.push("version: a positive integer");
   if (!Number.isInteger(L.minutes) || L.minutes < 4 || L.minutes > 15) e.push("minutes: 4–15");
   const spec = course?.units?.flatMap((u) => u.lessons).find((l) => l.id === L.id);
-  if (course && !spec) e.push(`id: ${L.id} isn't in learn/course.json`);
+  if (course && !spec) e.push(`id: ${L.id} isn't in the course`);
   const skills = new Set(course?.skills?.map((s) => s.id) ?? []);
   if (!Array.isArray(L.skills) || !L.skills.length) e.push("skills: at least 1");
   else if (course) {
@@ -260,6 +263,177 @@ export function validateLesson(L, { course = null, sources = null } = {}) {
   checkSources(L.sources, "sources", e, sources);
   if (L.paperLinks != null && (!Array.isArray(L.paperLinks) || !L.paperLinks.every((p) => str(p?.concept) && str(p?.evidenceQuestion)))) e.push("paperLinks: concept and evidenceQuestion");
   if (!Array.isArray(L.paperLinks) || !L.paperLinks.length) e.push("paperLinks: at least 1 evidence question to ask of a paper");
+  return { errors: e, warnings: w };
+}
+
+// ---------------------------------------------------------------- chapters (schema 2)
+
+export const CHAPTER = 2;
+export const CHAPTER_TEMPLATES = ["flow", "bars", "table"];
+export const SOURCE_ROLES = ["textbook", "landmark", "review", "frontier", "resource"];
+export const QUIZ_KINDS = ["recall", "apply", "transfer"];
+const CHAPTER_BLOCKS = ["text", "diagram", "check", "experiment", "code"];
+
+/** Words a learner reads in a chapter: the narrative (hook, text, experiments) and the whole. */
+export function chapterWords(C) {
+  const blocks = (C?.sections ?? []).flatMap((s) => s?.blocks ?? []);
+  const narrative = words(C?.hook) + blocks.reduce((n, b) => n + (b?.type === "text" ? words(b.text)
+    : b?.type === "experiment" ? words([b.question, b.design, b.result, b.logic].join(" ")) : 0), 0);
+  const m = C?.models ?? {};
+  const models = words(m.process) + words(m.design) + (m.biases ?? []).reduce((n, x) => n + words(`${x?.name} ${x?.why}`), 0)
+    + (m.tools ?? []).reduce((n, x) => n + words(`${x?.name} ${x?.how} ${x?.breaks}`), 0);
+  const ideas = (C?.ideas ?? []).reduce((n, x) => n + words(`${x?.title} ${x?.idea} ${x?.test} ${x?.risk ?? ""}`), 0);
+  return { narrative, models, ideas, total: narrative + models + ideas };
+}
+
+/** Reading time: about 190 words a minute for dense text, plus half a minute per question in the text; 8–15. */
+export const chapterMinutes = (C) => {
+  const checks = (C?.sections ?? []).flatMap((s) => s?.blocks ?? []).filter((b) => b?.type === "check").length;
+  return Math.max(8, Math.min(15, Math.round(chapterWords(C).total / 190 + checks * 0.5)));
+};
+
+function checkChapterDiagram(b, where, e, sourceIds) {
+  if (!CHAPTER_TEMPLATES.includes(b.template)) { e.push(`${where}.template: one of ${CHAPTER_TEMPLATES.join(", ")}`); return; }
+  checkDiagram(b, where, e);
+  if (b.template === "table") {
+    const d = b.data ?? {};
+    if (d.source != null) e.push(`${where}.data.source: in a chapter, give "sourceId" (a source of this lesson) for quoted numbers, or "illustrative": true`);
+    if (d.illustrative !== true && !sourceIds.has(d.sourceId)) e.push(`${where}.data: numbers are "illustrative": true, or quoted from a source of this lesson ("sourceId")`);
+  }
+  if (b.template === "bars" && b.data?.illustrative !== true && !sourceIds.has(b.data?.sourceId)) e.push(`${where}.data: bars are "illustrative": true, or quoted from a source of this lesson ("sourceId")`);
+}
+
+/**
+ * Validates a chapter (schema 2). The fields:
+ *   id, version, track ("bio"|"ml"), unit, title, minutes (8–15), question, hook
+ *   sections [{ heading, blocks }] (3–7); blocks: text { text } · diagram { template flow|bars|table, data, caption, alt }
+ *     · check { kind predict|concept, prompt, choices, answer, feedbackByChoice, misconception? } (2–3 in all)
+ *     · experiment { title, source, question, design, result, logic } (at least 1: the landmark experiment or paper)
+ *     · code { language: "python", source, explain?, note } (optional)
+ *   models { process, biases [{ name, why }] 2–5, tools [{ name, how, breaks }] 2–4, design }: what this means for models
+ *   ideas [{ title, idea, test, risk? }] 2–3: open problems and idea seeds, each with the data or test that would show it works
+ *   recap [3–5] · quiz [3–5 choice questions with kind recall|apply|transfer] · reviewItems [4–6, ids "<id>:r<n>"]
+ *   glossary [{ term, definition }] 3–12 · sources [{ id, title, url, locator, role }] (verified catalogue ids)
+ * `curriculum` (learn/curriculum.json plus extras) and `sources` (learn/sources.json as a Map) make it stricter.
+ */
+export function validateChapter(C, { curriculum = null, sources = null } = {}) {
+  const e = [], w = [];
+  if (!C || typeof C !== "object") return { errors: ["not an object"], warnings: [] };
+  if (C.schema !== CHAPTER) e.push(`schema: ${CHAPTER}`);
+  if (C.kind !== "chapter") e.push('kind: "chapter"');
+  for (const k of ["id", "title", "question", "hook", "unit"]) if (!str(C[k])) e.push(`${k}: missing`);
+  if (!["bio", "ml"].includes(C.track)) e.push('track: "bio" or "ml"');
+  if (!Number.isInteger(C.version) || C.version < 1) e.push("version: a positive integer");
+  if (!Number.isInteger(C.minutes) || C.minutes < 8 || C.minutes > 15) e.push("minutes: 8–15");
+  if (curriculum) {
+    const t = curriculum.tracks?.find((x) => x.id === C.track);
+    const u = t?.units?.find((x) => x.id === C.unit);
+    if (!u) e.push(`unit: ${C.unit} isn't a ${C.track} unit of the curriculum`);
+    else if (!u.lessons.some((l) => l.id === C.id)) e.push(`id: ${C.id} isn't a lesson of ${C.unit}`);
+  }
+  if (str(C.hook)) textIssues(C.hook, "hook", e);
+  if (str(C.question)) textIssues(C.question, "question", e);
+
+  const sourceIds = new Set((Array.isArray(C.sources) ? C.sources : []).map((s) => s?.id).filter(Boolean));
+  const sections = Array.isArray(C.sections) ? C.sections : [];
+  if (sections.length < 3 || sections.length > 7) e.push("sections: 3–7");
+  let checks = 0, experiments = 0;
+  const inlinePrompts = [];
+  sections.forEach((s, i) => {
+    const where = `sections[${i}]`;
+    if (!str(s?.heading)) e.push(`${where}.heading: missing`);
+    else if (s.heading.length > 90) e.push(`${where}.heading: under 90 characters`);
+    const blocks = Array.isArray(s?.blocks) ? s.blocks : [];
+    if (!blocks.length) e.push(`${where}.blocks: missing`);
+    if (!blocks.some((b) => b?.type === "text")) e.push(`${where}: at least one text block`);
+    blocks.forEach((b, j) => {
+      const at = `${where}.blocks[${j}]`;
+      if (!CHAPTER_BLOCKS.includes(b?.type)) { e.push(`${at}.type: one of ${CHAPTER_BLOCKS.join(", ")}`); return; }
+      if (b.type === "text") { if (!str(b.text)) e.push(`${at}.text: missing`); else textIssues(b.text, `${at}.text`, e); }
+      else if (b.type === "diagram") checkChapterDiagram(b, at, e, sourceIds);
+      else if (b.type === "check") {
+        checks++;
+        if (!["predict", "concept"].includes(b.kind)) e.push(`${at}.kind: "predict" or "concept"`);
+        checkChoice(b, at, e, w);
+        if (Array.isArray(b.choices) && b.choices.length < 3) e.push(`${at}.choices: 3–4`);
+        if (str(b.prompt)) inlinePrompts.push(b.prompt);
+      } else if (b.type === "experiment") {
+        experiments++;
+        for (const k of ["title", "question", "design", "result", "logic"]) { if (!str(b[k])) e.push(`${at}.${k}: missing`); else textIssues(b[k], `${at}.${k}`, e); }
+        if (!sourceIds.has(b.source)) e.push(`${at}.source: one of this lesson's sources (the paper the experiment comes from)`);
+      } else if (b.type === "code") {
+        if (b.language !== "python") e.push(`${at}.language: python`);
+        if (!str(b.source) || b.source.length > 1800) e.push(`${at}.source: 1–1800 characters`);
+        if (!str(b.note)) e.push(`${at}.note: what the code shows and what it assumes`);
+        if (b.explain != null && (!Array.isArray(b.explain) || !b.explain.every(str))) e.push(`${at}.explain: a list of notes`);
+      }
+    });
+  });
+  if (checks < 2 || checks > 3) e.push(`sections: ${checks} checks in the text (2–3)`);
+  if (!experiments) e.push("sections: at least 1 experiment block (the landmark experiment or paper, with its logic)");
+
+  // What this means for models.
+  const m = C.models;
+  if (!m || typeof m !== "object") e.push("models: missing");
+  else {
+    for (const k of ["process", "design"]) { if (!str(m[k])) e.push(`models.${k}: missing`); else textIssues(m[k], `models.${k}`, e); }
+    if (!Array.isArray(m.biases) || m.biases.length < 2 || m.biases.length > 5 || !m.biases.every((x) => str(x?.name) && str(x?.why))) e.push("models.biases: 2–5 { name, why }");
+    if (!Array.isArray(m.tools) || m.tools.length < 2 || m.tools.length > 4 || !m.tools.every((x) => str(x?.name) && str(x?.how) && str(x?.breaks))) e.push("models.tools: 2–4 { name, how, breaks }");
+    for (const [k, list] of [["biases", m.biases], ["tools", m.tools]]) (Array.isArray(list) ? list : []).forEach((x, i) => Object.entries(x ?? {}).forEach(([f, v]) => str(v) && textIssues(v, `models.${k}[${i}].${f}`, e)));
+  }
+
+  // Open problems and idea seeds.
+  if (!Array.isArray(C.ideas) || C.ideas.length < 2 || C.ideas.length > 3) e.push("ideas: 2–3");
+  else C.ideas.forEach((x, i) => {
+    for (const k of ["title", "idea", "test"]) { if (!str(x?.[k])) e.push(`ideas[${i}].${k}: missing`); else textIssues(x[k], `ideas[${i}].${k}`, e); }
+    if (x?.risk != null && !str(x.risk)) e.push(`ideas[${i}].risk: text or absent`);
+  });
+
+  // Recap, quiz and spaced review.
+  if (!Array.isArray(C.recap) || C.recap.length < 3 || C.recap.length > 5 || !C.recap.every(str)) e.push("recap: 3–5 takeaways");
+  else C.recap.forEach((x, i) => textIssues(x, `recap[${i}]`, e));
+  const quiz = Array.isArray(C.quiz) ? C.quiz : [];
+  if (quiz.length < 3 || quiz.length > 5) e.push("quiz: 3–5 questions");
+  quiz.forEach((q, i) => {
+    checkChoice(q, `quiz[${i}]`, e, w);
+    if (!QUIZ_KINDS.includes(q?.kind)) e.push(`quiz[${i}].kind: one of ${QUIZ_KINDS.join(", ")}`);
+    for (const p of inlinePrompts) if (str(q?.prompt) && overlap(q.prompt, p) > 0.7) e.push(`quiz[${i}]: repeats a check from the text`);
+  });
+  if (quiz.length && !quiz.some((q) => q?.kind === "transfer" || q?.kind === "apply")) e.push("quiz: at least one apply or transfer question (an unfamiliar case)");
+  const items = Array.isArray(C.reviewItems) ? C.reviewItems : [];
+  if (items.length < 4 || items.length > 6) e.push("reviewItems: 4–6");
+  const ids = new Set();
+  items.forEach((it, i) => {
+    const where = `reviewItems[${i}]`;
+    if (!str(it?.id) || !it.id.startsWith(`${C.id}:`)) e.push(`${where}.id: "${C.id}:<name>"`);
+    else if (ids.has(it.id)) e.push(`${where}.id: duplicate`);
+    ids.add(it?.id);
+    if (!KINDS.includes(it?.kind)) e.push(`${where}.kind: one of ${KINDS.join(", ")}`);
+    if (it?.choices) checkChoice(it, where, e, w);
+    else {
+      if (!str(it?.prompt)) e.push(`${where}.prompt: missing`); else textIssues(it.prompt, `${where}.prompt`, e);
+      if (!str(it?.answer)) e.push(`${where}.answer: missing (open items reveal a reference answer)`);
+    }
+    if (!str(it?.explanation)) e.push(`${where}.explanation: missing`);
+    for (const p of [...inlinePrompts, ...quiz.map((q) => q?.prompt).filter(str)]) if (str(it?.prompt) && overlap(it.prompt, p) > 0.7) e.push(`${where}: repeats a question from the lesson; review prompts must be new`);
+  });
+  if (items.length && new Set(items.map((it) => it?.kind)).size < 2) e.push("reviewItems: at least 2 kinds");
+
+  checkGlossary(C.glossary, "glossary", e, 3);
+  if (Array.isArray(C.glossary) && C.glossary.length > 12) e.push("glossary: at most 12 terms");
+  checkSources(C.sources, "sources", e, sources);
+  if (Array.isArray(C.sources)) {
+    C.sources.forEach((s, i) => { if (!SOURCE_ROLES.includes(s?.role)) e.push(`sources[${i}].role: one of ${SOURCE_ROLES.join(", ")}`); });
+    if (C.sources.length < 2) e.push("sources: at least 2");
+    if (!C.sources.some((s) => ["landmark", "review", "frontier"].includes(s?.role))) e.push("sources: at least one landmark paper, review or frontier paper");
+  }
+  if (C.related != null && (!Array.isArray(C.related) || !C.related.every(str))) e.push("related: a list of lesson ids");
+
+  const n = chapterWords(C);
+  if (n.narrative < 900 || n.narrative > 2400) e.push(`words: ${n.narrative} words of narrative (hook, text, experiments; 900–2400)`);
+  if (n.models < 220) e.push(`words: ${n.models} words in "What this means for models" (at least 220)`);
+  if (n.total > 3400) e.push(`words: ${n.total} in all (at most 3400; 8–15 minutes)`);
+  if (Number.isInteger(C.minutes) && Math.abs(C.minutes - chapterMinutes(C)) > 2) w.push(`minutes: ${C.minutes}, but the text reads in about ${chapterMinutes(C)}`);
   return { errors: e, warnings: w };
 }
 

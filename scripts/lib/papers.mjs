@@ -8,6 +8,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { normalizeSummary, trimForSummary } from "./pick.mjs";
 import { tidyAll } from "../../js/math.js";
+import { redact } from "../../js/redact.js";
+export { redact };
+import { jatsSections, htmlSections } from "./listen.mjs";
 import { jatsFigures, jatsLicense, biorxivImage, pmcImage, arxivFigures, arxivLicense, licenseFrom, chooseFigure, figureRecord } from "./figure.mjs";
 
 // Gemini through its OpenAI-compatible endpoint, with a key from Google AI Studio (GEMINI_API_KEY).
@@ -19,6 +22,29 @@ const AI_MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models";
 // summaries (up to ~15 a day) go to Flash-Lite first, which has the larger daily allowance.
 export const CURATOR_MODELS = ["gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite"];
 export const SUMMARY_MODELS = ["gemini-3.5-flash-lite", "gemini-3.6-flash"];
+// The strongest models first (newest free-tier Gemini models, then the Flash models). Used for the
+// lessons' scientific review and for drafting important lessons; Flash-Lite does the bulk work.
+export const STRONG_MODELS = ["gemini-helium", "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash"];
+export const LITE_MODELS = ["gemini-3.5-flash-lite"];
+// OpenCode Go (optional, OPENCODE_API_KEY): models named "opencode/<model>", e.g. "opencode/glm-5.3",
+// "opencode/kimi-k3.1-pro", "opencode/gemini-4-argon". Listed in OPENCODE_MODELS (comma-separated)
+// they join the end of the strong list.
+export const OPENCODE_KEY_NAME = "OPENCODE_API_KEY";
+export const opencodeModels = () => (process.env[OPENCODE_KEY_NAME] ? (process.env.OPENCODE_MODELS ?? "opencode/glm-5.3,opencode/kimi-k3.1-pro,opencode/gemini-4-argon").split(",").map((x) => x.trim()).filter(Boolean) : []);
+const SESSION = `potd-${process.env.GITHUB_RUN_ID ?? Date.now().toString(36)}`;
+
+/**
+ * Where a model is served: an OpenAI-compatible chat endpoint, its key and extra headers. Gemini
+ * models go to Google's endpoint with GEMINI_API_KEY; "opencode/…" models to OpenCode
+ * (OPENCODE_BASE_URL, default https://opencode.ai/zen/go/v1) with OPENCODE_API_KEY and the session header.
+ */
+export function providerFor(model) {
+  if (model.startsWith("opencode/")) {
+    return { url: `${(process.env.OPENCODE_BASE_URL || "https://opencode.ai/zen/go/v1").replace(/\/$/, "")}/chat/completions`, key: process.env[OPENCODE_KEY_NAME], keyName: OPENCODE_KEY_NAME,
+      model: model.slice("opencode/".length), headers: { "x-opencode-session": SESSION }, gemini: false };
+  }
+  return { url: AI_URL, key: aiKey(), keyName: AI_KEY_NAME, model, headers: {}, gemini: true };
+}
 const UA = "paperoftheday/1.0 (+https://github.com/Masmae/paperoftheday)";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const why = (e) => (e.name === "TimeoutError" ? "timed out" : e.cause?.code ?? e.message);
@@ -57,7 +83,7 @@ export async function mapLimit(items, limit, fn, fallback = null) {
 
 export const aiHeaders = (key) => ({ Authorization: `Bearer ${key}`, "Content-Type": "application/json", "User-Agent": UA });
 /** Gemini errors come as { error } or [{ error }]. */
-export const apiError = (data) => (Array.isArray(data) ? data[0] : data)?.error?.message ?? data?.message ?? "";
+export const apiError = (data) => redact((Array.isArray(data) ? data[0] : data)?.error?.message ?? data?.message ?? "");
 
 // Models that timed out, don't exist or are out of quota in this run: later calls skip them
 // instead of waiting minutes for the same failure.
@@ -69,21 +95,21 @@ export const setRequestHook = (fn) => { onRequest = fn; };
 
 /** One chat completion. Throws with the API's own message (e.g. "429 Resource has been exhausted"). */
 export async function chat(model, messages, { maxTokens = 8000, timeout = 4 * 60 * 1000, effort = "low" } = {}) {
-  const key = aiKey();
-  if (!key) throw new Error(`${AI_KEY_NAME} isn't set`);
+  const pv = providerFor(model);
+  if (!pv.key) throw new Error(`${pv.keyName} isn't set`);
   if (deadModels.has(model)) throw new Error("skipped: it failed earlier in this run");
   let res, data;
   for (let attempt = 1; ; attempt++) {
     onRequest?.(model);
     try {
-      res = await fetch(AI_URL, {
-        method: "POST", headers: aiHeaders(key),
-        body: JSON.stringify({ model, max_tokens: maxTokens, reasoning_effort: effort, response_format: { type: "json_object" }, messages }),
+      res = await fetch(pv.url, {
+        method: "POST", headers: { ...aiHeaders(pv.key), ...pv.headers },
+        body: JSON.stringify({ model: pv.model, max_tokens: maxTokens, ...(pv.gemini ? { reasoning_effort: effort } : {}), response_format: { type: "json_object" }, messages }),
         signal: AbortSignal.timeout(timeout),
       });
     } catch (e) {
       if (e.name === "TimeoutError") deadModels.add(model);
-      throw new Error(`request failed: ${why(e)}`);
+      throw new Error(redact(`request failed: ${why(e)}`));
     }
     data = await res.json().catch(() => ({}));
     // 429: a per-minute limit passes within a minute, so wait and retry; a per-day limit lasts until
@@ -97,7 +123,7 @@ export async function chat(model, messages, { maxTokens = 8000, timeout = 4 * 60
   if (!res.ok) {
     if ([404, 429].includes(res.status)) deadModels.add(model);
     if (res.status === 429 && /PerDay/i.test(JSON.stringify(data))) throw new Error(`429 daily quota used up for ${model}`);
-    throw new Error(`${res.status} ${apiError(data) || res.statusText || ""}`.trim());
+    throw new Error(redact(`${res.status} ${apiError(data) || res.statusText || ""}`.trim()));
   }
   const text = data.choices?.[0]?.message?.content ?? "";
   if (!text.includes("{")) throw new Error(`no answer (finish: ${data.choices?.[0]?.finish_reason ?? "?"}, ${text.length} chars)`);
@@ -163,12 +189,14 @@ function fromBiorxivJats(doc, url, name, apiLicense, link) {
     text: doc.text, source: `${name} full text`, link,
     figures: jatsFigures(doc.xml, (fig) => biorxivImage(url, fig.hwpId)),
     license: jatsLicense(doc.xml) ?? licenseFrom(apiLicense),
+    sections: jatsSections(doc.xml),
   };
 }
 
 /**
  * Open full text when available: bioRxiv/medRxiv (XML, else PDF), arXiv (HTML, else PDF), or Europe
- * PMC open access. Returns { text, source, figures?, license?, link? } or null; figures come only
+ * PMC open access. Returns { text, source, figures?, license?, link?, sections? } or null (sections: the
+ * structured text for Listen, see listen.mjs); figures come only
  * from the structured sources (XML/HTML), never from PDFs.
  */
 export async function fullText(p) {
@@ -204,7 +232,7 @@ export async function fullText(p) {
       const pageUrl = `https://arxiv.org/html/${arxivId}`;
       const html = await getText(pageUrl, { tries: 2 }).catch(() => "");
       const t = enough(stripXml(html.match(/<article[\s\S]*<\/article>/i)?.[0] ?? html));
-      if (t) return { text: t, source: "arXiv full text", link: pageUrl, figures: arxivFigures(html, pageUrl), license: arxivLicense(html) };
+      if (t) return { text: t, source: "arXiv full text", link: pageUrl, figures: arxivFigures(html, pageUrl), license: arxivLicense(html), sections: htmlSections(html) };
       const pdf = await pdfText(`https://arxiv.org/pdf/${arxivId}`);
       if (pdf) return { text: pdf, source: "arXiv full text (PDF)" };
     }
@@ -217,7 +245,7 @@ export async function fullText(p) {
         const t = enough(stripXml(body));
         if (t) {
           return { text: t, source: "open-access full text", link: `https://pmc.ncbi.nlm.nih.gov/articles/${hit.pmcid}/`,
-            figures: jatsFigures(xml, (fig) => pmcImage(fig.body)), license: jatsLicense(xml) };
+            figures: jatsFigures(xml, (fig) => pmcImage(fig.body)), license: jatsLicense(xml), sections: jatsSections(xml) };
         }
       }
     }

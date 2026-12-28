@@ -4,7 +4,7 @@ One genuinely interesting paper every morning: AI for transcriptomics and multio
 
 **Read it:** https://masmae.github.io/paperoftheday/. On iPhone, open it in Safari, then tap Share → Add to Home Screen.
 
-**The look:** each day is a new issue with its own cover colour (one per weekday) and an issue number, and the Library lists the back issues. A paper's summary reads like a figure, with lettered panels, and Learn is a tray of teaching slides. Light and dark follow your device, or pick one in **⚙ Settings → Appearance**. The design system is in [DESIGN.md](DESIGN.md).
+**The look:** each day is a new issue with its own cover colour (one per weekday) and an issue number, and the Library lists the back issues. A paper's summary reads like a figure, with lettered panels, and a lesson reads like a chapter of a good textbook. Light and dark follow your device, or pick one in **⚙ Settings → Appearance**. The design system is in [DESIGN.md](DESIGN.md).
 
 ## How it works
 
@@ -40,42 +40,50 @@ One genuinely interesting paper every morning: AI for transcriptomics and multio
   - **Backfill:** on the Actions tab, choose **Run workflow** and tick "backfill". This adds every missing summary to days that are already published. It runs on GitHub, never on your device.
 - **When something breaks:** each run writes `data/status.json` (sources, curator, summaries) and a summary on the Actions run page; the app shows it in **⚙ Settings → Daily run**. If the AI is set up but neither the curator nor any summary worked, the run still saves the day and then fails, so it turns red and GitHub emails you. The usual cause is the Gemini key: revoked, or a daily limit used up (see **Usage** in Google AI Studio).
 - **Publish:** it writes `data/<date>.json`, `data/index.json`, `data/archive.json` (every paper shown, with authors, DOIs and topic tags, for the Library's search) and `data/status.json`, commits them, and redeploys Pages. Papers are never repeated.
-- **Tests:** `npm test` checks the scoring, dedupe and parsing rules, topic tags and lesson matching, summary fields, citations, figure extraction, the lesson backlog and review sessions (Node's built-in test runner, no packages). The daily run runs them before picking.
+- **Tests:** `npm test` checks the scoring, dedupe and parsing rules, topic tags and lesson matching, summary fields, citations, figure extraction, the syllabus (every original lesson kept, additions flagged), the lesson validator, migration and old-link redirects, review scheduling, backups, full-text extraction and error redaction (Node's built-in test runner, no packages). The daily run runs them before picking.
 
-## Watching and Learn
+## The four tabs
 
-Both keep your data in **`data/me.json`**: watch rules, and which lessons you've finished. The app writes it, and the daily run reads it.
+**Today** (the paper first, one line to continue your syllabus, the other picks) · **Learn** · **Library** (Saved · All papers · Watching, one search) · **Notebook**.
 
-- **Connect a device (once):** open **⚙ Settings** in the app and paste a GitHub **fine-grained token**. Give it access only to this repository, with **Contents: Read and write** and nothing else.
-  - The token is stored only in that browser, never in the repo.
-  - Without a token, everything still works, but it stays on that device and the daily run can't see it.
-- **Watching** (`scripts/watch.mjs`): new papers from the last 60 days that match your rules: a journal plus title keywords, authors or labs, or keywords in any venue.
-  - It uses the free Europe PMC API, which covers journals and preprints. No AI and no tokens. It searches once a day (again only if the rules changed).
-  - Edit the rules in the app with **Edit what to watch**. Open a paper to save it (Save, with the star); Watching is an inbox: **New** holds what you haven't seen or dismissed, **All** holds everything; each paper opens in the same reader as the daily papers, and says which rule it matched and why ("Nature · title has “spatial”").
-- **Learn**: a research apprenticeship. Each morning, Today offers one session that teaches one scientific decision.
-  - **The course** (`learn/course.json`): 12 units of 8 core lessons, each a question ("Does normalization remove biology?") with an objective, skills and short prerequisites; 84 skills in 5 areas. The pilot's 8 lessons are written; the rest arrive in batches.
-  - **The morning session** (5, 12 or 20 minutes, Settings or Today): recall questions on skills that are due, a prediction, the mechanism with a diagram, checks with feedback for each choice, a worked example, a problem to finish yourself, an evidence question on today's paper (or an archived one that fits), and explaining it back. 20 minutes adds the deeper material, code, a new case and applying it to your work. Every answer is saved as you go; leaving and coming back resumes at the same step.
-  - **Skills, not completion:** each skill moves Introduced → Practicing → Understood (an unseen problem solved without hints) → Retained (a different item, unaided, at least 3 days later). Reviews schedule skills, not questions: each picks a different item (unseen first, varied kinds, a transfer question now and then), interleaving areas.
-  - **Journal club:** a paper-first session (predict, inspect the evidence, learn the missing idea, critique, verdict) for papers that are strong teaching cases, offered on Today at least weekly.
-  - **Learn tab:** your current question, the skills you're building, practice and review, the skill map, the glossary, the Reference library (every other topic of the old syllabus, shorter, written after the core) and journal clubs.
-  - **The old course:** all 199 old lessons and the added ones are mapped in `learn/manifest.json` (rewritten, merged or moved to Reference). Old links redirect; old written lessons stay readable as archived versions; your old progress and notes are kept as history.
-  - **Private:** learning progress, answers, explanations, research checks and notes stay in the browser (backed up from Settings), never in the public `data/me.json`.
-  - **Writing it** (`scripts/lessons.mjs`, `.github/workflows/lessons.yml`): hand-made briefs and a fixed source list (`learn/briefs/`, `learn/sources.json`); per lesson a draft, the practice items, a scientific critique and a repair (Flash-Lite first, one request each, resumable from `data/lessons/work/`). Only lessons that pass the schema validator and a recomputation of every worked number are published; real-data tables are checked against `data/datasets/`, and code blocks are run against small fixtures (`scripts/check_code.py`). Every Gemini request is counted in `data/ledger/` with the daily run's. The data behind the lessons (PBMC 3k and seeded simulations) is built by `scripts/datasets/build.py` on Actions, with its provenance.
+- **Connect a device (once, optional):** open **⚙ Settings** and paste a GitHub **fine-grained token** with access only to this repository and **Contents: Read and write**. It lets the daily run see your watch rules (`data/me.json`, public) and lets you have summaries and lessons written on demand. The token stays in that browser.
+- **Watching** (in Library; `scripts/watch.mjs`): new papers from the last 60 days that match your rules (a journal plus title keywords, authors or labs, keywords anywhere), from the free Europe PMC API. An inbox: **New** and **All**; each paper opens in the same reader as the daily papers and says which rule it matched.
+- **Notebook:** ideas (write one, or save a lesson's idea seed with one tap), each with optional fields for *What might explain this?*, *What could distinguish the explanations?* and *Relevant papers*, plus tags; your takeaways and highlights on papers and lessons, each linked back; research checks from the December 2026 course. Search, and **Export as Markdown**.
+
+## Learn
+
+Your own syllabus, expanded: two tracks, **Biology** and **AI**, in `learn/curriculum.json` (the original format: tracks → units → lessons, each with a `focus`; additions are marked `added: true`).
+
+- **Biology** (150 lessons, 24 units): the original 110 lessons, plus 40 a model-builder needs: noise and bursting, binding models, condensates, mechanobiology, cell state versus type, IGA-style genetic analysis (complementation, screens, epistasis, model organisms, quantitative genetics), cancer following Weinberg (Ras/PI3K, pRb and p53, apoptosis, telomeres, multistep tumorigenesis, metastasis, tumor immunology, treatment and resistance), organism-level physiology, the microbiome, ageing, and a unit from disease genetics to medicines (pharmacology, MoA, ADMET, perturbation-based discovery, biomarkers, trials). Each unit lists the chapters it follows in *Molecular Biology of the Cell* (7th ed.), *Introduction to Genetic Analysis* (12th ed.) and *The Biology of Cancer* (3rd ed.).
+- **AI** (127 lessons, 23 units): the original 89, plus theory (high-dimensional probability, random matrices, kernels, learning theory, mean-field and μP, the effective theory of deep nets, the manifold hypothesis, Riemannian latent spaces, information geometry, persistent homology, representational similarity), frontier topics (mixture-of-experts, data curation, test-time compute, agents, retrieval, active learning and lab-in-the-loop design, simulation-based inference, neural ODEs, set models, graph transformers, distillation, in-context learning), **Algebraic and theoretical methods in computational biology** (after Pachter & Sturmfels, with Durbin, Felsenstein and Sullivant companions), and **Building tools people use**.
+- **A lesson is a short chapter** (8–15 minutes): a hook; the narrative, mechanism and intuition first, with math where it explains and the landmark experiment with its logic; 2–3 questions inside the text; **What this means for models** (the data-generating process, assumptions a model should encode, how current tools handle it and where they break; for AI lessons, how to use it in a biological model); **Open problems and idea seeds**, each with the test that would show whether it works; a recap and a quiz; **Go deeper** (verified sources by kind and the textbook chapters). Format and validator: `validateChapter` in `js/schema.js`.
+- **Review** is a quiet link: a lesson's prompts come back after 1, 3, 7, 16 and 35 days, asked differently each time (`js/retrieval.js`). It never gates reading.
+- **+ Add 3 advanced lessons** on any unit: three proposals are written on GitHub; you choose which to add (saved in `data/learn/extras.json`); each is written when you open it.
+- **Reading list** (`learn/books.json`): the books the syllabus follows, each linked to its lessons.
+- **Methods notes:** the 24 analysis lessons of the December 2026 course (`data/methods/`), linked from the lessons they go with (`learn/links.json`). Archived reference topics and the journal club stay readable; older addresses redirect; your progress, notes, highlights and review history were migrated (`js/curriculum.js`).
+- **Private:** what you've read, your answers, ideas and notes stay in the browser (backed up from Settings), never in `data/me.json`.
+
+### How lessons are written
+
+`scripts/lessons.mjs` and `.github/workflows/lessons.yml`, in resumable stages saved in `data/lessons/work/`:
+
+1. **Brief** (`scripts/briefs.mjs`, Flash-Lite, in batches): key points, misconceptions, the derivation, the model angle, idea seeds and references, from the lesson's focus. Every reference is checked deterministically (Crossref for DOIs, the arXiv API, a Crossref title search) and only verified ones are kept, in `learn/sources.json`.
+2. **Draft** with the strongest model available (Gemini Helium, then Gemini 4 Hydrogen, then Flash-Lite), and an independent **assessment** pass (recap, quiz, review prompts; Flash-Lite).
+3. **Deterministic checks:** structure, lengths, question formats (one answer, feedback for every choice, no giveaway lengths), sources from the catalogue, balanced math, no source ids in prose.
+4. **Scientific review** by a strong model (Helium → 4 Hydrogen → 3.8 Flash → 3.6 Flash → 3.5 Flash; never Flash-Lite), preferring a different model from the drafter. Then a **repair**, and a second strong review when the first found a critical error. Anything unresolved is held, not published.
+5. Requests are counted in `data/ledger/`, with a daily cap per model (`MODEL_CAPS` in `scripts/lib/ask.mjs`). When the strong models' quota is used, the run stops and the next resumes.
+
+The writing order is the pilot (`learn/pilot.json`), then two Biology lessons to one AI lesson, each track in syllabus order. The daily run starts a Lessons run of `LESSONS_PER_RUN` lessons (repository variable; 0 pauses). Models are reached through OpenAI-compatible endpoints (`providerFor` in `scripts/lib/papers.mjs`): Gemini with `GEMINI_API_KEY`, and optionally OpenCode Go models (`opencode/…`) with `OPENCODE_API_KEY`. Provider error text is redacted (no links, ids or keys) before it is stored or shown.
 
 ### On demand: write it now
 
-- **What:** on a lesson that isn't written yet, tap **Write this lesson now**. On a Watching paper, tap **AI summary from the full text**.
-- **How it works:**
-  - The app asks GitHub to run `.github/workflows/ondemand.yml`, using the token from ⚙ Settings. That token needs **Contents: Read and write**, nothing else.
-  - The job writes the file (`data/learn/<id>.json` or `data/summaries/<key>.json`) with the Gemini key from the repo secrets.
-  - The app reads the new file straight from the repo, so it doesn't wait for the site to redeploy.
-- **Wait:** usually about 2 minutes. If writing fails (for example, the AI doesn't answer), the job says so in the file the app is waiting for, so the app shows the reason and a **Try again** button instead of waiting.
-- **Results are kept,** so each one costs tokens only once and shows on every device.
-- **Summaries come only from free full text.** Paywalled papers get "No free full text" and use no tokens.
-- **More lessons:** each unit in a track's lesson list has **+ Add 3 more advanced lessons**.
-  - The model sees every lesson already in that unit and writes outlines for 3 that go deeper. They're saved in `data/learn/extras.json` and appear at the end of the unit, marked "added".
-  - Each one is then written like any other lesson: on demand, or by the daily run when you reach it.
-  - These runs are queued one at a time.
+- **What:** on a lesson that isn't written yet, **Write this lesson now**; on a unit, **+ Add 3 advanced lessons**; on a Watching paper, **AI summary from the full text**.
+- **How:** the app asks GitHub to run `.github/workflows/ondemand.yml` with the token from ⚙ Settings; the job writes the file with the model keys from the repo secrets, and the app reads it straight from the repo. A failure is written into the file the app waits for, so it shows the reason and **Try again**.
+- **Summaries come only from free full text.**
+
+### Listen
+
+**Listen** on a paper reads the **Summary**, the **Full paper** or the **Abstract** with your device's voice (pause, skip back or ahead, speed). The full paper is offered only when its open full text is under a Creative Commons or public-domain licence: `scripts/fulltext.mjs` (in the daily run, no AI) saves its sections to `data/fulltext/`; figures, tables, formulas and citation markers are skipped.
 
 ## Run it locally
 
@@ -86,18 +94,20 @@ node scripts/fetch-papers.mjs --date 2026-10-15  # pick for a past day that has 
 node scripts/fetch-papers.mjs --reindex          # rebuild data/index.json and data/archive.json
 node scripts/fetch-papers.mjs --enrich 10        # bring up to 10 older papers up to date (key figures work without a key)
 node scripts/watch.mjs --dry-run                 # what the watch rules would find
-node scripts/lessons.mjs --kind core --dry-run   # which lessons would be written next
-node scripts/lessons.mjs --print-prompt u04-04   # read a lesson's draft prompt
+node scripts/lessons.mjs --dry-run              # which lessons would be written next
+node scripts/lessons.mjs --print-prompt bio-012  # read a lesson's draft prompt
+node scripts/lessons.mjs --reindex               # rebuild the lesson indexes
+node scripts/fulltext.mjs --limit 5              # fetch open full text for Listen
 ```
 
 The web app (`index.html`, `app.js`, `style.css`) has no build step. Its only outside requests are key-figure images, loaded from bioRxiv, medRxiv, arXiv or PubMed Central without a referrer.
 
-- **Reading a paper:** the takeaway, the strongest result and its caveat come first, then **Read the paper**, **Save**, **Mark read** and **Add takeaway**. Without an AI summary, the authors' abstract is shown at once, with a quiet note on why. The reading time is for the summary or the abstract, never the whole paper. Opening a paper isn't the same as reading it: the Library's History shows what you opened, what's in progress and what you marked read, and a paper you left halfway offers **Continue where you left off**. **Back** returns to the same list, search and scroll position.
+- **Reading a paper:** one flowing article: the takeaway, the strongest evidence and its main limitation, then **Read the paper**, **Save**, **Listen** and **Idea**, then the summary in order (question, approach, findings, why it matters), the key figure, the lessons that explain it, and folds for the evidence in detail (with a critical question) and the abstract. Without an AI summary, the authors' abstract is shown at once, with a quiet note on why. The reading time is for the summary or the abstract, never the whole paper. Opening a paper isn't the same as reading it: the Library's History shows what you opened, what's in progress and what you marked read, and a paper you left halfway offers **Continue where you left off**. **Back** returns to the same list, search and scroll position.
 - **Notes:** a one-line takeaway per paper, and highlights: select a passage in a summary, abstract or lesson and tap **Highlight**.
-- **Library** (was Archive; old links still work): **Saved**, **History** and **All papers**, one search over titles, authors, journals, topics, DOIs, lesson titles and your notes, and filters that combine (picks only, AI summary, key figure, classic, not opened, with notes). **This week** is a recap: papers read, your takeaways, recurring topics, lessons finished, and picks you haven't opened. No streaks.
-- **Citations:** **Copy citation**, or download **BibTeX** or **RIS** for one paper (under Share, cite and listen), or for everything in Saved at once.
+- **Library** (was Archive; old links still work): **Saved**, **All papers** and **Watching**, one search over titles, authors, journals, topics, DOIs, lesson titles and your notes, and filters that combine (History, picks only, AI summary, key figure, classic, not opened, with notes). No streaks.
+- **Citations:** **Copy citation**, or download **BibTeX** or **RIS** for one paper (under Share and cite), or for everything in Saved at once.
 - **Share:** Share sends the title, the takeaway, a link to the paper's page in the app and the paper's DOI. Where sharing isn't available, **Copy link** copies the same.
-- **Your data stays in your browser:** saved papers, reading history, notes, highlights and review questions are never published. **⚙ Settings → Data and backup** exports them to a file and restores (merges) them on another device. `data/me.json` (watch rules and lesson progress, only with a GitHub connection) is public.
+- **Your data stays in your browser:** saved papers, reading history, notes, highlights and review questions are never published. **⚙ Settings → Data and backup** exports them to a file and restores (merges) them on another device. `data/me.json` (watch rules, only with a GitHub connection) is public.
 - **Offline:** the app's files open from the cache at once and update in the background; papers and lessons come from the network, or from the cache after 3 seconds.
 - **Updates:** the app checks for a new version when it opens and each time you switch back to it, then reloads into it. If you're partway through a quiz or typing a note, it waits and shows **Update ready** instead. Bump `SHELL` in `sw.js` with every change to the app's files, because that's how the app notices a new version.
 

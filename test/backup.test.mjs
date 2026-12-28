@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { makeBackup, mergeKey, readBackup } from "../js/backup.js";
+import { makeBackup, mergeKey, readBackup, KEYS } from "../js/backup.js";
 
 test("a backup holds your data but never the GitHub token", () => {
   const store = { saved: [{ url: "a" }], ghToken: "secret", notes: {} };
@@ -31,4 +31,15 @@ test("restoring learning: the further skill state wins, the latest review wins, 
   assert.deepEqual(nb.checks.map((c) => c.id), ["x", "y"]);
   assert.equal(nb.entries.length, 1);
   assert.deepEqual(mergeKey("session", { day: "b" }, { day: "a" }), { day: "b" }, "this device's session in progress is kept");
+});
+
+test("restoring merges notebook ideas (newer edit wins) and read lessons, and keeps old backups' keys", () => {
+  const cur = [{ id: "a", text: "mine", at: "2026-12-20", updated: "2026-12-21T00:00:00Z" }];
+  const inc = [{ id: "a", text: "older", at: "2026-12-20", updated: "2026-12-20T00:00:00Z" }, { id: "b", text: "other device", at: "2026-12-22", updated: "2026-12-22T00:00:00Z" }];
+  const ideas = mergeKey("ideas", cur, inc);
+  assert.deepEqual(ideas.map((x) => [x.id, x.text]), [["b", "other device"], ["a", "mine"]]);
+  const ch = mergeKey("chapters", { "bio-001": { opened: "2026-12-25" } }, { "bio-001": { read: "2026-12-24", opened: "2026-12-24" }, "ml-001": { read: "2026-12-23" } });
+  assert.deepEqual(ch["bio-001"], { read: "2026-12-24", opened: "2026-12-24" });
+  assert.equal(ch["ml-001"].read, "2026-12-23");
+  for (const k of ["skills", "sessionLog", "notebook", "legacy", "ideas", "chapters"]) assert.ok(KEYS.includes(k), k);
 });

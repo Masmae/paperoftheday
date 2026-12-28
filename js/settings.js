@@ -1,10 +1,10 @@
-// Settings: the morning session's length; appearance; your data in this browser (back up and
-// restore); connecting this device to GitHub so watch rules are saved to data/me.json, where the
-// daily run reads them (learning stays on this device); and how the daily run is doing.
+// Settings: appearance; your data in this browser (back up and restore); connecting this device to
+// GitHub so watch rules are saved to data/me.json, where the daily run reads them, and so lessons
+// and summaries can be written on demand (learning stays on this device); and how the daily run is doing.
 import { h, masthead, kids, getJSON, fmtShort, loading, store, announce, download, toast, savedList, readingAll, notesAll, localToday } from "./dom.js";
 import { makeBackup, mergeKey, readBackup } from "./backup.js";
-import { MODES } from "./plan.js";
-import { mode, setMode, notebook } from "./progress.js";
+import { redact } from "./redact.js";
+import { notebook, ideas, chapters } from "./progress.js";
 
 const SYNC = {
   synced: "Synced: your watch rules are saved to GitHub.",
@@ -30,24 +30,10 @@ function appearance() {
     h("p", { class: "note" }, "Automatic follows your device's light or dark setting.")];
 }
 
-/** The morning session's default length (Today offers the others too). */
-function sessionPrefs() {
-  const group = h("div", { class: "segmented", role: "group", "aria-labelledby": "session-h" });
-  const NOTES = { 5: "Two recalls and one fresh application.", 12: "Recall, a new idea with a worked example and a problem to solve, today's evidence, explain it back.", 20: "The 12 plus deeper material, code, a new case and applying it to your work." };
-  const note = h("p", { class: "note" });
-  const draw = () => {
-    const now = mode();
-    group.replaceChildren(...MODES.map((m) => h("button", { class: "seg", "aria-pressed": String(now === m), onclick: () => { setMode(m); draw(); announce(`Sessions: ${m} minutes.`); } }, `${m} min`)));
-    note.textContent = NOTES[now];
-  };
-  draw();
-  return [h("h2", { class: "section-title", id: "session-h" }, "Morning session"), group, note];
-}
-
 /** Data and backup: what this browser keeps, and a file to move it to another device. */
 function dataBackup(ctx) {
   const nb = notebook();
-  const n = { saved: savedList().length, read: Object.keys(readingAll()).length, notes: Object.keys(notesAll()).length, skills: Object.keys(store.get("skills", {})).length, writing: nb.checks.length + nb.entries.length };
+  const n = { saved: savedList().length, read: Object.keys(readingAll()).length, notes: Object.keys(notesAll()).length, lessons: Object.values(chapters()).filter((c) => c?.read).length, writing: ideas().length + nb.checks.length + nb.entries.length };
   const msg = h("p", { class: "note", role: "status" });
   const file = h("input", { type: "file", accept: "application/json,.json", class: "sr-only", tabindex: "-1", "aria-hidden": "true", onchange: async () => {
     const f = file.files?.[0];
@@ -58,13 +44,13 @@ function dataBackup(ctx) {
         if (k === "me") { await ctx.sync.update((m) => Object.assign(m, mergeKey("me", m, v)), "Restore progress from a backup"); continue; }
         store.set(k, mergeKey(k, store.get(k, null), v));
       }
-      toast("Restored. Your saved papers, notes, history and learning are merged in.");
+      toast("Restored. Your saved papers, notes, notebook, history and learning are merged in.");
       if (ctx.alive()) showSettings(ctx);
     } catch (e) { msg.textContent = `Couldn't restore: ${e.message}.`; }
     file.value = "";
   } });
   return [h("h2", { class: "section-title", id: "data-h" }, "Data and backup"),
-    h("p", { class: "note" }, `This browser keeps ${n.saved} saved paper${n.saved === 1 ? "" : "s"}, the reading history of ${n.read}, notes on ${n.notes}, your progress on ${n.skills} skill${n.skills === 1 ? "" : "s"} and ${n.writing} notebook entr${n.writing === 1 ? "y" : "ies"} (answers, explanations, research checks). None of it is published.`),
+    h("p", { class: "note" }, `This browser keeps ${n.saved} saved paper${n.saved === 1 ? "" : "s"}, the reading history of ${n.read}, notes on ${n.notes}, ${n.lessons} lesson${n.lessons === 1 ? "" : "s"} read with their review schedule, and ${n.writing} notebook entr${n.writing === 1 ? "y" : "ies"}. None of it is published.`),
     h("div", { class: "actions" },
       h("button", { class: "btn primary", onclick: () => {
         download(`paperoftheday-backup-${localToday()}.json`, JSON.stringify(makeBackup((k) => store.get(k, null)), null, 1), "application/json");
@@ -91,14 +77,13 @@ export function showSettings(ctx) {
   const pipeline = h("div", {}, loading());
   view.replaceChildren(...kids(
     masthead("Settings", "", st, { href: "#/", label: "Back" }),
-    sessionPrefs(),
     appearance(),
     dataBackup(ctx),
     h("h2", { class: "section-title" }, "GitHub connection"),
     h("p", { class: st.state === "error" ? "warn" : "" }, st.state === "error" ? `⚠ Not saved to GitHub: ${st.message}.` : SYNC[st.state] ?? ""),
     h("p", {}, hasToken
       ? "Watch rules are saved to data/me.json (public), which the daily run uses. Your learning, answers, notes, history and saved papers are never sent."
-      : "Optional. Everything works without it. Connecting lets the daily run see your watch rules (saved to the public data/me.json) and lets you have Watching summaries written on demand. Your learning stays on this device either way."),
+      : "Optional. Everything works without it. Connecting lets the daily run see your watch rules (saved to the public data/me.json) and lets you have Watching summaries, lessons and advanced lessons written on demand. Your learning stays on this device either way."),
     hasToken
       ? [h("p", { class: "note" }, "Fine-grained tokens expire on the date you chose when you made yours. When saving starts failing with “token rejected”, make a new one with the same steps and paste it here."),
         h("div", { class: "actions" }, h("button", { class: "btn", onclick: async () => { await sync.setToken(""); if (ctx.alive()) showSettings(ctx); } }, "Disconnect this device"))]
@@ -120,7 +105,10 @@ export function showSettings(ctx) {
 }
 
 /** What the last daily run did: when, whether the AI curator and summaries worked, and the sources. */
-function pipelineRows(s) {
+function pipelineRows(raw) {
+  // A second layer: provider error text is shown only without links or ids (the daily run redacts it too).
+  const clean = (v) => (typeof v === "string" ? redact(v) : Array.isArray(v) ? v.map(clean) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, clean(x)])) : v);
+  const s = clean(raw);
   const when = (iso) => new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
   const rows = [];
   const row = (k, ...v) => rows.push(h("dt", {}, k), h("dd", {}, ...v));

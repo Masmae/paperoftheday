@@ -66,14 +66,15 @@ jobs:
         if: ${{ !inputs.backfill && !inputs.enrich && !cancelled() }}
         continue-on-error: true
         run: node scripts/watch.mjs
-      - name: Match today's papers to lessons (no AI)
-        if: ${{ !inputs.backfill && !cancelled() }}
+      - name: Open full text for Listen (no AI)
+        if: ${{ !inputs.backfill && !inputs.enrich && !cancelled() }}
         continue-on-error: true
-        run: node scripts/lessons.mjs --reindex
-      # The course: once the day is committed, start a Lessons run (lessons.yml, task=course) for the next
-      # LESSONS_PER_RUN core lessons, then Reference topics. Set the variable in Settings → Secrets and
-      # variables → Actions → Variables. Lessons runs queue one at a time, and the request ledger in
-      # data/ledger/ keeps them below the day's Gemini allowance, after the paper.
+        timeout-minutes: 12
+        run: node scripts/fulltext.mjs --limit 30
+      # The syllabus: once the day is committed, start a Lessons run (lessons.yml, task=lessons) for the
+      # next LESSONS_PER_RUN lessons. Set the variable in Settings → Secrets and variables → Actions →
+      # Variables (0 pauses). Lessons runs queue one at a time, and the request ledger in data/ledger/
+      # keeps them within each model's daily allowance, after the paper.
       - name: Commit
         if: ${{ !cancelled() }}
         env:
@@ -92,7 +93,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh api -X POST "repos/${{ github.repository }}/pages/builds" || echo "Pages will redeploy on its own"
       - name: Start the next Lessons run
-        if: ${{ vars.LESSONS_PER_RUN && !inputs.backfill && !inputs.enrich && !cancelled() }}
+        if: ${{ vars.LESSONS_PER_RUN != '' && vars.LESSONS_PER_RUN != '0' && !inputs.backfill && !inputs.enrich && !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh workflow run lessons.yml --ref main -f task=course -f count="${{ vars.LESSONS_PER_RUN }}" || echo "::warning title=Lessons::could not start a Lessons run"
+        run: gh workflow run lessons.yml --ref main -f task=lessons -f count="${{ vars.LESSONS_PER_RUN }}" || echo "::warning title=Lessons::could not start a Lessons run"

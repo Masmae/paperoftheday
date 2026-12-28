@@ -23,8 +23,8 @@
 // 5. Fails loudly: when the AI is set up but neither the curator nor any summary worked, it exits
 //    non-zero after saving, so the Actions run turns red and GitHub sends an email.
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, appendFileSync } from "node:fs";
-import { getText, mapLimit, fullText, summarize, keyFigure, chat, parseJSON, checkAI, aiKey, AI_KEY_NAME, CURATOR_MODELS } from "./lib/papers.mjs";
-import { topicTags, matchLessons, paperText, courseCurriculum } from "../js/topics.js";
+import { getText, mapLimit, fullText, summarize, keyFigure, chat, parseJSON, checkAI, aiKey, AI_KEY_NAME, CURATOR_MODELS, redact } from "./lib/papers.mjs";
+import { topicTags, matchLessons, paperText } from "../js/topics.js";
 import { openLedger } from "./lib/ledger.mjs";
 import {
   clean, venueName, parsePubmed, parseArxiv, parseBiorxiv, parseOpenAlex, score, keyOf, seenFrom, isSeen, addToPool, isRevised, pickOrder,
@@ -60,7 +60,9 @@ const shift = (date, n) => { const d = new Date(date + "T12:00:00Z"); d.setUTCDa
 const readJSON = (url, fallback) => { try { return JSON.parse(readFileSync(url, "utf8")); } catch { return fallback; } };
 const dayUrl = (date) => new URL(`${date}.json`, DATA);
 const byDateDesc = (a, b) => b.date.localeCompare(a.date);
-const annotate = (level, title, msg) => console.log(`::${level} title=${title}::${String(msg).replace(/\r?\n/g, " ")}`);
+const annotate = (level, title, msg) => console.log(`::${level} title=${title}::${redact(String(msg)).replace(/\r?\n/g, " ")}`);
+/** Every string in a value, redacted (what goes into the public status.json). */
+const redactAll = (v) => (typeof v === "string" ? redact(v) : Array.isArray(v) ? v.map(redactAll) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, redactAll(x)])) : v);
 
 // ---------------------------------------------------------------- sources (each returns { papers, error })
 
@@ -181,8 +183,8 @@ Pick the paper with the best total (ties: prefer novelty and generality). Answer
 
 // ---------------------------------------------------------------- the day records
 
-// The core curriculum, for the lessons that explain each paper.
-const curriculum = courseCurriculum(readJSON(new URL("../learn/course.json", import.meta.url), { units: [] }));
+// The syllabus, for the lessons that explain each paper.
+const curriculum = readJSON(new URL("../learn/curriculum.json", import.meta.url), { tracks: [] });
 /** Topic tags (vocabulary ids) and the lessons that explain a paper, computed without AI. */
 const topicsOf = (p) => ({ tags: topicTags(p).map((t) => t.id), lessons: matchLessons(paperText(p), curriculum).map((l) => l.id) });
 
@@ -470,7 +472,7 @@ if (latest) {
 status.summariesMissing = missing;
 if (backfilled?.tried) status.backfill = { at: status.updated, ...backfilled };
 if (enriched?.tried) status.enrich = { date: TODAY, ...enriched, tried: enriched.tried + (status.enrich?.date === TODAY ? status.enrich.tried ?? 0 : 0) };
-if (changed) writeFileSync(statusUrl, JSON.stringify(status, null, 1) + "\n");
+if (changed) writeFileSync(statusUrl, JSON.stringify(redactAll(status), null, 1) + "\n");
 
 const fmt = (r) => `**${r.rec.date}:** ${r.rec.paper.title} (${r.rec.paper.venue}) — picked by ${r.curated.ok ? `the AI curator (${r.curated.model})` : "relevance score"} from ${r.rec.candidates} candidates; AI summaries ${r.counts.ok} of ${r.rec.also.length + 1}`;
 report.push(`### Paper of the Day`, ...picks.map(fmt), ...pickErrors.map((e) => `**Couldn't pick** ${e}`));
@@ -481,7 +483,7 @@ if (latest) report.push(`**Sources:** ${Object.entries(latest.sources).map(([n, 
 if (backfilled?.tried) report.push(`**Backfill:** ${backfilled.ok} of ${backfilled.tried} summaries added`);
 if (enriched?.tried) report.push(`**Brought up to date:** ${enriched.ok} summaries and ${enriched.figures} key figures (${enriched.tried} papers)`);
 if (missing) report.push(`**Summaries still missing:** ${missing}`);
-if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, report.join("\n\n") + "\n");
+if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, redact(report.join("\n\n")) + "\n");
 if (process.env.GITHUB_OUTPUT) {
   const message = ENRICH ? `Bring summaries up to date: ${enriched?.ok ?? 0} summaries, ${enriched?.figures ?? 0} figures`
     : BACKFILL ? `Backfill AI summaries: ${backfilled?.ok ?? 0} added`

@@ -1,22 +1,21 @@
 // The paper reader, shared by Today, any day's papers and Watching (Figure world, see DESIGN.md).
-// Three reading depths (your choice is remembered): Understand in one minute (the question, the
-// strongest result, its caveat), Evaluate in three (plus the evidence, the evidence challenge and
-// the key figure), Investigate (plus the concepts and lessons, the full summary, the abstract,
-// topics and tools). Without an AI summary the abstract is shown at every depth. Reading state and
-// notes stay in this browser.
+// One flowing article: the takeaway, the strongest evidence and its main limitation, then the AI
+// summary in order (question, approach, findings, significance), the key figure, the lessons that
+// explain it, and folds for the evidence in detail and the abstract. Save, Listen (summary, full
+// paper where its licence allows, abstract) and capture an idea sit under the lead. Without an AI
+// summary the abstract leads. Reading state and notes stay in this browser.
 import {
-  h, icon, announce, copyText, toast, download, isSaved, toggleSaved, saveLabel, store,
+  h, icon, announce, copyText, toast, download, isSaved, toggleSaved, saveLabel, store, getJSON,
   readingOf, markOpened, setReading, notesOf, setNotes, isRevisit,
 } from "./dom.js";
-import { speech, speak, stopSpeaking, isSpeaking } from "./speech.js";
+import { speech, speak, stopSpeaking, pause, resume, skip, setRate, rate, RATES, onSpeech, nowPlaying } from "./speech.js";
+import { addIdea, ideaFrom } from "./progress.js";
 import { readingEstimate, summaryParts } from "./text.js";
-import { topicTags, paperConcepts, matchLessons, paperText, courseCurriculum } from "./topics.js";
+import { topicTags, paperConcepts, matchLessons, paperText } from "./topics.js";
 import { citation, bibtex, ris, citeKey } from "./cite.js";
 import { loadCourse, loadClub } from "./coursedata.js";
-import { redirectOld } from "./course.js";
+import { unitNumber, TRACKS } from "./curriculum.js";
 import { mathText as m, speakable } from "./math.js";
-
-const DEPTHS = [["understand", "1 min", "Understand"], ["evaluate", "3 min", "Evaluate"], ["investigate", "Investigate", "Investigate"]];
 
 const paperLink = (p) => (p.doi ? `https://doi.org/${p.doi}` : p.url);
 const SOURCE = (sm) => (sm.source === "abstract only" ? "from the abstract" : `from the ${sm.source}`);
@@ -31,11 +30,6 @@ export function flash(btn, msg) {
 
 /** One lettered panel of the summary, like a panel of a figure. */
 const panel = (cls, title, ...body) => h("section", { class: `panel ${cls}`.trim() }, title ? h("h3", {}, title) : null, ...body);
-
-/** Remembers where you came from when you open a lesson from a paper, so the lesson offers the way back. */
-export function lessonFrom(lesson, href, title, concept = null) {
-  try { sessionStorage.setItem("potd.from", JSON.stringify({ lesson, href, title, ...(concept ? { term: concept.term, definition: concept.definition } : {}) })); } catch { /* private mode */ }
-}
 
 /**
  * The reader for one paper. `p` is the paper (title, authors, venue, abstract, summary, figure,
@@ -64,7 +58,7 @@ export function readerView(ctx, p, o) {
     h("span", {}, [sm ? SOURCE(sm) : null, est ? `${est.minutes} min read` : null].filter(Boolean).join(" · ")),
     !sm && typeof o.noSummary === "string" ? h("span", { class: "why-none" }, o.noSummary) : null);
 
-  // ---- actions: open the paper, save, mark read, note
+  // ---- actions: open the paper, save, listen, capture an idea; the rest in More
   const saveBtn = h("button", { class: "btn", "aria-pressed": String(isSaved(p.url)), onclick: () => {
     const on = toggleSaved({ ...o.saveEntry, url: p.url, title: p.title, venue: p.venue, date: o.date ?? p.date, href: o.href });
     saveBtn.setAttribute("aria-pressed", String(on));
@@ -86,18 +80,25 @@ export function readerView(ctx, p, o) {
     return b;
   };
   const notes = notesBox(o.href, meta);
+  const listen = listenPanel(p, sm, o.fulltext ?? null);
+  const listenBtn = speech ? h("button", { class: "btn", "aria-expanded": "false", onclick: () => {
+    const open = listen.hidden;
+    listen.hidden = !open;
+    listenBtn.setAttribute("aria-expanded", String(open));
+    if (open) listen.querySelector("button")?.focus();
+  } }, icon("headphones"), "Listen") : null;
+  try { if (listenBtn && sessionStorage.getItem("potd.listen") === o.href) { sessionStorage.removeItem("potd.listen"); listen.hidden = false; listenBtn.setAttribute("aria-expanded", "true"); } } catch { /* private mode */ }
+  const ideaBtn = h("button", { class: "btn", onclick: () => captureIdea(p, o.href, ideaBtn) }, icon("bulb"), "Idea");
   const actions = h("div", { class: "actions top" },
     h("a", { class: "btn primary", href: p.url, target: "_blank", rel: "noopener noreferrer" }, "Read the paper", icon("out")),
-    saveBtn, readBtn(),
-    h("button", { class: "btn", onclick: () => notes.focusTakeaway() }, notesOf(o.href)?.takeaway ? "Your takeaway" : "Add takeaway"));
+    saveBtn, listenBtn, ideaBtn);
 
-  // ---- what it found
+  // ---- the article: takeaway, strongest result and its limitation, then the summary in order
   const result = sm?.result ?? sm?.findings?.[0];
   const caveat = sm?.evidence?.limitation ?? sm?.limitations;
   const lead = sm ? [
-    sm.background ? panel("question", "The question", h("p", { "data-hl": "" }, m(sm.background))) : null,
     panel("lead", "Takeaway", h("p", { class: "tldr", "data-hl": "" }, m(sm.tldr))),
-    result ? panel("result", "Strongest result", h("p", { "data-hl": "" }, m(result)), caveat ? h("p", { class: "caveat", "data-hl": "" }, h("b", {}, "Caveat. "), m(caveat)) : null) : null,
+    result ? panel("result", "Strongest evidence", h("p", { "data-hl": "" }, m(result)), caveat ? h("p", { class: "caveat", "data-hl": "" }, h("b", {}, "Main limitation. "), m(caveat)) : null) : null,
   ] : [
     o.tldr ? panel("lead", null, h("p", { class: "tldr", "data-hl": "" }, o.tldr)) : null,
     h("h3", { class: "section-title first" }, "Abstract"),
@@ -105,91 +106,120 @@ export function readerView(ctx, p, o) {
     o.why ? panel("why", "Why it matters", h("p", { "data-hl": "" }, o.why)) : null,
     o.noSummary instanceof Node ? o.noSummary : null,
   ];
+  const article = sm ? h("div", { class: "summary-flow" },
+    sm.background ? panel("", "The question", h("p", { "data-hl": "" }, m(sm.background))) : null,
+    sm.approach ? panel("", "What they did", h("p", { "data-hl": "" }, m(sm.approach))) : null,
+    sm.findings?.length ? panel("", "What they found", h("ul", { "data-hl": "" }, sm.findings.map((f) => h("li", {}, m(f))))) : null,
+    (sm.why || o.why) ? panel("why", "Why it matters", h("p", { "data-hl": "" }, m(o.why || sm.why))) : null,
+    sm.limitations && sm.limitations !== caveat ? panel("", "Limitations", h("p", { "data-hl": "" }, m(sm.limitations))) : null) : null;
 
   const evidence = sm?.evidence && EVIDENCE.some(([k]) => sm.evidence[k])
-    ? h("section", { class: "evidence", "aria-labelledby": "ev-h" }, h("h3", { class: "section-title", id: "ev-h" }, "The evidence"),
-      h("dl", { "data-hl": "" }, EVIDENCE.filter(([k]) => sm.evidence[k]).map(([k, label]) => [h("dt", {}, label), h("dd", {}, m(sm.evidence[k]))])))
+    ? h("details", { class: "fold evidence" }, h("summary", {}, "The evidence in detail", h("span", { class: "hint" }, "data, comparison, validation, a critical question")),
+      h("dl", { "data-hl": "" }, EVIDENCE.filter(([k]) => sm.evidence[k]).map(([k, label]) => [h("dt", {}, label), h("dd", {}, m(sm.evidence[k]))])),
+      challenge(p, o.href))
     : null;
-
-  const rest = sm ? h("details", { class: "fold" }, h("summary", {}, "Full summary", h("span", { class: "hint" }, "background, method, findings")),
-    h("div", { class: "summary-rest" },
-      sm.background ? panel("", "Background", h("p", { "data-hl": "" }, m(sm.background))) : null,
-      sm.approach ? panel("", "What they did", h("p", { "data-hl": "" }, m(sm.approach))) : null,
-      sm.findings?.length ? panel("", "Key findings", h("ul", { "data-hl": "" }, sm.findings.map((f) => h("li", {}, m(f))))) : null,
-      (sm.why || o.why) ? panel("why", "Why it matters", h("p", { "data-hl": "" }, m(o.why || sm.why))) : null,
-      sm.limitations ? panel("", "Limitations", h("p", { "data-hl": "" }, m(sm.limitations))) : null)) : null;
-  const abstractFold = sm ? h("details", { class: "fold" }, h("summary", {}, "Abstract"), h("p", { class: "abstract", "data-hl": "" }, m(p.abstract))) : null;
+  const abstractFold = sm ? h("details", { class: "fold" }, h("summary", {}, "Authors' abstract"), h("p", { class: "abstract", "data-hl": "" }, m(p.abstract))) : null;
 
   const tags = topicTags(p);
   const tagRow = tags.length ? h("div", { class: "chips topics" }, h("span", { class: "chips-label" }, "Topics"),
     tags.map((t) => h("a", { class: "chip", href: `#/learn/concept/${t.id}` }, t.label))) : null;
 
-  // ---- secondary tools: share, cite, listen
+  // ---- secondary tools: share and cite
   const shareText = [sm?.tldr ?? o.tldr, `Paper: ${paperLink(p)}`].filter(Boolean).join("\n\n");
   const shareBtn = navigator.share
     ? h("button", { class: "btn", onclick: () => navigator.share({ title: p.title, text: shareText, url: o.shareUrl }).catch(() => {}) }, "Share")
     : h("button", { class: "btn", onclick: async () => flash(shareBtn, await copyText(`${p.title}\n${shareText}\n\n${o.shareUrl}`) ? "Link copied" : "Couldn't copy") }, "Copy link");
   const citeBtn = h("button", { class: "btn", onclick: async () => flash(citeBtn, await copyText(citation(p)) ? "Citation copied" : "Couldn't copy") }, "Copy citation");
-  const listen = h("div", { class: "listen" });
-  const drawListen = () => {
-    if (!speech) return listen.replaceChildren();
-    if (isSpeaking()) return listen.replaceChildren(h("button", { class: "btn on", onclick: () => { stopSpeaking(); drawListen(); } }, icon("stop"), "Stop"));
-    const play = (parts) => { speak(parts, drawListen); drawListen(); };
-    listen.replaceChildren(h("span", { class: "label" }, icon("play"), "Listen:"),
-      sm ? h("button", { class: "btn", onclick: () => play([p.title + ".", ...summaryParts(sm).map(speakable)]) }, "AI summary") : null,
-      h("button", { class: "btn", onclick: () => play([p.title + ".", "Abstract. " + speakable(p.abstract)]) }, "Abstract"));
-  };
-  drawListen();
-  const tools = h("details", { class: "fold tools" }, h("summary", {}, "Share, cite and listen"),
+  const tools = h("details", { class: "fold tools" }, h("summary", {}, "Share and cite"),
     h("div", { class: "actions" }, shareBtn, citeBtn,
       h("button", { class: "btn", onclick: () => { download(`${citeKey(p)}.bib`, bibtex(p), "application/x-bibtex"); announce("BibTeX downloaded."); } }, "BibTeX"),
-      h("button", { class: "btn", onclick: () => { download(`${citeKey(p)}.ris`, ris(p), "application/x-research-info-systems"); announce("RIS downloaded."); } }, "RIS")),
-    listen);
+      h("button", { class: "btn", onclick: () => { download(`${citeKey(p)}.ris`, ris(p), "application/x-research-info-systems"); announce("RIS downloaded."); } }, "RIS")));
 
   const others = o.others?.length ? [h("h3", { class: "section-title" }, o.othersTitle),
     o.others.map((x) => h("a", { class: "item", href: x.href }, h("div", { class: "t" }, x.title), h("div", { class: "m" }, x.meta)))] : null;
 
   const done = h("div", { class: "done-row" }, h("p", { class: "note" }, "Finished with this paper?"), readBtn());
 
-  // Reading depth: what's shown below the lead. Without a summary there's only the abstract to show.
-  const depthBox = h("div", {});
-  const drawDepth = () => {
-    const d = sm ? store.get("readerDepth", "understand") : "investigate";
-    const at = (x) => DEPTHS.findIndex(([k]) => k === x) <= DEPTHS.findIndex(([k]) => k === d);
-    depthBox.replaceChildren(...[
-      at("evaluate") ? evidence : null,
-      at("evaluate") && sm ? challenge(p, o.href) : null,
-      at("evaluate") && p.figure ? keyFigure(p.figure) : null,
-      at("investigate") ? understand(ctx, p, o.href) : null,
-      at("investigate") ? rest : null, at("investigate") ? abstractFold : null,
-      at("investigate") ? tagRow : null,
-      !at("investigate") ? h("button", { class: "link deeper-link", onclick: () => { setDepth(DEPTHS[DEPTHS.findIndex(([k]) => k === d) + 1][0]); } }, d === "understand" ? "Evaluate it: the evidence, a challenge, the key figure" : "Investigate: concepts, lessons, the full summary, the abstract", icon("down")) : null,
-    ].filter(Boolean));
-    depthSeg?.querySelectorAll(".seg").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.depth === d)));
-  };
-  const setDepth = (d) => { store.set("readerDepth", d); drawDepth(); announce(`${DEPTHS.find(([k]) => k === d)[2]}.`); };
-  const depthSeg = sm ? h("div", { class: "segmented wide depth", role: "group", "aria-label": "Reading depth" },
-    DEPTHS.map(([k, label, name]) => h("button", { class: "seg", "data-depth": k, "aria-pressed": "false", "aria-label": `${name}${label !== name ? `, ${label}` : ""}`, onclick: () => setDepth(k) }, label === name ? label : [h("b", {}, name), h("span", {}, label)]))) : null;
-  drawDepth();
-
   const root = [
     o.head ?? null,
     status, resume,
-    depthSeg,
     lead,
-    actions,
-    depthBox,
+    actions, listen,
+    article,
+    p.figure ? keyFigure(p.figure) : null,
+    understand(ctx, p, o.href),
+    evidence, abstractFold, tagRow,
     notes.el,
     done,
-    sm ? tools : null,
-    !sm ? tagRow : null,
-    !sm ? tools : null,
+    tools,
     others,
     ...(o.tail ?? []),
   ];
   trackReading(o.href, status);
   queueMicrotask(() => { const box = status.parentNode; if (box) enableHighlights(box, o.href, meta, notes.redraw); });
   return root;
+}
+
+/** One tap: the paper's takeaway as an idea in the Notebook, linked back here (edit it there). */
+function captureIdea(p, href, btn) {
+  const text = p.summary?.tldr ? `${p.summary.tldr}` : p.title;
+  if (!ideaFrom(href, text)) addIdea({ text, from: { kind: "paper", href, title: p.title } });
+  flash(btn, "In your Notebook");
+  toast("Saved to your Notebook. Add what it makes you think of there.");
+}
+
+/**
+ * Listen: the AI summary, the full paper (only openly licensed text, from data/fulltext/), or the
+ * authors' abstract, read by this device's voice, with pause, skip and speed.
+ */
+function listenPanel(p, sm, fulltextPath) {
+  const box = h("section", { class: "listen-panel", hidden: true, "aria-label": "Listen" });
+  if (!speech) return box;
+  let full = undefined;            // undefined: not checked; null: not available
+  const choices = h("div", { class: "listen-choices", role: "group", "aria-label": "What to listen to" });
+  const player = h("div", { class: "player" });
+  const note = h("p", { class: "note" });
+  const parts = {
+    summary: () => [p.title + ".", ...summaryParts(sm).map(speakable)],
+    abstract: () => [p.title + ".", "Abstract.", speakable(p.abstract)],
+    full: () => [p.title + ".", ...full.sections.flatMap((s) => [s.heading ? `${s.heading}.` : "", speakable(s.text)])],
+  };
+  const LABEL = { summary: "Summary", full: "Full paper", abstract: "Abstract" };
+  const drawChoices = () => choices.replaceChildren(
+    sm ? h("button", { class: "btn", onclick: () => speak(parts.summary(), { kind: "summary", title: p.title }) }, "Summary") : null,
+    h("button", { class: "btn", disabled: full === null, onclick: async () => {
+      if (full === undefined) await loadFull();
+      if (full) speak(parts.full(), { kind: "full", title: p.title });
+    } }, "Full paper"),
+    p.abstract ? h("button", { class: "btn", onclick: () => speak(parts.abstract(), { kind: "abstract", title: p.title }) }, "Abstract") : null);
+  const loadFull = async () => {
+    if (!fulltextPath) { full = null; note.textContent = "Full paper: not available here. Only the summary and the abstract can be read aloud."; drawChoices(); return; }
+    try { const f = await getJSON(fulltextPath); full = f.status === "ok" && f.sections?.length ? f : null; } catch { full = null; }
+    note.replaceChildren(...(full ? ["Full paper: ", full.source, " under ", full.license.url ? h("a", { href: full.license.url, target: "_blank", rel: "noopener noreferrer" }, full.license.name) : full.license.name, ". Figures, tables and formulas are skipped."]
+      : ["Full paper: only openly licensed full text can be read aloud, and this paper has none. The summary and the abstract can."]));
+    drawChoices();
+  };
+  const drawPlayer = (st) => {
+    if (!st || st.title !== p.title) { player.replaceChildren(); return; }
+    const pct = Math.round((100 * st.i) / Math.max(1, st.sentences.length - 1));
+    const bar = h("span", { class: "player-bar", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(pct), "aria-label": "Position" }, h("i", {}));
+    bar.firstChild.style.width = `${pct}%`;
+    const r = rate();
+    player.replaceChildren(
+      h("p", { class: "player-now" }, h("b", {}, LABEL[st.kind] ?? "Listening"), ` · sentence ${st.i + 1} of ${st.sentences.length}`), bar,
+      h("div", { class: "player-controls" },
+        h("button", { class: "icon-btn", "aria-label": "Back 5 sentences", onclick: () => skip(-5) }, icon("rewind")),
+        st.playing ? h("button", { class: "icon-btn big", "aria-label": "Pause", onclick: pause }, icon("pause")) : h("button", { class: "icon-btn big", "aria-label": "Play", onclick: resume }, icon("play")),
+        h("button", { class: "icon-btn", "aria-label": "Ahead 5 sentences", onclick: () => skip(5) }, icon("forward")),
+        h("button", { class: "btn speed", "aria-label": `Speed ${r} times; tap to change`, onclick: () => setRate(RATES[(RATES.indexOf(r) + 1) % RATES.length] ?? 1) }, `${r}×`),
+        h("button", { class: "icon-btn", "aria-label": "Stop", onclick: stopSpeaking }, icon("stop"))));
+  };
+  const off = onSpeech((st) => { if (!box.isConnected) { off(); return; } drawPlayer(st); });
+  drawChoices();
+  if (fulltextPath) loadFull(); else { full = null; drawChoices(); }
+  box.append(h("p", { class: "q-label" }, "Listen"), choices, note, player);
+  drawPlayer(nowPlaying());
+  return box;
 }
 
 /** Scrolling well into a paper marks it "reading" and remembers how far you got (for Continue). */
@@ -260,18 +290,18 @@ function understand(ctx, p, href) {
     let course;
     try { course = await loadCourse(); } catch { return; }
     if (!box.isConnected && !box.parentNode) return;
-    const cur = courseCurriculum(course.course);
+    const cur = course.curriculum;
     const concepts = paperConcepts(p, cur);
     if (!concepts.length) return;
     const shown = new Set(concepts.map((c) => c.lesson?.id).filter(Boolean));
-    // Older days name lessons of the old syllabus: they're mapped to the new course by the manifest.
-    const named = (p.lessons ?? []).map((id) => course.specs.get(id)?.id ?? redirectOld(id, course.manifest, course.written)?.href.match(/lesson\/(.+)$/)?.[1]).filter(Boolean);
+    // Days from December 2026 name lessons of that course (now Methods notes): each maps to its syllabus lesson.
+    const named = (p.lessons ?? []).map((id) => (course.specs.has(id) ? id : course.links.methods?.[id]?.lessons?.[0])).filter((id) => course.specs.has(id));
     const related = (named.length ? [...new Set(named)].map((id) => course.specs.get(id)) : matchLessons(paperText(p), cur).map((l) => course.specs.get(l.id)))
       .filter((l) => l && !shown.has(l.id)).slice(0, 1);
     const lessonLink = (l, concept) => {
       const spec = course.specs.get(l.id), ready = course.written.lessons.has(l.id);
-      return h("a", { class: "hook-row", href: `#/learn/lesson/${l.id}`, onclick: () => lessonFrom(l.id, href, p.title, concept) },
-        h("span", { class: "k" }, `Unit ${spec?.unit.n ?? ""} · ${ready ? "ready" : "coming"}`), h("span", { class: "t" }, m(spec?.title ?? l.title)), h("span", { class: "m" }, icon("next")));
+      return h("a", { class: "hook-row", href: `#/learn/lesson/${l.id}` },
+        h("span", { class: "k" }, `${TRACKS[spec?.track] ?? ""} · Unit ${unitNumber(cur, spec?.unit.id) ?? ""} · ${ready ? "ready" : "planned"}`), h("span", { class: "t" }, m(spec?.title ?? l.title)), h("span", { class: "m" }, icon("next")));
     };
     box.replaceChildren(
       h("h3", { class: "hook-head", id: "und-h" }, "Understand this paper"),
@@ -288,12 +318,12 @@ function understand(ctx, p, href) {
 // ---------------------------------------------------------------- the evidence challenge
 
 /**
- * "What does this result establish?" Think first, then reveal. Questions written for this paper's
- * journal club when there is one; otherwise the paper's own strongest result against its
+ * A critical question beside the evidence: think first, then reveal. Questions written for this
+ * paper's (archived) journal club when there is one; otherwise the paper's own strongest result against its
  * validation and biggest limitation, from the summary (nothing invented).
  */
 function challenge(p, href) {
-  const box = h("section", { class: "card challenge", "aria-labelledby": "ch-h" });
+  const box = h("section", { class: "challenge", "aria-labelledby": "ch-h" });
   const sm = p.summary, ev = sm.evidence ?? {};
   const draw = (qs) => {
     const items = qs.map((q, i) => {
@@ -301,7 +331,7 @@ function challenge(p, href) {
       const btn = h("button", { class: "btn", onclick: () => { out.hidden = false; btn.remove(); store.set("challengeSeen", { ...store.get("challengeSeen", {}), [`${href}#${i}`]: new Date().toISOString().slice(0, 10) }); } }, "I've thought about it: reveal");
       return h("div", { class: "ch-q" }, h("p", { class: "qtext" }, m(q.question)), btn, out);
     });
-    box.replaceChildren(h("h3", { class: "hook-head", id: "ch-h" }, "What does this result establish?"), h("p", { class: "note" }, "Think first, then reveal."), ...items);
+    box.replaceChildren(h("h4", { class: "hook-head", id: "ch-h" }, "A critical question"), h("p", { class: "note" }, "Think first, then reveal."), ...items);
   };
   const generic = [{
     question: `The strongest result: “${sm.result ?? sm.findings?.[0] ?? sm.tldr}” What would you need to know before trusting it beyond this study?`,
@@ -314,7 +344,6 @@ function challenge(p, href) {
     const id = Object.entries(c.index.clubs ?? {}).find(([, x]) => x.paperHref === href)?.[0];
     const club = id ? await loadClub(id) : null;
     if (club?.challenge?.length && box.isConnected) draw(club.challenge);
-    if (club && box.isConnected) box.append(h("a", { class: "link", href: `#/session/club/${id}` }, "Go through it as a journal club (12 min)", icon("next")));
   }).catch(() => {});
   return box;
 }

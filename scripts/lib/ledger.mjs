@@ -7,7 +7,7 @@ import { readdirSync, readFileSync, writeFileSync, mkdirSync, rmSync } from "nod
 import { setRequestHook } from "./papers.mjs";
 
 const DIR = new URL("../../data/ledger/", import.meta.url);
-export const DAILY_CAP = Number(process.env.GEMINI_DAILY_CAP || 480);       // stop below this many requests a day
+export const DAILY_CAP = Number(process.env.GEMINI_DAILY_CAP || 900);       // stop below this many requests a day
 export const pacificDay = (t = new Date()) => t.toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
 
 /** Requests already counted for `day` by all runs' files: { total, models, tasks }. */
@@ -35,7 +35,8 @@ export function openLedger(task, dir = DIR) {
   const day = pacificDay();
   const run = process.env.GITHUB_RUN_ID ? `${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT ?? 1}` : `local-${Date.now()}`;
   const file = new URL(`${day}-${task}-${run}.json`, dir);
-  const before = usedOn(day, dir).total;
+  const prior = usedOn(day, dir);
+  const before = prior.total;
   const mine = { day, task, run, total: 0, models: {} };
   mkdirSync(dir, { recursive: true });
   const save = () => writeFileSync(file, JSON.stringify(mine) + "\n");
@@ -46,6 +47,8 @@ export function openLedger(task, dir = DIR) {
     count,
     used: () => before + mine.total,
     left: (reserve = 0) => DAILY_CAP - reserve - before - mine.total,
+    /** Today's requests to one model, by every run (for the per-model caps). */
+    usedBy: (model) => (prior.models[model] ?? 0) + (mine.models[model] ?? 0),
     mine: () => ({ ...mine }),
   };
 }
