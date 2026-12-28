@@ -109,9 +109,11 @@ let ledger = null;
  * and trailing commas.
  */
 export function lenientJSON(text) {
-  try { return parseJSON(text); } catch { /* repair below */ }
-  const body = text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)
-    .replace(/\\(frac|beta|bar|bf|binom|big[lr]?|boldsymbol|bullet|times|theta|tau|text\w*|tilde|top|to|tfrac|nu|nabla|neq|ne|not|rho|right\w*|rangle|rm|log|ln)(?![A-Za-z])/g, "\\\\$1")
+  // A LaTeX command whose backslash wasn't doubled would parse as a control character (\text as a tab
+  // and "ext"), silently. Double those backslashes first, always.
+  const latex = text.replace(/(?<!\\)\\(frac|beta|bar|bf|binom|big[lr]?|boldsymbol|bullet|times|theta|tau|text\w*|tilde|top|to|tfrac|nu|nabla|neq|ne|not|rho|right\w*|rangle|rm|log|ln)(?![A-Za-z])/g, "\\\\$1");
+  try { return parseJSON(latex); } catch { /* repair below */ }
+  const body = latex.slice(latex.indexOf("{"), latex.lastIndexOf("}") + 1)
     .replace(/\\u(?![0-9a-fA-F]{4})/g, "\\\\u")
     .replace(/\\(?!["\\/bfnrtu])/g, "\\\\")
     .replace(/,(\s*[}\]])/g, "$1");
@@ -549,9 +551,9 @@ Reply with JSON only:
  "researchQuestion": "<the question the paper tries to answer>",
  "studyDesign": {"population": "…", "assay": "…", "intervention": "<or 'none (observational)'>", "outcome": "<what is measured as success>"},
  "prediction": {"prompt": "<What evidence would convince you that …?>", "choices": ["…",3-4], "answer": <index>, "feedbackByChoice": ["…"]},
- "evidence": {"source": "<Figure/Table>", "figureRef": "<e.g. Fig. 4B>", "observation": "<what the authors observed, with numbers>", "metric": "<the metric and what it measures>", "comparator": "<what it's compared against>", "question": <a check: what does this observation establish?>},
+ "evidence": {"source": "<Figure/Table>", "figureRef": "<e.g. Fig. 4B>", "observation": "<what the authors observed, with numbers>", "metric": "<the metric and what it measures>", "comparator": "<what it's compared against>", "question": {"prompt": "<what does this observation establish?>", "choices": ["…",3-4], "answer": <index>, "feedbackByChoice": ["…one per choice…"]}},
  "conceptPrimer": {"text": "<120-300 words: the one concept needed to judge the evidence; markdown-lite>", "lesson": "<core lesson id or null>", "terms": [{"term":"…","definition":"…"}]},
- "critique": {"claim": "<the paper's central claim, fairly stated>", "question": <a check: which alternative explanation or missing evidence matters most?>, "alternatives": ["<alternative explanations>", …2-4], "missingEvidence": ["<what would strengthen it>", …1-3]},
+ "critique": {"claim": "<the paper's central claim, fairly stated>", "question": {"prompt": "<which alternative explanation or missing evidence matters most?>", "choices": ["…",3-4], "answer": <index>, "feedbackByChoice": ["…one per choice…"]}, "alternatives": ["<alternative explanations>", …2-4], "missingEvidence": ["<what would strengthen it>", …1-3]},
  "verdict": {"prompt": "In one sentence: what does this paper establish, and what doesn't it?", "workedAnswer": "<a model verdict>", "rubric": ["<2-4 points a good verdict contains>"]},
  "challenge": [{"question": "<a pointed question about a specific reported result>", "answer": "<No/Yes/Partly + one sentence>", "explanation": "<2-3 sentences>"}, …2-3]}`;
 
@@ -569,6 +571,7 @@ FULL TEXT (may be truncated):
 ${text.slice(0, 60000)}
 ${LESSON_MATH}
 SESSION (JSON): ${JSON.stringify(C)}
+Every "question" (evidence.question, critique.question) and "prediction" is an object {"prompt", "choices", "answer", "feedbackByChoice"}, never a plain string.
 Reply with the complete corrected session as JSON only, with the same fields.`;
 
 async function writeClub(date) {
