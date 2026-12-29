@@ -1,0 +1,24 @@
+// Who writes and who checks the lessons, and how much each may use: LESSON_PROVIDER (a repository
+// variable) is "go" (OpenCode Go, the default) or "gemini" (Gemini's paid API, inside the cost
+// ledger's budget). Writer and checker are always different models.
+import { goUsage } from "./papers.mjs";
+import { currentLedger } from "./ledger.mjs";
+
+const monthEnd = (now = new Date()) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString();
+export const PROVIDERS = {
+  go: {
+    label: "OpenCode Go", writers: ["opencode/glm-5.3"], checkers: ["opencode/kimi-k3.1-pro"], perLesson: 5,
+    meters: goUsage,
+    percent: (u) => u?.allowance ?? 0,
+  },
+  gemini: {
+    label: "Gemini", writers: ["gemini-3.8-flash", "gemini-3.6-flash"], checkers: ["gemini-helium"], perLesson: 15,
+    // The lessons' share of the ledger's monthly budget is the only limit.
+    meters: async () => { const l = currentLedger(); return [{ name: "month", used: Math.min(100, Math.round((100 * l.spent().lessons) / l.cap)), share: 100, resetsAt: monthEnd() }]; },
+  },
+};
+export const providerName = () => (process.env.LESSON_PROVIDER || "go").trim();
+export function provider(name = providerName()) {
+  if (!PROVIDERS[name]) throw new Error(`LESSON_PROVIDER must be one of ${Object.keys(PROVIDERS).join(", ")}`);
+  return { name, ...PROVIDERS[name] };
+}

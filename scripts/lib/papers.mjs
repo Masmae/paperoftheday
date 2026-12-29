@@ -13,6 +13,7 @@ export { redact };
 import { jatsSections, htmlSections } from "./listen.mjs";
 import { jatsFigures, jatsLicense, biorxivImage, pmcImage, arxivFigures, arxivLicense, licenseFrom, chooseFigure, figureRecord } from "./figure.mjs";
 import { currentLedger, costOf, worstCase, Budget } from "./ledger.mjs";
+import { mayContinue } from "./pace.mjs";
 
 // Gemini through its OpenAI-compatible endpoint, with a key from Google AI Studio (GEMINI_API_KEY).
 // That key is paid: every call to it is priced and guarded by the cost ledger (ledger.mjs). An
@@ -35,9 +36,6 @@ export const SUMMARY_MODELS = ["gemini-3.5-flash-lite", "gemini-3.6-flash"];
 // Models are named "opencode/<model>". A 429 means the allowance is used up: the provider is
 // dropped for the rest of the run.
 export const OPENCODE_KEY_NAME = "OPENCODE_API_KEY";
-// The lesson writer (briefs, drafts, assessment, repairs, outlines): GLM 5.3 on OpenCode Go, or the same
-// model on its faster endpoint. No other model steps in: Kimi is the checker (lib/checker.mjs).
-export const WRITER_MODELS = ["opencode/glm-5.3", "opencode/glm-5.3-fast"];
 const SESSION = `paperoftheday-${process.env.GITHUB_RUN_ID ?? Date.now().toString(36)}`;
 
 /**
@@ -113,6 +111,35 @@ const busyUntil = new Map();
 export const clearBusy = () => busyUntil.clear();
 // OpenCode Go answered 429 (its allowance is used up): no more Go calls in this run.
 let goDropped = false;
+/** OpenCode refused us (401, 403, or a policy message): stop everything and tell the owner; never work around it. */
+export class Refused extends Budget {}
+
+const GO_USAGE_URL = "https://opencode.ai/inference/go/v1/usage";
+let usageAt = 0, usageMeters = null;
+/** OpenCode Go's three limits as meters (lib/pace.mjs), from its usage endpoint; at most one request a minute. */
+export async function goUsage({ fresh = false } = {}) {
+  if (!fresh && usageMeters && Date.now() - usageAt < 60_000) return usageMeters;
+  const key = process.env[OPENCODE_KEY_NAME];
+  if (!key) throw new Error(`${OPENCODE_KEY_NAME} isn't set`);
+  const res = await fetch(GO_USAGE_URL, { headers: aiHeaders(key), signal: AbortSignal.timeout(30_000) });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401 || res.status === 403) throw new Refused(redact(`OpenCode refused the usage request: ${res.status} ${apiError(data)}`));
+  if (!res.ok || !data.usage?.monthly) throw new Error(`OpenCode's usage endpoint answered ${res.status}`);
+  const m = (name, share, x) => ({ name, share, used: Number(x.percent), resetsAt: x.resetsAt });
+  usageAt = Date.now();
+  usageMeters = [m("month", 100, data.usage.monthly), m("week", 50, data.usage.weekly), m("5-hour", 20, data.usage.rolling)];
+  return usageMeters;
+}
+/** Before each Go request: stop while there is still allowance, so nothing can spill over onto a paid balance. Unknown usage stops too. */
+async function goGuard() {
+  let meters;
+  try { meters = await goUsage(); } catch (e) {
+    if (e instanceof Refused) throw e;
+    await sleep(5000);
+    try { meters = await goUsage({ fresh: true }); } catch (e2) { throw e2 instanceof Refused ? e2 : new Budget(`OpenCode Go's usage is unknown (${redact(e2.message)})`); }
+  }
+  if (!mayContinue(meters)) throw new Budget(`OpenCode Go's allowance is nearly used: ${meters.map((m) => `${m.name} ${m.used}%`).join(", ")}`);
+}
 
 /**
  * One chat completion: through the free-tier key first when it serves the model, else (or when the
@@ -166,11 +193,13 @@ export async function readStream(res) {
 
 async function send(model, free, messages, { maxTokens = 8000, timeout = 4 * 60 * 1000, effort = "low", session } = {}) {
   const pv = providerFor(model, { free, session });
-  const go = !pv.gemini, billed = !free && !go;
+  const go = !pv.gemini;
+  let withEffort = go && ["low", "high", "max"].includes(effort);
+  const billed = !free && !go;
   if (go) { maxTokens = Math.max(maxTokens, GO_MAX_TOKENS); timeout = GO_TIMEOUT; }
   const key = `${free ? "free" : "paid"}:${model}`;
   if (!pv.key) throw new Error(`${pv.keyName} isn't set`);
-  if (go && goDropped) throw new Error("skipped: OpenCode Go's allowance was used up earlier in this run (429)");
+  if (go && goDropped) throw new Budget("OpenCode Go's allowance was used up earlier in this run (429)");
   if (deadModels.has(key)) throw new Error("skipped: it failed earlier in this run");
   if ((busyUntil.get(key) ?? 0) > Date.now()) throw new Error("503 skipped: busy (high demand) a few minutes ago");
   const ledger = currentLedger();
@@ -178,10 +207,11 @@ async function send(model, free, messages, { maxTokens = 8000, timeout = 4 * 60 
   let res, data;
   for (let attempt = 1; ; attempt++) {
     if (billed) ledger.guard(model, estimate);
+    if (go) await goGuard();
     try {
       res = await fetch(pv.url, {
         method: "POST", headers: { ...aiHeaders(pv.key), ...pv.headers },
-        body: JSON.stringify({ model: pv.model, max_tokens: maxTokens, ...(pv.gemini ? { reasoning_effort: effort, response_format: { type: "json_object" } } : { stream: true, stream_options: { include_usage: true } }), messages }),
+        body: JSON.stringify({ model: pv.model, max_tokens: maxTokens, ...(pv.gemini ? { reasoning_effort: effort, response_format: { type: "json_object" } } : { stream: true, stream_options: { include_usage: true }, ...(withEffort ? { reasoning_effort: effort } : {}) }), messages }),
         signal: AbortSignal.timeout(timeout),
       });
       if (go && res.ok) data = await readStream(res);
@@ -192,7 +222,9 @@ async function send(model, free, messages, { maxTokens = 8000, timeout = 4 * 60 
       throw new Error(redact(`request failed: ${why(e)}`));
     }
     if (!(go && res.ok)) data = await res.json().catch(() => ({}));
-    if (go && res.status === 429) { goDropped = true; throw new Error("429 OpenCode Go's allowance is used up; no more Go calls in this run"); }
+    if (go && res.status === 429) { goDropped = true; throw new Budget("429 OpenCode Go's allowance is used up; no more Go calls in this run"); }
+    if (go && (res.status === 401 || res.status === 403)) throw new Refused(redact(`OpenCode refused the request: ${res.status} ${apiError(data)}`));
+    if (go && res.status === 400 && withEffort && /effort/i.test(apiError(data))) { withEffort = false; continue; }
     // 429: a per-minute limit passes within a minute, so wait and retry; a per-day limit lasts until
     // midnight Pacific, so the model is skipped for the rest of the run. "High demand" (503) is common
     // on the free tier and passes within a minute or two: wait up to three times.

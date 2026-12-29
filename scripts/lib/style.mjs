@@ -1,0 +1,44 @@
+// How the lessons must read: one guide for the writer (draft, repair) and the line editor, in our
+// own words. The ideas come from William Strunk Jr., The Elements of Style (1918, public domain; via
+// obra/the-elements-of-style), blader/humanizer (MIT), backnotprop/pstack "teach" and
+// "technical-writing" (MIT), mattpocock/skills "teach" (MIT) and lyndonkl/claude "socratic teaching
+// scaffolds" (MIT). The example pairs were written for this project.
+
+export const GUIDE = `HOW IT MUST READ
+The reader is clever, new to this topic, and reading on a phone because they want to understand it. Explain it to them the way a good teacher talks: plainly, in order, with a reason for every step. Being easy to follow never means saying less or saying it loosely.
+
+Order of ideas
+- Begin with something that happens: a cell, an experiment, a measurement, a puzzle. The general rule comes after the case that needs it.
+- Give each paragraph one idea and let its first sentence say what the idea is. The rest explains it, shows it or gives the evidence. Move on when it is done; don't sum it up.
+- Start a sentence from what the reader already knows and end it on what is new. The last words carry the stress, so put the word that matters there.
+- Build a picture one part at a time. Introduce two players and what they do to each other before the third arrives.
+- Bring in at most one new term per sentence and only a few per section. Say what the thing does, then name it, or define it in the same breath. Then keep that name: calling one thing by two names makes the reader look for two things.
+- Before an equation, say what it has to express and why. After it, read it back in words and try it on one small case.
+- Give every number a meaning: compared with what, and what follows from it.
+- Where the reader would naturally ask something ("why doesn't it fall off?"), ask it and answer it. Never ask a question for effect.
+- An analogy earns its place when it explains a mechanism. Say where it stops being true.
+
+Sentences
+- Put the actor first and give it a verb: "the ribosome stalls", not "stalling of the ribosome is observed". Use the passive when the actor doesn't matter.
+- Prefer the specific word and the short one. Say what is so before what isn't.
+- Write whole sentences. Clipped notes ("Visible: some structure, no dynamics."), missing verbs, and strings of clauses joined by dashes, colons and semicolons leave the reader to rebuild the thought. Let "because", "so", "but" and "when" carry the logic. A dash is rare.
+- Vary the length. A short sentence lands after a longer one. Three short ones in a row sound like slogans.
+- Keep words that belong together close. Make every "it" and "this" point at one obvious thing.
+- State uncertainty once, exactly where it lies ("in mouse cells", "in this model", "probably"), and then speak plainly. Don't pile hedges, and never drop one that the evidence needs.
+- Cut any word whose removal changes nothing.
+
+Leave out
+- run-ups ("Here is the key point", "It turns out that", "Note that", "The answer is surprising");
+- one-line morals and closing verdicts ("That is the power of feedback.");
+- "not X but Y" and "not just X" when nobody claimed X (keep a real correction of a real misunderstanding);
+- groups of three made to sound complete, matching sentence pairs, sayings that sound deep;
+- opening a section by repeating its heading, and announcing what comes next;
+- praise and drama: remarkable, elegant, crucial, powerful, fascinating, dance, symphony, machinery used as decoration.
+
+Three examples (weak, then better)
+Weak: "Cooperativity at the promoter: production scales as $x^2$, then saturates — positive feedback, the raw material of memory."
+Better: "Suppose the gene is switched on only when two copies of the protein sit on its promoter. When the protein is scarce, finding both places filled is rare, and doubling the protein makes it about four times as likely. Once the promoter is nearly always full, more protein changes nothing."
+Weak: "Nonsense-mediated decay, a surveillance pathway triggered by exon-junction complexes retained downstream of a premature termination codon, degrades aberrant transcripts."
+Better: "When a cell splices an RNA, it leaves a small protein marker near each seam. The first ribosome to read the RNA knocks the markers off as it passes. If a mutation makes that ribosome stop too early, the markers further along stay on, and the cell reads them as a sign of damage and destroys the RNA. This is called nonsense-mediated decay."
+Weak: "Each human cell contains 2 m of DNA. This is not just impressive; it is a profound packaging challenge."
+Better: "Each human cell keeps about 2 m of DNA in a nucleus some 6 µm wide. Scale that nucleus up to a beach ball 60 cm across and the DNA would be a thread 200 km long."`;

@@ -1,40 +1,39 @@
-# Writes the syllabus's lessons (scripts/lessons.mjs) and their briefs (scripts/briefs.mjs), in small
-# resumable batches. Every Gemini call is priced in the cost ledger, data/ledger/ (shared with the
-# daily run), and a run stops before the lessons' share of the month's budget runs out (its work is
-# kept and a later run resumes). Started from the Actions
-# tab (Run workflow), or by daily.yml when the LESSONS_PER_RUN repository variable is above 0.
-# One run at a time (group "lessons").
+# Writes and checks the syllabus's lessons (scripts/lessons.mjs), in resumable steps. STARTED BY HAND
+# ONLY: there is no schedule and no other workflow starts it. One run at a time (group "lessons",
+# shared with lessons written on demand). A run stops before the provider's limits or after about
+# five hours, commits its work after every lesson, and the next run carries on from there.
 #
-#   task=lessons  the next `count` lessons in the writing order (pilot first, then 2 Biology : 1 AI), or `only`
-#   task=briefs   briefs for the next `count` lessons without one (or `only`), sources verified
+#   task=lessons  the next `count` lessons in the writing order (learn/order.json), or `only`
+#   task=revise   line-edit and recheck published lessons (`only`)
+#   task=daily    what a daily run would do: as many lessons as the allowance left allows today, at most
+#                 LESSONS_PER_DAY (repository variable; unset or 0 = none)
+#   task=briefs   briefs for the next `count` lessons without one (or `only`)
+#   task=check    the science checker on written lessons (`only`: files under data/lessons/), `count` times;
+#                 results in data/lessons/work/checks/, nothing else changes
 #   task=reindex  rebuild the lesson indexes (no AI)
-#   task=bakeoff  one lesson (`only`) written by each writer in `draft_model` (comma-separated), for the app's #/bakeoff
-#   task=check    the science checker on written lessons (`only`: files under data/lessons/, comma-separated), `count` times,
-#                 by the models in `draft_model`; results in data/lessons/work/checks/, nothing else changes
+#
+# LESSON_PROVIDER (repository variable): "go" (OpenCode Go, the default) or "gemini" (Gemini's paid API,
+# inside AI_MONTHLY_BUDGET_USD); see scripts/lib/provider.mjs.
 name: Lessons
 
 on:
   workflow_dispatch:
     inputs:
       task:
-        description: "What to write"
+        description: "What to do"
         type: choice
-        options: [lessons, briefs, reindex, bakeoff, check]
+        options: [lessons, revise, daily, briefs, check, reindex]
         default: lessons
       count:
         description: "How many"
         type: string
-        default: "8"
+        default: "1"
       only:
         description: "Only these ids, comma-separated (e.g. bio-012,ml-034)"
         type: string
         default: ""
       redo:
-        description: "Lessons: redo from a stage (draft, assess, critique). Briefs: any value rewrites them"
-        type: string
-        default: ""
-      draft_model:
-        description: "Lessons: write with this model only (e.g. opencode/kimi-k3.1-pro). Bakeoff: the writers, comma-separated"
+        description: "Lessons: redo from a stage (draft, assess, critique, edit). Briefs: any value rewrites them"
         type: string
         default: ""
 
@@ -49,13 +48,12 @@ concurrency:
 jobs:
   write:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 350
     env:
       TASK: ${{ inputs.task }}
       COUNT: ${{ inputs.count }}
       ONLY: ${{ inputs.only }}
       REDO: ${{ inputs.redo }}
-      DRAFT_MODEL: ${{ inputs.draft_model }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -66,41 +64,43 @@ jobs:
       - name: Tests
         run: npm test
       - name: Write
-        timeout-minutes: 75     # a step timeout fails the step (the work is still committed); a job timeout would lose it
+        timeout-minutes: 330     # a step timeout fails the step (the work is still committed); a job timeout would lose it
         env:
+          WRITE_MINUTES: "300"     # no new step of a lesson starts after this
+          LESSON_PROVIDER: ${{ vars.LESSON_PROVIDER }}
+          LESSONS_PER_DAY: ${{ vars.LESSONS_PER_DAY }}
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           # Optional: a free-tier key; Flash, Flash-Lite, Helium and Hydrogen calls go through it first, at no cost.
           GEMINI_FREE_KEY: ${{ secrets.GEMINI_FREE_KEY }}
           # The month's AI budget in USD (repository variable; default 8). The cost ledger refuses any paid call that could exceed it.
           AI_MONTHLY_BUDGET_USD: ${{ vars.AI_MONTHLY_BUDGET_USD }}
-          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         run: |
           case "$TASK" in
             reindex) node scripts/lessons.mjs --reindex ;;
-            bakeoff) node scripts/lessons.mjs --bakeoff "$ONLY" --writers "${DRAFT_MODEL:-opencode/glm-5.3,opencode/kimi-k3.1-pro,gemini-4-carbon}" ;;
-            check) node scripts/check-lesson.mjs "$ONLY" --models "${DRAFT_MODEL:-opencode/kimi-k3.1-pro}" --runs "${COUNT:-1}" ;;
+            check) node scripts/check-lesson.mjs "$ONLY" --runs "${COUNT:-1}" ;;
+            revise) node scripts/lessons.mjs --revise "$ONLY" ;;
             briefs)
-              args=(--count "${COUNT:-30}")
+              args=(--count "${COUNT:-1}")
               if [ -n "$ONLY" ]; then args+=(--only "$ONLY"); fi
               if [ -n "$REDO" ]; then args+=(--redo); fi
               node scripts/briefs.mjs "${args[@]}" ;;
+            daily)
+              # One lesson at a time, committed before the next; exit code 10 means today's pace allows another.
+              for n in 1 2 3 4 5; do
+                code=0; node scripts/lessons.mjs --daily || code=$?
+                bash .github/commit-lessons.sh "Lessons: daily"
+                if [ "$code" != 10 ]; then exit "$code"; fi
+              done ;;
             *)
-              args=(--count "${COUNT:-8}")
+              args=(--count "${COUNT:-1}")
               if [ -n "$ONLY" ]; then args+=(--only "$ONLY"); fi
               if [ -n "$REDO" ]; then args+=(--redo "$REDO"); fi
-              if [ -n "$DRAFT_MODEL" ]; then args+=(--draft-model "$DRAFT_MODEL"); fi
               node scripts/lessons.mjs "${args[@]}" ;;
           esac
       - name: Commit
         if: ${{ always() }}         # a cancelled run still commits its work and its ledger (what it spent)
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A data learn
-          if git diff --cached --quiet; then echo "nothing new"; exit 0; fi
-          git commit -q -m "Lessons: $TASK ${ONLY:-$COUNT}"
-          for i in 1 2 3 4 5; do git pull --rebase -q origin main && git push -q && exit 0; sleep $((i * 4)); done
-          exit 1
+        run: bash .github/commit-lessons.sh "Lessons: $TASK ${ONLY:-$COUNT}"
       - name: Redeploy GitHub Pages
         if: ${{ !cancelled() }}
         env:

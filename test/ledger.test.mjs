@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { openLedger, budgetUSD, spentIn, costOf, worstCase, Budget } from "../scripts/lib/ledger.mjs";
-import { chat } from "../scripts/lib/papers.mjs";
+import { chat, goUsage, Refused } from "../scripts/lib/papers.mjs";
 
 const dirs = [];
 after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
@@ -105,9 +105,11 @@ test("OpenCode Go: $0 and unguarded even with the budget used, a session header 
   t.after(() => { process.env = env; globalThis.fetch = realFetch; });
   process.env.OPENCODE_API_KEY = "go-test";
   const seen = [];
-  let used = false, finish = "stop";
+  let used = false, finish = "stop", month = 40, refuse = false;
   globalThis.fetch = async (url, init) => {
+    if (/\/usage$/.test(url)) return new Response(JSON.stringify({ usage: Object.fromEntries(["rolling", "weekly", "monthly"].map((k) => [k, { status: "ok", percent: k === "monthly" ? month : 5, resetsAt: "2027-01-01T00:00:00Z" }])) }), { status: 200 });
     seen.push({ url, session: init.headers["x-opencode-session"], model: JSON.parse(init.body).model });
+    if (refuse) return new Response(JSON.stringify({ error: { message: "not allowed" } }), { status: 403 });
     if (used) return new Response(JSON.stringify({ error: { message: "allowance" } }), { status: 429 });
     const events = [{ choices: [{ delta: { content: "{\"a\": \"é" } }] }, { choices: [{ delta: { content: "\"}" }, finish_reason: finish }] }, { choices: [], usage: { prompt_tokens: 1e6, total_tokens: 2e6 } }];
     const bytes = new TextEncoder().encode(events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join("") + "data: [DONE]\n\n");
@@ -122,6 +124,15 @@ test("OpenCode Go: $0 and unguarded even with the budget used, a session header 
   assert.equal(seen[0].model, "glm-5.3");
   assert.match(seen[0].url, /^https:\/\/opencode\.ai\/inference\/go\/openai\/v1\/chat\/completions$/);
   assert.deepEqual([ledger.mine().usd, ledger.mine().go], [0, 1]);
+  // Close to the plan's limit (a spare tenth is kept), nothing is sent.
+  month = 90; await goUsage({ fresh: true });
+  await assert.rejects(chat("opencode/glm-5.3", msg), Budget);
+  assert.equal(seen.length, 1);
+  month = 40; await goUsage({ fresh: true });
+  // A refusal is its own kind of stop.
+  refuse = true;
+  await assert.rejects(chat("opencode/glm-5.3", msg), Refused);
+  refuse = false; seen.pop();
   finish = "length";
   await assert.rejects(chat("opencode/glm-5.3", msg), /cut off/);
   seen.pop();

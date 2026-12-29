@@ -1,12 +1,12 @@
 // Back up and restore what this browser keeps (no DOM): saved papers, reading history, notes and
-// highlights, your notebook (ideas, research checks), your learning (lessons read, answers, the
+// highlights, your notebook (ideas, research checks), your feedback on lessons, your learning (lessons read, answers, the
 // review schedule), the history kept from older versions (skill states, sessions, the first
 // syllabus), Watching's seen/dismissed, and your watch rules. Never the GitHub token. Restoring
 // merges with what's already here; nothing is lost. Old backup files restore too.
 const STATES = ["none", "introduced", "practicing", "understood", "retained"];
 
 /** The localStorage keys (under "potd.") a backup holds. */
-export const KEYS = ["saved", "reading", "notes", "ideas", "chapters", "answers", "lastTrack", "listenRate", "retrieval", "finished", "notebook",
+export const KEYS = ["saved", "reading", "notes", "ideas", "chapters", "answers", "feedback", "lastTrack", "listenRate", "retrieval", "finished", "notebook",
   "skills", "session", "clubs", "clubLog", "sessionLog", "misses", "sessionMode", "readerDepth", "challengeSeen",
   "legacy", "legacyMe", "migrated", "srs", "lessonLog", "watchState", "savedHint", "theme", "me"];
 
@@ -50,6 +50,11 @@ export function mergeKey(key, cur, inc) {
     case "srs": {
       const out = { ...cur };
       for (const [id, c] of Object.entries(inc)) if (!out[id] || String(c.last ?? c.due ?? "") > String(out[id].last ?? out[id].due ?? "")) out[id] = c;
+      return out;
+    }
+    case "feedback": {
+      const out = { ...cur };
+      for (const [id, f] of Object.entries(inc)) if (!out[id] || String(f.updated ?? "") > String(out[id].updated ?? "")) out[id] = f;
       return out;
     }
     case "me": return { ...inc, ...cur, watch: cur.watch ?? inc.watch };

@@ -82,7 +82,7 @@ export function openLedger(task, { dir = DIR, now = new Date(), budget = budgetU
   const run = process.env.GITHUB_RUN_ID ? `${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT ?? 1}` : `local-${now.getTime()}`;
   const file = new URL(`${day}-${task}-${run}.json`, dir);
   const prior = spentIn(month, dir);
-  const mine = { day, month, task, pool, run, usd: 0, calls: 0, go: 0, models: {} };
+  const mine = { day, month, task, pool, run, usd: 0, calls: 0, go: 0, in: 0, out: 0, allowance: 0, models: {} };
   const total = () => prior.usd + mine.usd;
   const poolSpent = () => prior.pools[pool] + mine.usd;
   const cap = pool === "paper" ? budget : budget - reserve;
@@ -98,9 +98,13 @@ export function openLedger(task, { dir = DIR, now = new Date(), budget = budgetU
     /** Counts one call; `usd` is 0 for the free-tier key and OpenCode Go (`go`). */
     record(model, usd, { free = false, go = false, usage = null } = {}) {
       const m = (mine.models[model] ??= { calls: 0, free: 0, usd: 0, in: 0, out: 0 });
+      // OpenCode Go reports what each request took from the plan (usage.opencode).
+      if (go) { m.allowance = (m.allowance ?? 0) + Number(usage?.opencode?.allowance ?? 0); m.list = (m.list ?? 0) + Number(usage?.opencode?.list_cost ?? 0); }
       m.calls++; if (free) m.free++;
       m.usd += usd; m.in += usage?.prompt_tokens ?? 0; m.out += Math.max(0, (usage?.total_tokens ?? 0) - (usage?.prompt_tokens ?? 0));
       mine.calls++; mine.usd += usd; if (go) mine.go++;
+      mine.in += usage?.prompt_tokens ?? 0; mine.out += Math.max(0, (usage?.total_tokens ?? 0) - (usage?.prompt_tokens ?? 0));
+      mine.allowance += Number(usage?.opencode?.allowance ?? 0);
       writeFileSync(file, JSON.stringify(mine) + "\n");
     },
     /** This month's spend by all runs, this one included. */

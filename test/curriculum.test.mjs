@@ -46,8 +46,9 @@ test("the advanced lessons the learner added stay in their unit", () => {
   }
 });
 
-test("the writing order: the pilot first, then two Biology lessons to one AI lesson, each track in syllabus order", () => {
-  const pilot = read("learn/pilot.json").ids;
+test("the writing order: the chosen lessons first, then two Biology lessons to one AI lesson, each track in syllabus order", () => {
+  const pilot = read("learn/order.json").ids;
+  assert.ok(pilot.every((id) => all.some((l) => l.id === id)), "every chosen lesson is in the syllabus");
   const order = writingOrder(cur, pilot);
   assert.deepEqual(order.slice(0, pilot.length), pilot);
   assert.equal(order.length, lessonsOf(cur).length);

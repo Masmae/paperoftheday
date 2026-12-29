@@ -13,6 +13,7 @@ import { chapterBody, goDeeper } from "./chapter.js";
 import { notesBox, enableHighlights } from "./reader.js";
 import { validateChapter } from "./schema.js";
 import { writeControl, loadGenerated } from "./ondemand.js";
+import { feedbackCard } from "./feedback.js";
 import { conceptById, topicTags, KIND_LABEL } from "./topics.js";
 import { mathText as m } from "./math.js";
 
@@ -190,7 +191,7 @@ async function lessonPage(ctx, data, id, head) {
       box.append(writeControl(sync, { kind: "lesson", id, path: `data/lessons/${id}.json`, label: "Write this lesson now",
         done: (f) => !!f && f.id === id,
         onReady: (f) => { if (ctx.alive() && !validateChapter(f, { curriculum: data.curriculum }).errors.length) { view.replaceChildren(top()); showLesson(ctx, data, spec, f); } } }));
-      box.append(h("p", { class: "note" }, "Writing and checking take about five minutes on GitHub; on a busy day it waits for the next day's review quota."));
+      box.append(h("p", { class: "note" }, "Writing and checking take about an hour on GitHub. A lesson whose last check still finds a serious problem isn't published."));
     }
     return;
   }
@@ -273,16 +274,24 @@ async function showLesson(ctx, data, spec, C, kicker = null) {
   const lesson = h("article", { class: "lesson-body chapter" },
     h("p", { class: "lede hook", "data-hl": "" }, inline(C.hook)),
     body.sections, body.models, body.ideas, body.recap, body.quiz);
-  const edits = C.meta?.edits?.length ? ` Corrected by hand afterwards (${C.meta.edits.length} edit${C.meta.edits.length === 1 ? "" : "s"}).` : "";
   view.append(...kids(kicker, h("p", { class: "tldr question" }, m(C.question)),
     lesson,
     h("div", { class: "done-row" }, h("p", { class: "note" }, "Finished?"), readBtn()), nextBox,
     goDeeper(C, [bookRefs(data, spec), extras.length ? [h("p", { class: "models-k" }, "In this app"), extras] : null]),
+    feedbackCard(ctx.sync, { id, version: C.version }),
     notes.el,
-    h("p", { class: "note provenance-line" }, `Written by ${modelNames(C)} from a brief of key points and checked sources, then reviewed for scientific accuracy by ${C.meta?.critique?.model ?? "a stronger model"}${C.meta?.critique?.repaired ? " and revised" : ""}.${edits} Check the sources for anything you rely on.`)));
+    h("p", { class: "note provenance-line" }, provenance(C.meta))));
   enableHighlights(lesson, href, meta, notes.redraw);
 }
-const modelNames = (C) => [...new Set(Object.entries(C.meta?.models ?? {}).filter(([k]) => !/critique|recheck/.test(k)).map(([, v]) => v))].join(" and ") || "AI";
+/** Who wrote and who checked a lesson, without letting an AI's reading pass for a person's. */
+export function provenance(meta = {}) {
+  const name = (m) => String(m ?? "").replace(/^opencode\//, "");
+  const writer = name(meta.models?.draft), checker = name((meta.recheck ?? meta.critique)?.model);
+  return [`AI-written${writer ? ` (${writer})` : ""}, AI-checked${checker ? ` (${checker})` : ""} claim by claim against its sources.`,
+    meta.read?.by ? `${meta.read.by}, another AI, then read all of it${meta.edits?.length ? " and corrected errors" : ""}. No person has reviewed it.` : "Not read by a person.",
+    meta.disputed ? "A reader reported a problem that isn't settled yet." : "",
+    "Check the sources for anything you rely on."].filter(Boolean).join(" ");
+}
 
 /** A Methods note: a lesson of the December 2026 course on analysing data, read at your pace. */
 async function methodsPage(ctx, data, id) {

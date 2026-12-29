@@ -9,13 +9,14 @@ import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { basename } from "node:path";
 import { openLedger } from "./lib/ledger.mjs";
 import { redact } from "./lib/papers.mjs";
-import { checkScience, CHECKER_MODELS } from "./lib/checker.mjs";
+import { checkScience } from "./lib/checker.mjs";
+import { provider } from "./lib/provider.mjs";
 
 const args = process.argv.slice(2);
 const arg = (n, d) => { const i = args.indexOf(n); return i < 0 ? d : args[i + 1]; };
 const files = (args[0] ?? "").split(",").map((f) => f.trim()).filter((f) => /^data\/lessons\/[\w./-]+\.json$/.test(f) && !f.includes(".."));
 if (!files.length) { console.error("usage: check-lesson.mjs data/lessons/<file>.json[,…] [--models …] [--runs n]"); process.exit(2); }
-const models = arg("--models", CHECKER_MODELS.join(",")).split(",").map((s) => s.trim()).filter(Boolean);
+const models = arg("--models", provider().checkers.join(",")).split(",").map((s) => s.trim()).filter(Boolean);
 const runs = Math.min(3, Number(arg("--runs", "1")) || 1);
 const OUT = new URL("../data/lessons/work/checks/", import.meta.url);
 mkdirSync(OUT, { recursive: true });

@@ -7,7 +7,9 @@
 //   (lessons.mjs also calls writeBriefs for a lesson that has none.)
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { ask } from "./lib/ask.mjs";
-import { WRITER_MODELS, aiKey, AI_KEY_NAME } from "./lib/papers.mjs";
+import { provider } from "./lib/provider.mjs";
+import { evidenceFor } from "./lib/evidence.mjs";
+import { counterCheck } from "./lib/counter.mjs";
 import { openLedger, Budget } from "./lib/ledger.mjs";
 import { verifyRef, addToCatalog } from "./lib/verify.mjs";
 import { LEARNER, BIO_DEPTH, ML_DEPTH, bookLine } from "./lib/guide.mjs";
@@ -36,6 +38,8 @@ ${lessons.map((l) => `- ${l.id} (${l.track === "bio" ? "Biology" : "AI"}; unit "
 
 For EACH lesson write:
 - keyPoints: 8–12 precise statements the lesson must teach, in teaching order: mechanism and intuition first, then precise detail, quantities with units and context, and (AI) the key definitions, theorems with assumptions, and the derivation steps.
+- outline: 4–6 lines, the coverage in teaching order, each building on the last, from a concrete puzzle to what it means for models.
+- example: the ONE concrete example (a gene, a cell, an experiment, a dataset) that the whole lesson follows, and how it serves each step.
 - misconceptions: 3–5 errors a smart newcomer makes about this topic.
 - derivation: (AI lessons, and quantitative biology) the one derivation or quantitative model the lesson should work through, step by step in words and formulas; else "".
 - landmarks: 1–3 decisive experiments or papers, each {"title": exact paper title, "firstAuthor": family name, "year": year, "doi": DOI if you know it exactly, "arxiv": arXiv id if it is an arXiv paper, "design": what was done, "result": what was found (with numbers only if certain), "logic": why it settled the question and what alternatives it ruled out}.
@@ -47,7 +51,7 @@ For EACH lesson write:
 
 References must be real papers you are confident exist: prefer the classic, highly cited original papers and major reviews you know best, and give each title exactly as published (the check compares titles word by word against Crossref and arXiv, and anything that doesn't match is discarded, so a paraphrased title loses the reference). Do not invent DOIs: omit a DOI rather than guess it.
 
-Reply with JSON only: {"briefs": [{"id": "<lesson id>", "keyPoints": [...], "misconceptions": [...], "derivation": "...", "landmarks": [...], "reviews": [...], "frontier": [...], "modelAngle": {...}, "ideaSeeds": [...], "cautions": [...]}]}`;
+Reply with JSON only: {"briefs": [{"id": "<lesson id>", "keyPoints": [...], "outline": [...], "example": "...", "misconceptions": [...], "derivation": "...", "landmarks": [...], "reviews": [...], "frontier": [...], "modelAngle": {...}, "ideaSeeds": [...], "cautions": [...]}]}`;
 
 /** Checks every reference of a drafted brief; returns the brief to save (verified sources only). */
 async function finishBrief(l, b, catalog, model) {
@@ -59,41 +63,41 @@ async function finishBrief(l, b, catalog, model) {
       const id = addToCatalog(catalog, v);
       if (packet.some((p) => p.source === id)) continue;
       const facts = role === "landmark" ? [ref.design, ref.result, ref.logic].filter(Boolean).map((x) => String(x).trim()) : [String(ref.covers ?? "").trim()].filter(Boolean);
-      packet.push({ source: id, role, ...(role === "landmark" ? { design: ref.design, result: ref.result, logic: ref.logic } : {}), facts });
+      packet.push({ source: id, role, facts });
     }
-  }
-  // The unit's own reading (textbooks, resources) can always be cited.
-  for (const r of l.unit.resources ?? []) {
-    const id = [...catalog.values()].find((s) => s.url === r.url)?.id ?? (() => {
-      const slug = r.url.replace(/^https?:\/\/(www\.)?/, "").replace(/[^a-z0-9]+/gi, "-").replace(/-+$/, "").toLowerCase().slice(-48);
-      catalog.set(slug, { id: slug, title: r.title, url: r.url });
-      return slug;
-    })();
-    packet.push({ source: id, role: /openstax|textbook|book/i.test(r.title + r.url) ? "textbook" : "resource", facts: [`Unit reading: ${r.title}`] });
   }
   return {
     id: l.id, track: l.track, unit: l.unit.id, title: l.title, focus: l.focus, books: l.books ?? l.unit.books ?? [],
-    keyPoints: b.keyPoints ?? [], misconceptions: b.misconceptions ?? [], derivation: b.derivation ?? "",
+    keyPoints: b.keyPoints ?? [], ...(b.outline?.length ? { outline: b.outline.map(String) } : {}), ...(b.example ? { example: String(b.example) } : {}), misconceptions: b.misconceptions ?? [], derivation: b.derivation ?? "",
     modelAngle: b.modelAngle ?? {}, ideaSeeds: b.ideaSeeds ?? [], cautions: b.cautions ?? [],
-    packet, dropped, meta: { at: new Date().toISOString().slice(0, 10), model, verified: packet.filter((p) => p.role !== "textbook" && p.role !== "resource").length },
+    packet, dropped, meta: { at: new Date().toISOString().slice(0, 10), model, verified: packet.length },
   };
 }
 
-/** Writes briefs for `ids` in batches; returns the ids written. Uses the ledger already opened by the caller. */
+/**
+ * Writes briefs for `ids` in batches; returns the ids written. Uses the ledger already opened by the
+ * caller. Each brief is searched for counter-evidence and corrected before it is saved (lib/counter.mjs).
+ */
 export async function writeBriefs(ids, { batch = 3 } = {}) {
   const specs = lessonMap(curriculum());
   const catalogFile = readJSON("learn/sources.json");
   const catalog = new Map(catalogFile.sources.map((s) => [s.id, s]));
   const done = [];
+  const { writers, checkers } = provider();
   const save = () => writeJSON("learn/sources.json", { ...catalogFile, sources: [...catalog.values()] });
   for (let i = 0; i < ids.length; i += batch) {
     const lessons = ids.slice(i, i + batch).map((id) => specs.get(id)).filter(Boolean);
     if (!lessons.length) continue;
-    const r = await ask(`briefs ${lessons.map((l) => l.id).join(",")}`, briefPrompt(lessons), WRITER_MODELS, { maxTokens: 24000, session: `paperoftheday-briefs-${lessons.map((l) => l.id).join("-")}` });
+    const r = await ask(`briefs ${lessons.map((l) => l.id).join(",")}`, briefPrompt(lessons), writers, { maxTokens: 40000, effort: "high", session: `paperoftheday-briefs-${lessons.map((l) => l.id).join("-")}` });
     for (const l of lessons) {
       const b = (r.out.briefs ?? []).find((x) => x.id === l.id);
       if (!b?.keyPoints?.length) { console.warn(`  ${l.id}: no brief in the answer`); continue; }
       const brief = await finishBrief(l, b, catalog, r.model);
+      if (brief.packet.length < 2) { console.warn(`  ${l.id}: only ${brief.packet.length} references could be verified; no brief`); continue; }
+      const evidence = await evidenceFor(brief.packet.map((p) => p.source), catalog);
+      const c = await counterCheck(brief, { evidence: evidence.text, catalog, ask: (label, prompt) => ask(`${l.id} ${label}`, prompt, checkers, { maxTokens: 24000, effort: "high", session: `paperoftheday-lesson-${l.id}` }) });
+      console.log(`  ${l.id}: counter-evidence: ${c.queries} searches, ${c.abstracts} abstracts, ${c.changed.length} of ${c.claims} claims corrected, ${c.added.length} sources added`);
+      for (const x of c.changed) console.log(`    [${x.verdict}] ${x.claim}: ${String(x.why).slice(0, 240)}`);
       writeJSON(briefPath(l.id), brief);
       save();
       done.push(l.id);
@@ -110,9 +114,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const only = (arg("--only", "") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
   const count = Number(arg("--count", "30")) || 30;
   const redo = args.includes("--redo");
-  if (!aiKey()) { console.error(`${AI_KEY_NAME} isn't set`); process.exit(1); }
   const ledger = openLedger("briefs");
-  const ids = only.length ? only : writingOrder(curriculum(), readJSON("learn/pilot.json", { ids: [] }).ids).filter((id) => redo || !existsSync(P(briefPath(id)))).slice(0, count);
+  const ids = only.length ? only : writingOrder(curriculum(), readJSON("learn/order.json", { ids: [] }).ids).filter((id) => redo || !existsSync(P(briefPath(id)))).slice(0, count);
   console.log(`briefs: ${ids.length} to write`);
   try { await writeBriefs(ids.filter((id) => redo || only.length || !existsSync(P(briefPath(id)))), { batch: Number(arg("--batch", "3")) || 3 }); }
   catch (e) { if (e instanceof Budget) console.log(`stopping: ${e.message}`); else throw e; }

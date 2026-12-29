@@ -100,12 +100,12 @@ export function showSettings(ctx) {
         h("p", { class: "note" }, "The token is stored only in this browser. It can edit only this one repo, and you can revoke it on GitHub anytime.")),
     h("h2", { class: "section-title" }, "Daily run"),
     pipeline));
-  getJSON("data/status.json").then((s) => { if (ctx.alive()) pipeline.replaceChildren(...pipelineRows(s)); })
+  Promise.all([getJSON("data/status.json"), getJSON("data/learn/writing.json").catch(() => null)]).then(([s, w]) => { if (ctx.alive()) pipeline.replaceChildren(...pipelineRows(s, w)); })
     .catch(() => { if (ctx.alive()) pipeline.replaceChildren(h("p", { class: "note" }, "No report yet. It appears after the next daily run.")); });
 }
 
 /** What the last daily run did: when, whether the AI curator and summaries worked, and the sources. */
-function pipelineRows(raw) {
+function pipelineRows(raw, writing) {
   // A second layer: provider error text is shown only without links or ids (the daily run redacts it too).
   const clean = (v) => (typeof v === "string" ? redact(v) : Array.isArray(v) ? v.map(clean) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, clean(x)])) : v);
   const s = clean(raw);
@@ -124,6 +124,12 @@ function pipelineRows(raw) {
     // The ledger's total when the daily run last wrote it (UTC month; it starts again on the 1st).
     const thisMonth = new Date().toISOString().slice(0, 7) === s.spend.month;
     row("AI spend this month", `$${(thisMonth ? s.spend.usd : 0).toFixed(2)} of $${s.spend.budget.toFixed(2)}${thisMonth ? ` (lessons $${s.spend.lessons.toFixed(2)}; as of ${fmtShort(s.spend.at.slice(0, 10))})` : ""}.`);
+  }
+  if (writing) {
+    const w = clean(writing), month = w.meters?.find((m) => m.name === "month");
+    row("Lessons", `${w.written.length} written${w.held.length ? `, ${w.held.length} held back because a check still found a problem (${w.held.map((x) => x.id).join(", ")})` : ""}. ${w.automatic ? `Up to ${w.automatic} a day are written automatically.` : "Automatic writing is off."}`);
+    if (month) row("Lesson allowance", `${month.used}% of this month's ${w.provider} allowance used, as of ${fmtShort(w.updated.slice(0, 10))}; it renews ${fmtShort(month.resetsAt.slice(0, 10))}. One lesson takes about ${Math.round(w.perLesson)}%.`);
+    if (w.blocked) row("Lesson writing", h("span", { class: "bad" }, "⚠ Stopped"), `: ${w.provider} refused a request (${w.blocked.why}).`);
   }
   if (s.summaries) {
     const sm = s.summaries, total = sm.ok + sm.nofulltext + sm.failed + (sm.nokey ?? 0) + (sm.unchecked ?? 0);
