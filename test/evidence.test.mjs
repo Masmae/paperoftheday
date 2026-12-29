@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mayUseFullText, mainText } from "../scripts/lib/evidence.mjs";
-import { pieces, questionCheckPrompt, textCheckPrompt } from "../scripts/lib/checker.mjs";
+import { applyPatches, pieces, questionCheckPrompt, textCheckPrompt } from "../scripts/lib/checker.mjs";
 import { chapter } from "./fixtures/chapter.mjs";
 
 test("full text goes to a model only under CC BY or CC0, never NC, ND or an unstated licence", () => {
@@ -23,4 +23,16 @@ test("every question reaches the question checker, and no question is left in th
     assert.ok(questionCheckPrompt(C).includes(JSON.stringify(q.prompt).slice(1, -1)));
     assert.ok(!textCheckPrompt(C).includes(JSON.stringify(q.prompt).slice(1, -1)));
   }
+});
+
+test("a repair changes only the pieces it names, and reports a piece that doesn't exist", () => {
+  const C = chapter(), before = structuredClone(C);
+  const i = C.sections[0].blocks.findIndex((b) => b.type === "text");
+  const { C: D, missing } = applyPatches(C, [
+    { where: `sections[0].blocks[${i}]`, value: "New text." }, { where: "[recap[0]]", value: "New line." },
+    { where: "quiz[99]", value: { prompt: "?" } }, { where: "models.tools[0]", value: "a string where an object belongs" }, { where: "constructor", value: "x" }]);
+  assert.deepEqual(missing, ["quiz[99]", "models.tools[0]", "constructor"]);
+  assert.deepEqual(C, before, "the original is untouched");
+  before.sections[0].blocks[i].text = "New text."; before.recap[0] = "New line.";
+  assert.deepEqual(D, before);
 });

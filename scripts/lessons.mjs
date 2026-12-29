@@ -31,7 +31,7 @@ import { aiKey, AI_KEY_NAME, WRITER_MODELS, redact } from "./lib/papers.mjs";
 import { openLedger, Budget } from "./lib/ledger.mjs";
 import { ask } from "./lib/ask.mjs";
 import { LEARNER, BIO_DEPTH, ML_DEPTH, MATH, bookLine } from "./lib/guide.mjs";
-import { checkScience, CHECKER_MODELS } from "./lib/checker.mjs";
+import { checkScience, applyPatches, CHECKER_MODELS } from "./lib/checker.mjs";
 import { evidenceFor } from "./lib/evidence.mjs";
 import { writeBriefs, briefPath, curriculum as loadCurriculum } from "./briefs.mjs";
 import { validateChapter, validateLesson, validateReference, validateClub, chapterMinutes, setSourceIds, KINDS } from "../js/schema.js";
@@ -233,7 +233,7 @@ ${RULES}
 
 Reply with JSON only: {"recap": [...], "quiz": [...], "reviewItems": [...]}`;
 
-const repairPrompt = (spec, C, issues, b, evidence) => `You are revising a lesson so it can be published. Fix every listed issue precisely, using the fix given; keep everything else (wording, structure) unchanged unless a fix requires it. Do not shorten the lesson: if a fix removes text, replace it with correct explanation.
+const repairPrompt = (spec, C, issues, b, evidence) => `You are revising a lesson so it can be published. Fix every listed issue precisely. The reviewer's fix gives the correct content; put it in the lesson's own voice, plain and flowing, without hedging every clause. When the same false statement appears in several places, fix them all. Do not shorten the lesson: if a fix removes text, replace it with correct explanation.
 
 ${specText(spec)}
 
@@ -246,12 +246,14 @@ ${issues.map((i) => `- [${i.severity ?? "required"}] ${i.where ?? ""}: ${i.probl
 
 ${RULES}
 
-${FORMAT}
+${FORMAT.replace("REPLY FORMAT (JSON only)", "THE LESSON'S FORMAT (for reference)")}
 
 LESSON (JSON):
 ${JSON.stringify(C)}
 
-Reply with the complete corrected lesson as JSON only, with exactly these fields: {"question", "hook", "sections", "models", "ideas", "glossary", "sources", "recap", "quiz", "reviewItems"}.`;
+Reply with JSON only, giving ONLY the pieces you change, each complete:
+{"changes": [{"where": "<the piece: question | hook | sections[i].heading | sections[i].blocks[j] | models.process | models.design | models.biases[i] | models.tools[i] | ideas[i] | glossary[i] | recap[i] | quiz[i] | reviewItems[i] | sources>", "value": <its complete new content: a string for a text block, heading, recap line, process or design; the whole object for anything else>}, …]}
+Pieces you don't list stay exactly as they are.`;
 
 // ---------------------------------------------------------------- assembling and checking
 
@@ -353,8 +355,10 @@ async function writeLesson(spec, { writers = WRITERS, workId = spec.id, path = `
   const seriousOf = (r) => (r.out.issues ?? []).filter((i) => i.severity !== "minor");
   const log = (name, r) => { for (const i of r.out.issues ?? []) console.log(`    ${name} [${i.severity}] ${i.where ?? ""}: ${String(i.problem ?? "").slice(0, 300)}`); };
   const repair = async (name, issues) => {
-    const rep = await stage(w, name, () => write(name, repairPrompt(spec, contentOf(C), issues, b, evidence.text), 28000));
-    C = citeInWords(assemble(spec, rep.out, prev));
+    const rep = await stage(w, name, () => write(name, repairPrompt(spec, contentOf(C), issues, b, evidence.text), 120000));
+    const patched = applyPatches(contentOf(C), rep.out.changes);
+    if (patched.missing.length) console.warn(`    ${name}: no such piece: ${patched.missing.join(", ")}`);
+    C = citeInWords(assemble(spec, patched.C, prev));
     p = problemsOf(C);
   };
   const required = () => p.errors.map((e) => ({ severity: "required", problem: e }));

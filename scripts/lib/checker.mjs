@@ -23,6 +23,25 @@ export function pieces(C) {
   for (const k of ["quiz", "reviewItems"]) (C[k] ?? []).forEach((x, i) => put(questions, `${k}[${i}]`, x));
   return { text, questions };
 }
+/**
+ * Applies a repair: [{ where, value }], `where` a label of pieces() (or a whole "sections[i]",
+ * "sources", "hook"…), `value` its complete new content (a string for a text block). Returns the new
+ * lesson and the labels that don't exist; everything not named stays exactly as it was.
+ */
+export function applyPatches(C, patches) {
+  const out = structuredClone(C), missing = [];
+  for (const { where, value } of patches ?? []) {
+    const path = String(where ?? "").replace(/^\[(.*)\]$/, "$1").match(/[A-Za-z]+|\d+/g) ?? [];
+    const last = path.pop();
+    const parent = path.reduce((o, k) => (o != null && Object.hasOwn(o, k) ? o[k] : undefined), out);
+    if (last == null || value == null || parent == null || typeof parent !== "object" || !Object.hasOwn(parent, last)) { missing.push(where); continue; }
+    const old = parent[last];
+    if (old?.type === "text" && typeof value === "string") old.text = value;
+    else if (typeof old === typeof value && Array.isArray(old) === Array.isArray(value)) parent[last] = old?.type ? { ...value, type: old.type } : value;
+    else missing.push(where);
+  }
+  return { C: out, missing };
+}
 const show = (list) => list.map(([p, t]) => `[${p}]\n${t}`).join("\n\n");
 
 const HOW = `HOW TO CHECK
