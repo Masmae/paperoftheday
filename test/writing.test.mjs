@@ -30,7 +30,7 @@ test("pace: never past a limit, nor when the allowance is unknown", () => {
   assert.equal(plan({ meters: meters(10, 97) }), 0, "nor has the week");
   assert.equal(plan({ meters: [] }), 0);
   assert.equal(plan({ meters: meters(NaN) }), 0);
-  assert.ok(mayContinue(meters(50, 95, 95)));
+  assert.ok(mayContinue(meters(50, 89, 89)));
   for (const m of [meters(90), meters(50, 96), meters(50, 0, 100)]) assert.ok(!mayContinue(m));
 });
 

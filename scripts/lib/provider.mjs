@@ -9,7 +9,8 @@ export const PROVIDERS = {
   go: {
     label: "OpenCode Go", writers: ["opencode/glm-5.3"], checkers: ["opencode/kimi-k3.1-pro"], perLesson: 5,
     meters: goUsage,
-    percent: (u) => u?.allowance ?? 0,
+    // Measured: "allowance" is in dollars of a $60 month (Kimi counts at list price, GLM at 30% of it).
+    percent: (u) => (100 * (u?.allowance ?? 0)) / 60,
   },
   gemini: {
     label: "Gemini", writers: ["gemini-3.8-flash", "gemini-3.6-flash"], checkers: ["gemini-helium"], perLesson: 15,

@@ -29,5 +29,5 @@ export function planDay({ meters, perLesson, doneToday = 0, daysSinceLast = Infi
   }
   return { count, why: `${rate.toFixed(1)} a day fits the allowance left` };
 }
-/** Whether a request may still be sent: every short limit under `stop` percent, and the month above its spare part. */
-export const mayContinue = (meters, stop = 96) => (meters ?? []).every((m) => m.used < (m.name === "month" ? 100 - SPARE : stop));
+/** Whether a request may still be sent: every short limit under `stop` percent (a check sends two large requests at once), and the month above its spare part. */
+export const mayContinue = (meters, stop = 90) => (meters ?? []).every((m) => m.used < (m.name === "month" ? 100 - SPARE : stop));
