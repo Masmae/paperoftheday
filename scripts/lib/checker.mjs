@@ -4,7 +4,7 @@
 // Every claim is listed with the test it was put to, correct ones too, so what was checked is visible.
 import { ask } from "./ask.mjs";
 
-export const CHECKER_MODELS = ["opencode/kimi-k3.1-pro"];
+export const CHECKER_MODELS = ["opencode/kimi-k3.1-pro", "opencode/kimi-k3.1-pro-fast"];   // the same model, a faster endpoint
 
 /** The lesson's text as labelled pieces, so an issue names the exact place: { text: [[path, text]…], questions: […] }. */
 export function pieces(C) {
@@ -78,7 +78,7 @@ export async function checkScience(C, { label, evidence = "", models = CHECKER_M
   // Nothing listed means nothing was checked, never "all correct".
   if (parts.some((p) => !p.out.claims?.length)) throw new Error("the checker listed no claims");
   const issues = claims.filter((c) => c.verdict !== "correct").map((c) => ({
-    where: c.where ?? null, severity: ["critical", "major", "minor"].includes(c.severity) ? c.severity : "major",
+    where: c.where?.replace(/^\[+|\]+$/g, (x) => (x[0] === "[" ? "" : x.slice(1))) ?? null, severity: ["critical", "major", "minor"].includes(c.severity) ? c.severity : "major",
     problem: `${c.quote ? `"${c.quote}": ` : ""}${c.problem ?? c.test ?? c.claim}`, fix: c.fix ?? null }));
   return {
     out: { verdict: issues.some((i) => i.severity !== "minor") ? "repair" : "publish", issues, summary: parts.map((p) => p.out.summary).filter(Boolean).join(" "), claims },

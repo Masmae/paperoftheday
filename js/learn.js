@@ -203,7 +203,8 @@ function bookRefs(data, spec) {
   if (!refs.length) return null;
   const all = Object.values(data.books.tracks ?? {}).flat();
   const named = refs.map((r) => { const b = all.find((x) => r === x.key || r.startsWith(`${x.key} `)); return { r, b }; });
-  return [h("p", { class: "models-k" }, "In the textbooks"),
+  return [h("p", { class: "models-k" }, "Read more in your books"),
+    h("p", { class: "note" }, "Chapters on the same topics. The lesson wasn't written from them."),
     h("ul", { class: "sources books" }, named.map(({ r, b }) => h("li", {}, b ? [h("a", { href: "#/learn/books" }, b.title), ` (${b.edition.split(",")[0]})`, r.includes(" ch. ") ? `, ${r.slice(r.indexOf("ch. "))}` : ""] : r)))];
 }
 

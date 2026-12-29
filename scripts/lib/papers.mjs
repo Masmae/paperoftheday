@@ -35,9 +35,9 @@ export const SUMMARY_MODELS = ["gemini-3.5-flash-lite", "gemini-3.6-flash"];
 // Models are named "opencode/<model>". A 429 means the allowance is used up: the provider is
 // dropped for the rest of the run.
 export const OPENCODE_KEY_NAME = "OPENCODE_API_KEY";
-// The lesson writer (briefs, drafts, assessment, repairs, outlines): GLM 5.3 on OpenCode Go, then Kimi K3.1
-// Pro, then Flash-Lite as the last resort.
-export const WRITER_MODELS = ["opencode/glm-5.3", "opencode/kimi-k3.1-pro", "gemini-3.5-flash-lite"];
+// The lesson writer (briefs, drafts, assessment, repairs, outlines): GLM 5.3 on OpenCode Go, or the same
+// model on its faster endpoint. No other model steps in: Kimi is the checker (lib/checker.mjs).
+export const WRITER_MODELS = ["opencode/glm-5.3", "opencode/glm-5.3-fast"];
 const SESSION = `paperoftheday-${process.env.GITHUB_RUN_ID ?? Date.now().toString(36)}`;
 
 /**

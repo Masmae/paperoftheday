@@ -32,7 +32,7 @@ ${lessons.some((l) => l.track === "ml") ? ML_DEPTH : ""}
 LESSONS:
 ${lessons.map((l) => `- ${l.id} (${l.track === "bio" ? "Biology" : "AI"}; unit "${l.unit.title}"): ${l.title}
   FOCUS (the lesson's core, from the learner's own syllabus): ${l.focus}
-  ${(l.books ?? l.unit.books)?.length ? `TEXTBOOK CHAPTERS IT FOLLOWS: ${bookLine(l.books ?? l.unit.books)}` : ""}`).join("\n")}
+  ${(l.books ?? l.unit.books)?.length ? `TEXTBOOK CHAPTERS ON THE SAME TOPICS (for scope only): ${bookLine(l.books ?? l.unit.books)}` : ""}`).join("\n")}
 
 For EACH lesson write:
 - keyPoints: 8–12 precise statements the lesson must teach, in teaching order: mechanism and intuition first, then precise detail, quantities with units and context, and (AI) the key definitions, theorems with assumptions, and the derivation steps.

@@ -1,0 +1,48 @@
+// What a lesson's sources actually say, fetched when a lesson is written and checked (never stored
+// in the repo): the abstract, or the open full text only when its licence allows reuse (CC BY or
+// CC0; not the NC or ND variants, and not "free to read"). The writer states facts from it, and the
+// checker holds the lesson to it. Europe PMC for papers with a DOI, the arXiv API for arXiv papers.
+import { getText } from "./papers.mjs";
+
+const MAX = 60000;      // characters of full text per source
+/** Whether a licence lets us give the full text to a model: "cc by", "cc0"; anything else, or none stated, doesn't. */
+export const mayUseFullText = (licence) => /^(cc[ -]?by([ -]?\d(\.\d)?)?|cc[ -]?0|public domain)$/i.test(String(licence ?? "").trim());
+
+const untag = (s) => s.replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)));
+/** The main text of a JATS article: no figures, tables, display formulas, references or methods. */
+export function mainText(xml) {
+  const body = xml.match(/<body[\s\S]*?<\/body>/)?.[0] ?? "";
+  return untag(body.replace(/<(table-wrap|fig|disp-formula)\b[\s\S]*?<\/\1>/g, " ").replace(/<\/(p|title)>/g, "\n"))
+    .split(/\n\s*(?:Online )?(?:Materials and )?Methods\s*\n/i)[0].replace(/[ \t]+/g, " ").replace(/\n\s*\n+/g, "\n").trim().slice(0, MAX);
+}
+
+async function fromEuropePMC(doi) {
+  const r = JSON.parse(await getText(`https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=${encodeURIComponent(`DOI:"${doi}"`)}&format=json&resultType=core&pageSize=1`)).resultList?.result?.[0];
+  if (!r || String(r.doi).toLowerCase() !== doi.toLowerCase()) return null;
+  const licence = r.license ?? null, abstract = untag(r.abstractText ?? "").trim();
+  if (mayUseFullText(licence) && r.pmcid) {
+    try {
+      const text = mainText(await getText(`https://www.ebi.ac.uk/europepmc/webservices/rest/${r.pmcid}/fullTextXML`, { timeout: 90000 }));
+      if (text.length > 3000) return { use: "full text", licence, text: `${abstract}\n${text}` };
+    } catch { /* the abstract then */ }
+  }
+  return abstract ? { use: "abstract", licence, text: abstract } : null;
+}
+async function fromArxiv(id) {
+  const xml = await getText(`https://export.arxiv.org/api/query?id_list=${encodeURIComponent(id)}`);
+  const text = untag(xml.match(/<summary>([\s\S]*?)<\/summary>/)?.[1] ?? "").trim();
+  return text ? { use: "abstract", licence: null, text } : null;
+}
+
+/** The evidence for a brief's sources: { text (for a prompt), used: [{ id, use, licence }] }. A source without any is listed as such. */
+export async function evidenceFor(ids, catalog) {
+  const got = await Promise.all(ids.map(async (id) => {
+    const url = catalog.get(id)?.url ?? "";
+    const doi = url.match(/doi\.org\/(10\..+)$/)?.[1], arxiv = url.match(/arxiv\.org\/abs\/([\w./-]+)$/)?.[1];
+    try { return { id, ...(doi ? await fromEuropePMC(decodeURIComponent(doi)) : arxiv ? await fromArxiv(arxiv) : null) }; } catch { return { id }; }
+  }));
+  return {
+    text: got.map((g) => `=== ${g.id}: ${catalog.get(g.id)?.title}\n${g.text ? `(${g.use})\n${g.text}` : "(no text available: say nothing about what this study did or found beyond its title)"}`).join("\n\n"),
+    used: got.map((g) => ({ id: g.id, use: g.use ?? "none", licence: g.licence ?? null })),
+  };
+}

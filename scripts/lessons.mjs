@@ -3,14 +3,14 @@
 //
 //   brief      learn/briefs/<id>.json: key points, misconceptions, verified sources (briefs.mjs; the writer)
 //   draft      the chapter: hook, narrative, landmark experiment, checks, models, ideas (the writer:
-//              GLM 5.3 on OpenCode Go, then Kimi K3.1 Pro, then Flash-Lite; WRITER_MODELS)
+//              GLM 5.3 on OpenCode Go; WRITER_MODELS)
 //   assess     recap, quiz and spaced-review prompts, written independently (the writer)
 //   checks     deterministic: the validator (structure, lengths, sources, answer formats, math)
-//   critique   scientific review: Gemini 4 Carbon for the hard units (HARD_UNITS: theory, algebraic
-//              statistics, causal inference), Gemini Helium for the rest; when the month's budget
-//              can't afford them, 3.8/3.6 Flash on the free-tier key; never unreviewed
+//   critique   the science check (lib/checker.mjs): Kimi K3.1 Pro lists every claim and tries to break
+//              it, against what the sources really say (lib/evidence.mjs); never by the writer's model
 //   repair     fixes the review's issues and any failed checks (the writer), revalidated
-//   recheck    a second review (same reviewers) when the first found a critical or major error
+//   recheck    the whole check again after a repair of a critical or major error; one more repair and
+//              check (repair3, recheck2) if it still finds one
 //
 // Only a chapter that passes the checks and has no unresolved critical or major issue is published
 // (data/lessons/<id>.json), with what it cost in meta.cost. Every call is priced and guarded by the
@@ -31,6 +31,8 @@ import { aiKey, AI_KEY_NAME, WRITER_MODELS, redact } from "./lib/papers.mjs";
 import { openLedger, Budget } from "./lib/ledger.mjs";
 import { ask } from "./lib/ask.mjs";
 import { LEARNER, BIO_DEPTH, ML_DEPTH, MATH, bookLine } from "./lib/guide.mjs";
+import { checkScience, CHECKER_MODELS } from "./lib/checker.mjs";
+import { evidenceFor } from "./lib/evidence.mjs";
 import { writeBriefs, briefPath, curriculum as loadCurriculum } from "./briefs.mjs";
 import { validateChapter, validateLesson, validateReference, validateClub, chapterMinutes, setSourceIds, KINDS } from "../js/schema.js";
 import { lessonMap, writingOrder, unitOf } from "../js/curriculum.js";
@@ -51,13 +53,6 @@ const DRY = args.includes("--dry-run");
 
 // The writer of drafts, assessments and repairs (--draft-model forces one model).
 const WRITERS = arg("--draft-model") ? [arg("--draft-model")] : WRITER_MODELS;
-// The units whose lessons get the strongest reviewer: deep-learning and learning theory, the
-// geometry of data, causal inference, and algebraic statistics.
-const HARD_UNITS = new Set(["ml-u01", "ml-u02", "ml-u21", "ml-u22", "ml-u11", "ml-u23"]);
-// When the budget can't afford the paid reviewers, Flash on the free-tier key reviews ("free:" never
-// falls back to the paid key); when that fails too, the run stops and the lesson waits, unpublished.
-const FREE_REVIEW = ["free:gemini-3.8-flash", "free:gemini-3.6-flash"];
-const reviewersFor = (spec) => [...(HARD_UNITS.has(spec.unit.id) ? ["gemini-4-carbon", "gemini-4-neon"] : ["gemini-helium", "gemini-4-hydrogen"]), ...FREE_REVIEW];
 const MAX_ATTEMPTS = 3;
 
 const cur = loadCurriculum();
@@ -127,7 +122,7 @@ const specText = (spec) => {
   return `TRACK: ${t === "bio" ? "Biology" : "AI"} · UNIT: ${u.title}
 LESSON ${spec.id}: ${spec.title}${spec.extra ? " (an advanced lesson the learner added to this unit)" : ""}
 FOCUS (from the learner's own syllabus; this is the lesson's core): ${spec.focus}
-${(spec.books ?? u.books)?.length ? `TEXTBOOK CHAPTERS IT FOLLOWS (follow their structure and depth; never reproduce their text): ${bookLine(spec.books ?? u.books)}` : ""}
+${(spec.books ?? u.books)?.length ? `TEXTBOOK CHAPTERS ON THE SAME TOPICS (for scope only; the app points the reader to them; never quote, paraphrase or cite them): ${bookLine(spec.books ?? u.books)}` : ""}
 NEIGHBOURS IN THE UNIT (don't re-teach them; refer to them in a phrase if needed): before: ${before.join("; ") || "none"}; after: ${after.join("; ") || "none"}`;
 };
 
@@ -136,17 +131,23 @@ KEY POINTS:
 ${b.keyPoints.map((x) => `- ${x}`).join("\n")}
 MISCONCEPTIONS (target them with the checks):
 ${b.misconceptions.map((x) => `- ${x}`).join("\n")}
+${b.outline ? `COVERAGE, in order:\n${b.outline.map((x) => `- ${x}`).join("\n")}` : ""}
+${b.example ? `THE ONE CONCRETE EXAMPLE to carry through the whole lesson: ${b.example}` : ""}
 ${b.derivation ? `DERIVATION / QUANTITATIVE MODEL to work through: ${b.derivation}` : ""}
 MODEL ANGLE (starting points; improve and correct them): ${JSON.stringify(b.modelAngle)}
 IDEA SEEDS (starting points; sharpen them): ${JSON.stringify(b.ideaSeeds)}
 CAUTIONS:
 ${b.cautions.map((x) => `- ${x}`).join("\n")}` : "BRIEF: none. Work from the focus and well-established knowledge only; be conservative.";
 
-const sourcesText = (b) => {
+const sourcesText = (b, evidence = "") => {
   const ids = (b?.packet ?? []).map((p) => p.source).filter((id) => CATALOG.has(id));
   return `SOURCES (verified; cite only these, by id, in "sources" and in experiment.source; say what each supports in its locator)
 ${(b?.packet ?? []).filter((p) => CATALOG.has(p.source)).map((p) => `- ${p.source} [${p.role}]: ${CATALOG.get(p.source).title}${p.facts?.length ? `\n    supports: ${p.facts.join(" ")}` : ""}`).join("\n") || "- none"}
-${ids.length ? "" : "With no sources, cite nothing and keep claims to textbook knowledge."}`;
+${ids.length ? "" : "With no sources, cite nothing and keep claims to textbook knowledge."}${evidence ? `
+
+WHAT THE SOURCES SAY (their abstracts, or open full text). Say nothing about a study that isn't backed here. Explain in your own words; never copy sentences:
+
+${evidence}` : ""}`;
 };
 
 // Readability first: earlier lessons were accurate but dense ("quick and cheap but not much human readable").
@@ -192,7 +193,7 @@ const modelsBrief = (t) => t === "bio"
   ? `"WHAT THIS MEANS FOR MODELS" (models): this is the heart for this learner, and it must be specific to this biology, not generic ML advice. process: the data-generating process: which molecules or cells are measured, by which assays, where noise and bias enter (sampling, capture, batch, cell composition, timing), and what is invisible to measurement. biases: assumptions or inductive biases a model of this biology should encode (and why). tools: named current tools or model families that handle this, how, and precisely where they break. design: what you would do differently if building a model or tool for this.`
   : `"USING THIS IN A BIOLOGICAL MODEL" (models): process: where this method or theory meets biological data (which data, which structure or pathology of the data makes it matter). biases: assumptions the method makes and what they mean for biological data. tools: named biological models or tools that use it, how, and where they break. design: concrete guidance for designing a biological model with it, including what to measure to know it helps.`;
 
-const draftPrompt = (spec, b) => `You are writing one lesson of a premium course for a researcher who builds AI models for biology. Write it as the best textbook author in the field would: rigorous, clear, beautifully explained.
+const draftPrompt = (spec, b, evidence) => `You are writing one lesson of a premium course for a researcher who builds AI models for biology. Write it as the best textbook author in the field would: rigorous, clear, beautifully explained.
 
 ${LEARNER}
 
@@ -202,7 +203,7 @@ ${specText(spec)}
 
 ${briefText(b)}
 
-${sourcesText(b)}
+${sourcesText(b, evidence)}
 
 STRUCTURE
 1. hook: a striking phenomenon or capability.
@@ -232,38 +233,13 @@ ${RULES}
 
 Reply with JSON only: {"recap": [...], "quiz": [...], "reviewItems": [...]}`;
 
-const critiquePrompt = (spec, C, problems, b) => `You are a rigorous scientific reviewer (${spec.track === "bio" ? "a senior molecular and cell biologist and geneticist who also builds computational models" : "a machine-learning theorist and practitioner who works on biological data"}) checking a lesson before it is published to a researcher who will rely on it. Be specific and strict; do not praise. Quote the exact words you object to.
-
-${specText(spec)}
-
-${b ? `THE BRIEF'S CAUTIONS:\n${b.cautions.map((x) => `- ${x}`).join("\n")}\n${sourcesText(b)}` : ""}
-
-AUTOMATIC CHECKS FOUND (must all be fixed): ${problems.length ? problems.map((p) => `\n- ${p}`).join("") : "none"}
-
-LESSON (JSON):
-${JSON.stringify(C)}
-
-CHECKLIST: go through it item by item and report every failure as an issue.
-1. Correctness: every mechanism, causal direction, sign, quantity, unit, definition, equation and derivation step. ${spec.track === "ml" ? "Check theorems' statements and assumptions; check each derivation line by line." : "Check the molecular order of events and the genetic logic."}
-2. The landmark experiment: is it described correctly (design, result), and does its logic actually support the conclusion drawn? Is attribution right?
-3. Oversimplification that would mislead a researcher, and overclaiming (causal claims from correlation; "proves", "always").
-4. Sources: does each cited source support what it is cited for? Any author/year in the text not in the sources?
-5. "What this means for models": specific to this topic? Are named tools described correctly (inputs, outputs, assumptions)? Are the failure modes real, not invented?
-6. Ideas: concrete, falsifiable and feasible, with a real test; no hype or vague "use AI to…".
-7. Questions: exactly one defensible answer each; feedback for every choice correct; distractors plausible; quiz and review prompts new and correct.
-8. Teaching: intuition before detail, terms defined before use, appropriate depth for an expert in ML${spec.track === "bio" ? " who is new to biology (biology taught as biology, not as data analysis)" : " (research depth, not introductory)"}; within the focus.
-
-Reply with JSON only:
-{"verdict": "publish" | "repair", "issues": [{"where": "<path, e.g. sections[2].blocks[1].text>", "severity": "critical|major|minor", "problem": "…", "fix": "<the concrete change, with corrected wording or facts>"}], "summary": "<one sentence on the lesson's scientific quality>"}
-"critical" = a factual error a researcher would carry into their work; "major" = misleading, wrong attribution, a broken question; "minor" = wording or emphasis. Use "publish" only with no critical or major issues and no automatic-check problems.`;
-
-const repairPrompt = (spec, C, issues, b) => `You are revising a lesson so it can be published. Fix every listed issue precisely, using the fix given; keep everything else (wording, structure) unchanged unless a fix requires it. Do not shorten the lesson: if a fix removes text, replace it with correct explanation.
+const repairPrompt = (spec, C, issues, b, evidence) => `You are revising a lesson so it can be published. Fix every listed issue precisely, using the fix given; keep everything else (wording, structure) unchanged unless a fix requires it. Do not shorten the lesson: if a fix removes text, replace it with correct explanation.
 
 ${specText(spec)}
 
 ${briefText(b)}
 
-${sourcesText(b)}
+${sourcesText(b, evidence)}
 
 ISSUES TO FIX:
 ${issues.map((i) => `- [${i.severity ?? "required"}] ${i.where ?? ""}: ${i.problem}${i.fix ? ` FIX: ${i.fix}` : ""}`).join("\n")}
@@ -276,18 +252,6 @@ LESSON (JSON):
 ${JSON.stringify(C)}
 
 Reply with the complete corrected lesson as JSON only, with exactly these fields: {"question", "hook", "sections", "models", "ideas", "glossary", "sources", "recap", "quiz", "reviewItems"}.`;
-
-const recheckPrompt = (spec, C, issues) => `You are a rigorous scientific reviewer. An earlier review of this lesson found the critical errors listed below, and the lesson was revised. Check whether each is now fixed correctly, and whether the revision introduced any new factual error. Be strict.
-
-${specText(spec)}
-
-EARLIER CRITICAL AND MAJOR ISSUES:
-${issues.map((i) => `- ${i.where ?? ""}: ${i.problem}${i.fix ? ` (fix asked: ${i.fix})` : ""}`).join("\n")}
-
-REVISED LESSON (JSON):
-${JSON.stringify(C)}
-
-Reply with JSON only: {"verdict": "publish" | "repair", "issues": [{"where", "severity": "critical|major|minor", "problem", "fix"}], "summary": "…"}`;
 
 // ---------------------------------------------------------------- assembling and checking
 
@@ -332,7 +296,7 @@ function loadWork(id, lessonId, specDigest) {
   let w = readJSON(workPath(id), null);
   if (!w || w.spec !== specDigest) w = { id, spec: specDigest, stages: {}, attempts: {}, status: "new" };
   if (REDO && (ONLY.includes(lessonId) || !ONLY.length)) {
-    const order = ["draft", "assess", "critique", "repair", "repair2", "recheck"];
+    const order = ["draft", "assess", "critique", "repair", "repair2", "recheck", "repair3", "recheck2"];
     for (const s of order.slice(Math.max(0, order.indexOf(REDO)))) delete w.stages[s];
     w.attempts = {};
   }
@@ -359,9 +323,6 @@ async function stage(w, name, run) {
   }
 }
 const round = (x) => Math.round(x * 1e4) / 1e4;
-const reviewCall = (spec, label, prompt) => ask(label, prompt, reviewersFor(spec), { maxTokens: 24000, effort: "medium" })
-  .catch((e) => { throw /quota|skipped/i.test(e.message) && !/ 503 /.test(e.message) ? new Budget(`no reviewer left (${e.message.slice(0, 300)})`) : e; });
-
 /**
  * One lesson through the pipeline. `job` (the bake-off): { writers, workId, path, bakeoff } writes
  * with those writers only, keeps its work and output apart, and saves the chapter even when held.
@@ -375,41 +336,49 @@ async function writeLesson(spec, { writers = WRITERS, workId = spec.id, path = `
     b = brief(spec.id);
   }
   const prev = readJSON(path, null);
-  const w = loadWork(workId, spec.id, digest({ id: spec.id, title: spec.title, focus: spec.focus, b, writers, v: 3 }));
+  const w = loadWork(workId, spec.id, digest({ id: spec.id, title: spec.title, focus: spec.focus, b, writers, v: 4 }));
   w.usd = round((w.usd ?? 0) + ledger.mine().usd - beforeBrief);
   // Effort applies to Gemini writers only: thinking is billed as output and counts towards the limit.
   // One OpenCode session per lesson (its cache and usage are grouped by it).
   const session = `paperoftheday-lesson-${workId.replace(/\//g, "-")}`;
+  const evidence = await evidenceFor((b.packet ?? []).filter((x) => !["textbook", "resource"].includes(x.role)).map((x) => x.source).filter((id) => CATALOG.has(id)), CATALOG);
+  console.log(`  evidence: ${evidence.used.map((e) => `${e.id} ${e.use}`).join(", ")}`);
   const write = (label, prompt, maxTokens, effort = "low") => ask(`${spec.id} ${label}`, prompt, writers, { maxTokens, effort, session });
-  const draft = await stage(w, "draft", () => write("draft", draftPrompt(spec, b), 28000, "medium"));
+  const draft = await stage(w, "draft", () => write("draft", draftPrompt(spec, b, evidence.text), 28000, "medium"));
   const assess = await stage(w, "assess", () => write("assess", assessPrompt(spec, draft.out), 16000));
   let C = citeInWords(assemble(spec, { ...draft.out, ...assess.out }, prev));
   let p = problemsOf(C);
-  const crit = await stage(w, "critique", () => reviewCall(spec, `${spec.id} critique`, critiquePrompt(spec, contentOf(C), [...p.errors, ...p.warnings.map((x) => `(warning) ${x}`)], b)));
-  for (const i of crit.out.issues ?? []) console.log(`    critique [${i.severity}] ${i.where ?? ""}: ${String(i.problem ?? "").slice(0, 300)}`);
-  const serious = (crit.out.issues ?? []).filter((i) => i.severity === "critical" || i.severity === "major");
-  const critical = serious.filter((i) => i.severity === "critical");
-  if (crit.out.verdict === "publish" && !serious.length && !p.errors.length) return finish(w, C, p, crit.out, path);
-  // The bake-off keeps a held chapter too, marked, so all writers can be compared.
-  const held = (why) => (bakeoff ? finish(w, C, p, crit.out, path, redact(why)) : hold(w, why));
-  const issues = [...p.errors.map((e) => ({ severity: "required", problem: e })), ...serious, ...(crit.out.issues ?? []).filter((i) => i.severity === "minor")];
-  const rep = await stage(w, "repair", () => write("repair", repairPrompt(spec, contentOf(C), issues, b), 28000));
-  C = citeInWords(assemble(spec, rep.out, prev));
-  p = problemsOf(C);
-  if (p.errors.length) {
-    const rep2 = await stage(w, "repair2", () => write("repair 2", repairPrompt(spec, contentOf(C), p.errors.map((e) => ({ severity: "required", problem: e })), b), 28000));
-    C = citeInWords(assemble(spec, rep2.out, prev));
+  const wrote = (m) => /kimi/.test(m);     // a lesson Kimi wrote (a forced writer) is checked by GLM instead
+  const check = (name) => stage(w, name, () => checkScience(contentOf(C), { label: `${spec.id} ${name}`, evidence: evidence.text, models: wrote(draft.model) ? WRITER_MODELS : CHECKER_MODELS, session }));
+  const seriousOf = (r) => (r.out.issues ?? []).filter((i) => i.severity !== "minor");
+  const log = (name, r) => { for (const i of r.out.issues ?? []) console.log(`    ${name} [${i.severity}] ${i.where ?? ""}: ${String(i.problem ?? "").slice(0, 300)}`); };
+  const repair = async (name, issues) => {
+    const rep = await stage(w, name, () => write(name, repairPrompt(spec, contentOf(C), issues, b, evidence.text), 28000));
+    C = citeInWords(assemble(spec, rep.out, prev));
     p = problemsOf(C);
+  };
+  const required = () => p.errors.map((e) => ({ severity: "required", problem: e }));
+  // The bake-off keeps a held chapter too, marked, so all writers can be compared.
+  const done = (held = null) => (held && !bakeoff ? hold(w, held) : finish(w, C, p, evidence.used, path, held && redact(held)));
+
+  let r = await check("critique");
+  log("critique", r);
+  if (!r.out.issues.length && !p.errors.length) return done();
+  await repair("repair", [...required(), ...r.out.issues]);
+  if (p.errors.length) await repair("repair2", required());
+  // A substantive correction gets the whole check again, and once more after a further repair.
+  if (seriousOf(r).length) {
+    r = await check("recheck");
+    log("recheck", r);
+    if (seriousOf(r).length) {
+      await repair("repair3", [...required(), ...r.out.issues]);
+      r = await check("recheck2");
+      log("recheck2", r);
+    }
   }
-  if (p.errors.length) return held(`${p.errors.length} problems after repair: ${p.errors.slice(0, 6).join("; ")}`);
-  if (serious.length) {
-    // A substantive correction gets a second strong review before anything is published.
-    const re = await stage(w, "recheck", () => reviewCall(spec, `${spec.id} recheck`, recheckPrompt(spec, contentOf(C), serious)));
-    const left = (re.out.issues ?? []).filter((i) => i.severity === "critical" || (critical.length && i.severity === "major"));
-    for (const i of re.out.issues ?? []) console.log(`    recheck [${i.severity}] ${i.where ?? ""}: ${String(i.problem ?? "").slice(0, 300)}`);
-    if (left.length) return held(`the second review still finds: ${left.map((i) => i.problem).join("; ").slice(0, 400)}`);
-  }
-  return finish(w, C, p, crit.out, path);
+  if (p.errors.length) return done(`${p.errors.length} problems after repair: ${p.errors.slice(0, 6).join("; ")}`);
+  if (w.stages.recheck && seriousOf(r).length) return done(`the last check still finds: ${seriousOf(r).map((i) => i.problem).join("; ").slice(0, 400)}`);
+  return done();
 }
 
 function hold(w, why) {
@@ -419,16 +388,18 @@ function hold(w, why) {
   return null;
 }
 
-function finish(w, C, p, critique, path, held = null) {
+function finish(w, C, p, evidence, path, held = null) {
+  const critique = w.stages.critique.out, last = w.stages.recheck2 ?? w.stages.recheck;
+  const findings = (r) => (r.issues ?? []).map((i) => ({ severity: i.severity, where: i.where ?? null, problem: String(i.problem ?? "").slice(0, 300) }));
+  const cited = new Set(C.sources.map((s) => s.id));
   const models = Object.fromEntries(Object.entries(w.stages).map(([k, v]) => [k, v.model]));
   C.meta = {
     created: today(), models,
     // USD, every call made for the lesson (its brief and failed attempts included); stages: the successful calls.
     cost: { usd: w.usd ?? 0, stages: Object.fromEntries(Object.entries(w.stages).map(([k, v]) => [k, v.usd ?? null])) },
-    critique: { model: w.stages.critique?.model ?? null, verdict: critique.verdict, summary: critique.summary ?? null, repaired: !!w.stages.repair, rechecked: w.stages.recheck?.model ?? null,
-      findings: (critique.issues ?? []).map((i) => ({ severity: i.severity, where: i.where ?? null, problem: String(i.problem ?? "").slice(0, 300) })) },
-    ...(w.stages.recheck ? { recheck: { model: w.stages.recheck.model, verdict: w.stages.recheck.out.verdict, summary: w.stages.recheck.out.summary ?? null,
-      findings: (w.stages.recheck.out.issues ?? []).map((i) => ({ severity: i.severity, where: i.where ?? null, problem: String(i.problem ?? "").slice(0, 300) })) } } : {}),
+    evidence: evidence.filter((x) => cited.has(x.id)),
+    critique: { model: w.stages.critique.model, verdict: critique.verdict, summary: critique.summary ?? null, claims: critique.claims?.length ?? null, repaired: !!w.stages.repair, rechecked: last?.model ?? null, findings: findings(critique) },
+    ...(last ? { recheck: { model: last.model, verdict: last.out.verdict, summary: last.out.summary ?? null, claims: last.out.claims?.length ?? null, findings: findings(last.out) } } : {}),
     ...(held ? { held } : {}),
     warnings: p.warnings,
   };
