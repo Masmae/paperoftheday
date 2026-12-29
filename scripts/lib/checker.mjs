@@ -1,5 +1,5 @@
-// The science checker: a claim-by-claim review of a lesson by a model other than its writer (Kimi
-// K3.1 Pro on OpenCode Go). Two separate requests, because a reviewer asked for everything at once
+// The science checker: a claim-by-claim review of a lesson by a model other than its writer
+// (provider.mjs). Two separate requests, because a reviewer asked for everything at once
 // skims the questions: one for the teaching text, one for every question, answer and explanation.
 // Every claim is listed with the test it was put to, correct ones too, so what was checked is visible.
 import { ask } from "./ask.mjs";

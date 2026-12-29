@@ -305,6 +305,8 @@ const saveWork = (w) => writeJSON(workPath(w.id), w);
 async function stage(w, name, run) {
   if (w.stages[name]) return w.stages[name];
   if (Date.now() > STOP_AT) throw new Budget("this run's time is up; the next run resumes here");
+  const took = lessonStart ? percentOf(used(lessonStart)) : 0;
+  if (took >= PROVIDER.maxPerLesson) throw new Budget(`this lesson used ${took.toFixed(1)}% of the month's allowance in this run (the limit is ${PROVIDER.maxPerLesson}%); stopped before "${name}"`);
   if ((w.attempts[name] ?? 0) >= MAX_ATTEMPTS) throw new Error(`${name} failed ${MAX_ATTEMPTS} times; redo with --redo ${name}`);
   w.attempts[name] = (w.attempts[name] ?? 0) + 1;
   saveWork(w);
@@ -326,6 +328,7 @@ const usageNow = () => { const m = ledger.mine(); return { requests: m.calls, in
 const used = (before) => Object.fromEntries(Object.entries(usageNow()).map(([k, v]) => [k, round(v - before[k])]));
 const addUsage = (w, before) => { const u = used(before); w.usage = Object.fromEntries(Object.entries(u).map(([k, v]) => [k, round((w.usage?.[k] ?? 0) + v)])); };
 const round = (x) => Math.round(x * 1e4) / 1e4;
+let lessonStart = null;     // usage when this run began its current lesson, for the limit per lesson
 const session = (id) => `paperoftheday-lesson-${id}`;     // one OpenCode session per lesson
 const seriousOf = (r) => (r.out.issues ?? []).filter((i) => i.severity !== "minor");
 const logIssues = (name, r) => { for (const i of r.out.issues ?? []) console.log(`    ${name}: [${i.severity}] ${i.where ?? ""}: ${String(i.problem ?? "").slice(0, 300)}`); };
@@ -529,7 +532,7 @@ if (arg("--outline")) { await outline(arg("--outline")); console.log(ledger.repo
 /** Runs one job and says how it ended; a refusal by the provider stops everything until the owner clears it. */
 async function run(spec, job) {
   console.log(`${spec.id}: ${spec.title}`);
-  const before = usageNow();
+  const before = lessonStart = usageNow();
   let outcome;
   try { outcome = (await job()) ? "published" : "held"; }
   catch (e) {
