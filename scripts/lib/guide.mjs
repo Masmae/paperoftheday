@@ -10,6 +10,7 @@ export const BOOKS = {
   Alon2: "Alon, An Introduction to Systems Biology, 2nd ed. (2019)",
   PBoC2: "Phillips et al., Physical Biology of the Cell, 2nd ed. (2012)",
   Bialek: "Bialek, Biophysics: Searching for Principles (2012)",
+  PachterSturmfels: "Pachter & Sturmfels (eds.), Algebraic Statistics for Computational Biology (2005)",
 };
 export const bookLine = (refs = []) => refs.map((r) => { const k = Object.keys(BOOKS).find((x) => r === x || r.startsWith(`${x} `)); return k ? `${BOOKS[k]}${r.includes("ch.") ? `, ${r.slice(r.indexOf("ch."))}` : ""}` : r; }).join("; ");
 
