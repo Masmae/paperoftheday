@@ -17,6 +17,7 @@ export const STATUS = ["established", "assumption", "empirical", "open"];
 
 const str = (x) => typeof x === "string" && x.trim().length > 0;
 const num = (x) => typeof x === "number" && Number.isFinite(x);
+const arr = (x) => (Array.isArray(x) ? x : []);
 const words = (s) => String(s ?? "").replace(/\$\$[\s\S]*?\$\$/g, " x ").split(/\s+/).filter(Boolean).length;
 const norm = (s) => String(s ?? "").toLowerCase().replace(/\$[^$]*\$/g, " ").replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter((w) => w.length > 2);
 /** Word overlap of two texts (Jaccard over words of 3+ letters). */
@@ -60,8 +61,7 @@ export function checkChoice(c, where, e, w, { needFeedback = true } = {}) {
     if (Number.isInteger(c.answer) && c.choices.length > 2 && standsOut(c.choices, c.answer)) e.push(`${where}: the right choice is much longer than the others (${c.choices[c.answer].length} characters; the others have ${c.choices.filter((_, i) => i !== c.answer).map((x) => x.length).join(", ")}) and gives itself away; shorten it or lengthen another choice`);
   }
   for (const k of ["prompt", "misconception"]) if (str(c[k])) textIssues(c[k], `${where}.${k}`, e);
-  (c.choices ?? []).forEach((x, i) => str(x) && textIssues(x, `${where}.choices[${i}]`, e));
-  (c.feedbackByChoice ?? []).forEach((x, i) => str(x) && textIssues(x, `${where}.feedbackByChoice[${i}]`, e));
+  for (const k of ["choices", "feedbackByChoice"]) if (Array.isArray(c[k])) c[k].forEach((x, i) => str(x) && textIssues(x, `${where}.${k}[${i}]`, e));
 }
 
 export const DATASETS = ["pbmc3k", "simulations"];
@@ -78,7 +78,7 @@ export function checkDiagram(b, where, e) {
   if (!str(b.alt)) e.push(`${where}.alt: missing (a text alternative)`);
   const d = b.data ?? {};
   if (b.template === "flow") {
-    if (!Array.isArray(d.steps) || d.steps.length < 2 || d.steps.length > 7 || !d.steps.every((s) => str(s.label) && str(s.detail))) e.push(`${where}.data.steps: 2–7 steps with label and detail`);
+    if (!Array.isArray(d.steps) || d.steps.length < 2 || d.steps.length > 7 || !d.steps.every((s) => str(s?.label) && str(s?.detail))) e.push(`${where}.data.steps: 2–7 steps with label and detail`);
   } else if (b.template === "bars") {
     const n = d.categories?.length;
     if (!Array.isArray(d.categories) || n < 1 || n > 12 || !d.categories.every(str)) e.push(`${where}.data.categories: 1–12 labels`);
@@ -276,19 +276,19 @@ const CHAPTER_BLOCKS = ["text", "diagram", "check", "experiment", "code"];
 
 /** Words a learner reads in a chapter: the narrative (hook, text, experiments) and the whole. */
 export function chapterWords(C) {
-  const blocks = (C?.sections ?? []).flatMap((s) => s?.blocks ?? []);
+  const blocks = arr(C?.sections).flatMap((s) => arr(s?.blocks));
   const narrative = words(C?.hook) + blocks.reduce((n, b) => n + (b?.type === "text" ? words(b.text)
     : b?.type === "experiment" ? words([b.question, b.design, b.result, b.logic].join(" ")) : 0), 0);
   const m = C?.models ?? {};
-  const models = words(m.process) + words(m.design) + (m.biases ?? []).reduce((n, x) => n + words(`${x?.name} ${x?.why}`), 0)
-    + (m.tools ?? []).reduce((n, x) => n + words(`${x?.name} ${x?.how} ${x?.breaks}`), 0);
-  const ideas = (C?.ideas ?? []).reduce((n, x) => n + words(`${x?.title} ${x?.idea} ${x?.test} ${x?.risk ?? ""}`), 0);
+  const models = words(m.process) + words(m.design) + arr(m.biases).reduce((n, x) => n + words(`${x?.name} ${x?.why}`), 0)
+    + arr(m.tools).reduce((n, x) => n + words(`${x?.name} ${x?.how} ${x?.breaks}`), 0);
+  const ideas = arr(C?.ideas).reduce((n, x) => n + words(`${x?.title} ${x?.idea} ${x?.test} ${x?.risk ?? ""}`), 0);
   return { narrative, models, ideas, total: narrative + models + ideas };
 }
 
 /** Reading time: about 190 words a minute for dense text, plus half a minute per question in the text; 8–15. */
 export const chapterMinutes = (C) => {
-  const checks = (C?.sections ?? []).flatMap((s) => s?.blocks ?? []).filter((b) => b?.type === "check").length;
+  const checks = arr(C?.sections).flatMap((s) => arr(s?.blocks)).filter((b) => b?.type === "check").length;
   return Math.max(8, Math.min(15, Math.round(chapterWords(C).total / 190 + checks * 0.5)));
 };
 

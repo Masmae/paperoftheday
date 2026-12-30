@@ -8,6 +8,18 @@ setSourceIds(sources.keys());
 const curriculum = JSON.parse(readFileSync(new URL("../learn/curriculum.json", import.meta.url), "utf8"));
 const errors = (C) => validateChapter(C, { curriculum, sources }).errors;
 
+test("a chapter with a field of the wrong type is reported, never a crash", () => {
+  const paths = [], crashes = [];
+  const walk = (v, p) => { if (v && typeof v === "object") for (const k of Object.keys(v)) { paths.push([...p, k]); walk(v[k], [...p, k]); } };
+  walk(chapter(), []);
+  for (const p of paths) for (const bad of [null, "text", 7, {}, []]) {
+    const C = chapter();
+    p.slice(0, -1).reduce((o, k) => o[k], C)[p.at(-1)] = bad;
+    try { validateChapter(C, { curriculum, sources }); chapterMinutes(C); } catch (e) { crashes.push(`${p.join(".")} = ${JSON.stringify(bad)}: ${e.message}`); }
+  }
+  assert.deepEqual(crashes, []);
+});
+
 test("a complete chapter validates against the syllabus and the catalogue", () => {
   assert.deepEqual(errors(chapter()), []);
 });

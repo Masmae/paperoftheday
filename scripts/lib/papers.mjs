@@ -164,7 +164,8 @@ export async function chat(model, messages, opts = {}) {
 
 // Reasoning counts towards max_tokens, and GLM thinks at length: Go calls (a fixed allowance, no
 // per-token price) get room for it. They are streamed, because Node's fetch gives up when no
-// headers arrive within 5 minutes.
+// headers arrive within 5 minutes. No response_format: in JSON mode the answer ends as soon as the
+// outermost bracket closes, and GLM sometimes closes it too early; lenientJSON (ask.mjs) copes with that.
 const GO_MAX_TOKENS = 80000;
 const GO_TIMEOUT = 15 * 60 * 1000;
 
@@ -194,7 +195,7 @@ export async function readStream(res) {
 async function send(model, free, messages, { maxTokens = 8000, timeout = 4 * 60 * 1000, effort = "low", session } = {}) {
   const pv = providerFor(model, { free, session });
   const go = !pv.gemini;
-  let withEffort = go && ["low", "high", "max"].includes(effort), withJSON = go;
+  let withEffort = go && ["low", "high", "max"].includes(effort);
   const billed = !free && !go;
   if (go) { maxTokens = Math.max(maxTokens, GO_MAX_TOKENS); timeout = GO_TIMEOUT; }
   const key = `${free ? "free" : "paid"}:${model}`;
@@ -211,7 +212,7 @@ async function send(model, free, messages, { maxTokens = 8000, timeout = 4 * 60 
     try {
       res = await fetch(pv.url, {
         method: "POST", headers: { ...aiHeaders(pv.key), ...pv.headers },
-        body: JSON.stringify({ model: pv.model, max_tokens: maxTokens, ...(pv.gemini ? { reasoning_effort: effort, response_format: { type: "json_object" } } : { stream: true, stream_options: { include_usage: true }, ...(withEffort ? { reasoning_effort: effort } : {}), ...(withJSON ? { response_format: { type: "json_object" } } : {}) }), messages }),
+        body: JSON.stringify({ model: pv.model, max_tokens: maxTokens, ...(pv.gemini ? { reasoning_effort: effort, response_format: { type: "json_object" } } : { stream: true, stream_options: { include_usage: true }, ...(withEffort ? { reasoning_effort: effort } : {}) }), messages }),
         signal: AbortSignal.timeout(timeout),
       });
       if (go && res.ok) data = await readStream(res);
@@ -225,7 +226,6 @@ async function send(model, free, messages, { maxTokens = 8000, timeout = 4 * 60 
     if (go && res.status === 429) { goDropped = true; throw new Budget("429 OpenCode Go's allowance is used up; no more Go calls in this run"); }
     if (go && (res.status === 401 || res.status === 403)) throw new Refused(redact(`OpenCode refused the request: ${res.status} ${apiError(data)}`));
     if (go && res.status === 400 && withEffort && /effort/i.test(apiError(data))) { withEffort = false; continue; }
-    if (go && res.status === 400 && withJSON && /response_format|json/i.test(apiError(data))) { withJSON = false; continue; }
     // 429: a per-minute limit passes within a minute, so wait and retry; a per-day limit lasts until
     // midnight Pacific, so the model is skipped for the rest of the run. "High demand" (503) is common
     // on the free tier and passes within a minute or two: wait up to three times.
