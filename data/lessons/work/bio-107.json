@@ -426,19 +426,152 @@
      }
     ]
    }
+  },
+  "review": {
+   "at": "2026-12-30T10:27:01.458Z",
+   "model": "opencode/deepseek-v4.1-flash",
+   "tokens": 58447,
+   "usage": {
+    "requests": 1,
+    "in": 41368,
+    "out": 17079,
+    "usd": 0,
+    "allowance": 0.0099
+   },
+   "out": {
+    "verdict": "revise",
+    "summary": "Only one error: Tangram's image-based cell-count constraint is misstated as per-spot rather than total cell number and should be tied specifically to deterministic mode.",
+    "comments": [
+     {
+      "where": [
+       "sections[3].blocks[0]",
+       "models.tools[2]"
+      ],
+      "comment": "The lesson says Tangram's deterministic mode is constrained by the number of cells per spot recovered from the stained image. The cited source says Tangram deterministic-mode deconvolution relies on knowing the total number of cells, extracted from H&E, rather than per-spot counts; the tool summary also fails to limit this to deterministic mode.",
+      "fix": "State that Tangram's deterministic alignment mode can serve as deconvolution when the total number of cells is known or estimated from the stained tissue image; probabilistic mode is not described as requiring or implementing that constraint."
+     }
+    ]
+   }
+  },
+  "revise": {
+   "at": "2026-12-30T10:27:15.970Z",
+   "model": "opencode/glm-5.3",
+   "tokens": 12727,
+   "usage": {
+    "requests": 1,
+    "in": 10057,
+    "out": 2670,
+    "usd": 0,
+    "allowance": 0.0077
+   },
+   "out": {
+    "changes": [
+     {
+      "where": "sections[3].blocks[0]",
+      "value": "Deconvolution states the data-generating process and inverts it. At spot $s$, some unknown numbers of cells of various types are present. If the reference profile of type $k$ gives an expected count $\\lambda_{gk}$ for gene $g$ per cell, and $w_{sk}$ is that type's weight at the spot, then the count should follow\n\n$$y_{gs}\\sim\\mathrm{NB}\\big(\\mu_{gs},\\,\\theta_g\\big),\\qquad \\mu_{gs}=e_s\\sum_k w_{sk}\\,\\lambda_{gk},$$\n\nread plainly as: the expected count of a gene at a spot is a capture-scale factor $e_s$ times the weighted sum of the cell-type profiles sitting there, and the observed count is overdispersed around that mean. A matched single-cell RNA-seq dataset supplies the $\\lambda$ profiles; the inference target is the weight matrix $w$, one composition per spot.\n\nThe platform term is where naive transfer from single-cell data fails. Spatial capture is less efficient and gene-biased relative to droplet scRNA-seq, so reference profiles cannot be used raw. RCTD handles this with a Poisson count model that adds a random-effect term for platform differences, estimated as part of the fit; stereoscope does something similar, while cell2location switches to negative binomial counts and models both platform- and location-specific effects (Dries et al. 2021). SPOTlight seeds a nonnegative matrix factorization with marker genes and solves nonnegative least squares; DestVI uses variational inference and models cell states within types rather than one profile per type (Dries et al. 2021). CARD adds a conditional autoregressive prior, letting neighbouring spots share composition, and in its authors' benchmark it outperformed SPOTlight, RCTD, and SpatialDWLS on deconvolution accuracy assessed against single-cell data (Du et al. 2023, from Du et al. 2023).\n\nThree assumptions carry this inference, and each names a failure mode. The reference must contain every type present in the tissue; if a cell type is missing, its reads are forced onto the closest relative and the composition is silently wrong. Cell profiles are assumed fixed regardless of location, yet the biology spatial data exists to find, such as ligand-induced expression changes in a cell's neighbours, violates exactly this, and methods like Giotto's interaction-changed-gene comparison exploit that violation as signal (Dries et al. 2021). And the number of cells per spot, recoverable from the stained tissue image, must be roughly right if weights are to mean something physical; Tangram's deterministic alignment mode can serve as a deconvolution when the total number of cells in the tissue is known or estimated from that stained image, a constraint its probabilistic mode does not impose (Dries et al. 2021)."
+     },
+     {
+      "where": "models.tools[2]",
+      "value": {
+       "name": "Tangram",
+       "how": "Aligns a single-cell dataset onto spatial data by optimizing the spatial correlation of every gene between the two, in probabilistic or deterministic modes; its deterministic mode can serve as a deconvolution when the total number of cells in the tissue is known or estimated from the stained image.",
+       "breaks": "It optimizes gene-wise correlation, which can be dominated by a few highly expressed genes, and imputation-style alignments can project reference structure the tissue does not actually have."
+      }
+     },
+     {
+      "where": "sections[3].blocks[1]",
+      "value": {
+       "type": "check",
+       "kind": "concept",
+       "prompt": "A spot's counts fit no combination of your reference profiles well, but a supervised marker-enrichment scan shows strong signal for a cell type absent from your single-cell reference. What is the most likely diagnosis?",
+       "choices": [
+        "The spatial platform's capture efficiency is too low for deconvolution to work here.",
+        "A cell type present in tissue is missing from your reference, misattributing its reads.",
+        "The negative binomial dispersion was set too high, masking the true mixture.",
+        "The spot contains an unusually large number of cells, overwhelming the model."
+       ],
+       "answer": 1,
+       "feedbackByChoice": [
+        "Low capture efficiency shrinks counts but the spot would still be explained by some mixture; poor fit with clear marker signal points elsewhere.",
+        "Correct: when the true type is absent, the least-bad fit forces its reads onto other profiles, producing a systematically bad fit while its markers remain visible.",
+        "Dispersion affects uncertainty, not the systematic failure to find any profile combination that fits.",
+        "Cell number scales the total, which $e_s$ absorbs; it does not by itself block all mixtures from fitting."
+       ],
+       "misconception": "Treating deconvolution output as trustworthy without checking reference completeness against the tissue."
+      }
+     },
+     {
+      "where": "quiz[1].choices[1]",
+      "value": "Per-bead counts collapse toward single molecules, so the gene may become undetectable unless units are binned again."
+     },
+     {
+      "where": "quiz[3].choices[0]",
+      "value": "Because the platforms differ in per-gene sensitivity, which distorts the inferred proportions."
+     },
+     {
+      "where": "reviewItems[0].explanation",
+      "value": "Deconvolution's failures are predictable from its assumptions: a missing type is silently absorbed into relatives, and location-dependent regulation breaks the fixed-profile assumption."
+     },
+     {
+      "where": "reviewItems[1].explanation",
+      "value": "UMIs anchor counts to original molecules; without them, amplification would multiply counts by an unknown library-dependent factor and every downstream model would inherit the distortion."
+     },
+     {
+      "where": "reviewItems[2].choices[0]",
+      "value": "It corrects each reference gene for the spatial platform's sensitivity, so wrong offsets bias the weights."
+     },
+     {
+      "where": "reviewItems[3].explanation",
+      "value": "Spatial tests cannot by themselves distinguish cell-type sorting from position-dependent regulation; the decisive check is retesting after composition is modelled."
+     },
+     {
+      "where": "reviewItems[4].explanation",
+      "value": "Bead size measures capture geometry, not cells: per-bead molecule budgets and cells straddling many beads both defeat a literal single-cell claim."
+     },
+     {
+      "where": "reviewItems[5].explanation",
+      "value": "Deconvolution is reference-based by construction; without a matched atlas only reference-free domain and marker analyses remain, and they cannot separate composition from regulation."
+     }
+    ]
+   }
+  },
+  "settled": {
+   "at": "2026-12-30T10:27:20.153Z",
+   "model": "opencode/qwen4-max",
+   "tokens": 3184,
+   "usage": {
+    "requests": 1,
+    "in": 2910,
+    "out": 274,
+    "usd": 0,
+    "allowance": 0.0224
+   },
+   "out": {
+    "comments": [
+     {
+      "n": 0,
+      "settled": true,
+      "why": "Both text and tool summary now say total tissue cell number, known/estimated from image, and restrict it to deterministic mode."
+     }
+    ]
+   }
   }
  },
  "attempts": {
   "sources": 1,
   "draft": 1,
-  "review": 1
+  "review": 1,
+  "revise": 1,
+  "settled": 1
  },
- "status": "new",
+ "status": "published",
  "usage": {
-  "requests": 4,
-  "in": 79011,
-  "out": 25316,
+  "requests": 7,
+  "in": 133346,
+  "out": 45339,
   "usd": 0,
-  "allowance": 0.0523
- }
+  "allowance": 0.0923
+ },
+ "problems": [],
+ "published": "2026-12-30"
 }
