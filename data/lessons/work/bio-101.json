@@ -736,20 +736,223 @@
      }
     ]
    }
+  },
+  "format": {
+   "at": "2026-12-30T10:22:34.833Z",
+   "model": "opencode/glm-5.3",
+   "tokens": 19223,
+   "usage": {
+    "requests": 1,
+    "in": 11338,
+    "out": 7885,
+    "usd": 0,
+    "allowance": 0.0151
+   },
+   "out": {
+    "changes": [
+     {
+      "where": "hook",
+      "value": "Take three cells from the same culture, genetically identical, sitting side by side. You measure one gene. The first cell gives 4 UMIs, the second gives 0, the third gives 11. Before you write a paper about heterogeneity, you need to know that the assay itself throws dice. A mammalian cell carries each transcript species in only 1 to 30 copies, and the pipeline from lysis to sequencing recovers perhaps 10 to 40 percent of them, around 10 percent in droplet protocols. The count you observe is a draw from a small pool of molecules, not a census. Everything in this lesson follows from that fact: how to make cells comparable, how to tell biological variability from lottery noise, and how much to trust the two-dimensional pictures everyone shows."
+     },
+     {
+      "where": "sections[0].blocks[0]",
+      "value": {
+       "type": "text",
+       "text": "Before any statistics, look at the object you are holding. The previous lesson in this unit built a cell-by-gene matrix from reads, barcodes, and UMIs; this lesson decides what can honestly be compared within it. The matrix has about 20,000 genes as rows and thousands of cells as columns, and its entries are small non-negative integers, overwhelmingly zero. Each entry is not a measurement of how much RNA a cell contains; it is evidence about a hidden molecule count, gathered by a process that discards most of what it touches.\n\nThe single model that carries the whole lesson is thinning. If a cell truly holds $m$ molecules of a gene and the assay recovers each one independently with probability $p$, the observed count is a draw from a binomial, well approximated by a Poisson with mean $pm$ when $m$ is small and $p$ is small. The approximation says something bracing: a count of 3 says the cell held about $3/p$ molecules, roughly 30 at 10 percent recovery, but with so few counts the estimate is only good to within a factor of about two, per gene per cell. No transform removes that uncertainty; it only changes which models express it correctly.\n\nWhat thinning buys you is predictability. You can compute, before seeing a single cell, how often a gene with a given true copy number should read as zero, and you can check the data against that expectation instead of treating sparsity as a mystery. That check is the reason zeros in UMI data do not, by themselves, argue for exotic models, and it is the reason the rest of the pipeline, size factors, variance stabilization, feature selection, and graph building, can be built on an ordinary count distribution rather than a special one."
+      }
+     },
+     {
+      "where": "sections[0].blocks[1]",
+      "value": {
+       "type": "check",
+       "kind": "concept",
+       "text": "A single cell holds between 50,000 and 300,000 different transcript species, and each species is present in only 1 to 30 copies. The assay never sees all of them. After the cell is lysed, its mRNA is caught on poly(T) oligonucleotides that carry a cell barcode and a unique molecular identifier (UMI), copied into cDNA, amplified more than a million-fold, fragmented, and sequenced. The UMI lets the analysis collapse PCR duplicates back to single molecules, so the final matrix counts captured molecules rather than amplification products. Even so, the whole chain from lysis to sequencing recovers only about 10 to 40 percent of the molecules, and droplet methods sit near the bottom of that range at roughly 10 percent.\n\nModel the loss as thinning. If a cell truly holds $m$ molecules of a gene, and each one is recovered independently with probability $p$, the count you observe follows a Poisson distribution with mean $pm$. One number does the work here: a gene present in 2 true copies at 10 percent capture reads as zero in about 81 percent of cells, even with a flawless protocol downstream. That is why zeros dominate. Datasets sequenced deeply still show up to 50 percent zeros, and droplet matrices can exceed 90 percent.\n\nZeros have three distinct causes, and your model has to know which is which. A true zero means the gene is off in that cell. A dropout means the molecule was present but reverse transcription failed, a failure mode named by Kharchenko and colleagues. A sampling zero means the molecule was present but never captured or never sequenced. Sampling zeros are the dominant kind, and they are not missing data in the usual sense: they are informative draws from a thinning process whose rate you can estimate.\n\nThe part that decides your model class is this: for UMI counts, the sampling distribution is not zero-inflated. Reviews of the evidence, summarized by Cuevas-Diaz Duran and colleagues, report that the sampling distribution of UMI counts, in both plate-based and droplet-based data, shows no extra zero component beyond what a negative binomial predicts. Zero-inflated models earned their place on read counts from protocols without UMIs, where amplification and mapping add their own zeros. For modern UMI data the workhorse is the negative binomial,\n\n$$\\mathrm{Var}(y) = \\mu + \\frac{\\mu^2}{\\theta},$$\n\nwhere the Poisson term $\\mu$ is the thinning noise and $\\theta$ is the overdispersion that real biology adds.\n\nOverdispersion is not a nuisance to apologize for. Suter and colleagues, using gene-trap and transgenic reporter cell lines, watched individual genes over time and found that most of them are not smoothly on: they fire in bursts separated by silent intervals. This is transcriptional bursting. Two genetically identical cells in identical conditions hold genuinely different mRNA counts because their genes are caught in different moments of that pulsing. So when your cells disagree, the disagreement mixes two lotteries, the measurement's and the gene's own.",
+       "prompt": "Your droplet dataset is 92 percent zeros. A colleague says that obviously calls for a zero-inflated model like ZINB. What is the flaw in that reasoning?",
+       "choices": [
+        "The negative binomial already predicts that many zeros at this capture depth.",
+        "The zeros prove the sample contains two distinct cell types, so the dataset must be clustered first.",
+        "Zeros mean the libraries are corrupted and the affected cells should be discarded.",
+        "ZINB cannot be fitted without spike-in controls, which droplet protocols cannot deliver."
+       ],
+       "answer": 0,
+       "feedbackByChoice": [
+        "Correct: with 10 percent capture and copies in single digits, zeros are the expected Poisson draw, not an anomaly needing a second generating process.",
+        "Zeros this frequent occur even within one cell type; composition does not explain them.",
+        "The zeros are largely the assay's design working as intended, not corruption.",
+        "Zero-inflation is a distributional assumption, not tied to spike-ins; spike-ins are one way to anchor scale, and they have their own problems."
+       ],
+       "misconception": "Treating sparsity itself as evidence for an extra zero-generating process, rather than asking what the thinning model already predicts."
+      }
+     },
+     {
+      "where": "sections[3].blocks[1]",
+      "value": {
+       "type": "check",
+       "kind": "concept",
+       "text": "With stabilized, selected genes in hand, PCA compresses the matrix. It merges correlated genes into metagenes, the principal components, each a weighted sum over the HVGs; the first component absorbs as much of the cells' variance as one linear direction can, the second takes the largest share of what remains, and so on. The Aljanahi review describes the practical cut: plot each component's standard deviation and stop at the elbow where the curve flattens, because later components add computation without adding biology. Chen and colleagues state the caveat that earns its place in the pipeline order: PCA assumes the data are approximately Gaussian, which is why the variance-stabilizing step has to come first. Without it, the first components simply track each cell's total count.\n\nThe components that survive the elbow feed a k-nearest-neighbor graph: every cell gets edges to its $k$ closest cells in component space. That graph is the real object downstream. Clustering, annotation, integration, and trajectory inference in the coming lessons all operate on neighborhoods in this graph, not on any two-dimensional picture.\n\nThe pictures are t-SNE and UMAP, and both are projections with rules. t-SNE converts distances into neighbor probabilities in the high-dimensional space and rearranges points in two dimensions to match those probabilities; it preserves local neighborhoods and is nearly silent about everything else. Chen and colleagues list its costs: slow runtimes and different embeddings on re-running the same dataset, because the optimization is stochastic and does not converge to a unique layout. UMAP builds a weighted graph of nearest neighbors and optimizes a low-dimensional layout to preserve it. Adil and colleagues summarize the comparison: UMAP is faster, more reproducible, preserves topological structure such as the continuity of cell subsets, and assumes a manifold structure is present in the noisy data. In Becht and colleagues' evaluation, reported in both reviews, UMAP gave the fastest runtimes, the highest reproducibility, and the most meaningful cluster organization.\n\nWhat neither method preserves is distance between distant things. Adil and colleagues say it directly: interpretation of distances in the reduced space is difficult. A t-SNE or UMAP plot tells you which cells are neighbors; it does not tell you how much two clusters differ, and it does not even reliably tell you which clusters are farthest apart.",
+       "prompt": "Two clusters sit at opposite corners of a UMAP plot. Your colleague concludes they must be the most distantly related pair of cell types in the dataset. What can you actually conclude?",
+       "choices": [
+        "They share few near neighbors in component space; the gap size means little.",
+        "That they are the most distant pair, since UMAP preserves global distances.",
+        "Nothing at all, because UMAP layouts are random and cannot be interpreted.",
+        "That one of the clusters is a technical artifact that should be removed."
+       ],
+       "answer": 0,
+       "feedbackByChoice": [
+        "Correct: UMAP's objective preserves local neighborhoods and topological continuity, not inter-cluster magnitudes, so corner positions are not a distance ranking.",
+        "UMAP optimizes local structure; global distances are its weakest guarantee, not its strongest.",
+        "The layouts are reproducible and seeded; only within-run stochasticity exists, and neighborhood structure is stable.",
+        "Nothing about the projection identifies artifacts; artifact detection happens at QC and in the component space, not on the poster."
+       ],
+       "misconception": "Reading a visualization's geometry as a metric on the data, when the embedding only preserves neighborhoods."
+      }
+     },
+     {
+      "where": "glossary[1]",
+      "value": {
+       "term": "Thinning",
+       "definition": "The sampling model for scRNA-seq counts: a cell holding $m$ molecules of a gene yields an observed count from a binomial, well approximated by a Poisson with mean $pm$, where $p$ is the per-molecule recovery probability."
+      }
+     },
+     {
+      "where": "glossary[2]",
+      "value": {
+       "term": "Size factor",
+       "definition": "A per-cell scaling factor that divides each cell's counts (whose sum is the library size) so expression values become comparable across cells; estimating it without composition bias is the core problem of scRNA-seq normalization."
+      }
+     },
+     {
+      "where": "glossary[3]",
+      "value": {
+       "term": "Negative binomial",
+       "definition": "The workhorse count distribution for UMI data, with $\\mathrm{Var}(y)=\\mu+\\mu^2/\\theta$: the $\\mu$ term is thinning noise, and $\\theta$ captures overdispersion, the variance beyond Poisson expectation that real cell-to-cell biology adds."
+      }
+     },
+     {
+      "where": "glossary[4]",
+      "value": {
+       "term": "Transcriptional bursting",
+       "definition": "The tendency of genes to fire in bursts separated by silent intervals rather than transcribe smoothly; it makes genetically identical cells hold genuinely different mRNA counts."
+      }
+     },
+     {
+      "where": "glossary[5]",
+      "value": {
+       "term": "Variance stabilization",
+       "definition": "A transformation making noise roughly constant across expression levels, so high-expression genes stop dominating variance-based methods; log-with-pseudocount is the simple version and negative-binomial Pearson residuals are the model-based version."
+      }
+     },
+     {
+      "where": "glossary[6]",
+      "value": {
+       "term": "Sampling zero",
+       "definition": "A zero for a gene whose molecules were present but never captured or sequenced, the dominant zero kind in UMI data and an informative draw from thinning; distinct from a true zero (gene off) and a dropout (copying failed)."
+      }
+     },
+     {
+      "where": "glossary[8]",
+      "value": {
+       "term": "Composition bias",
+       "definition": "The distortion that appears when normalization divides by a total dominated by a few highly expressed genes, making unchanged genes appear downregulated."
+      }
+     },
+     {
+      "where": "quiz[0]",
+      "value": {
+       "kind": "recall",
+       "prompt": "Why does DESeq's median-of-ratios method, imported from bulk RNA-seq, fail on many single-cell datasets?",
+       "choices": [
+        "A single undetected gene in one cell zeroes its geometric-mean reference.",
+        "It requires UMIs, which bulk RNA-seq data lack and all single-cell data provide.",
+        "It assumes a negative binomial distribution, which is invalid for read counts.",
+        "It cannot handle more than a few thousand cells computationally."
+       ],
+       "answer": 0,
+       "feedbackByChoice": [
+        "Correct: the pseudo-reference sample is built per gene as a geometric mean across cells, and a zero in even one cell annihilates it, producing nonsense factors.",
+        "DESeq's method predates UMIs and was designed for read counts without them.",
+        "DESeq models do use the negative binomial, but the failure here is in the size-factor construction, not the distribution.",
+        "Scale is not the reported failure; the sparse-zero problem is."
+       ],
+       "explanation": "The median-of-ratios size factor needs a nonzero geometric mean per gene across all cells, and single-cell sparsity violates that almost everywhere."
+      }
+     },
+     {
+      "where": "quiz[2]",
+      "value": {
+       "kind": "apply",
+       "prompt": "You double the sequencing depth of an experiment. What happens to the zero fraction, and what does the change tell you about model choice?",
+       "choices": [
+        "It falls with depth; the remaining zeros still fit the negative binomial.",
+        "The zero fraction is unchanged, because zeros are generated by reverse transcription alone.",
+        "The zero fraction rises, because deeper sequencing adds more dropout events.",
+        "The zero fraction falls, proving the removed zeros were true biological zeros."
+       ],
+       "answer": 0,
+       "feedbackByChoice": [
+        "Correct: sampling zeros shrink with depth, and the residual zeros remain consistent with the negative binomial, which is why depth, not a second process, explains most sparsity.",
+        "Reverse-transcription dropouts contribute, but the dominant zeros are sampling zeros that respond to depth.",
+        "Depth adds counts, it does not add losses.",
+        "Recovered zeros were sampling zeros by definition; true zeros would persist at any depth."
+       ],
+       "explanation": "Depth moves the zero fraction because most zeros are the Poisson tail of the thinning process, which is exactly why depth should be modeled as a covariate rather than triggering a zero-inflation component."
+      }
+     }
+    ]
+   }
+  },
+  "settled": {
+   "at": "2026-12-30T10:22:40.515Z",
+   "model": "opencode/qwen4-max",
+   "tokens": 7321,
+   "usage": {
+    "requests": 1,
+    "in": 6840,
+    "out": 481,
+    "usd": 0,
+    "allowance": 0.0497
+   },
+   "out": {
+    "comments": [
+     {
+      "n": 0,
+      "settled": true,
+      "why": "Text now says dropout methods select genes with excess zeros relative to mean, explicitly not a deficit."
+     },
+     {
+      "n": 1,
+      "settled": true,
+      "why": "Keyed choice now says induced genes stay under-normalized while unchanged genes appear downregulated; explanation matches."
+     },
+     {
+      "n": 2,
+      "settled": true,
+      "why": "Now distinguishes variance-based, spike-in, and dropout criteria; no universal dispersion-versus-mean or theta claim remains."
+     },
+     {
+      "n": 3,
+      "settled": true,
+      "why": "Recovery 0.1–0.4 now attributed to combined capture, RT, and amplification, with sequencing depth separate."
+     }
+    ]
+   }
   }
  },
  "attempts": {
   "draft": 1,
   "review": 1,
   "revise": 1,
-  "format": 1
+  "format": 1,
+  "settled": 1
  },
- "status": "new",
+ "status": "published",
  "usage": {
-  "requests": 7,
-  "in": 150390,
-  "out": 87273,
+  "requests": 9,
+  "in": 168568,
+  "out": 95639,
   "usd": 0,
-  "allowance": 0.1231
- }
+  "allowance": 0.1879
+ },
+ "problems": [],
+ "published": "2026-12-30"
 }
