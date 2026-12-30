@@ -442,19 +442,340 @@
      }
     ]
    }
+  },
+  "review": {
+   "at": "2026-12-30T11:06:18.346Z",
+   "model": "opencode/deepseek-v4.1-flash",
+   "tokens": 64593,
+   "usage": {
+    "requests": 1,
+    "in": 40066,
+    "out": 24527,
+    "usd": 0,
+    "allowance": 0.0124
+   },
+   "out": {
+    "verdict": "revise",
+    "summary": "The lesson has a small number of real errors concerning an over-absolute chirality/architecture claim, an overbroad description of ProteinGenerator's reported comparison, and incorrect residue atom counts.",
+    "comments": [
+     {
+      "where": [
+       "models.biases[1]"
+      ],
+      "comment": "The absolute claim that the architecture alone cannot break mirror symmetry is false: Protpardelle uses an isotropic, mirror-symmetric noise process and Cartesian coordinates yet learns a chiral density with a non-reflection-equivariant network, and an SO(3)- but not O(3)-equivariant chiral architecture can also break it. Only an architecture that is itself reflection-equivariant cannot distinguish a structure from its mirror.",
+      "fix": "Say that a reflection-equivariant architecture cannot break mirror symmetry; using a chiral or otherwise non-reflection-equivariant architecture, or changing the representation/noise process, can."
+     },
+     {
+      "where": [
+       "models.tools[1]"
+      ],
+      "comment": "Lisanza et al. report that RFdiffusion followed by ProteinMPNN performs better on motif scaffolding and on unconditional generation of larger proteins; they do not report generally worse unconditional performance by ProteinGenerator.",
+      "fix": "State that ProteinGenerator performs worse on motif scaffolding and on unconditional generation of larger proteins than RFdiffusion followed by ProteinMPNN."
+     },
+     {
+      "where": [
+       "sections[2].blocks[0]"
+      ],
+      "comment": "The atom counts are total residue components, not atoms 'beyond the backbone': a serine sidechain has two heavy atoms beyond the standard backbone and a histidine six, while five atoms are common to both residues. The statement as written would teach incorrect residue atom counts.",
+      "fix": "Say that residue atom sets differ in size—with five atoms common to serine and histidine and different sidechain atoms—rather than describing five and ten as additional atoms beyond the backbone."
+     }
+    ]
+   }
+  },
+  "revise": {
+   "at": "2026-12-30T11:06:30.911Z",
+   "model": "opencode/glm-5.3",
+   "tokens": 14497,
+   "usage": {
+    "requests": 1,
+    "in": 10181,
+    "out": 4316,
+    "usd": 0,
+    "allowance": 0.0099
+   },
+   "out": {
+    "changes": [
+     {
+      "where": "sections[0].blocks[1]",
+      "value": {
+       "type": "check",
+       "kind": "predict",
+       "prompt": "Equivariant protein denoisers often also respect reflection. Before the evidence: what does that extra symmetry cost you on real protein data?",
+       "choices": [
+        "It blurs long-range contacts, since a mirror image has different contact geometry",
+        "It gives a structure and its mirror image equal probability, generating wrong-handed proteins",
+        "It caps the achievable sequence length, because reflections grow with protein size",
+        "It makes the learned score unbiased while leaving its variance too high for sampling"
+       ],
+       "answer": 1,
+       "feedbackByChoice": [
+        "Contact geometry is preserved under reflection; mirrors do not blur contacts.",
+        "Correct: the density is symmetrized under the mirror, and proteins are chiral, so half the mass sits on structures biology does not make.",
+        "Reflection is a global operation; it does not scale with protein length.",
+        "This is about expressivity of the density, not estimator variance."
+       ],
+       "misconception": "Equivariance is a free inductive bias with no price in what the model can represent."
+      }
+     },
+     {
+      "where": "sections[2].blocks[0]",
+      "value": {
+       "type": "text",
+       "text": "All-atom generation adds a problem images never pose: which coordinates exist depends on the answer to a discrete question you are still generating. The atoms are not the same from residue to residue: serine and histidine share the five atoms common to both residues, but serine contributes two further sidechain heavy atoms and histidine six, and the atom set at each position is decided by the amino acid there. Chu et al. call this the chicken-and-egg problem, and it bites the machinery: networks take fixed-size inputs, varying data is handled with masks, and now the mask itself changes at every denoising step. A forward process is hard to define smoothly when coordinates keep appearing and vanishing.\n\nProtpardelle's answer is to carry every possibility at once. The state is a superposition: the backbone plus all twenty sidechains' coordinates at every residue — the authors call it an unrealistic model of a protein — and a sequence estimate collapses it to a single structure that drives the denoising step. They read the loop as expectation–maximization: an E-step infers the discrete variable (sequence, via a fast noise-conditioned ProteinMPNN variant) and an M-step denoises the continuous one. Two decouplings matter: the network always sees the same noise level regardless of the step being taken, and atoms take steps of different sizes — backbone atoms move every iteration, while a sidechain advances in one large step whenever the current sequence calls for it."
+      }
+     },
+     {
+      "where": "sections[2].blocks[3]",
+      "value": {
+       "type": "check",
+       "kind": "concept",
+       "prompt": "In Protpardelle, why does noising all 37 atom positions — including atoms no longer implied by the sequence estimate — improve samples?",
+       "choices": [
+        "It hides the sequence the mask leaks, closing the training–sampling input gap",
+        "It makes the forward process SE(3)-equivariant without an equivariant network",
+        "It lowers the variance of the denoising score-matching loss",
+        "It lets the sampler take larger steps per residue"
+       ],
+       "answer": 0,
+       "feedbackByChoice": [
+        "Correct: the mask was a side channel revealing the answer; blurring it removes the train–sample distribution shift.",
+        "Equivariance comes from the isotropic Gaussian and centering, not from how many atoms are noised.",
+        "The loss is computed on collapsed states at training time; this is a sampling-time input issue.",
+        "Step sizes are set by the integrator and per-atom schedule, not by input noising."
+       ],
+       "misconception": "Masks are neutral bookkeeping; whatever you mask out carries no signal."
+      }
+     },
+     {
+      "where": "models.biases[1]",
+      "value": {
+       "name": "Mirror-symmetric density",
+       "why": "A reflection-equivariant architecture cannot distinguish a structure from its mirror image, so it places equal mass on structures biology does not make, producing chirality errors. A chiral or otherwise non-reflection-equivariant architecture — Protpardelle uses mirror-symmetric noise and Cartesian coordinates yet learns a chiral density — or changing the representation or noise process can break the symmetry."
+      }
+     },
+     {
+      "where": "models.tools[1]",
+      "value": {
+       "name": "ProteinGenerator",
+       "how": "Sequence-space diffusion on scaled one-hots with predict-then-renoise, logit-level guidance and multistate logit averaging, all through a fine-tuned RoseTTAFold.",
+       "breaks": "In Lisanza et al.'s own comparison, it performs worse on motif scaffolding and on unconditional generation of larger proteins than RFdiffusion followed by ProteinMPNN."
+      }
+     },
+     {
+      "where": "quiz[0]",
+      "value": {
+       "kind": "recall",
+       "prompt": "RFdiffusion trains its denoiser with a mean-squared error on frames rather than the frame-aligned point error (FAPE) used for structure prediction. What does this buy?",
+       "choices": [
+        "Training is cheaper because the loss needs no frame computations",
+        "The global frame stays continuous across steps: mse sees it, FAPE does not",
+        "Residues far from the fixed motif are down-weighted, focusing capacity where it matters",
+        "The loss becomes rotation-invariant, matching the equivariant architecture"
+       ],
+       "answer": 1,
+       "feedbackByChoice": [
+        "Compute was not the reason; the reason is what the loss can and cannot see.",
+        "Correct: FAPE's frame invariance lets the global orientation wander between steps; mse anchors it, and RFdiffusion found this crucial for unconditional generation.",
+        "The loss is averaged over all residues equally; down-weighting was not the mechanism.",
+        "The opposite: mse is precisely the frame-sensitive choice."
+       ],
+       "explanation": "A sampler takes many steps, so it needs the predicted structure to live in a consistent global frame across steps; an alignment-invariant loss cannot enforce that."
+      }
+     },
+     {
+      "where": "quiz[1]",
+      "value": {
+       "kind": "apply",
+       "prompt": "You must design one amino-acid sequence that folds into structure A when intact, and into structures B and C when cleaved into two chains. Which design is most aligned with the methods in this lesson?",
+       "choices": [
+        "Diffuse structures A, B and C separately, then search for a sequence all three predictions share",
+        "Diffuse the sequence, predict under the three conditionings, average logits, renoise",
+        "Generate structure A by diffusion and fine-tune the sequence afterwards to also fold into B and C",
+        "Use classifier guidance on a structure-space diffusion with a multi-state classifier"
+       ],
+       "answer": 1,
+       "feedbackByChoice": [
+        "Independent trajectories have no mechanism to agree on one sequence; the search is over a combinatorial space.",
+        "Correct: this is ProteinGenerator's multistate recipe — one latent object, several condition-dependent experts, averaged $\\hat{x}_0$ logits.",
+        "Post-hoc sequence editing abandons the generative prior and offers no guarantee of a shared sequence.",
+        "Guidance shapes a distribution but a structure-space trajectory still commits to a single structure."
+       ],
+       "explanation": "A sequence is one object that can index several structures; logit averaging under different conditionings is exactly how ProteinGenerator built parent–child triples."
+      }
+     },
+     {
+      "where": "quiz[3]",
+      "value": {
+       "kind": "transfer",
+       "prompt": "In a single-cell multiomics generative model, which genes or modalities were measured is a discrete fact that determines which features exist for a cell — the analog of sequence determining sidechain atoms. Which design move from this lesson transfers most directly?",
+       "choices": [
+        "Fix the union of all features ever measured and impute zeros wherever a modality is absent",
+        "Generate the measurement configuration autoregressively first, then condition expression on it",
+        "Carry a superposition over configurations and collapse it with a presence estimate, EM-style",
+        "Make the denoiser equivariant to permutations of features so the discrete variable disappears"
+       ],
+       "answer": 2,
+       "feedbackByChoice": [
+        "Zero-imputation fixes the mask, which is exactly the pathology Protpardelle avoided: the mask then carries signal and the dimension never adapts.",
+        "Autoregressive pre-generation commits to the discrete variable before any structure exists, forfeiting joint refinement.",
+        "Correct: this is the superposition/EM pattern — infer the discrete presence state, denoise the continuous features, repeat.",
+        "Permutation equivariance addresses ordering, not the gating of feature existence."
+       ],
+       "explanation": "Whenever a discrete variable gates the support of the continuous data, the superposition-with-collapse pattern keeps generation joint and avoids mask leakage."
+      }
+     },
+     {
+      "where": "reviewItems[0].explanation",
+      "value": "The two forward processes match the two factors of a residue frame: translations live in a vector space where Gaussian noise is natural, while rotations form a manifold without addition and need their own Brownian process."
+     },
+     {
+      "where": "reviewItems[1]",
+      "value": {
+       "kind": "recall",
+       "difficulty": 1,
+       "prompt": "What is self-conditioning in these diffusion models?",
+       "choices": [
+        "Feeding the previous $\\hat{x}_0$ prediction back as input at the next step",
+        "Conditioning the denoiser on gradients from an external classifier",
+        "Holding motif residues fixed with a flag token so they are never diffused",
+        "Resymmetrizing symmetric oligomeric designs at every step"
+       ],
+       "answer": 0,
+       "feedbackByChoice": [
+        "Correct — the recycling trick from AlphaFold2, improved results in both RFdiffusion and ProteinGenerator.",
+        "That is classifier guidance, a different mechanism.",
+        "That is motif conditioning through fixed partial inputs.",
+        "That is a symmetry-maintenance trick specific to oligomer design."
+       ],
+       "explanation": "Self-conditioning increases the coherence of predictions across timesteps by letting the network see its own previous estimate.",
+       "id": "ml-043:r2"
+      }
+     },
+     {
+      "where": "reviewItems[2].explanation",
+      "value": "Guides trained on raw sequences read the one-hot or logit representation directly; a learned latent would force every guide through an adapter or retraining, which is why ProteinGenerator kept the diffusion in one-hot space."
+     },
+     {
+      "where": "reviewItems[3].explanation",
+      "value": "Invariance of the forward marginals makes the network's symmetry optional: Protpardelle matched quality with a non-equivariant U-ViT at a fraction of the training and sampling cost, so equivariance is a sample-efficiency prior, not a requirement — and one that often brings reflection symmetry and chirality errors."
+     },
+     {
+      "where": "reviewItems[4]",
+      "value": {
+       "kind": "diagnose",
+       "difficulty": 2,
+       "prompt": "An autoregressive baseline over the same angular representation as a diffusion model scores 89% designable, but every output is a single α-helix. What does this tell you about evaluation?",
+       "choices": [
+        "Designability alone rewards mode collapse, so diversity metrics must accompany it",
+        "The designability metric is broken and should be discarded entirely",
+        "The diffusion model must be overfitting to the training set",
+        "The angular representation is unsuitable for generative modeling"
+       ],
+       "answer": 0,
+       "feedbackByChoice": [
+        "Correct — FoldingDiff observed exactly this: high designability with zero structural diversity is a trivial solution, not a success.",
+        "The metric is informative but incomplete; natural structures score 87% under it, so it has signal.",
+        "The finding concerns the autoregressive baseline, not the diffusion model.",
+        "The diffusion model on the same representation produced diverse secondary-structure content."
+       ],
+       "explanation": "A single-objective metric invites degenerate optima; evaluation must pair quality with diversity and novelty.",
+       "id": "ml-043:r5"
+      }
+     },
+     {
+      "where": "reviewItems[5].explanation",
+      "value": "A likelihood filter is only as good as its calibration on real data: Protpardelle set its roughly 5-nats-per-atom threshold against natural structures, which almost never score that low, before using it to trim the bad tail of its samples."
+     }
+    ]
+   }
+  },
+  "format": {
+   "at": "2026-12-30T11:06:33.319Z",
+   "model": "opencode/glm-5.3",
+   "tokens": 10091,
+   "usage": {
+    "requests": 1,
+    "in": 9785,
+    "out": 306,
+    "usd": 0,
+    "allowance": 0.0045
+   },
+   "out": {
+    "changes": [
+     {
+      "where": "reviewItems[4]",
+      "value": {
+       "kind": "diagnose",
+       "difficulty": 2,
+       "prompt": "An autoregressive baseline over the same angular representation as a diffusion model scores 89% designable, but every output is a single α-helix. What does this tell you about evaluation?",
+       "choices": [
+        "Designability alone rewards mode collapse; pair it with diversity",
+        "The designability metric is broken and should be discarded entirely",
+        "The diffusion model must be overfitting to the training set",
+        "The angular representation is unsuitable for generative modeling"
+       ],
+       "answer": 0,
+       "feedbackByChoice": [
+        "Correct — FoldingDiff observed exactly this: high designability with zero structural diversity is a trivial solution, not a success.",
+        "The metric is informative but incomplete; natural structures score 87% under it, so it has signal.",
+        "The finding concerns the autoregressive baseline, not the diffusion model.",
+        "The diffusion model on the same representation produced diverse secondary-structure content."
+       ],
+       "explanation": "A single-objective metric invites degenerate optima; evaluation must pair quality with diversity and novelty.",
+       "id": "ml-043:r5"
+      }
+     }
+    ]
+   }
+  },
+  "settled": {
+   "at": "2026-12-30T11:06:39.564Z",
+   "model": "opencode/qwen4-max",
+   "tokens": 3847,
+   "usage": {
+    "requests": 1,
+    "in": 3362,
+    "out": 485,
+    "usd": 0,
+    "allowance": 0.0289
+   },
+   "out": {
+    "comments": [
+     {
+      "n": 0,
+      "settled": true,
+      "why": "Bias now attributes symmetry only to reflection-equivariant architectures and credits chiral networks/representation changes; related items hedge with 'often'."
+     },
+     {
+      "n": 1,
+      "settled": true,
+      "why": "Now scoped exactly to motif scaffolding and unconditional larger-protein generation versus RFdiffusion+ProteinMPNN, per Lisanza."
+     },
+     {
+      "n": 2,
+      "settled": true,
+      "why": "Rewritten as five shared atoms plus two serine and six histidine sidechain heavy atoms; counts now correct."
+     }
+    ]
+   }
   }
  },
  "attempts": {
   "sources": 1,
   "draft": 1,
-  "review": 1
+  "review": 1,
+  "revise": 1,
+  "format": 1,
+  "settled": 1
  },
- "status": "new",
+ "status": "published",
  "usage": {
-  "requests": 5,
-  "in": 49314,
-  "out": 27243,
+  "requests": 9,
+  "in": 112708,
+  "out": 56877,
   "usd": 0,
-  "allowance": 0.0523
- }
+  "allowance": 0.108
+ },
+ "problems": [],
+ "published": "2026-12-30"
 }
