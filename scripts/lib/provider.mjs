@@ -11,7 +11,7 @@ import { currentLedger } from "./ledger.mjs";
 const monthEnd = (now = new Date()) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString();
 export const PROVIDERS = {
   go: {
-    label: "OpenCode Go", writers: ["opencode/glm-5.3-flash"], reviewers: ["opencode/gpt-6-luna", "opencode/deepseek-v4.1-flash"],
+    label: "OpenCode Go", writers: ["opencode/glm-5.3"], reviewers: ["opencode/gpt-6-luna", "opencode/deepseek-v4.1-flash"],
     correctors: ["opencode/glm-5.3"], confirmers: ["opencode/qwen4-max", "opencode/gpt-6-luna"], helpers: ["opencode/glm-5.3-flash"], perLesson: 0.5, maxPerLesson: 1,
     meters: goUsage,
     // Measured: "allowance" is in dollars of a $60 month (Kimi counts at list price, GLM at 30% of it).
