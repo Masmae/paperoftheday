@@ -41,7 +41,7 @@ Reply with JSON only: {"searches": ["…", …]}`;
 
 const pickPrompt = (topic, list) => `${topic}
 
-Choose the works to write this lesson from: 3–5 of the list, best first. Prefer broad, clearly explanatory, well-established works that cover the lesson's focus over narrow, speculative or tangential ones; together they should cover as much of the focus as possible. A work on one species, disease or special case is a poor choice unless the focus is about it. Choose none that is off the topic, even if fewer than 3 are left.
+Choose the works to write this lesson from: 5–8 of the list, best first (the first four whose full text can be opened are used). Prefer broad, clearly explanatory, well-established works that cover the lesson's focus over narrow, speculative or tangential ones; together they should cover as much of the focus as possible. A work on one species, disease or special case is a poor choice unless the focus is about it. Choose none that is off the topic, even if fewer than 5 are left.
 
 ${list.map((c, i) => `[${i}] ${c.title} (${c.year}; ${c.venue}; cited ${c.cited})\n${c.abstract.slice(0, 500)}`).join("\n\n")}
 
@@ -66,7 +66,7 @@ export async function findSources(topic, track, ask) {
     const list = [...seen.values()].slice(0, 45);
     if (!list.length) { gaps = "no open work was found"; continue; }
     const r = await ask("picks", pickPrompt(topic, list));
-    picks = [...new Map((r.out.picks ?? []).filter((p) => Number.isInteger(p?.n) && list[p.n]).map((p) => [p.n, { ...list[p.n], why: String(p.why ?? "") }])).values()].slice(0, 5);
+    picks = [...new Map((r.out.picks ?? []).filter((p) => Number.isInteger(p?.n) && list[p.n]).map((p) => [p.n, { ...list[p.n], why: String(p.why ?? "") }])).values()].slice(0, 8);
     gaps = String(r.out.gaps ?? "");
   }
   return { picks, gaps, model };
