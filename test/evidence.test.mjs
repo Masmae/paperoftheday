@@ -57,6 +57,9 @@ test("a revision changes only the pieces it names, and reports a piece that does
   assert.deepEqual(C, before, "the original is untouched");
   before.sections[0].blocks[i].text = "New text."; before.recap[0] = "New line."; before.quiz[0].note = "Added.";
   assert.deepEqual(D, before);
+  const n = C.sections[0].blocks.length, block = { type: "text", text: "One more." };
+  assert.deepEqual(applyPatches(C, [{ where: `sections[0].blocks[${n}]`, value: block }]).C.sections[0].blocks.at(-1), block, "the next block is added");
+  assert.deepEqual(applyPatches(C, [{ where: `sections[0].blocks[${n + 1}]`, value: block }]).missing, [`sections[0].blocks[${n + 1}]`]);
   const table = { type: "diagram", template: "table", data: {} };
   C.sections[0].blocks[i] = { type: "table" };
   assert.deepEqual(applyPatches(C, [{ where: `sections[0].blocks[${i}]`, value: table }]).C.sections[0].blocks[i], table, "a wrong block type can be repaired");

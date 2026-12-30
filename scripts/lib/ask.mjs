@@ -9,13 +9,38 @@ import { tidyAll } from "../../js/math.js";
 
 /**
  * JSON from a model, forgiving the slips models make in long answers: LaTeX backslashes left
- * unescaped (\frac, \lambda, \text, whose \f, \t, \b would otherwise read as control characters)
- * and trailing commas.
+ * unescaped (\frac, \lambda, \text, whose \f, \t, \b would otherwise read as control characters),
+ * quotation marks and line breaks left unescaped inside a text, trailing commas, and anything
+ * written after the object.
  */
 export function lenientJSON(text) {
   try { return parseJSON(fixEscapes(text)); } catch { /* repair below */ }
-  const body = fixEscapes(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)).replace(/,(\s*[}\]])/g, "$1");
-  return JSON.parse(body);
+  return JSON.parse(repaired(fixEscapes(text)));
+}
+/** The first complete object in `s`, with the quotes and line breaks inside its texts escaped and trailing commas dropped. */
+function repaired(s) {
+  let out = "", depth = 0, inText = false;
+  for (let i = s.indexOf("{"); i >= 0 && i < s.length; i++) {
+    const c = s[i];
+    if (inText) {
+      if (c === "\\") { out += c + (s[++i] ?? ""); continue; }
+      if (c === "\n") { out += "\\n"; continue; }
+      if (c === "\r" || c === "\t") { out += " "; continue; }
+      if (c === "\"") {
+        // A quote ends the text only where JSON can go on: before } ] : or a comma that a new item follows.
+        if (/^\s*([}\]:]|,\s*["{[\d\-}\]tfn]|$)/.test(s.slice(i + 1, i + 60))) inText = false;
+        else { out += "\\\""; continue; }
+      }
+      out += c;
+      continue;
+    }
+    if (c === "\"") inText = true;
+    if (c === "," && /^\s*[}\]]/.test(s.slice(i + 1, i + 60))) continue;
+    out += c;
+    if (c === "{" || c === "[") depth++;
+    if ((c === "}" || c === "]") && --depth === 0) break;
+  }
+  return out;
 }
 
 /**
