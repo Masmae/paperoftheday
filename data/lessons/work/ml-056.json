@@ -22,18 +22,527 @@
     ],
     "gaps": ""
    }
+  },
+  "draft": {
+   "at": "2026-12-30T10:07:49.849Z",
+   "model": "opencode/glm-5.3",
+   "tokens": 46853,
+   "usage": {
+    "requests": 2,
+    "in": 49374,
+    "out": 41065,
+    "usd": 0,
+    "allowance": 0.0664
+   },
+   "out": {
+    "question": "How should you design an evaluation of a perturbation-response predictor so that its score actually measures the biology you claim to predict?",
+    "hook": "In 2019, Norman and colleagues ran a CRISPR screen in K562 leukemia cells: they overexpressed 100 genes one at a time and 124 pairs together, then read out each cell's transcriptome. Six years later this dataset had become the proving ground for single-cell foundation models, transformers pretrained on millions of cells that promised to predict an experiment before you run it. Ahlmann-Eltze and colleagues then entered two baselines that know no biology at all: one predicts 'nothing changes', the other adds up the two measured single-perturbation effects. Both beat every deep model, on every metric they tried. This lesson is about why that happened, and how to build evaluations that expose such failures before publication.",
+    "sections": [
+     {
+      "heading": "The held-out item is the claim you are testing",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Perturbation-seq is a destructive measurement: the sequencer consumes the cell, so nobody ever observes the same cell before and after. A predictor therefore forecasts a population, and most benchmarks reduce that population to one pseudobulk profile per condition, the average expression vector over all cells carrying a given perturbation. The model receives a control state and a description of the perturbation, and must output the post-perturbation profile.\n\nThe first evaluation decision is what to hold out, because the held-out item is the claim. Split cells randomly and the same perturbations appear on both sides of the split; you are testing denoising, not prediction. Split perturbations and you claim transfer to interventions never observed, which Csendes and colleagues call the perturbation-exclusive (PEX) setup. Split cell types and you claim the cell-exclusive (CEX) setup: a known perturbation in a context you never trained on. For combinations, Li and colleagues add a third axis: a held-out pair is seen2 if both members appeared individually in training, seen1 if one did, and seen0 if neither did. These are three different generalization claims, and a model can hold one while failing the others."
+       },
+       {
+        "type": "text",
+        "text": "Holding out perturbations only means something if the perturbations differ. Csendes and colleagues counted what the standard benchmarks actually contain. Adamson has 68,603 cells but only 87 distinct perturbations; Replogle RPE1 has 162,733 cells and 1,544. The cells give replicates, not diversity. They then correlated every pair of perturbation delta profiles (perturbed minus control) within each dataset: the median correlation was 0.662 in Adamson, where most perturbations produce nearly the same response, against 0.117 in Replogle K562, where a genome-wide screen produces genuinely different outcomes. Across datasets they found an inverse relationship between this median similarity and the gap between the best model and the train-mean baseline. The more similar the perturbations, the less the benchmark can separate models. A split over near-identical perturbations is a split in name only."
+       },
+       {
+        "type": "check",
+        "kind": "concept",
+        "prompt": "The train-mean baseline, which predicts the average of perturbed training cells for every query, wins on unseen-perturbation tasks within K562. You now evaluate on a cell type that never appears in training. What should you expect of this same baseline?",
+        "choices": [
+         "It stays competitive, because perturbation responses dominate the profile",
+         "It collapses, because the average it predicts is anchored to the training cell type's basal state, not the new one's",
+         "It improves, because averaging over many perturbations denoises the prediction",
+         "Its score becomes undefined, since the new cell type has no training cells to average"
+        ],
+        "answer": 1,
+        "feedbackByChoice": [
+         "This reverses the roles: the basal state dominates the profile, and the response is the small part. Within one cell type that helps the mean; across cell types it hurts, because the basal state is now wrong.",
+         "Wong and colleagues make exactly this point: mean-type baselines cannot be used zero-shot across datasets, because each dataset's mean encodes its own basal state. The CEX task needs its own controls, such as the target context's own mean.",
+         "Averaging does denoise, but the bias this baseline carries, the wrong cell type's average expression, does not shrink with more perturbations.",
+         "The score is computable; the baseline simply outputs a vector from the wrong context. Undefined is not the same as wrong."
+        ],
+        "misconception": "Treating the train mean as a universal baseline rather than one anchored to a specific dataset's basal state."
+       }
+      ]
+     },
+     {
+      "heading": "Raw-expression metrics mostly score the cell you started with",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Li and colleagues benchmarked 13 methods across 25 datasets and found raw Pearson correlations above 0.95 for most models on most datasets, with small-effect datasets scoring highest. Something other than prediction skill is producing those numbers."
+       },
+       {
+        "type": "check",
+        "kind": "predict",
+        "prompt": "On the Adamson data, a model that predicts the control profile unchanged for every perturbation still gets raw Pearson near 0.97 against the truth. Before the derivation: what Pearson delta score, the correlation between predicted-minus-control and truth-minus-control, should this same no-change model get?",
+        "choices": [
+         "Also near 0.97, because the profiles themselves barely change",
+         "Near zero: it predicts the same delta for every perturbation, so it carries no information about which response occurs",
+         "Strongly negative, because predicting no change is systematically wrong",
+         "A moderate positive value, because the genes that do change still overlap between prediction and truth"
+        ],
+        "answer": 1,
+        "feedbackByChoice": [
+         "The profiles barely change, true, but the delta metric deliberately removes the part that does not change. High raw correlation and near-zero delta correlation are exactly the combination that exposes a model that reconstructs the basal state.",
+         "The predicted delta is the zero vector, so the correlation is formally undefined and carries zero information; in implementations it lands at or near zero. This is the point of delta metrics: they measure the response, not the cell.",
+         "Wrongness in direction would need a nonconstant prediction. A constant prediction cannot be anticorrelated with anything.",
+         "There is no overlap to exploit: the prediction contributes nothing but zeros after the control is subtracted."
+        ],
+        "misconception": "Assuming a high raw-expression score implies the model predicts the perturbation response."
+       },
+       {
+        "type": "text",
+        "text": "Li and colleagues give the explanation a precise shape. Write an observed perturbed profile as a sum of parts,\n$$y_{c,p} \\;=\\; B_c \\;+\\; S_p \\;+\\; I_{p_1,p_2} \\;+\\; C_{c,p} \\;+\\; \\varepsilon,$$\nwhere $B_c$ is the basal state of the context, $S_p$ the perturbation-specific response, $I_{p_1,p_2}$ the non-additive residual when two perturbations combine, $C_{c,p}$ the context-dependent modulation of the response, and $\\varepsilon$ the noise. They present this as a scaffold for evaluation, not as a mechanistic model of regulation. Its value is that each metric family can be mapped to the components it can see.\n\nRaw Pearson is dominated by $B_c$, because the basal state carries almost all the variance across genes: expression spans orders of magnitude even on a log scale, while a typical CRISPRi perturbation moves a few hundred genes modestly. Suppose truth and prediction share the basal vector $b$ and differ only in their responses, $y = b + \\Delta$ and $\\hat{y} = b + \\hat{\\Delta}$. Their correlation is\n$$\\rho \\;=\\; \\frac{\\sigma_b^2 + \\mathrm{cov}(\\Delta, \\hat{\\Delta})}{\\sqrt{\\sigma_b^2 + \\sigma_\\Delta^2}\\;\\sqrt{\\sigma_b^2 + \\sigma_{\\hat{\\Delta}}^2}}.$$\nWhen the response is small relative to the basal state, $\\sigma_\\Delta^2 \\ll \\sigma_b^2$, this tends to 1 even if the predicted response is orthogonal to the true one. Set $\\hat{\\Delta} = 0$ and you have the no-change model scoring near one. The metric answers 'did you reconstruct the cell?', not 'did you predict the change?'"
+       },
+       {
+        "type": "text",
+        "text": "Subtracting the control profile removes $B_c$ and exposes $S_p$: this is the Pearson delta family, optionally restricted to the top 20 differentially expressed genes (the PD and PDED metrics introduced with GEARS and scGPT). The two families disagree systematically. Li and colleagues found that absolute-expression agreement was highest for small-effect perturbations resembling controls, whereas delta- and DE-based metrics improved with larger effects. The sign of the relationship flips because raw metrics reward not predicting change, and delta metrics require it.\n\nRecovering which genes are differentially expressed is stricter still: the model must get direction, magnitude and dispersion right, because DE testing on the predictions needs realistic cell-to-cell variance to mean anything. Here fine-tuned foundation models fail in a characteristic way, by compressing variance and pulling predicted deltas toward the dataset-wide average. Li and colleagues watched scGPT converge to the population mean as fine-tuning epochs increased, and measured higher Wasserstein and MMD distances for foundation models than for other model classes. Ahlmann-Eltze and colleagues saw the same pathology from the other side: for most genes, the predictions of scGPT, UCE and scBERT did not vary across perturbations at all, and those of GEARS and scFoundation varied considerably less than the ground truth."
+       }
+      ]
+     },
+     {
+      "heading": "Every baseline is a null hypothesis you have to beat",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "A baseline earns its place by encoding a claim about the data, so that beating it falsifies that claim. The no-change model claims perturbations do not matter. The train-mean model claims perturbation identity does not matter within the dataset. The CRISPR-informed mean of Wong and colleagues claims the only reliable effect is on the target gene: predict the training mean everywhere, set the target to zero for CRISPRi, and double its mean expression for CRISPRa. The additive model claims combinations are sums: for a double perturbation, predict the control profile plus the two measured single-perturbation log fold changes, which sets the interaction term $I_{p_1,p_2}$ to zero. The linear model of Ahlmann-Eltze and colleagues claims the response is low-rank: fit $\\hat{Y} = GWP^{\\top} + b$ by least squares, with $G$ embedding genes, $P$ embedding perturbations and $b$ the mean profile, a bilinear factorization in the spirit of matrix completion. And a random forest on Gene Ontology features, used by Csendes and colleagues, claims the response follows from the target gene's functional annotations."
+       },
+       {
+        "type": "diagram",
+        "template": "table",
+        "data": {
+         "columns": [
+          "Baseline",
+          "What it assumes",
+          "What beating it would show"
+         ],
+         "rows": [
+          [
+           "No-change",
+           "perturbations barely move the profile",
+           "the model captures any real response at all"
+          ],
+          [
+           "Train mean",
+           "perturbation identity does not matter here",
+           "the model tells perturbations apart"
+          ],
+          [
+           "CRISPR-informed mean",
+           "only the target gene moves, in the known direction",
+           "the model captures downstream gene-to-gene effects"
+          ],
+          [
+           "Additive (for doubles)",
+           "a combination equals the sum of its singles",
+           "the model captures non-additive interaction"
+          ],
+          [
+           "Linear, $GWP^{\\top}+b$",
+           "the response is low-rank in gene and perturbation embeddings",
+           "the model exploits structure a bilinear map cannot"
+          ],
+          [
+           "Random forest + GO",
+           "responses follow from the target's annotations",
+           "learned representations beat curated priors"
+          ]
+         ]
+        },
+        "caption": "The baseline suite as a ladder of null hypotheses, ordered by how much structure each already attributes to the data.",
+        "alt": "A table listing six baselines, the assumption each encodes, and what a model would demonstrate by beating it."
+       },
+       {
+        "type": "text",
+        "text": "Against this ladder the deep models failed at every rung. On the unseen-perturbation task, Wong and colleagues found the CRISPR-informed mean beat GEARS on all three datasets they tested (Pearson delta difference of means 0.08, P = 9.3 x 10^-4) and beat scGPT on all three (0.11, P = 8.1 x 10^-6). Csendes and colleagues traced scGPT's apparent edge on top-20 DE metrics to a trivial source: the CRISPR target gene is usually in the top 20, and a model that attaches a perturbation token to the gene token can predict it by construction. Removing the target genes from the top-20 list cut that advantage, and the plain train mean alone outscored both fine-tuned foundation models on Pearson delta.\n\nOne caveat cuts the other way, and matters when you design a benchmark: these metrics are sensitive to one or two genes. A model can win by predicting the target gene well while getting every downstream gene wrong, so top-20 DE scores should always be reported with target genes removed, and alongside full-transcriptome delta metrics."
+       },
+       {
+        "type": "experiment",
+        "title": "Ahlmann-Eltze et al. 2025: additive and no-change baselines against seven deep models",
+        "source": "ahlmanneltze2025",
+        "question": "Can deep models trained on single perturbations predict double-perturbation outcomes and genetic interactions better than trivial baselines?",
+        "design": "The Norman K562 CRISPRa dataset: 100 single-gene overexpressions and 124 pairs, 19,264 genes. Each model was fine-tuned on the 100 singles plus 62 pairs, and predicted the 62 held-out pairs, repeated over five random partitions. Error was the L2 distance between predicted and observed expression over the 1,000 most highly expressed genes. Genetic interactions were called where a double perturbation's profile deviated from the additive expectation by more than a Normal null model allows, giving 5,035 interactions out of 124,000 possible pairs at 5% FDR in the full data.",
+        "result": "All seven deep models, including GEARS, CPA, scGPT and scFoundation, had error above the additive baseline, which used no double-perturbation data. On interaction calls, no model beat the no-change baseline. Models mostly predicted buffering interactions (combined effect smaller than additive), rarely predicted synergistic ones, and were even more rarely right when they did. The same hemoglobin pair, HBG2 and HBZ, topped predicted-interaction lists across models and pairs, because models predicted a log fold change near zero for a double whose two singles had strong effects.",
+        "logic": "The additive baseline saw no double-perturbation data, so losing to it means the models failed to capture even the additive component of the response, let alone the interaction term. The constant-prediction signature shows the failure is a lack of information about the perturbation, not noise. What remains open is whether the cause is the data (four cancer-cell-line datasets, small perturbation diversity) or the objectives, since none of the models were trained to preserve response variance."
+       }
+      ]
+     },
+     {
+      "heading": "What actually transfers: perturbation data, priors, and distributions",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "If the foundation-model story were true as advertised, the pretrained weights would carry gene-gene knowledge that fine-tuning exploits. That claim is directly testable, and the test is cheap."
+       },
+       {
+        "type": "check",
+        "kind": "predict",
+        "prompt": "Suppose scGPT's pretrained weights really encode gene-gene relationships that fine-tuning exploits for perturbation prediction. You train the identical architecture from random initialization on the same data. What should you see on held-out perturbations?",
+        "choices": [
+         "A clear drop in performance, because the knowledge is gone",
+         "No difference, because fine-tuning learns everything from the task data anyway",
+         "An improvement, because the pretrained weights overfit the atlas distribution"
+        ],
+        "answer": 0,
+        "feedbackByChoice": [
+         "This is what the foundation-model claim predicts, so it is the right expectation to hold before looking. The actual outcome is the evidence.",
+         "This is the null result, and it is what Wong and colleagues observed, with a Pearson-delta difference of 0.004 (P = 0.89). Holding that expectation in advance is what makes the observed result interpretable as a refutation.",
+         "If pretraining hurt, fine-tuning from scratch should win, which is possible but was not observed either; the two were statistically indistinguishable."
+        ],
+        "misconception": "Treating 'fine-tuned foundation model beats some baseline' as evidence that pretraining transferred knowledge, without the from-scratch control."
+       },
+       {
+        "type": "text",
+        "text": "Wong and colleagues ran this control with ten random initializations per dataset on Adamson, Norman and Replogle K562. The Pearson-delta difference between fully fine-tuned scGPT and the same architecture trained from scratch was 0.004 (P = 0.89). Withholding the pretrained transformer blocks, or the input encoders, changed nothing. Replacing the transformer with a simple affine stack left performance intact while training 19 to 20 times faster. Neither the foundation weights nor attention carried measurable value for this task. Along the way they found that the widely used GEARS-packaged Adamson dataset had perturbed cells mislabeled as controls, released a corrected version, and found performance did not differ much between the versions, which in their reading suggests those labels were not the ones the models were using.\n\nThe embeddings themselves tell a cleaner story. When Ahlmann-Eltze and colleagues unplugged the deep decoders and fed the models' own embeddings into their linear model, the linear model performed as well or better than scGPT and GEARS with their inbuilt decoders. Atlas-derived gene embeddings gave only a small benefit over random ones. The configuration that beat everything else consistently was a linear model whose perturbation embeddings came from pretraining on Replogle perturbation data in the other cell line, and its advantage concentrated on genes whose behavior was similar between K562 and RPE1. Atlas data teaches the basal state; perturbation data teaches the response."
+       },
+       {
+        "type": "text",
+        "text": "Csendes and colleagues pushed the priors point further with an off-the-shelf random forest on Gene Ontology feature vectors for the perturbed genes: it beat the fine-tuned foundation models by a large margin on Pearson delta, 0.739 against scGPT's 0.641 on Adamson, with the train mean already at 0.711. GO features also showed the highest within-pathway similarity of any embedding tested, whereas scGPT's embeddings aligned better with a gene regulatory network database than with pathways. Perturbation effects propagate through functional modules, and a feature space that already encodes those modules starts closer to the answer than one that must infer them from under a hundred distinct perturbations."
+       },
+       {
+        "type": "diagram",
+        "template": "bars",
+        "data": {
+         "unit": "Pearson delta (higher is better)",
+         "categories": [
+          "Adamson",
+          "Norman",
+          "Replogle K562",
+          "Replogle RPE1"
+         ],
+         "series": [
+          {
+           "label": "Train mean",
+           "values": [
+            0.711,
+            0.557,
+            0.373,
+            0.628
+           ]
+          },
+          {
+           "label": "scGPT fine-tuned",
+           "values": [
+            0.641,
+            0.554,
+            0.327,
+            0.596
+           ]
+          },
+          {
+           "label": "Random forest + GO",
+           "values": [
+            0.739,
+            0.586,
+            0.48,
+            0.648
+           ]
+          }
+         ]
+        },
+        "caption": "Pearson delta on four Perturb-seq benchmarks, from Csendes et al. 2025. The train mean beats the fine-tuned foundation model on every dataset; a random forest on Gene Ontology features beats both.",
+        "alt": "Bar chart across four datasets: the train-mean baseline scores 0.711, 0.557, 0.373 and 0.628; fine-tuned scGPT scores 0.641, 0.554, 0.327 and 0.596; the random forest with GO features scores 0.739, 0.586, 0.480 and 0.648."
+       },
+       {
+        "type": "text",
+        "text": "The systematic comparison of Li and colleagues reframes what better means. Model rankings shuffled between metric families because the families probe different components of the signal; their variance decomposition attributed absolute and delta accuracy mostly to dataset and perturbation identity, but DE-recovery accuracy mostly to model choice, where the VAE-based PerturbNet dominated, with a mean DE overlap of 0.56 while most methods recovered few DEGs at all. On cell-type transfer, no method generalized consistently. What mattered was the joint effect of basal-state distance and whether the response program itself was conserved across cell types: models transferred across distant contexts when the response program was shared, and failed between closer contexts when it was rewired. Their prescription for future benchmarks is to sample the four regimes those two factors define, near or far basal states crossed with conserved or rewired responses."
+       }
+      ]
+     }
+    ],
+    "models": {
+     "process": "Start from the claim, not the model. Write down which signal component you promise to predict, $S_p$ for unseen perturbations, $I_{p_1,p_2}$ for combinations, $C_{c,p}$ for cell-type transfer, then choose the split that isolates it: perturbation-exclusive, seen0/seen1/seen2 for pairs, or cell-type-exclusive. Pseudobulk per condition unless you explicitly model the response distribution. Compute the baseline ladder for that split, no-change, train mean or context mean, additive for pairs, the bilinear $GWP^{\\top}+b$, and a prior-feature regressor, before training anything large. Evaluate on deltas and DE recovery, stratify results by perturbation effect size (TRADE or E-distance), remove CRISPR target genes from top-DE metrics, and add distributional metrics (per-gene Wasserstein, MMD) if you claim single-cell fidelity. Run the two ablation controls from Wong and colleagues, identical architecture from random initialization, and attention removed, whenever you invoke pretraining. Before trusting any result, check the dataset's intra-perturbation delta correlations, since a median near 0.6 means the benchmark cannot separate models.",
+     "biases": [
+      {
+       "name": "Basal-state dominance",
+       "why": "Raw-expression metrics mostly score reconstruction of the unperturbed profile, so a model can look accurate while predicting no response. Every reported score should include a delta-family metric, and effect-size stratification, since raw and delta metrics rank models in opposite directions depending on effect size."
+      },
+      {
+       "name": "Low-diversity benchmarks",
+       "why": "The standard datasets contain tens of thousands of cells but only tens to hundreds of distinct perturbations, often with highly similar responses (median pairwise delta correlation 0.662 in Adamson). The train mean then looks strong and genuine model differences are hidden."
+      },
+      {
+       "name": "Pseudobulk collapses the distribution",
+       "why": "Because sequencing is destructive, the ground truth is a population, not a paired outcome. Averaging predictions throws away the dispersion that DE testing on predictions requires, which is where fine-tuned foundation models fail through variance compression."
+      },
+      {
+       "name": "Trivial target gene",
+       "why": "The CRISPR target gene typically sits in the top-20 DE list and moves in a known direction, so models with perturbation tokens can score well by predicting one gene. Top-DE metrics should be reported with target genes excluded."
+      }
+     ],
+     "tools": [
+      {
+       "name": "GEARS",
+       "how": "Shares information across perturbations through Gene Ontology co-annotation in a graph neural network, which is what lets it attempt unseen perturbations at all.",
+       "breaks": "On Norman double perturbations its error exceeded the additive baseline, and its interaction calls were no better than no-change; its predictions varied considerably less across perturbations than the ground truth (Ahlmann-Eltze et al. 2025)."
+      },
+      {
+       "name": "scGPT",
+       "how": "Transformer pretrained on a large cell atlas, fine-tuned with a perturbation token attached to gene tokens for perturbation prediction.",
+       "breaks": "Training the identical architecture from random initialization gives statistically indistinguishable results, and removing attention costs nothing (Wong et al. 2025); fine-tuning pulls predictions toward the population mean as epochs increase (Li et al. 2026)."
+      },
+      {
+       "name": "PerturbNet",
+       "how": "VAE-based model that produced the best DE-signature recovery in the 25-dataset benchmark of Li et al. 2026, suggesting distribution-aware generative objectives align better with what the data is.",
+       "breaks": "Its advantage is task-specific: most methods, including it, still struggled with combinations and no method transferred consistently across cell types."
+      },
+      {
+       "name": "CPA",
+       "how": "Compositional autoencoder that factorizes perturbation, dose and cell type in a latent space for conditions seen in training.",
+       "breaks": "It was not designed for unseen perturbations and was particularly uncompetitive on the double-perturbation benchmark (Ahlmann-Eltze et al. 2025); using it there tests a claim it never makes."
+      }
+     ],
+     "design": "Decide the split before the architecture, and let it pick the baseline ladder: if you cannot beat the mean, you have not learned perturbation identity; if you cannot beat additive on pairs, you have not learned interaction, so report the interaction residual separately rather than the full profile. Train and score against deltas, not raw profiles, and stratify by effect size so a good score on weak perturbations cannot mask failure on strong ones. If you invoke pretraining, run the weight-withholding and attention-removal controls and report them, since a foundation model whose advantage survives those controls is the first claim worth making. Prefer features and objectives that inject perturbation knowledge directly (GO terms, perturbation-data embeddings) over hoping atlas pretraining supplies it. If you claim single-cell predictions, evaluate dispersion explicitly with per-gene Wasserstein or MMD and DE recovery on the predicted population, because a mean-matching objective will pass every pseudobulk metric while failing all of these."
+    },
+    "ideas": [
+     {
+      "title": "Predict the interaction residual, not the profile",
+      "idea": "Reformulate combinatorial prediction as learning $I_{p_1,p_2} = y_{p_1p_2} - (y_{\\text{ctrl}} + \\Delta_{p_1} + \\Delta_{p_2})$, with the additive part supplied by the baseline, so the model's entire capacity goes to non-additivity. Evaluate with Ahlmann-Eltze-style interaction-call TPR/FDP curves against the no-change (zero-residual) baseline, which is the correct null here.",
+      "test": "Train on the Norman singles plus a subset of pairs and evaluate residual prediction on held-out pairs, stratified by seen level; compare interaction-call curves against the zero-residual null and against full-profile models. Success means beating no-change on the curves, which no current model does.",
+      "risk": "Non-additive residuals may be mostly sampling noise at current dataset sizes, so the learnable signal could be smaller than the noise floor; the seen-level stratification will show whether any signal exists at seen2, where it should be largest."
+     },
+     {
+      "title": "Perturbation-pretrained embeddings across cell types",
+      "idea": "The one clear winner in Ahlmann-Eltze et al. was a linear model whose perturbation embeddings came from perturbation data in another cell line. Generalize this: learn perturbation embeddings from multi-cell-line perturbation screens (e.g. Replogle K562 and RPE1) with a delta-space objective, and test whether they support cell-type transfer where atlas-pretrained embeddings do not.",
+      "test": "Use the four-regime design of Li et al., near or far basal states crossed with conserved or rewired responses, with the bilinear $GWP^{\\top}+b$ as the harness. Baselines: the same harness with atlas-derived and random embeddings. Success is consistent gains specifically where the response program is conserved.",
+      "risk": "Perturbation screens still cover few cell lines and mostly small effects, so the embeddings may only transfer for the handful of programs (like the unfolded protein response) that are strongly conserved."
+     },
+     {
+      "title": "Objectives that preserve response variance",
+      "idea": "Fine-tuned foundation models compress variance because nothing in their objective rewards dispersion. Build a prediction objective that matches the predicted population's per-gene distribution to the observed one (a distribution-matching or calibrated-dispersion loss), and test whether DE recovery improves independently of mean accuracy.",
+      "test": "Train the same backbone with mean-matching and distribution-matching objectives on the same split; evaluate DE overlap accuracy and per-gene Wasserstein alongside Pearson delta, using PerturbNet as the reference. Success is improved DE overlap with unchanged or better delta correlation.",
+      "risk": "Predicted variance may fit the noise rather than the biology, improving distributional metrics without any gain in recovered DE signatures; the DE-overlap metric is the guard against this."
+     }
+    ],
+    "glossary": [
+     {
+      "term": "pseudobulk",
+      "definition": "The average expression profile over all single cells in one condition, used as the prediction target when per-cell modeling is not attempted."
+     },
+     {
+      "term": "delta profile",
+      "definition": "The perturbed expression profile minus the control profile; the part of the signal that raw-expression metrics leave buried under the basal state."
+     },
+     {
+      "term": "Pearson delta",
+      "definition": "Correlation between predicted and true delta profiles, optionally restricted to the top differentially expressed genes (PDED). It measures whether the model predicts the response rather than the cell."
+     },
+     {
+      "term": "perturbation-exclusive (PEX) split",
+      "definition": "A train/test split in which test perturbations never appear in training; the model must generalize over interventions."
+     },
+     {
+      "term": "cell-exclusive (CEX) split",
+      "definition": "A split holding out an entire cell type or context, so the model must transfer a known perturbation's effect to a new basal state."
+     },
+     {
+      "term": "seen0 / seen1 / seen2",
+      "definition": "Labels for a held-out perturbation pair according to how many of its two constituent perturbations appeared individually in training: none, one, or both."
+     },
+     {
+      "term": "additive baseline",
+      "definition": "For a double perturbation, the prediction control + single effect 1 + single effect 2; beating it requires capturing non-additive interaction."
+     },
+     {
+      "term": "genetic interaction (buffering, synergistic)",
+      "definition": "A deviation of a double perturbation from its additive expectation: buffering if the combined effect is smaller, synergistic if larger."
+     },
+     {
+      "term": "variance compression",
+      "definition": "The failure mode in which fine-tuned models pull predicted responses toward the dataset mean, destroying the dispersion needed for DE testing and making predictions nearly constant across perturbations."
+     },
+     {
+      "term": "train-mean baseline",
+      "definition": "The average of perturbed training-cell profiles, predicted unchanged for every query; competitive exactly when a dataset's perturbations elicit similar responses."
+     }
+    ],
+    "sources": [
+     {
+      "id": "ahlmanneltze2025",
+      "locator": "Double-perturbation benchmark, additive and no-change baselines, interaction calling, HBG2/HBZ pathology, linear embedding model, perturbation-data pretraining result",
+      "role": "landmark"
+     },
+     {
+      "id": "wong2025",
+      "locator": "CRISPR-informed mean baseline, weight-withholding and attention-removal controls, Simple Affine, corrected Adamson dataset",
+      "role": "frontier"
+     },
+     {
+      "id": "csendes2025",
+      "locator": "Train-mean and random-forest-with-GO comparisons, embedding similarity analysis, dataset diversity (median delta correlations)",
+      "role": "frontier"
+     },
+     {
+      "id": "ref2026b",
+      "locator": "Signal decomposition framework, effect-size dependence of metric families, seen0/1/2 tasks, PerturbNet DE recovery, cell-type transfer analysis, four-regime benchmark design",
+      "role": "landmark"
+     }
+    ],
+    "recap": [
+     "The split defines the claim: perturbation-exclusive, combination seen-levels, and cell-type-exclusive are different generalization claims, and random cell splits test only denoising.",
+     "Raw-expression metrics are dominated by the basal state, so they reward reconstructing the cell rather than predicting the change; delta and DE metrics expose the response, and their informativeness grows with perturbation effect size while raw metrics shrink.",
+     "Each simple baseline encodes a null hypothesis, no-change, train mean, additive, bilinear linear, prior-feature regressor, and current deep models failed to beat even the low rungs on the standard benchmarks.",
+     "Fine-tuned foundation models compress response variance toward the dataset mean, which passes mean-based metrics while destroying DE recovery and distributional fidelity.",
+     "What transferred in practice was pretraining on perturbation data and curated functional priors (GO features), not atlas pretraining, and cell-type transfer depends on whether the response program is conserved, not on basal-state distance alone."
+    ],
+    "quiz": [
+     {
+      "kind": "recall",
+      "prompt": "Why does a no-change model score raw Pearson near 0.97 on the Adamson benchmark?",
+      "choices": [
+       "The basal state carries almost all variance across genes, so shared basal profiles correlate strongly even with zero predicted response",
+       "CRISPRi perturbations in Adamson mostly failed experimentally, so the truth is also close to no change",
+       "The metric is computed only on the 20 most variable genes, which happen not to change",
+       "The control profile is included in training, so the model memorizes it exactly"
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct: with $\\sigma_\\Delta^2 \\ll \\sigma_b^2$, the correlation approaches 1 regardless of the predicted response. This is why delta metrics exist.",
+       "The perturbations did work; the high score comes from the shared basal component, not from weak effects.",
+       "The high raw scores are computed over broad gene sets; restricting genes does not create the effect, the variance structure does.",
+       "Memorization is unnecessary; any constant prediction of the right basal state scores this high."
+      ],
+      "explanation": "The basal expression vector dominates the variance, so raw correlation mostly measures whether the model reconstructed the starting cell, not whether it predicted the response."
+     },
+     {
+      "kind": "apply",
+      "prompt": "You move to a dataset where many perturbations cause over 500 differentially expressed genes, like the Replogle RPE1 screen or the Virtual Cell Challenge data. What happens to metric behavior?",
+      "choices": [
+       "Raw Pearson falls and delta- and DE-based metrics become more informative, reversing the ranking pattern seen on weak-perturbation datasets",
+       "Raw Pearson rises, because stronger effects make the profiles easier to reconstruct",
+       "All metric families become uninformative, because large responses are dominated by noise",
+       "Delta metrics lose meaning, because deltas too large saturate the correlation"
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct, and this is the effect-size reversal Li et al. documented: raw metrics reward control-like profiles, delta and DE metrics need effects large enough to rise above noise.",
+       "Stronger effects make the basal state a smaller fraction of the signal, so raw correlation typically drops, as Li et al. saw on Replogle.",
+       "Large effects are more reproducible, not less; that is exactly when the response becomes learnable and measurable.",
+       "Correlation does not saturate this way; larger true deltas give delta metrics more signal to match."
+      ],
+      "explanation": "Metric families probe different signal components, and which one is informative depends on effect size: raw metrics on small effects, delta and DE metrics on large ones."
+     },
+     {
+      "kind": "transfer",
+      "prompt": "A team builds a multi-cell-line drug benchmark with shared perturbations across dozens of cell lines, enabling cell-exclusive evaluation. How must the mean baseline change compared with the single-cell-line benchmarks?",
+      "choices": [
+       "It becomes a context-mean, predicting each target cell type's own average or control profile, since a global training mean carries the wrong basal states",
+       "It stays the global mean over all perturbed training cells, which now averages over more data and is therefore stronger",
+       "It is replaced by the additive baseline, which is the correct null for every transfer setting",
+       "No mean baseline is possible, because the target cell type has no data at all"
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct: Li et al. used context-mean baselines for exactly this reason, and Wong et al. noted mean baselines are anchored to their dataset and cannot be used zero-shot elsewhere.",
+       "More data does not help when the average mixes basal states from the wrong contexts; the bias grows with heterogeneity.",
+       "The additive baseline is the null for combinations of perturbations, not for transfer across contexts; both are needed but they answer different claims.",
+       "The target context has control or baseline measurements in these designs; what it lacks is perturbed cells, which is what the model must predict."
+      ],
+      "explanation": "Cell-exclusive evaluation needs controls anchored to the target context, because the failure mode being tested is whether the response, not the basal state, transfers."
+     },
+     {
+      "kind": "critique",
+      "prompt": "A new paper claims state-of-the-art perturbation prediction because its foundation model beats the additive baseline and a linear model on top-20 DE Pearson delta in K562. Given these benchmarks, which objection is strongest?",
+      "choices": [
+       "Top-20 DE lists usually contain the CRISPR target gene, which a perturbation-token model can predict trivially, so target genes should be removed and the mean baseline included",
+       "Pearson delta is not a proper scoring rule and should be replaced by a log-likelihood",
+       "K562 is a cancer cell line, so results there are automatically invalid",
+       "Twenty genes is too few to compute a correlation on"
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct: Csendes et al. showed scGPT's top-20 advantage shrank when target genes were removed, and Ahlmann-Eltze et al. showed the original papers' baselines were sometimes set up to be easy. Target-gene removal plus the mean and additive baselines is the minimal fair comparison.",
+       "Metric propriety is a real but secondary concern here; the headline problem is that the comparison can be won without learning any gene-to-gene effect.",
+       "Cancer cell lines limit ecological validity, and Ahlmann-Eltze et al. flag this, but they do not invalidate within-benchmark comparisons; the target-gene issue undermines the result on its own terms.",
+       "The correlation is computable and informative if the genes are chosen well; the problem is which genes are in the list, not the count."
+      ],
+      "explanation": "A model can win top-20 DE metrics by predicting one trivially known gene; the benchmark conventions that remove this shortcut are what make the claim meaningful."
+     }
+    ],
+    "reviewItems": [
+     {
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "Name the two baselines Ahlmann-Eltze et al. used for double-perturbation prediction, and state what each assumes about the data.",
+      "answer": "The no-change model, which predicts the control profile for every perturbation and assumes perturbations do not matter, and the additive model, which predicts the control profile plus the two measured single-perturbation log fold changes and assumes combinations are pure sums with zero interaction. Neither uses any double-perturbation data."
+     },
+     {
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "In Li et al.'s combinatorial task, what does the label seen1 mean for a held-out perturbation pair?",
+      "choices": [
+       "Both constituent perturbations appeared individually in training",
+       "Exactly one of the two constituent perturbations appeared individually in training",
+       "The pair itself appeared in training but with a different dose",
+       "Neither constituent perturbation appeared in training in any form"
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "That is seen2, the setting that mainly tests interaction modeling rather than unseen-perturbation generalization.",
+       "Correct: seen1 isolates partial generalization, and the seen0 to seen2 gradient measures how much knowing the constituents helps.",
+       "Dose was not part of this task's seen-level definition; the levels count constituent perturbations in training.",
+       "That is seen0, the hardest setting, requiring both unseen-perturbation generalization and interaction inference."
+      ],
+      "explanation": "Seen levels count how many of a pair's constituent single perturbations were observed in training: none (seen0), one (seen1), or both (seen2)."
+     },
+     {
+      "kind": "diagnose",
+      "difficulty": 2,
+      "prompt": "A model scores Pearson delta 0.65 on a benchmark, but its DE-overlap accuracy is near zero and its per-gene Wasserstein distances to the observed distributions are the worst in the comparison. What pathology does this pattern indicate, and what caused it?",
+      "answer": "Variance compression: the model matches the average response direction but pulls predicted deltas toward the dataset-wide mean and destroys cell-to-cell dispersion, so DE testing on its predictions finds nothing and the predicted distributions collapse. Li et al. attribute it to the fact that distribution preservation is not in the fine-tuning objectives of these models, and observed it worsening as scGPT fine-tuning epochs increased."
+     },
+     {
+      "kind": "critique",
+      "difficulty": 2,
+      "prompt": "A paper argues that foundation pretraining transfers biological knowledge because its fine-tuned scGPT beats a smaller convolutional model trained from scratch. What control is missing, and what result would it likely show?",
+      "answer": "The missing control is Wong et al.'s weight-withholding ablation: train the identical scGPT architecture from random initialization with the same fine-tuning procedure. They found a Pearson-delta difference of 0.004 (P = 0.89), and removing the transformer's attention likewise changed nothing. Beating a different, smaller architecture does not isolate the contribution of the pretrained weights, which is the specific claim being made."
+     },
+     {
+      "kind": "transfer",
+      "difficulty": 3,
+      "prompt": "You are given a new combinatorial CRISPRa screen in RPE1 cells: 300 single perturbations and 400 pairs, with control cells. Design the evaluation.",
+      "answer": "Pseudobulk per condition; split held-out pairs by seen level (seen0/1/2) so constituent knowledge is measured separately from interaction modeling; include the no-change, train-mean, additive and bilinear linear baselines. Evaluate on delta-family metrics and DE recovery, stratified by effect size, with the CRISPR target genes excluded from top-DE lists; for interactions, compute deviation from the additive expectation and score interaction calls against a calibrated null, using the zero-residual (additive) model as the null hypothesis. First check intra-dataset pairwise delta correlations: if the median is high, the benchmark will not separate models regardless of design."
+     },
+     {
+      "kind": "recall",
+      "difficulty": 2,
+      "prompt": "In Ahlmann-Eltze et al.'s unseen-perturbation benchmark, which pretraining source gave the linear model its clearest advantage, and over what?",
+      "choices": [
+       "Atlas pretraining of gene embeddings, which beat the models' inbuilt decoders decisively",
+       "Perturbation-data pretraining: perturbation embeddings learned from Replogle data in the other cell line, which beat all other configurations and helped most for genes similar across cell lines",
+       "Random embeddings, which matched learned ones and made pretraining unnecessary",
+       "Gene Ontology co-annotation, which supplied the perturbation embeddings"
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "Atlas-derived gene embeddings gave only a small benefit over random ones; they fed the linear model as well as the deep decoders but were not the winner.",
+       "Correct: the one consistent winner was the linear model with P pretrained on Replogle perturbation data from the other cell line, indicating perturbation data, not atlas data, carries the transferable response signal.",
+       "Random embeddings were a floor, not a winner; the data-derived and perturbation-pretrained embeddings outperformed them.",
+       "GO annotations are GEARS's mechanism for sharing information across perturbations, not the source of these embeddings."
+      ],
+      "explanation": "Ahlmann-Eltze et al. found that pretraining on perturbation data, not on a single-cell atlas, was what improved prediction of unseen perturbations."
+     }
+    ]
+   }
   }
  },
  "attempts": {
   "sources": 1,
-  "draft": 1
+  "draft": 1,
+  "review": 1
  },
  "status": "new",
  "usage": {
-  "requests": 2,
-  "in": 6173,
-  "out": 226,
+  "requests": 4,
+  "in": 55547,
+  "out": 41291,
   "usd": 0,
-  "allowance": 0.001
+  "allowance": 0.0674
  }
 }
