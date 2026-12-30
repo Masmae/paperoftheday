@@ -36,8 +36,11 @@ test("sources: only openly licensed search results can be picked, and an outage 
   await assert.rejects(findSources("T", "bio", ask), /searches failed/);
 });
 
-test("a review without a verdict is an error, and a serious comment nobody calls settled stays open", () => {
-  assert.throws(() => readReview({ comments: [] }), /verdict/);
+test("a review without a list of errors is a failure, and an error nobody calls settled stays open", () => {
+  assert.throws(() => readReview({ reject: false }), /list of errors/);
+  assert.equal(readReview({ errors: [] }).verdict, "publish");
+  assert.equal(readReview({ errors: [{ where: "hook", comment: "a" }] }).verdict, "revise");
+  assert.equal(readReview({ reject: true, errors: [] }).verdict, "reject");
   const serious = [{ where: ["hook"], comment: "a", fix: "" }, { where: ["recap[0]"], comment: "b", fix: "" }, { where: [], comment: "c", fix: "" }];
   assert.deepEqual(unsettled({ comments: [{ n: 0, settled: true }, { n: 1, settled: "yes" }] }, serious).map((c) => c.comment), ["b", "c"]);
   const C = chapter(), D = { ...C, hook: "A new hook." }, p = settledPrompt(C, D, serious);

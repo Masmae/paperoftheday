@@ -1,6 +1,7 @@
 // Who writes and who checks the lessons, and how much each may use: LESSON_PROVIDER (a repository
 // variable) is "go" (OpenCode Go, the default) or "gemini" (Gemini's paid API, inside the cost
-// ledger's budget). Writer and checker are always different models. perLesson: a first guess, in
+// ledger's budget). helpers do the small jobs; the reviewer comes from another company than the
+// writer where the provider has one, so they don't share blind spots. perLesson: a first guess, in
 // percent of the month, until lessons are measured; maxPerLesson: a run starts no further step of a
 // lesson once it has used this much.
 import { goUsage } from "./papers.mjs";
@@ -9,13 +10,13 @@ import { currentLedger } from "./ledger.mjs";
 const monthEnd = (now = new Date()) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString();
 export const PROVIDERS = {
   go: {
-    label: "OpenCode Go", writers: ["opencode/glm-5.3"], checkers: ["opencode/glm-5.3-flash"], perLesson: 0.5, maxPerLesson: 1,
+    label: "OpenCode Go", writers: ["opencode/glm-5.3"], helpers: ["opencode/glm-5.3-flash"], reviewers: ["opencode/gpt-6-luna", "opencode/deepseek-v4.1-flash"], perLesson: 0.5, maxPerLesson: 1,
     meters: goUsage,
     // Measured: "allowance" is in dollars of a $60 month (Kimi counts at list price, GLM at 30% of it).
     percent: (u) => (100 * (u?.allowance ?? 0)) / 60,
   },
   gemini: {
-    label: "Gemini", writers: ["gemini-3.8-flash", "gemini-3.6-flash"], checkers: ["gemini-helium"], perLesson: 15, maxPerLesson: 30,
+    label: "Gemini", writers: ["gemini-3.8-flash", "gemini-3.6-flash"], helpers: ["gemini-3.6-flash"], reviewers: ["gemini-helium"], perLesson: 15, maxPerLesson: 30,
     // The lessons' share of the ledger's monthly budget is the only limit.
     meters: async () => { const l = currentLedger(); return [{ name: "month", used: Math.min(100, Math.round((100 * l.spent().lessons) / l.cap)), share: 100, resetsAt: monthEnd() }]; },
   },

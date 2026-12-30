@@ -10,12 +10,22 @@ export const BOOKS = {
   Alon2: "Alon, An Introduction to Systems Biology, 2nd ed. (2019)",
   PBoC2: "Phillips et al., Physical Biology of the Cell, 2nd ed. (2012)",
   Bialek: "Bialek, Biophysics: Searching for Principles (2012)",
+  Murphy2: "Murphy, Probabilistic Machine Learning: Advanced Topics (2023)",
   PachterSturmfels: "Pachter & Sturmfels (eds.), Algebraic Statistics for Computational Biology (2005)",
 };
 export const bookLine = (refs = []) => refs.map((r) => { const k = Object.keys(BOOKS).find((x) => r === x || r.startsWith(`${x} `)); return k ? `${BOOKS[k]}${r.includes("ch.") ? `, ${r.slice(r.indexOf("ch."))}` : ""}` : r; }).join("; ");
 
+// The learner's own words: "their idea and enough theory that I can adapt them to my problems and
+// change them"; "enough detail (not too much, not too shallow) to make correct assumptions and models".
+export const PURPOSE = `HOW DEEP TO GO
+The learner reads this to make correct assumptions and to change models, not to pass an exam. After the lesson they should be able to say what the idea is, why it works, what it assumes, and what would follow if an assumption didn't hold.
+- Keep a detail when it changes a modelling decision or is needed to follow the reasoning; leave it out when it is only one more name, number, special case or proof step. Better four ideas understood than ten mentioned.
+- Never so shallow that the reader must take the key step on trust: show the reason for it.
+- Make the assumptions explicit where they enter, and say what goes wrong when each fails.`;
+
 export const BIO_DEPTH = `HOW TO TEACH BIOLOGY HERE
-- Teach the biology itself, at the depth and with the logic of the anchor textbooks (Molecular Biology of the Cell; Introduction to Genetic Analysis; Weinberg's The Biology of Cancer). Follow their structure for this topic, but write original explanations: never reproduce or closely paraphrase book text.
+- Teach the biology itself, with the logic of the anchor textbooks (Molecular Biology of the Cell; Introduction to Genetic Analysis; Weinberg's The Biology of Cancer) but far fewer names: only the molecules the reasoning needs, each introduced by what it does. Write original explanations: never reproduce or closely paraphrase book text.
+- Bring out what a model must get right: what causes what, what varies between cells and what is fixed, which steps are fast, slow, random or saturating, what depends on context, and which common simplification is safe or wrong.
 - Mechanism first, then evidence: what molecules do, in what order, with what consequences; then how we know (the decisive experiments, with their design and logic, and what they ruled out).
 - Genetics is taught as genetic analysis, the way Introduction to Genetic Analysis does: crosses and their ratios, complementation, mutant screens, suppressors and enhancers, epistasis analysis, mapping, model-organism tools, quantitative genetics. Reason from phenotypes and experiments to conclusions.
 - Use numbers that matter (rates, copy numbers, affinities, timescales, sizes) with their context, and simple quantitative models where they explain (occupancy, kinetics, population genetics).
@@ -23,7 +33,8 @@ export const BIO_DEPTH = `HOW TO TEACH BIOLOGY HERE
 
 export const ML_DEPTH = `HOW TO TEACH MACHINE LEARNING HERE
 - Research depth for someone who has taken several graduate ML and statistics courses. Skip basics entirely.
-- Theory first-class: state definitions and theorems precisely (with their assumptions), derive the key result or sketch its proof, and give the intuition for why it holds and when the assumptions fail. Prefer the cleanest derivation over a survey.
+- The idea first: the problem that forced the method into existence, and the one move that solves it. Then enough theory to own it: state the central objective or result precisely with its assumptions, and derive it by the shortest path that shows why it holds. Name further theorems only when they change what one would do.
+- Take the method apart into its choices (likelihood, prior or regulariser, architecture, objective, inference or optimiser) and say for each what it buys, what it assumes and what a different choice would change. Work through one adaptation: a concrete problem where the standard version fails, the piece to change, and how the derivation changes with it.
 - Geometric and probabilistic perspectives are welcome (manifolds, information geometry, high-dimensional probability, kernels, random matrices, algebraic and topological views) when they explain something.
 - Then practice: failure modes, what empirical work shows (with its scale and conditions), and current research directions with named papers.
 - Biology appears where the method meets biological data: how to use this when designing a biological model.`;

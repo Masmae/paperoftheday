@@ -5,12 +5,12 @@
 //   sources    a few openly licensed reviews, surveys or lecture notes are found and chosen (lib/find.mjs)
 //              and their text fetched (lib/evidence.mjs); without two full texts nothing is written
 //   draft      the whole lesson, written from those sources to the writing guide (lib/style.mjs)
-//   review     another model reads all of it once and comments on it as a whole (lib/review.mjs)
-//   revise     the writer settles the comments and any failed format checks, once
+//   review     a model of another company reads all of it once, only for real errors (lib/review.mjs)
+//   revise     a small model corrects them and any failed format checks, once
 //   format     only if the format still fails: a small repair of just those pieces, twice at most
-//   settled    only after a serious comment: one small request, whether the revision settled it
+//   settled    only after an error: one small request, whether the revision settled it
 //
-// Held, not published, when the review rejects it, a serious comment isn't settled or the format is
+// Held, not published, when the review rejects it, an error isn't settled or the format is
 // invalid. A run stops before the provider's limits (lib/pace.mjs), a lesson's own limit
 // (provider.mjs, maxPerLesson) or its time is up, keeps its work, and a later run resumes.
 //
@@ -25,7 +25,7 @@ import { createHash } from "node:crypto";
 import { redact, Refused } from "./lib/papers.mjs";
 import { openLedger, Budget } from "./lib/ledger.mjs";
 import { ask } from "./lib/ask.mjs";
-import { LEARNER, BIO_DEPTH, ML_DEPTH, MATH, bookLine } from "./lib/guide.mjs";
+import { LEARNER, PURPOSE, BIO_DEPTH, ML_DEPTH, MATH, bookLine } from "./lib/guide.mjs";
 import { applyPatches, readReview, reviewPrompt, settledPrompt, unsettled } from "./lib/review.mjs";
 import { findSources } from "./lib/find.mjs";
 import { addToCatalog } from "./lib/catalog.mjs";
@@ -52,7 +52,7 @@ const REDO = arg("--redo", null);
 const DRY = args.includes("--dry-run");
 
 const PROVIDER = provider();
-const WRITERS = PROVIDER.writers, CHECKERS = PROVIDER.checkers;
+const WRITERS = PROVIDER.writers, HELPERS = PROVIDER.helpers, REVIEWERS = PROVIDER.reviewers;
 // No new stage starts after this many minutes, so the run's work is committed before the job's own limit.
 const STOP_AT = Date.now() + Number(process.env.WRITE_MINUTES || 280) * 60_000;
 const MAX_ATTEMPTS = 3;
@@ -167,6 +167,8 @@ const draftPrompt = (spec, evidence) => `You are writing one lesson of a premium
 
 ${LEARNER}
 
+${PURPOSE}
+
 ${spec.track === "bio" ? BIO_DEPTH : ML_DEPTH}
 
 ${specText(spec)}
@@ -188,11 +190,11 @@ ${RULES}
 
 ${FORMAT}`;
 
-const revisePrompt = (spec, C, comments, errors) => `You are revising a lesson after its editor read it. Settle every comment, everywhere it applies, in the lesson's own voice: whole plain sentences, no hedging of every clause, no added paragraph where a phrase will do. Keep the length: if a fix removes text, replace it with correct explanation.
+const revisePrompt = (spec, C, comments, errors) => `You are revising a lesson after a reviewer read it. Correct every error, everywhere it applies, in the lesson's own voice: whole plain sentences, no hedging of every clause, no added paragraph where a phrase will do. Keep the length: if a fix removes text, replace it with correct explanation.
 
 ${specText(spec)}
 
-${comments.length ? `COMMENTS:\n${comments.map((c) => `- ${c.serious ? "[serious] " : ""}(${c.where.join(", ")}) ${c.comment}${c.fix ? ` FIX: ${c.fix}` : ""}`).join("\n")}\n` : ""}${errors.length ? `FORMAT PROBLEMS a program found (all must go):\n${errors.map((e) => `- ${e}`).join("\n")}\n` : ""}
+${comments.length ? `ERRORS:\n${comments.map((c) => `- (${c.where.join(", ")}) ${c.comment}${c.fix ? ` FIX: ${c.fix}` : ""}`).join("\n")}\n` : ""}${errors.length ? `FORMAT PROBLEMS a program found (all must go):\n${errors.map((e) => `- ${e}`).join("\n")}\n` : ""}
 
 ${RULES}
 
@@ -285,8 +287,7 @@ const addUsage = (w, before) => { const u = used(before); w.usage = Object.fromE
 const round = (x) => Math.round(x * 1e4) / 1e4;
 let lessonStart = null;     // usage when this run began its current lesson, for the limit per lesson
 const session = (id) => `paperoftheday-lesson-${id}`;     // one OpenCode session per lesson
-const write = (spec, label, prompt, effort) => ask(`${spec.id} ${label}`, prompt, WRITERS, { maxTokens: 60000, effort, session: session(spec.id) });
-const small = (spec) => (label, prompt, effort = "low") => ask(`${spec.id} ${label}`, prompt, CHECKERS, { maxTokens: 24000, effort, session: session(spec.id) });
+const small = (spec, models = HELPERS, effort = "low") => (label, prompt) => ask(`${spec.id} ${label}`, prompt, models, { maxTokens: 24000, effort, session: session(spec.id) });
 
 /**
  * Review, then one revision: { C, p, review, why } with the lesson as it now stands, its format
@@ -295,24 +296,23 @@ const small = (spec) => (label, prompt, effort = "low") => ask(`${spec.id} ${lab
 async function reviewAndRevise(spec, w, content, evidence, prev, note = "") {
   const build = (c) => { const C = citeInWords(assemble(spec, c, prev)); return { C, p: problemsOf(C) }; };
   let { C, p } = build(content);
-  const review = await stage(w, "review", async () => { const r = await small(spec)("review", reviewPrompt(C, evidence.text, note), "high"); return { ...r, out: readReview(r.out) }; });
+  const review = await stage(w, "review", async () => { const r = await small(spec, REVIEWERS, "high")("review", reviewPrompt(C, evidence.text, note)); return { ...r, out: readReview(r.out) }; });
   const { verdict, comments } = review.out;
-  console.log(`    review: ${verdict}, ${comments.length} comments, ${comments.filter((c) => c.serious).length} serious`);
+  console.log(`    review: ${verdict}, ${comments.length} errors`);
   if (verdict === "reject") return { C, p, review, why: `the review rejected it: ${review.out.summary}` };
   const reviewed = C;
   for (const [name, list] of [["revise", comments], ["format", []], ["format2", []]]) {
     if (!list.length && !p.errors.length) continue;
-    const r = await stage(w, name, () => write(spec, name, revisePrompt(spec, contentOf(C), list, p.errors), "low"));
+    const r = await stage(w, name, () => small(spec)(name, revisePrompt(spec, contentOf(C), list, p.errors)));
     const patched = applyPatches(contentOf(C), r.out.changes);
     if (patched.missing.length) console.warn(`    ${name}: no such piece: ${patched.missing.join(", ")}`);
     ({ C, p } = build(patched.C));
   }
   if (p.errors.length) return { C, p, review, why: `${p.errors.length} format problems: ${p.errors.slice(0, 6).join("; ")}` };
-  const serious = comments.filter((c) => c.serious);
-  if (serious.length) {
-    const s = await stage(w, "settled", () => small(spec)("settled", settledPrompt(reviewed, C, serious)));
-    const open = unsettled(s.out, serious);
-    if (open.length) return { C, p, review, why: `a serious comment isn't settled: ${open.map((c) => c.comment).join("; ").slice(0, 400)}` };
+  if (comments.length) {
+    const s = await stage(w, "settled", () => small(spec)("settled", settledPrompt(reviewed, C, comments)));
+    const open = unsettled(s.out, comments);
+    if (open.length) return { C, p, review, why: `an error isn't settled: ${open.map((c) => c.comment).join("; ").slice(0, 400)}` };
   }
   return { C, p, review, why: null };
 }
@@ -335,7 +335,7 @@ async function writeLesson(spec) {
   const evidence = await evidenceFor(src.out.ids, CATALOG);
   console.log(`  sources: ${src.out.ids.map((id) => CATALOG.get(id)?.title).join(" | ")}${src.out.gaps ? `\n  not covered: ${src.out.gaps}` : ""}`);
   if (evidence.used.filter((x) => x.use === "full text").length < 2) throw new Error("the sources' full texts can't be fetched right now");
-  const draft = await stage(w, "draft", () => write(spec, "draft", draftPrompt(spec, evidence.text), "high"));
+  const draft = await stage(w, "draft", () => ask(`${spec.id} draft`, draftPrompt(spec, evidence.text), WRITERS, { maxTokens: 60000, effort: "high", session: session(spec.id) }));
   const r = await reviewAndRevise(spec, w, draft.out, evidence, null);
   return r.why ? hold(w, r.why) : finish(w, r, evidence.used);
 }

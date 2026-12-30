@@ -288,7 +288,7 @@ export function provenance(meta = {}) {
   const name = (m) => String(m ?? "").replace(/^opencode\//, "");
   const writer = name(meta.models?.draft), checker = name((meta.review ?? meta.recheck ?? meta.critique)?.model);
   // Lessons since December 30, 2026 are written from open full texts and reviewed once as a whole.
-  if (meta.review && !meta.critique) return [`Written by AI (${writer}) from the open sources listed above and general background knowledge. Another AI (${checker}) read the whole lesson once and commented; its comments were settled. No person has reviewed it.`,
+  if (meta.review && !meta.critique) return [`Written by AI (${writer}) from the open sources listed above and general background knowledge. Another AI (${checker}) checked it once for errors${meta.review.comments?.length ? ", and those it found were corrected" : ""}. No person has reviewed it.`,
     meta.disputed ? "A reader reported a problem that isn't settled yet." : "",
     "Check the sources for anything you rely on."].filter(Boolean).join(" ");
   return [`AI-written${writer ? ` (${writer})` : ""}, AI-checked${checker ? ` (${checker})` : ""} claim by claim against its sources.`,
