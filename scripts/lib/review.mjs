@@ -20,8 +20,9 @@ export const show = (list) => list.map(([p, t]) => `[${p}]\n${t}`).join("\n\n");
 
 /**
  * Applies a revision: [{ where, value }], `where` a label of pieces() (or a whole "sections[i]",
- * "sources", "hook"…), `value` its complete new content (a string for a text block). Returns the new
- * lesson and the labels that don't exist; everything not named stays exactly as it was.
+ * "sources", "hook"…), `value` its complete new content (a string for a text block). A field missing
+ * from a piece ("quiz[1].explanation") is added. Returns the new lesson and the labels that don't
+ * exist; everything not named stays exactly as it was.
  */
 export function applyPatches(C, patches) {
   const out = structuredClone(C), missing = [];
@@ -29,7 +30,11 @@ export function applyPatches(C, patches) {
     const path = String(where ?? "").replace(/^\[(.*)\]$/, "$1").match(/[A-Za-z]+|\d+/g) ?? [];
     const last = path.pop();
     const parent = path.reduce((o, k) => (o != null && Object.hasOwn(o, k) ? o[k] : undefined), out);
-    if (last == null || value == null || parent == null || typeof parent !== "object" || !Object.hasOwn(parent, last)) { missing.push(where); continue; }
+    if (last == null || value == null || parent == null || typeof parent !== "object") { missing.push(where); continue; }
+    if (!Object.hasOwn(parent, last)) {
+      if (path.length && !Array.isArray(parent) && !(last in parent)) parent[last] = value; else missing.push(where);
+      continue;
+    }
     const old = parent[last];
     if (old?.type === "text" && typeof value === "string") old.text = value;
     else if (typeof old === typeof value && Array.isArray(old) === Array.isArray(value)) parent[last] = old?.type ? { ...value, type: old.type } : value;

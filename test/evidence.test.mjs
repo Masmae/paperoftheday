@@ -28,9 +28,10 @@ test("sources: only openly licensed search results can be picked, and an outage 
   const work = (n, license) => ({ doi: `10.1/${n}`, pmcid: `PMC${n}`, license, title: `Work ${n}`, pubYear: "2020", abstractText: "Text" });
   globalThis.fetch = async () => new Response(JSON.stringify({ resultList: { result: [work(1, "cc by"), work(2, "cc by-nc"), work(3, "cc by")] } }));
   let shown = "";
-  const ask = async (label, prompt) => { if (label === "searches") return { model: "m", out: { searches: ["chromatin", "nucleosome"] } }; shown = prompt; return { model: "m", out: { picks: [{ n: 1 }, { n: 1 }, { n: 7 }, { n: "constructor" }] } }; };
+  const ask = async (label, prompt) => { if (label === "searches") return { model: "m", out: { searches: ["chromatin", "nucleosome"] } }; const second = shown !== ""; shown += prompt; return { model: "m", out: { picks: second ? [{ n: 0 }] : [{ n: 1 }, { n: 1 }, { n: 7 }, { n: "constructor" }], gaps: "the rest" } }; };
   assert.deepEqual((await findSources("T", "bio", ask)).picks.map((p) => p.title), ["Work 3"]);
   assert.ok(!shown.includes("Work 2"));
+  assert.match(shown.split("Choose the works")[2], /\[0\] Work 3/, "a work chosen first competes again, at the top of the second list");
   globalThis.fetch = async () => new Response("no", { status: 404 });
   await assert.rejects(findSources("T", "bio", ask), /searches failed/);
 });
@@ -48,9 +49,9 @@ test("a revision changes only the pieces it names, and reports a piece that does
   const i = C.sections[0].blocks.findIndex((b) => b.type === "text");
   const { C: D, missing } = applyPatches(C, [
     { where: `sections[0].blocks[${i}]`, value: "New text." }, { where: "[recap[0]]", value: "New line." },
-    { where: "quiz[99]", value: { prompt: "?" } }, { where: "models.tools[0]", value: "a string where an object belongs" }, { where: "constructor", value: "x" }]);
-  assert.deepEqual(missing, ["quiz[99]", "models.tools[0]", "constructor"]);
+    { where: "quiz[0].note", value: "Added." }, { where: "quiz[0].toString", value: "x" }, { where: "quiz[99]", value: { prompt: "?" } }, { where: "models.tools[0]", value: "a string where an object belongs" }, { where: "constructor", value: "x" }]);
+  assert.deepEqual(missing, ["quiz[0].toString", "quiz[99]", "models.tools[0]", "constructor"]);
   assert.deepEqual(C, before, "the original is untouched");
-  before.sections[0].blocks[i].text = "New text."; before.recap[0] = "New line.";
+  before.sections[0].blocks[i].text = "New text."; before.recap[0] = "New line."; before.quiz[0].note = "Added.";
   assert.deepEqual(D, before);
 });

@@ -7,7 +7,7 @@
 //   draft      the whole lesson, written from those sources to the writing guide (lib/style.mjs)
 //   review     another model reads all of it once and comments on it as a whole (lib/review.mjs)
 //   revise     the writer settles the comments and any failed format checks, once
-//   format     only if the format still fails: a small repair of just those pieces
+//   format     only if the format still fails: a small repair of just those pieces, twice at most
 //   settled    only after a serious comment: one small request, whether the revision settled it
 //
 // Held, not published, when the review rejects it, a serious comment isn't settled or the format is
@@ -202,7 +202,7 @@ LESSON (JSON):
 ${JSON.stringify(C)}
 
 Reply with JSON only, giving ONLY the pieces you change, each complete:
-{"changes": [{"where": "<the piece: question | hook | sections[i].heading | sections[i].blocks[j] | models.process | models.design | models.biases[i] | models.tools[i] | ideas[i] | glossary[i] | recap[i] | quiz[i] | reviewItems[i] | sources>", "value": <its complete new content: a string for a text block, heading, recap line, process or design; the whole object for anything else>}, …]}
+{"changes": [{"where": "<the piece: question | hook | sections[i].heading | sections[i].blocks[j] | models.process | models.design | models.biases[i] | models.tools[i] | ideas[i] | glossary[i] | recap[i] | quiz[i] | reviewItems[i] | sources; for a program's format problem also one field, like quiz[i].explanation>", "value": <its complete new content: a string for a text block, heading, recap line, process or design; the whole object for anything else>}, …]}
 Pieces you don't list stay exactly as they are.`;
 
 // ---------------------------------------------------------------- assembling and checking
@@ -248,7 +248,7 @@ function loadWork(id, lessonId, specDigest) {
   let w = readJSON(workPath(id), null);
   if (!w || w.spec !== specDigest) w = { id, spec: specDigest, stages: {}, attempts: {}, status: "new" };
   if (REDO && (ONLY.includes(lessonId) || !ONLY.length)) {
-    const order = ["sources", "draft", "review", "revise", "format", "settled"];
+    const order = ["sources", "draft", "review", "revise", "format", "format2", "settled"];
     for (const s of order.slice(Math.max(0, order.indexOf(REDO)))) delete w.stages[s];
     w.attempts = {};
   }
@@ -298,7 +298,7 @@ async function reviewAndRevise(spec, w, content, evidence, prev, note = "") {
   console.log(`    review: ${verdict}, ${comments.length} comments, ${comments.filter((c) => c.serious).length} serious`);
   if (verdict === "reject") return { C, p, review, why: `the review rejected it: ${review.out.summary}` };
   const reviewed = C;
-  for (const [name, list] of [["revise", comments], ["format", []]]) {
+  for (const [name, list] of [["revise", comments], ["format", []], ["format2", []]]) {
     if (!list.length && !p.errors.length) continue;
     const r = await stage(w, name, () => write(spec, name, revisePrompt(spec, contentOf(C), list, p.errors), "low"));
     const patched = applyPatches(contentOf(C), r.out.changes);

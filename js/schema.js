@@ -57,7 +57,7 @@ export function checkChoice(c, where, e, w, { needFeedback = true } = {}) {
     if (new Set(c.choices.map((x) => x.trim().toLowerCase())).size !== c.choices.length) e.push(`${where}.choices: duplicates`);
     if (needFeedback && (!Array.isArray(c.feedbackByChoice) || c.feedbackByChoice.length !== c.choices.length || !c.feedbackByChoice.every(str)))
       e.push(`${where}.feedbackByChoice: one piece of feedback per choice`);
-    if (Number.isInteger(c.answer) && c.choices.length > 2 && standsOut(c.choices, c.answer)) e.push(`${where}: the right choice is much longer than the others (it gives itself away); make the choices similar in length`);
+    if (Number.isInteger(c.answer) && c.choices.length > 2 && standsOut(c.choices, c.answer)) e.push(`${where}: the right choice is much longer than the others (${c.choices[c.answer].length} characters; the others have ${c.choices.filter((_, i) => i !== c.answer).map((x) => x.length).join(", ")}) and gives itself away; shorten it or lengthen another choice`);
   }
   for (const k of ["prompt", "misconception"]) if (str(c[k])) textIssues(c[k], `${where}.${k}`, e);
   (c.choices ?? []).forEach((x, i) => str(x) && textIssues(x, `${where}.choices[${i}]`, e));

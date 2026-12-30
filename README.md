@@ -69,7 +69,7 @@ Your own syllabus, expanded: two tracks, **Biology** and **AI**, in `learn/curri
 
 `scripts/lessons.mjs` and `.github/workflows/lessons.yml`, in resumable stages saved in `data/lessons/work/`:
 
-1. **Sources** (`scripts/lib/find.mjs`): a small model names a few searches; reviews (Europe PMC, for Biology) and surveys, tutorials or lecture notes (arXiv through OpenAlex, for AI) are searched, and it picks the best 2–4. Only works under CC BY or CC0 whose full text can be read (`scripts/lib/evidence.mjs`; nothing fetched is stored here). With fewer than two, nothing is written.
+1. **Sources** (`scripts/lib/find.mjs`): a small model names a few searches; reviews (Europe PMC, for Biology) and surveys, tutorials or lecture notes (arXiv through OpenAlex, for AI) are searched, and it picks the best 2–4, after one more search for whatever the first picks leave uncovered. Only works under CC BY or CC0 whose full text can be read (`scripts/lib/evidence.mjs`; nothing fetched is stored here). With fewer than two, nothing is written.
 2. **Draft:** the whole lesson, questions included, written from those texts to one writing guide (`scripts/lib/style.mjs`) and the reader's feedback so far.
 3. **Review** (`scripts/lib/review.mjs`): a different model reads the whole lesson once, next to its sources, and leaves at most 8 comments on it as a whole.
 4. **Revise once:** the writer settles the comments and anything the format check found (structure, lengths, question formats, balanced math).

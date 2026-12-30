@@ -42,10 +42,10 @@ async function fromArxiv(id) {
   const url = record.match(/<license>([^<]*)<\/license>/)?.[1] ?? "";
   const licence = /creativecommons\.org\/licenses\/by\/\d/.test(url) ? "cc by" : /creativecommons\.org\/publicdomain\/zero/.test(url) ? "cc0" : null;
   if (mayUseFullText(licence)) {
-    try {
-      const text = arxivText(await getText(`https://arxiv.org/html/${bare}`, { timeout: 90000 }));
+    for (const site of ["https://arxiv.org/html/", "https://ar5iv.labs.arxiv.org/html/"]) try {     // ar5iv has the older papers
+      const text = arxivText(await getText(`${site}${bare}`, { timeout: 90000 }));
       if (text.length > 3000) return { use: "full text", licence, text: `${abstract}\n${text}` };
-    } catch { /* no HTML version: the abstract then */ }
+    } catch { /* the next site, or the abstract then */ }
   }
   return abstract ? { use: "abstract", licence, text: abstract } : null;
 }
