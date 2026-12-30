@@ -22,18 +22,414 @@
     ],
     "gaps": "Branch inference is covered only indirectly; no canonical method-specific pseudotime reference (e.g., Monocle/Diffusion Pseudotime), and RNA velocity limitations are treated mainly via reviews/extensions rather than the original foundational papers."
    }
+  },
+  "draft": {
+   "at": "2026-12-30T10:10:03.962Z",
+   "model": "opencode/glm-5.3",
+   "tokens": 50572,
+   "usage": {
+    "requests": 2,
+    "in": 70198,
+    "out": 31222,
+    "usd": 0,
+    "allowance": 0.0585
+   },
+   "out": {
+    "question": "How can one destructive snapshot per cell yield the direction and speed of cell-state change, and which assumptions make that inference legitimate?",
+    "hook": "Dissociate a tissue, droplet-sequence ten thousand cells, and read each cell once. Every cell is destroyed by the measurement, so nothing in your data moves. Yet a family of methods claims to recover, from these static counts, which cells are turning into neurons, which are already finished, and how fast each gene's expression is changing right now. The trick is that the measurement is not quite as static as it looks. A gene's RNA reaches the sequencer in two chemically distinct forms, one of which is produced strictly before the other, and that built-in delay turns a snapshot into a clock.",
+    "sections": [
+     {
+      "heading": "Two forms of one transcript, one older than the other",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "When a gene turns on, its RNA appears in a cell in two distinguishable forms. RNA polymerase reads the gene and releases a fresh copy that still contains the introns, the segments the cell will throw away. That raw copy is the unspliced transcript. The splicing machinery then removes the introns and joins the remaining segments into the mature, spliced messenger, which is exported from the nucleus and translated. Both forms are present at the instant you break the cell open, and they can be told apart because introns carry sequence the mature message no longer has. Unspliced messenger can be distinguished in common single-cell protocols, which is what makes the whole velocity enterprise possible from ordinary data.\n\nThe measurement is a thin sample of this pool. Droplet protocols with molecular barcodes capture only an estimated 10–20% of a cell's transcripts, so each gene's counts are sparse draws from the true abundances, with dropouts for weakly expressed genes. But the sampling does not erase the timing information, because the two forms are related by a delay. Every spliced molecule was unspliced moments earlier. When transcription speeds up, the unspliced pool rises first; the spliced pool follows. When transcription stops, the unspliced pool drains first. The unspliced count is therefore a leading indicator of the spliced count, and that ordering is physical, not statistical."
+       },
+       {
+        "type": "diagram",
+        "template": "flow",
+        "data": {
+         "steps": [
+          {
+           "label": "Transcription",
+           "detail": "RNA polymerase copies the gene into pre-mRNA that still contains introns, at rate $\\alpha$."
+          },
+          {
+           "label": "Splicing",
+           "detail": "Introns are removed and the unspliced pool converts into mature message, at rate $\\beta$ per molecule."
+          },
+          {
+           "label": "Use and decay",
+           "detail": "Mature message is exported, translated, and degraded, at rate $\\gamma$ per molecule."
+          }
+         ]
+        },
+        "caption": "The three-step pipeline that couples the two countable RNA pools. Each step has its own rate, and the middle step is what creates the delay a snapshot can exploit.",
+        "alt": "A chain of three steps: transcription produces unspliced RNA at rate alpha; splicing converts unspliced to spliced at rate beta; degradation removes spliced RNA at rate gamma."
+       }
+      ]
+     },
+     {
+      "heading": "Pseudotime orders cells but cannot point them",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Before velocity, there was a simpler idea. Many biological processes change cell state gradually, and the cells in a tissue sit at different points of the same process at the same moment, like runners spread along one track. If both claims hold, a snapshot of many cells samples the whole continuum, and the task is to recover the track from the positions. The recovered one-dimensional coordinate is called pseudotime: an ordering of cells along the trajectory of a continuous process, which lets you name the beginning, intermediate, and end states and watch gene expression change along the way.\n\nThe earliest approach, Monocle, reduced the data to a few dimensions, built a minimum spanning tree over cells, and ordered cells by their distance along the tree from a chosen root cell. Diffusion pseudotime instead estimates geodesic distances between cells on the data manifold using a diffusion map, which is more robust to the noise that bends short-range distances. A more principled family treats time as a latent variable in a generative model: the Gaussian process latent variable model lets each gene's expression follow an arbitrary smooth function of an unknown cell time and finds the ordering that makes the most genes smooth; Ouija narrows this to a handful of known switch-like marker genes. When Saelens and colleagues benchmarked the trajectory methods of the time, Slingshot, TSCAN and Monocle 2 came out best, and the comparison also made clear that the right method depends on the expected topology, linear, branching, or cyclic, which you often do not know in advance.\n\nBranching is the case that breaks one dimension. A progenitor population can split into two fates, so no single ordering fits all cells. Wishbone detects the split by comparing detour versus direct distances from a reference cell; GPfates explicitly fits several smooth trajectories and gives each cell a posterior probability of belonging to each. This is branch inference: recovering not just an order but a tree of orders.\n\nEvery one of these methods shares two weaknesses. First, an ordering has no direction: the runner track is recovered, but nothing in similarity data says which end is the start, so the root must be chosen using external knowledge such as markers. Second, the dominant axis of variation in expression space is not necessarily your process. Cell-cycle stage or batch effects can order cells just as strongly, and removing cell-cycle effects in T cells revealed differentiation subpopulations that the raw ordering had hidden. Pseudotime is a statement about geometry; direction has to come from somewhere else."
+       },
+       {
+        "type": "check",
+        "kind": "predict",
+        "prompt": "A dataset contains cells from a linear differentiation with a known start and end. You compute diffusion pseudotime but no root is specified, and you also compute, for a few hundred genes, the ratio of unspliced to spliced counts. Which statement about the two outputs is correct?",
+        "choices": [
+         "Pseudotime gives the direction of differentiation; the unspliced-to-spliced ratio gives the ordering.",
+         "Pseudotime gives the ordering but not the direction; the unspliced-to-spliced ratio carries information about direction.",
+         "Both outputs give direction, and they should agree gene by gene.",
+         "Neither output contains directional information; direction requires time-course sampling."
+        ],
+        "answer": 1,
+        "feedbackByChoice": [
+         "This swaps the two. Similarity-based ordering cannot distinguish start from end without a root; that is its defining limitation.",
+         "Correct. Ordering comes from geometry, direction from the lag between the unspliced and spliced pools, which is asymmetric in time.",
+         "Pseudotime is explicitly undirected, and per-gene ratios are noisy enough that genes frequently disagree before aggregation.",
+         "Time-course sampling helps, but the unspliced-to-spliced lag already encodes direction within a single snapshot, which is the premise of RNA velocity."
+        ],
+        "misconception": "Treating the recovered geometric ordering as if it carried a direction."
+       }
+      ]
+     },
+     {
+      "heading": "Two rate equations turn a lag into an arrow",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "RNA velocity makes the leading-indicator intuition quantitative. Write $u$ for a gene's unspliced abundance and $s$ for its spliced abundance in one cell, and model the pipeline above with two ordinary differential equations:\n\n$$\\frac{du}{dt} = \\alpha(t) - \\beta u, \\qquad \\frac{ds}{dt} = \\beta u - \\gamma s$$\n\nHere $\\alpha(t)$ is the transcription rate, which regulators switch over time; $\\beta$ converts each unspliced molecule into a spliced one; $\\gamma$ destroys each spliced molecule. The quantity called RNA velocity is $v = ds/dt = \\beta u - \\gamma s$: the instantaneous rate of change of the mature pool. Positive velocity means the gene is being induced in that cell, negative means it is being repressed. Notice what the equation claims: $u$ is not merely correlated with the future of $s$, it causes it, molecule by molecule.\n\nThe estimation problem is that you observe $u$ and $s$ but not $\\alpha$, $\\beta$, or $\\gamma$. The original framework, Velocyto, resolves this with two moves. First, it fixes $\\beta = 1$ for every gene. This is not the claim that splicing is equally fast everywhere; it is a choice of units. The equations identify only ratios of rates, so setting the splicing rate to one defines the unit of time per gene, and everything else is expressed relative to it. Second, it assumes that some sampled cells sit at steady state, where the gene has been on, or off, for so long that both pools have stopped moving. In those cells $v = 0$, which forces $u = \\gamma s$: the equilibrium cloud lies on a straight line through the origin, and the slope of a regression through the extreme cells in the $(s, u)$ plane estimates $\\gamma$. Velocity for every other cell is then the displacement from that line, $v = u - \\gamma s$."
+       },
+       {
+        "type": "text",
+        "text": "Why must the regression use only the extreme cells? Because a cell in mid-transition also has some ratio of $u$ to $s$, but a different one, and mixing transitional ratios into the fit drags the nullcline toward the transient cloud. The model deliberately finds the cells at the ceiling and the floor of expression, where the ratio genuinely equals $\\gamma$, and treats everyone else as displaced from equilibrium.\n\nPlotted per gene in the $(s, u)$ plane, this makes a picture called a phase portrait. Each cell is a point; the line $u = \\gamma s$ is where velocity vanishes; points above it have positive velocity and points below it negative. If the sampled population includes the gene's full history, induction followed by repression, the points trace a loop: $u$ rises first along one arm, $s$ follows, then $u$ falls first on the way down. The loop is the gene's individual clock face, and reading each cell's position on it gives that cell's local time for that gene. Aggregating the sign and magnitude of $v$ over many genes gives a high-dimensional velocity vector per cell, which is converted into transition probabilities between nearby cells and drawn as arrows on an embedding.\n\nThe strength of this construction is that direction now comes from physics rather than from a chosen root cell. Its weakness is that everything depends on two estimates, the slope $\\gamma$ and the identification of steady-state cells, and both are exactly the things a real dataset is least guaranteed to provide."
+       }
+      ]
+     },
+     {
+      "heading": "Every velocity model is a bet about how rates vary",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "The steady-state bet fails in two distinct ways, and the history of the field is the history of relaxing them. The first failure is sampling: the regression needs cells at the ceiling and the floor, so it fails when the trajectory is incomplete, when progenitors were lost in dissociation, or when the system is heterogeneous with several processes superposed. The second failure is that $\\gamma$ and $\\beta$ are assumed constant across all cells for a given gene. Battich and colleagues observed kinetic rates varying during intestinal stem cell differentiation, and in complex tissues this cell-agnostic assumption is the rule rather than the exception.\n\nscVelo's dynamical model addresses the first failure. Instead of hunting for steady states, it fits the whole loop: transcription is modeled as a sequence of discrete states, such as induction, plateau, repression, off, and an expectation-maximization loop alternates assigning each cell a latent time and transcriptional state along a candidate trajectory with re-estimating the gene's kinetic parameters to maximize the likelihood of the observed displacements. But it adds a new bet, that every observed gene traverses a cyclic trajectory through those states, and it keeps rates constant per gene across cells. Both bets are visibly wrong in some systems. During erythroid maturation in mouse gastrulation, genes such as `Hba-x` and `Smim1` undergo a sudden transcriptional boost in the middle of differentiation, and scVelo often fails to capture their induction phase. Such genes are now called multiple-rate kinetic (MURK) genes, and cellDancer, which trains a neural network per gene to predict cell-specific rates and extrapolates short-term future states toward the most similar neighbors, was built to handle exactly them.\n\nDeepVelo attacks the cell-agnostic assumption directly. A graph convolutional network over each cell's nearest neighbors takes the local expression neighborhood as input and outputs transcription, splicing, and degradation rates for each cell and gene separately, so two cell types sharing a region of one gene's phase portrait can carry different kinetics. Training is self-supervised: extrapolate each cell's state by its velocity, and require the extrapolated state to land near real downstream neighbors. The taxonomy that has settled over the field groups these designs into steady-state methods, trajectory methods that fit phase-portrait dynamics with latent time, and state-extrapolation methods that learn velocities by predicting future states, with a newer Bayesian strand, including TopicVelo, Pyro-Velocity and cell2fate, working directly on raw counts, modeling transcriptional bursting, and returning posteriors over rates and latent time instead of point estimates."
+       },
+       {
+        "type": "experiment",
+        "title": "DeepVelo on dentate gyrus neurogenesis: one gene, two lineages (Cui et al. 2024)",
+        "source": "cui2024b",
+        "question": "Does the constant-rates-per-gene assumption, by itself, cause wrong velocity directions when one gene is regulated differently in two lineages?",
+        "design": "The authors analyzed droplet-based scRNA-seq of the developing mouse dentate gyrus, 2,930 cells after preprocessing, sampled at postnatal days 12 and 35. They focused on `Tmsb10`, a regulator of the granule lineage whose phase portrait splits into two regimes: granule-lineage cells trace the expected cyclic loop, while endothelial cells, a separate lineage, sit in a distinct region of the same (spliced, unspliced) plane with their own kinetics. They compared velocities from scVelo's dynamical model, which uses one constant parameter set per gene, against DeepVelo's cell-specific rates.",
+        "result": "DeepVelo gave correct directions in both regimes and even assigned different velocities to endothelial and neuroblast cells occupying the same region of the phase portrait. scVelo, forced to follow a single cyclic trajectory for the gene, pointed the endothelial cells' velocities toward the neuroblast positions, a biologically wrong target. A complementary simulation made the cause clean: in 500 simulated cells with 30 genes, increasing the degradation rate of 3 genes over time reversed their trajectories, and scVelo struggled to recover the direction while DeepVelo recovered it.",
+        "logic": "The two methods share the data, the preprocessing, and the ODE structure; they differ almost only in whether rates are cell-specific. When the shared-structure method fails exactly where the two lineages' kinetics diverge, the constant-rate assumption is isolated as the cause, in real data and in a simulation where ground truth is known. What it leaves open is scale: real data here has no per-cell ground-truth velocity, so the verdict rests on known developmental order, and on the multi-furcating mesenchymal datasets where the same pattern repeated, with scVelo naming terminal cell types as the progenitor state."
+       },
+       {
+        "type": "check",
+        "kind": "concept",
+        "prompt": "You apply the steady-state model to a tumor biopsy in which the ancestral, earliest cell states were never sampled, only intermediate and late states. Which failure should you expect first?",
+        "choices": [
+         "The regression has no genuine steady-state cells to anchor $\\gamma$, so transitional ratios drag the nullcline and velocities point wrongly.",
+         "Velocities become exactly zero everywhere, because without progenitors no gene can be induced.",
+         "Nothing fails: the steady-state ratio is a property of the gene, not of which cells were sampled.",
+         "The splicing rate $\\beta$ becomes unidentifiable, so the time unit cannot be fixed."
+        ],
+        "answer": 0,
+        "feedbackByChoice": [
+         "Correct. The extreme-cell regression needs cells at the ceiling or floor of expression; with only mid-to-late states, the fit lands on transitional cells and the estimated $\\gamma$ is biased, corrupting every velocity that uses it.",
+         "Velocities are computed per cell from $u - \\gamma s$; they will be wrong, not zero, and induction among sampled cells is still possible.",
+         "The steady-state ratio is only recoverable if steady-state cells are present in the sample; sampling determines whether the assumption is testable at all.",
+         "$\\beta = 1$ is a fixed unit choice made before estimation and does not depend on the sampled population."
+        ],
+        "misconception": "Assuming the steady-state ratio is an intrinsic gene property that estimation recovers regardless of which cells were measured."
+       }
+      ]
+     }
+    ],
+    "models": {
+     "process": "What is measured: for each cell, two sparse count vectors over genes, spliced (mostly exonic reads) and unspliced (mostly intronic reads), from droplet 3'-end scRNA-seq with UMIs. What generates them: transcription at rate $\\alpha(t)$ set by regulators, splicing at $\\beta$, degradation at $\\gamma$, plus transcriptional bursting; then a lossy measurement that samples roughly 10–20% of transcripts, producing dropouts and Poisson-like, overdispersed counts. Noise and bias enter at capture and reverse transcription, through library size and batch (dissociation, chemistry, run), and again in preprocessing: most pipelines KNN-smooth and log-normalize before fitting, which changes the count statistics that the ODE is supposed to describe, while the Bayesian strand (TopicVelo, Pyro-Velocity, cell2fate) works on raw counts. Invisible to the measurement: $\\alpha(t)$ itself, chromatin state (unless a multiome assay is run, as MultiVelo requires), protein, true calendar time, and anything about cells that died or were never sampled, including progenitors lost in dissociation. Two further traps: velocities are estimated in gene space but drawn on UMAP, where embedding distortions can manufacture or hide flows; and unspliced quantification depends on the genome annotation, so the input matrices carry annotation bias.",
+     "biases": [
+      {
+       "name": "Unspliced leads spliced",
+       "why": "The causal lag between the two pools is the entire source of directional information. Any preprocessing or imputation that smooths $u$ and $s$ jointly, without preserving which pool moves first, destroys the signal the model exists to exploit."
+      },
+      {
+       "name": "Rates vary by cell state",
+       "why": "Kinetics differ across lineages and even over time within one gene's history (Battich et al., MURK genes). Parameters should be shared smoothly along the cell graph or per module, not globally per gene."
+      },
+      {
+       "name": "The time gauge is a convention",
+       "why": "Fixing $\\beta = 1$ sets each gene's time unit; velocities are not on a common clock across genes. Cross-gene aggregation implicitly assumes the genes' clocks can be compared, which deserves an explicit treatment."
+      },
+      {
+       "name": "Direction requires identifiability",
+       "why": "A gene carries direction only when $u - \\gamma s$ exceeds the sampling noise around the nullcline. Genes near their nullcline, or with poorly estimated $\\gamma$, contribute noise dressed as signal and should be down-weighted."
+      },
+      {
+       "name": "Ordering and pointing are separate problems",
+       "why": "Pseudotime geometry is robust and undirected; velocity is directed but assumption-laden. Conflating them hides the failure modes of each behind the strengths of the other."
+      }
+     ],
+     "tools": [
+      {
+       "name": "Velocyto / scVelo (steady-state and dynamical)",
+       "how": "Steady-state: fix $\\beta=1$, regress extreme cells for $\\gamma$, set $v = u - \\gamma s$. Dynamical: EM fits gene-specific rates, latent time and transcriptional states along a phase-portrait loop.",
+       "breaks": "Steady-state fails without sampled equilibrium cells. Dynamical assumes each gene cycles through discrete states with cell-agnostic rates, so it fails on MURK genes like `Hba-x` and on multi-lineage genes, where it can point one lineage's cells at another's position (DeepVelo's `Tmsb10` and mesenchymal-organogenesis results)."
+      },
+      {
+       "name": "DeepVelo and cellDancer (state extrapolation)",
+       "how": "DeepVelo: a GCN over nearest-neighbor graphs outputs cell- and gene-specific $\\alpha, \\beta, \\gamma$, trained by extrapolating cell states onto observed downstream neighbors. cellDancer: per-gene networks with cell-specific rates, guided by most-similar neighbors.",
+       "breaks": "Supervision comes from neighbor sets; if neighbors cross batch or lineage boundaries, the continuity objective smooths over real divergence. Performance is sensitive to neighbor selection, and the learned rates are unconstrained by physics, so identifiability rests entirely on the data."
+      },
+      {
+       "name": "Dynamo",
+       "how": "Uses metabolic labeling to observe new transcripts directly and fit kinetics on an absolute time scale, anchoring velocity in measured rather than latent time.",
+       "breaks": "Requires labeling experiments, which ordinary scRNA-seq archives do not have; it is a design for new data collection rather than a rescue for existing datasets."
+      },
+      {
+       "name": "TopicVelo, Pyro-Velocity, cell2fate",
+       "how": "Bayesian latent-variable models on raw counts: chemical master equations with bursting (TopicVelo), posteriors over rates and latent time (Pyro-Velocity), decomposed regulatory modules with ambient RNA and batch terms (cell2fate).",
+       "breaks": "Heavier computation, and each adds structural priors (topics, modules) whose misspecification shows up as confident but wrong posteriors; the ODE-to-master-equation step assumes the stochastic model of bursting is right."
+      }
+     ],
+     "design": "Build the likelihood on raw counts with an explicit noise model, and treat smoothing as part of inference (moment-based or master-equation) rather than a preprocessing step. Make the gauge explicit: estimate $\\beta$ where data allows (labeling, full-length reads) or marginalize over it, and never compare velocities across genes as if they shared a time unit. Give every gene a per-gene identifiability weight derived from the posterior of $\\gamma$ and the sampling noise, so aggregation is dominated by genes that actually carry direction. Let rates depend on cell state through the cell graph, and let branching be a first-class latent variable rather than something recovered post hoc from arrows. Validate direction against an independent clock whenever possible: known marker order, metabolic labeling, or lineage tracing. And estimate nothing on the UMAP embedding; project only for display."
+    },
+    "ideas": [
+     {
+      "title": "Per-gene velocity identifiability weighting",
+      "idea": "Derive, per gene, the posterior distribution of $v = u - \\gamma s$ given the count noise model and the uncertainty in $\\gamma$, and weight each gene's contribution to the transition matrix by the probability that its velocity sign is real. This turns 'some genes are informative, others are noise' into an explicit, differentiable quantity.",
+      "test": "On a metabolic-labeling dataset of the kind Dynamo uses, the sign of true $ds/dt$ is observed for new transcripts. Compare direction accuracy and branch recovery of weighted versus unweighted aggregation, with scVelo's dynamical model as the baseline.",
+      "risk": "Capture noise is not fully characterized per gene, so the weights may inherit annotation and gene-length biases rather than true signal-to-noise."
+     },
+     {
+      "title": "Rates as functions of measurable covariates",
+      "idea": "Instead of constant $\\beta$ and $\\gamma$ per gene (or free cell-specific parameters), model them as functions of observables: intron number and length for $\\beta$, and cell-state covariates such as splicing-factor expression for both. This regularizes cell-specific kinetics with biology instead of with graph smoothness alone.",
+      "test": "Fit on multi-lineage datasets with known developmental order (hindbrain GABAergic/gliogenic, mesenchymal organogenesis) and test whether branch calls and direction scores beat constant-rate scVelo and graph-regularized DeepVelo on the known ground-truth orderings.",
+      "risk": "Covariates may be confounded with lineage, so the model explains the branch by the covariate without the rate mechanism being causal."
+     },
+     {
+      "title": "A hybrid that infers topology undirected and orients it only where identifiable",
+      "idea": "Split the problem: recover the trajectory tree with robust, direction-free methods (diffusion-based or cluster-based, in the Slingshot family), then use velocity only on the gene subset and cell subset where per-gene identifiability passes a stated threshold, purely to orient edges of the tree, with uncertainty propagated into a posterior over the root.",
+      "test": "Use the benchmarking simulators that generate synthetic scRNA-seq with known trajectories, plus real datasets with known direction, and measure edge-orientation accuracy against full velocity pipelines and against marker-based rooting.",
+      "risk": "Errors compound across the two stages: a wrong topology cannot be fixed by orientation, and the identifiable gene subset may be too sparse in some tissues to orient every edge."
+     }
+    ],
+    "glossary": [
+     {
+      "term": "pseudotime",
+      "definition": "An ordering of cells along a continuous biological process, recovered from expression similarity. It assigns relative positions (beginning, middle, end) but carries no direction by construction."
+     },
+     {
+      "term": "unspliced count",
+      "definition": "The number of transcripts for a gene in a cell that still contain introns, estimated from reads mapping to intronic sequence. It responds to changes in transcription before the spliced pool does."
+     },
+     {
+      "term": "spliced count",
+      "definition": "The number of mature, intron-removed transcripts for a gene in a cell, estimated mainly from exonic reads. This is what most analyses call the gene's expression."
+     },
+     {
+      "term": "RNA velocity",
+      "definition": "The inferred instantaneous rate of change of a gene's spliced abundance, $v = \\beta u - \\gamma s$, positive during induction and negative during repression."
+     },
+     {
+      "term": "phase portrait",
+      "definition": "A scatter of cells for one gene in the (spliced, unspliced) plane. Cells at equilibrium sit on the line $u = \\gamma s$; a fully sampled induction-repression history traces a loop around it."
+     },
+     {
+      "term": "steady-state ratio",
+      "definition": "The constant of proportionality between unspliced and spliced abundance at equilibrium, estimated by regression through the extreme cells. With the splicing rate fixed to 1 it equals the degradation rate $\\gamma$."
+     },
+     {
+      "term": "kinetic rates (α, β, γ)",
+      "definition": "The transcription, splicing, and degradation rates in the two-pool ODE. Only their ratios are identifiable from snapshot data, which is why the splicing rate is conventionally fixed to 1 as a unit choice."
+     },
+     {
+      "term": "MURK gene",
+      "definition": "A gene with multiple-rate kinetics, such as a mid-differentiation transcriptional boost, that violates the single-loop, constant-rate assumptions of classical velocity models. `Hba-x` and `Smim1` in erythroid maturation are examples."
+     },
+     {
+      "term": "branch (bifurcation)",
+      "definition": "A point where a progenitor population's trajectory splits into distinct fates, so that one linear ordering no longer describes all cells. Branch inference recovers the tree structure; it does not by itself say which branch is upstream."
+     },
+     {
+      "term": "latent time",
+      "definition": "An unobserved per-cell time coordinate inferred jointly with kinetic parameters by dynamical velocity models, anchoring each cell's position along its gene's fitted trajectory."
+     },
+     {
+      "term": "diffusion pseudotime",
+      "definition": "A pseudotime computed as geodesic distances from a root cell on a diffusion-map embedding of the data, robust to short-range noise in expression distances."
+     }
+    ],
+    "sources": [
+     {
+      "id": "wang2025",
+      "locator": "RNA velocity model families, Velocyto and scVelo mechanics, MURK genes and cellDancer, Dynamo and metabolic labeling, Bayesian count-based methods, preprocessing and visualization caveats",
+      "role": "review"
+     },
+     {
+      "id": "cui2024b",
+      "locator": "DeepVelo model, cell-specific kinetic rates, dentate gyrus Tmsb10 two-lineage result, time-varying γ simulation, Battich et al. varying kinetics, hindbrain and mesenchymal failures of scVelo",
+      "role": "frontier"
+     },
+     {
+      "id": "rostom2017",
+      "locator": "Pseudotime methods (Monocle, diffusion pseudotime, GPLVM, Ouija), branching (Wishbone, GPfates), cell-cycle confounding, 10–20% transcript sampling, dropout and noise structure",
+      "role": "review"
+     },
+     {
+      "id": "chen2019",
+      "locator": "Trajectory inference tools and the Saelens et al. benchmark result, pseudotime definition and uses, single-cell protocol features and dropout",
+      "role": "review"
+     }
+    ],
+    "recap": [
+     "Cells destroyed by sequencing still carry timing information, because every spliced transcript was unspliced first: the unspliced pool is a leading indicator of the spliced pool.",
+     "Pseudotime orders cells along a gradual, asynchronously sampled process, but it is undirected and can be captured by confounders such as cell cycle or batch.",
+     "RNA velocity estimates $v = \\beta u - \\gamma s$ per gene; fixing $\\beta = 1$ is a unit choice, and $\\gamma$ comes from cells at expression ceilings and floors, whose presence in the sample is an assumption, not a guarantee.",
+     "The two load-bearing failures of classical velocity are missing steady-state cells and cell-agnostic constant rates; scVelo relaxes the first but adds a cyclic-trajectory bet that MURK genes violate, while cell-specific methods like DeepVelo and cellDancer relax the second.",
+     "Direction claims inherit every upstream error, from annotation of intronic reads through smoothing and the nullcline fit, so velocities should be validated against an independent clock before being trusted on a UMAP."
+    ],
+    "quiz": [
+     {
+      "kind": "recall",
+      "prompt": "In the original RNA velocity framework, the splicing rate is set to 1 for every gene. What does this choice mean?",
+      "choices": [
+       "Splicing is assumed equally fast for all genes, a simplification later shown to be harmless.",
+       "The equations identify only rate ratios, so fixing one rate defines the unit of time; it is a convention, not a biological claim.",
+       "It forces unspliced and spliced counts to be equal at equilibrium for every gene.",
+       "It makes velocity positive for induced genes and negative for repressed ones."
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "This is the common misreading; the choice is a gauge fixing, and gene-specific splicing rates remain a live modeling issue.",
+       "Correct. Snapshot data identify ratios, not absolute rates, so one rate must be fixed to set the scale, and all other quantities are expressed in those units.",
+       "Equilibrium instead requires $u = \\gamma s$ in these units, not $u = s$.",
+       "The sign of velocity follows from the equation $v = u - \\gamma s$ and holds regardless of this convention."
+      ],
+      "explanation": "Fixing $\\beta = 1$ is a choice of units per gene, made because only rate combinations are identifiable from $u$ and $s$ alone."
+     },
+     {
+      "kind": "apply",
+      "prompt": "For a given gene, most sampled cells sit well above the nullcline $u = \\gamma s$ in the phase portrait. What does the steady-state velocity model conclude?",
+      "choices": [
+       "The gene is being repressed in those cells, so velocity is negative.",
+       "The gene is being induced in those cells, so velocity is positive.",
+       "The gene is at steady state in those cells, so velocity is near zero.",
+       "The gene's splicing rate must be re-estimated before any sign can be read."
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "Repression corresponds to points below the nullcline, where the unspliced pool has drained faster than the spliced pool.",
+       "Correct: above the line, $v = u - \\gamma s > 0$, the unspliced surplus that splicing will convert into mature message.",
+       "Steady-state cells are exactly on the line by definition; being off it is what velocity measures.",
+       "The sign is readable from the current fit; re-estimation is triggered by other failures, such as missing equilibrium cells."
+      ],
+      "explanation": "Velocity is the signed displacement from the equilibrium line, so position relative to the nullcline determines the sign."
+     },
+     {
+      "kind": "apply",
+      "prompt": "A velocity analysis on a differentiation dataset produces arrows that contradict the known developmental order: terminal cell types appear as sources. Which cause is most consistent with how these models fail?",
+      "choices": [
+       "The embedding was computed by PCA rather than UMAP, which reverses velocity direction.",
+       "Cell-agnostic constant rates forced one gene's trajectory onto several lineages, as seen when scVelo pointed endothelial velocities toward neuroblasts.",
+       "The unspliced counts were too large, making all velocities positive by construction.",
+       "Pseudotime was computed without a root cell, which flips the velocity arrows."
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "Embedding choice distorts visualization but does not reverse estimated direction; estimation happens in gene space.",
+       "Correct. When a gene is regulated differently across lineages, a single per-gene parameter set forces one phase-portrait loop onto all cells, and the misfit shows up as reversed or misdirected arrows, a documented failure in dentate gyrus and mesenchymal data.",
+       "Positive velocity requires $u > \\gamma s$ per cell; large unspliced counts alone do not guarantee this, and $\\gamma$ scales with them.",
+       "Pseudotime direction and velocity are independent; an unrooted pseudotime does not alter velocity arrows."
+      ],
+      "explanation": "Documented failures of this exact signature trace to constant per-gene rates and cyclic-trajectory assumptions applied to multi-lineage genes."
+     },
+     {
+      "kind": "transfer",
+      "prompt": "A collaborator offers scRNA-seq of a cell cycle system: a closed loop of states with no start or end. Which reasoning about applying velocity methods is soundest?",
+      "choices": [
+       "Velocity should work better than usual, because every gene follows a genuinely cyclic trajectory, matching scVelo's dynamical assumption.",
+       "Velocity is inapplicable, because cyclic systems have no transcription at all.",
+       "Pseudotime will recover the true cycle direction without any root, so velocity is redundant.",
+       "Steady-state regression will fail because a cycle contains no ceiling or floor cells."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct in this specific respect: the cyclic-state assumption that misfires on branching differentiation matches the actual topology here, though cell-agnostic rates and sampling of the cycle remain live concerns.",
+       "Cyclic systems are actively transcribed; the premise is false.",
+       "Pseudotime on a cycle has no privileged direction or start; geometry alone cannot orient a closed loop.",
+       "A cell-cycle population typically does contain cells at each gene's expression extremes along the loop, so this specific failure is not the leading worry."
+      ],
+      "explanation": "The match between a model's structural assumption and the system's true topology is what determines fit: the cyclic assumption, wrong for branching differentiation, aligns with a genuinely cyclic process."
+     }
+    ],
+    "reviewItems": [
+     {
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "State what pseudotime recovers and the one thing it cannot recover on its own.",
+      "answer": "Pseudotime recovers an ordering of cells along a continuous, asynchronously sampled process, including intermediate states and, with branching methods, a tree of such orderings. It cannot recover direction: which end of the ordering is the start must come from external information such as markers or from velocity."
+     },
+     {
+      "kind": "recall",
+      "difficulty": 2,
+      "prompt": "Why must the regression that estimates the steady-state ratio use only the cells at expression extremes?",
+      "answer": "Only at the ceiling and floor of expression, where the gene has been on or off long enough, is the observed ratio of unspliced to spliced equal to the equilibrium constant. Transitional cells have a different ratio by construction, so including them drags the fitted nullcline toward the transient cloud and biases every downstream velocity."
+     },
+     {
+      "kind": "apply",
+      "difficulty": 2,
+      "prompt": "A gene shows a sudden transcriptional boost in the middle of a differentiation process, rather than a smooth induction-repression loop. What is this called, and how do classical velocity models respond to it?",
+      "choices": [
+       "It is a MURK gene; scVelo's dynamical model often fails to capture the induction phase, while cellDancer was designed to handle such kinetics.",
+       "It is a dropout artifact; increasing sequencing depth removes it entirely.",
+       "It is a steady-state gene; the steady-state model handles it best because extremes are still present.",
+       "It is a branch point; the correct tool is a trajectory method like Slingshot, not a velocity method."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. Multiple-rate kinetics violate the single cyclic loop with constant rates; documented examples include `Hba-x` and `Smim1` in erythroid maturation.",
+       "Mid-process boosts are biological regulation, not sampling noise, and depth does not remove them.",
+       "The problem is the shape of the kinetics over time, not the availability of extremes, and steady-state models share the difficulty.",
+       "A boost within one gene's history is not a lineage split; the failure is in kinetic modeling, not topology."
+      ],
+      "explanation": "MURK genes are the canonical counterexample to constant-rate cyclic assumptions, motivating cell-specific rate models."
+     },
+     {
+      "kind": "diagnose",
+      "difficulty": 3,
+      "prompt": "In a dataset with a well-established developmental order, velocity arrows point from mature cells back toward progenitors. List two distinct plausible causes and how you would distinguish them.",
+      "answer": "Cause one: biased $\\gamma$ from missing steady-state cells (e.g., progenitors lost in dissociation), so the nullcline is wrong; check whether equilibrium cells at expression extremes are actually present, and refit with a dynamical or labeling-anchored model. Cause two: cell-agnostic rates forcing one gene's loop onto multiple lineages; inspect per-gene phase portraits for lineage-split regimes, as in the `Tmsb10` example, and compare against a cell-specific method. The two are distinguished by whether the failure appears in the nullcline fit itself or in the phase-portrait geometry across lineages."
+     },
+     {
+      "kind": "critique",
+      "difficulty": 3,
+      "prompt": "A paper claims its velocity arrows 'prove' the direction of a novel trans-differentiation. What is the strongest reasoned objection?",
+      "answer": "Velocity direction is an inference conditional on the fitted kinetics: it requires correctly estimated rate parameters, genuinely sampled steady states or trajectories, and constant (or correctly modeled) rates per gene, none of which is guaranteed. The arrows can reverse under a different nullcline fit or when lineages with distinct kinetics share a gene's phase portrait, and projections onto embeddings add distortion. The claim should be hedged to 'consistent with, under the stated assumptions' and supported by an independent direction cue such as marker ordering or lineage tracing."
+     },
+     {
+      "kind": "transfer",
+      "difficulty": 2,
+      "prompt": "You have access to metabolic labeling data, where newly made transcripts can be distinguished by label. How does this change what a velocity model can claim?",
+      "answer": "Labeling observes new transcripts directly, which exposes the transcription rate on an absolute time scale instead of inferring it, so kinetics can be fit against measured time rather than latent time, as Dynamo does. It relaxes reliance on the steady-state assumption and gives velocity units of real time. What it does not fix by itself is cell-agnostic rates across lineages, which still require cell-specific modeling."
+     }
+    ]
+   }
   }
  },
  "attempts": {
   "sources": 1,
-  "draft": 1
+  "draft": 1,
+  "review": 1
  },
  "status": "new",
  "usage": {
-  "requests": 4,
-  "in": 5366,
-  "out": 734,
+  "requests": 6,
+  "in": 75564,
+  "out": 31956,
   "usd": 0,
-  "allowance": 0.0012
+  "allowance": 0.0597
  }
 }
