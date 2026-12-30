@@ -1,0 +1,594 @@
+{
+ "schema": 2,
+ "kind": "chapter",
+ "id": "ml-130",
+ "version": 1,
+ "track": "ml",
+ "unit": "ml-u24",
+ "title": "Mixtures, Factor Models, and EM",
+ "minutes": 15,
+ "question": "How does one generative template — data as a noisy function of a few hidden variables, fit by EM — produce clustering, PCA, NMF, topic models and ICA, and how do the noise and prior choices decide what you find in biological data?",
+ "hook": "A tumor genome can carry tens of thousands of somatic mutations, yet researchers who tabulate them by mutation type find that the spectrum is a mixture of roughly 5 to 10 mutational processes, each leaving a characteristic imprint on which of 96 mutation types gets hit (Degasperi and colleagues, as reported by Pelizzola et al. 2023). A single cell's transcriptome behaves the same way: thousands of gene counts compress into a handful of latent programs. The same matrix factorization extracts both. The methods are fragile in one specific way. On 21 breast cancer genomes, the standard Poisson factor model with BIC reports 6 signatures; a model that admits overdispersion reports 3. No biology changed — one distributional assumption did. This lesson builds the template these methods share, derives the algorithm that fits it, and marks where each assumption enters and what breaks when it fails.",
+ "sections": [
+  {
+   "heading": "One generative template behind the whole factorization family",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Start with one cell and the $p$ genes counted in it. The counts rise and fall together in blocks, and you want the cause. The template says each observation is a noisy function of a few hidden variables:\n$$x_i=\\Lambda\\eta_i+\\varepsilon_i,$$\nwhere $\\eta_i$ holds $k$ hidden values — the programs active in cell $i$ — $\\Lambda$ is the $p\\times k$ loadings matrix mapping each program to its genes, and $\\varepsilon_i$ is noise the model declares independent across genes. One linear map from $k$ hidden causes to $p$ measurements, plus independent noise: that sentence generates every method in this lesson."
+    },
+    {
+     "type": "text",
+     "text": "What kind of thing $\\eta_i$ is decides the method. A one-hot label gives a mixture model: each column of $\\Lambda$ is a cluster mean, and the hidden variable says which cluster the cell came from. Continuous Gaussian scores give factor analysis. Marginalizing over $\\eta_i$ turns the model into a statement about covariance,\n$$\\mathrm{Cov}(x)=\\Lambda\\Lambda^\\top+\\Sigma,$$\nwith $\\Sigma$ diagonal. A free covariance costs $p(p+1)/2$ entries; the factor form costs $pk$ loadings plus $p$ noise variances, so it is parsimonious only when $k$ is sufficiently small relative to $p$ — at $k=p$ the count $pk+p$ already exceeds $p(p+1)/2$, and $k\\le p$ alone buys nothing. Canale et al. (2026) lean on a genuinely small $k$ for scRNA-seq, where the number of cells can fall below the number of genes."
+    },
+    {
+     "type": "text",
+     "text": "The likelihood and the prior on $\\eta_i$ fill in the rest of the family. A Poisson likelihood with mean $(WH)_{nm}$ over non-negative $W$ and $H$ is non-negative matrix factorization; Pelizzola et al. (2023) note that the classic Lee–Seung algorithm is maximum likelihood under this model, because the Poisson negative log-likelihood equals the generalized Kullback–Leibler divergence up to a constant. Keep Gaussian noise but give $\\eta_i$ an independent non-Gaussian prior and you get ICA. Give $\\eta_i$ a Dirichlet prior with a multinomial likelihood and you get a topic model. A sparsity prior on $\\Lambda$ gives sparse coding. Each row below is the same template with different columns filled."
+    },
+    {
+     "type": "diagram",
+     "template": "table",
+     "data": {
+      "columns": [
+       "Method",
+       "Hidden variable $\\eta$",
+       "Likelihood for $x$",
+       "What the choice buys"
+      ],
+      "rows": [
+       [
+        "Gaussian mixture",
+        "one cluster label",
+        "Gaussian per cluster",
+        "discrete cell types"
+       ],
+       [
+        "Factor analysis",
+        "Gaussian scores",
+        "Gaussian, diagonal noise",
+        "covariance as $k$ rank-one pieces"
+       ],
+       [
+        "Poisson NMF",
+        "non-negative scores",
+        "Poisson, mean $WH$",
+        "non-negative parts for counts"
+       ],
+       [
+        "ICA",
+        "independent non-Gaussian scores",
+        "Gaussian noise",
+        "identifiable directions"
+       ],
+       [
+        "Topic model",
+        "Dirichlet proportions",
+        "multinomial",
+        "mixed membership per cell"
+       ]
+      ],
+      "illustrative": true
+     },
+     "caption": "One template, different columns filled. Every row is fit by the same bound-raising logic.",
+     "alt": "A table listing five factorization methods with their hidden variable type, likelihood, and what each modeling choice provides."
+    },
+    {
+     "type": "text",
+     "text": "Because the shape is shared, so is the fitting problem: choose a noise model, a prior on the hidden variables, and the number of factors $k$, then fit. The next two sections take those choices in order."
+    }
+   ]
+  },
+  {
+   "heading": "EM: tighten a lower bound, then raise it",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "The hidden variables defeat direct optimization. You want the parameters $\\theta$ (here $\\Lambda$, $\\Sigma$, or $W,H$) that maximize $\\log p(x\\mid\\theta)$, but the hidden causes sit inside a sum:\n$$\\log p(x\\mid\\theta)=\\log\\sum_h p(x,h\\mid\\theta),$$\nand the derivative of a log-sum has no closed form to set to zero. Expectation–maximization replaces the objective with a bound you can optimize."
+    },
+    {
+     "type": "text",
+     "text": "Pick any distribution $q$ over the hidden variables and apply Jensen's inequality to the concave logarithm:\n$$\\log p(x\\mid\\theta)\\;\\ge\\;\\sum_h q(h)\\,\\log\\frac{p(x,h\\mid\\theta)}{q(h)}\\;=\\;\\mathcal F(q,\\theta).$$\nThe bound $\\mathcal F$ separates the two jobs: $q$ handles the hidden variables, $\\theta$ the parameters. The gap between bound and target has an exact form,\n$$\\log p(x\\mid\\theta)-\\mathcal F(q,\\theta)=\\mathrm{KL}\\big(q(h)\\,\\|\\,p(h\\mid x,\\theta)\\big),$$\nand it is zero exactly when $q$ is the posterior. That identity is the whole algorithm."
+    },
+    {
+     "type": "text",
+     "text": "The E-step sets $q(h)=p(h\\mid x,\\theta)$, which closes the gap, so the bound touches the log-likelihood at the current parameters. The M-step maximizes $\\mathcal F(q,\\theta)$ over $\\theta$ with $q$ fixed. Because the old parameters already sat on the bound, raising it from there can never lower the log-likelihood. Alternating tighten-then-raise gives a monotone sequence; under suitable regularity conditions it converges to a stationary point of the log-likelihood, which may be a local maximum but is not guaranteed to be one, let alone global. When the posterior has closed form (a Gaussian factor model has a Gaussian posterior over $\\eta_i$), both steps are exact and cheap. When it does not — count likelihoods have no conjugate posterior for $\\eta$ — the same bound is optimized by other means: variational $q$'s, the multiplicative majorize–minimize updates Pelizzola et al. use, stochastic gradients as in Sun et al. (2019)'s scNBMF, or Gibbs sampling as in Canale et al. (2026). The bound survives; only the optimizer changes."
+    },
+    {
+     "type": "check",
+     "kind": "concept",
+     "prompt": "Right after an E-step at parameters $\\theta_{old}$, what is $\\log p(x\\mid\\theta_{old})-\\mathcal F(q,\\theta_{old})$?",
+     "choices": [
+      "Zero, because $q$ is the posterior at $\\theta_{old}$",
+      "A positive constant that shrinks as more data arrives",
+      "The variance of the noise model $\\Sigma$",
+      "A quantity that depends on the number of factors $k$"
+     ],
+     "answer": 0,
+     "feedbackByChoice": [
+      "Correct: the gap is the KL divergence from $q$ to the posterior, and the E-step sets $q$ equal to that posterior.",
+      "That describes the loose bound of an arbitrary $q$; the E-step removes the gap entirely.",
+      "The noise variance shapes the likelihood but does not appear in the bound gap.",
+      "The number of factors affects cost and identifiability, not the tightness of the bound at the E-step optimum."
+     ],
+     "misconception": "Believing the EM bound is always loose or that its tightness depends on model complexity."
+    },
+    {
+     "type": "code",
+     "language": "python",
+     "source": "import numpy as np\n\nX = np.random.poisson(5, size=(100, 50))       # count matrix\nk = 3\nW = np.random.rand(100, k) + 0.1\nH = np.random.rand(k, 50) + 0.1\nfor _ in range(300):\n    R = X / (W @ H)                            # residual ratio\n    W *= (R @ H.T) / H.sum(axis=1)             # KL-NMF update for W\n    R = X / (W @ H)                            # refresh after W changes\n    H *= (W.T @ R) / W.sum(axis=0)[:, None]    # KL-NMF update for H\n    s = H.sum(axis=1, keepdims=True)           # row sums of H\n    H /= s                                      # normalize rows of H\n    W *= s.T                                    # compensate in W",
+     "explain": [
+      "Each multiplicative update is a majorize–minimize step on the Poisson log-likelihood — the role EM's M-step plays when the posterior is not closed form. The ratio must be recomputed after the $W$ update, or the $H$ step optimizes against a stale $WH$.",
+      "Only the ratio $X/(WH)$ drives the updates; no parameter can push the variance away from the mean, which is how the Poisson model fails on overdispersed data.",
+      "Dividing each row of $H$ by its sum while multiplying the matching column of $W$ by that sum leaves $WH$ unchanged, removing the scale freedom $W\\to WD$, $H\\to D^{-1}H$ without altering the fit."
+     ],
+     "note": "Shows the Lee–Seung multiplicative KL updates on synthetic Poisson counts; like EM it converges, under regularity conditions, to a stationary point, and it assumes the data are truly Poisson-distributed."
+    }
+   ]
+  },
+  {
+   "heading": "The noise model decides how many programs exist",
+   "blocks": [
+    {
+     "type": "check",
+     "kind": "predict",
+     "prompt": "Mutational counts vary far more than a Poisson with the same mean would allow. You fit Poisson NMF and pick the rank by AIC or BIC. Compared with the true number of signatures, you expect…",
+     "choices": [
+      "More signatures than the truth",
+      "Exactly the true number of signatures",
+      "Fewer signatures than the truth",
+      "The true rank, but with distorted signature shapes"
+     ],
+     "answer": 0,
+     "feedbackByChoice": [
+      "Correct — read on: extra signatures become a home for variance the Poisson likelihood cannot own.",
+      "AIC and BIC behave well under correct specification; misspecification breaks that guarantee.",
+      "Underdispersion would be needed for that; excess variance pushes the rank up instead.",
+      "The rank itself inflates, not just the shapes of the estimated signatures."
+     ],
+     "misconception": "Model selection criteria are robust to noise-model misspecification."
+    },
+    {
+     "type": "text",
+     "text": "The Poisson model pins the variance to the mean: $\\mathrm{Var}(V_{nm})=\\mu_{nm}$ with $\\mu_{nm}=(WH)_{nm}$. Mutational counts do not obey that. Pelizzola et al. (2023) build the Negative Binomial from the biology: a mutation type can occur at about $\\tau\\approx 10^6$ sites with small probability, but that probability varies along the genome with expression and replication timing (Lawrence et al. 2013, as they report). Averaging over the variation gives a Beta-Binomial; for tiny probabilities this becomes a Gamma–Poisson mixture, that is, the Negative Binomial:\n$$\\mathrm{Var}(V_{nm})=\\mu_{nm}\\Big(1+\\frac{\\mu_{nm}}{\\alpha}\\Big),$$\nwith $\\alpha\\to\\infty$ recovering the Poisson. The dispersion parameter is not a technicality; it separates fitting the noise from inventing signatures to explain it."
+    },
+    {
+     "type": "experiment",
+     "title": "Overdispersion inflates the inferred number of signatures (Pelizzola et al. 2023)",
+     "source": "pelizzola2023",
+     "question": "Does the assumed noise model change the number of signatures recovered from the same count data?",
+     "design": "One hundred synthetic datasets per scenario: 20, 100 or 300 patients, 5 or 10 true signatures from a curated catalogue, exposures drawn from a Negative Binomial, and count noise either Poisson or Negative Binomial with dispersion $\\alpha$ of 10, 200, or drawn from [10, 500]. The rank was chosen by AIC, BIC, or a cross-validated procedure (SigMoS), each paired with Poisson NMF and with Negative Binomial NMF.",
+     "result": "With moderate overdispersion ($\\alpha=200$) and a Poisson likelihood assumed, AIC and BIC never recovered the true number of signatures and overestimated it, while the cross-validated procedure was correct in at least 85% of scenarios. Under the correctly specified Negative Binomial, all three procedures performed well.",
+     "logic": "The Poisson model cannot own excess variance, so added signatures absorb it, and likelihood-based criteria reward them. Cross-validation on held-out patients resists that inflation because phantom signatures do not predict held-out patients better. Left open: the cross-validation cost function (KL) favours the Poisson model, so the choice between distributions was made by residual analysis instead of by cost comparison."
+    },
+    {
+     "type": "text",
+     "text": "The pattern repeats in real data. On the 21 breast cancer genomes, SigMoS chose 3 signatures whether fit with Poisson or with Negative Binomial, while BIC said 6 under Poisson and 3 under Negative Binomial; residual plots showed Poisson residuals breaching the ±2σ bands the Negative Binomial fit respected. Dispersion also varied by patient — $\\alpha$ between 16 and 550 for most patients, one outlier at 26083 — which is why the model carries a patient-specific $\\alpha_n$. On 286 prostate cancer patients, SigMoS moved only from 6 to 5 signatures between the two noise models while BIC swung from 9 to 4. SigMoS itself is cross-validation reshaped for factorizations: fit on 90% of patients, keep held-out patients' exposures from the full fit, multiply them by the training-set signatures, and score the held-out counts; take the median over repeated splits and pick the rank with the lowest cost. Signatures that survive reweighting of patients are the ones explaining real structure."
+    },
+    {
+     "type": "text",
+     "text": "The same trap waits in transcriptomics. Townes and colleagues (as cited by Canale et al. 2026) criticized the common practice of log-transforming counts and running Gaussian PCA: the fitted model cannot produce integers, and the logarithm mishandles zeros. Sun et al. (2019) chose a Negative Binomial factor model (scNBMF) partly because most scRNA-seq datasets show little technical zero inflation, and optimized it with stochastic gradients to run 10–100× faster than the count-based competitors pCMF and ZINB-WaVE."
+    }
+   ]
+  },
+  {
+   "heading": "Priors make programs identifiable; ambiguity says what you cannot know",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Before choosing priors, know what the likelihood alone can identify. For the Gaussian factor model, take any orthogonal $Q$ with $QQ^\\top=I$ and replace $\\Lambda\\to\\Lambda Q$, $\\eta_i\\to Q^\\top\\eta_i$. The product $\\Lambda\\Lambda^\\top$ is unchanged, so the distribution of every cell is unchanged: only the covariance is real, and the directions are not. Canale et al. (2026) hit the practical consequence in their Gibbs sampler: draws of $\\Lambda$ and $\\eta$ drift between rotational alignments, so Monte Carlo averages of the two matrices collapse toward zero and become useless. Their fix is worth copying: average the rank-one contributions $C_h=\\eta_{\\cdot h}\\lambda_{\\cdot h}^\\top$ instead, which are identifiable up to a permutation of $h$, and match draws across iterations by Frobenius distance."
+    },
+    {
+     "type": "check",
+     "kind": "concept",
+     "prompt": "You multiply one column of $\\Lambda$ by 2 and divide the matching factor scores by 2, keeping the standard Gaussian prior on the scores. What happens to the model's distribution over new cells?",
+     "choices": [
+      "The marginal changes, since the score prior is now misscaled",
+      "Nothing changes: the marginal distribution over $x$ is unchanged",
+      "Predictions for that program's genes double in magnitude",
+      "The likelihood improves after the rescaling step"
+     ],
+     "answer": 0,
+     "feedbackByChoice": [
+      "Correct: the conditional predictor $\\Lambda\\eta$ is untouched, but the rescaled scores no longer follow the standard Gaussian prior, so the marginal covariance $\\Lambda\\Lambda^\\top+\\Sigma$ and the likelihood change.",
+      "That invariance holds for factorizations like NMF, where the scale is a free parameter; with a fixed Gaussian score prior the marginal distribution moves.",
+      "The conditional mean keeps the same value; the rescaling cancels inside the product $\\Lambda\\eta$.",
+      "The likelihood is not invariant here: the score prior enters it through the marginal covariance."
+     ],
+     "misconception": "Confusing invariance of the conditional predictor with invariance of the marginal distribution."
+    },
+    {
+     "type": "text",
+     "text": "What reduces the ambiguity is a constraint or prior that rotations rarely preserve. Non-negativity is the sharpest case: it can force a rotation toward a permutation, which is why NMF tends to learn parts rather than arbitrary directions — its leftover freedom is scale, $W\\to WD$, $H\\to D^{-1}H$, usually removed by normalizing columns. An independent non-Gaussian prior pins directions down by their shape, which is ICA's identifiability argument. A sparsity prior does it by restricting which genes a program may use. These constraints can reduce the ambiguity and encourage interpretable parts, but they do not by themselves guarantee uniqueness: nontrivial factorizations beyond scale and permutation can still exist, and proving identifiability requires additional conditions on the model and the data. Where a factorization is identifiable, scale and permutation are the unavoidable trivial ambiguities that remain."
+    },
+    {
+     "type": "text",
+     "text": "Canale et al. (2026) show how far a prior can carry biology in their model cosin. A latent continuous layer $z$ is rounded into counts: $y_{ij}=\\ell$ when $\\exp(z_{ij})\\in[\\ell,\\ell+1)$. Expanding $z$ gives a multiplicative decomposition of the count mean,\n$$\\exp(z_{ij})=\\exp(x_i^\\top\\beta_j)\\prod_h\\exp(C_{hij})\\exp(\\varepsilon_{ij}),$$\nso the data-generating process produces genuine integers. Sparsity is hierarchical: factor $h$ gets a shrinkage indicator $\\rho_h$ whose off-probability $\\pi_h$ grows with $h$ by a stick-breaking construction, making the prior expected number of active factors equal to $\\alpha$ (they set 10; the sampler found 15). At the gene level, the local shrinkage $\\phi_{jh}$ has a mean driven by pathway membership $w_{jB}$ through a logistic link, so genes in a shared pathway are a priori allowed to load together. The structure is favoured, not imposed: the gene covariance graph still comes out of the fit."
+    },
+    {
+     "type": "experiment",
+     "title": "Pathway priors and rounding recover cell structure without labels (Canale et al. 2026)",
+     "source": "canale2026",
+     "question": "Can a count-aware factor model with pathway-informed sparsity recover known cell structure from scRNA-seq counts alone?",
+     "design": "A subset of a lung adenocarcinoma study: 199 cells by 949 genes from three cell lines, restricted to the 20 largest biological pathways, with cell-line identity withheld from the model. The authors fit cosin, a Bayesian infinite factor model with the rounding link, cell covariates and gene meta-covariates in the mean, and pathway-structured shrinkage; in matched simulations they also compared against GLM-PCA with 25% of entries masked for out-of-sample prediction.",
+     "result": "The adaptive sampler found 15 active factors. Factor scores 3 and 4 separated the three cell lines with no labels given, and the top two rank-one contributions aligned with COVID-19 pathway genes. In the simulations, cosin reached lower held-out mean absolute error than GLM-PCA across scenarios, and GLM-PCA's recovered components landed far from the true generating contributions.",
+     "logic": "Recovering withheld labels shows the latent factors act as unobserved cell covariates, and the pathway alignment shows the meta-covariate prior shaped the loadings without hard constraints. Masked-entry prediction tests generalization rather than fit. Left open: MCMC cost limits scale to large datasets, and several inferred factors stayed hard to interpret."
+    },
+    {
+     "type": "text",
+     "text": "The design loop follows from the table. A likelihood matched to the measurement process fixes the variance structure. A prior encodes which programs are plausible — which genes may share one, how sparse they are, how many exist. Neither change disturbs EM's tighten-then-raise loop; you rederive only the update for the piece you swapped."
+    }
+   ]
+  }
+ ],
+ "models": {
+  "process": "Factor models meet biological data wherever a cells-by-features or patients-by-categories count matrix has correlated blocks: scRNA-seq counts ($n$ cells by $p$ genes, many zeros, mean–variance coupling), single-cell ATAC-seq peaks, and somatic mutation counts by type. The biological reading: each loading column is a gene program (a coordinated transcriptional module) or a mutational signature (a mutational process such as aging or smoking), and the factor scores are unobserved cell or patient covariates. The structure that makes the method matter is that these matrices are counts, often overdispersed, sometimes with fewer cells than genes — so the likelihood and the rank carry real inferential weight.",
+  "biases": [
+   {
+    "name": "Gaussian on transformed counts",
+    "why": "Log or square-root transforms followed by Gaussian PCA define a data-generating process that cannot produce integers, and the logarithm mishandles zeros; Townes and colleagues (cited in Canale et al. 2026) criticize this for scRNA-seq. The misspecification surfaces as phantom factors and unreliable predictive distributions."
+   },
+   {
+    "name": "Equidispersion (Poisson)",
+    "why": "Poisson fixes variance equal to mean. Overdispersed biological counts force extra components to absorb the excess, inflating the inferred number of programs — Pelizzola et al.'s simulations show AIC and BIC never recovering the true rank in this regime."
+   },
+   {
+    "name": "Independent idiosyncratic noise",
+    "why": "A diagonal $\\Sigma$ sends all cross-gene correlation through the $k$ factors. Correlated technical noise (batch, sequencing depth) then demands extra factors unless covariates enter the mean, as cosin does with library-size and quality-control terms."
+   },
+   {
+    "name": "Unstructured loadings",
+    "why": "An exchangeable prior on $\\Lambda$ says nothing about which genes share a program. Pathway-structured priors bias the fit toward biologically coherent programs; without them, interpretability is left to post-hoc choices the likelihood cannot adjudicate."
+   },
+   {
+    "name": "Identifiability ignored",
+    "why": "Rotation and scale freedom mean posterior means of $\\Lambda$ and $\\eta$ can be meaningless. Any point estimate needs an alignment procedure or an identifiability-restoring constraint."
+   }
+  ],
+  "tools": [
+   {
+    "name": "GLM-PCA (Townes et al. 2019, as characterized by Canale et al. 2026)",
+    "how": "Exponential-family dimension reduction for scRNA-seq counts, treated as a state-of-the-art baseline in the cosin comparison.",
+    "breaks": "It has no internal way to infer the number of components, which must be fixed beforehand — a disadvantage when the right rank depends on the noise model."
+   },
+   {
+    "name": "scNBMF (Sun et al. 2019)",
+    "how": "Negative Binomial matrix factorization optimized with Adam on TensorFlow, motivated by the count nature of the data and by the finding that most scRNA-seq datasets show little technical zero inflation; reported 10–100× faster than pCMF and ZINB-WaVE on three public datasets.",
+    "breaks": "The factorization itself does not remove the unwanted variation (batch, cell cycle) the authors list as a challenge, and a single mean–variance law per entry may not fit every dataset."
+   },
+   {
+    "name": "SigMoS with NB-N-NMF (Pelizzola et al. 2023)",
+    "how": "Negative Binomial NMF with patient-specific dispersion, plus a cross-validation-based rank selector: training-set signatures times full-fit exposures score held-out patients.",
+    "breaks": "The KL cost favours the Poisson model, so cost values cannot be compared across distributions; the distributional choice rests on residual analysis. The procedure also assumes signatures are robust to patient resampling."
+   },
+   {
+    "name": "cosin (Canale et al. 2026)",
+    "how": "Bayesian infinite factor model for counts: rounding link, covariates in the mean, stick-breaking plus pathway-structured shrinkage priors, adaptive Gibbs inference.",
+    "breaks": "MCMC does not scale to millions of cells, and point estimates need permutation alignment of rank-one contributions because $\\Lambda$ and $\\eta$ are rotationally non-identifiable."
+   }
+  ],
+  "design": "Model the counts you have, not a transform of them: pick an exponential-family likelihood whose variance function matches the data, and check it by plotting residuals against the mean with ±2σ bands from the assumed variance (this is how Pelizzola et al. ruled the Poisson out). Put biological knowledge in the prior on the loadings — pathway membership, non-negativity for parts, sparsity for programs touching few genes — and put nuisance structure (library size, gene length, batch) in the mean or the dispersion, as cosin does with cell covariates and gene meta-covariates. Select the rank by held-out prediction on masked entries or held-out units rather than by AIC/BIC when you suspect misspecification. To know a choice helped: held-out MAE or log-likelihood against Gaussian-PCA and GLM-PCA baselines, recovery of withheld labels (cell lines, donors), and residual quantiles matching the assumed distribution."
+ },
+ "ideas": [
+  {
+   "title": "Variational EM for pathway-structured count factor models",
+   "idea": "cosin's structured increasing shrinkage with pathway meta-covariates is fit by adaptive Gibbs, which limits scale. Re-derive the same model under variational EM or stochastic gradients — keep the bound structure, use an analytic or mean-field $q$ over $\\eta$, and retain the pathway-linked local shrinkage.",
+   "test": "On the same 199-by-949 lung adenocarcinoma subset, compare held-out MAE and the recovered rank-one contributions against cosin's Gibbs posterior and GLM-PCA, then measure runtime per factor on a 10⁵-cell dataset.",
+   "risk": "Mean-field $q$ can over-shrink small pathway-specific factors, and the increasing off-probabilities are awkward to fit variationally; if held-out error degrades much relative to Gibbs, the approximation rather than the prior is at fault."
+  },
+  {
+   "title": "Cross-validated rank selection for single-cell factor models",
+   "idea": "Port SigMoS's logic to scRNA-seq: hold out cells (or a mask of entries), fit programs on the training set, score held-out counts under a Negative Binomial likelihood, and pick the rank by median held-out cost — aiming for a rank selector robust to noise misspecification.",
+   "test": "Simulate count matrices with known $k$ under Poisson and Negative Binomial noise at several overdispersion levels, and compare against AIC, BIC and elbow-style selection; then check whether the chosen $k$ is stable across two real scRNA-seq datasets.",
+   "risk": "Held-out count likelihood can still favour large $k$ when noise is heavy-tailed, and masking single entries breaks the factor-score coupling between train and test in ways the patient-level split does not."
+  },
+  {
+   "title": "Donor-level dispersion inside scRNA-seq factor models",
+   "idea": "NB-N-NMF carries one dispersion per patient. Build a scRNA-seq factor model with donor-specific or cell-type-specific dispersion in the likelihood, and test whether heteroskedastic donors change the inferred number of gene programs.",
+   "test": "On a multi-donor scRNA-seq dataset, compare residual quantile plots and held-out MAE for shared-dispersion versus donor-specific Negative Binomial factor models, and check whether the selected rank shifts between them.",
+   "risk": "Dispersion is confounded with sequencing depth and with cell-type composition per donor; too many free dispersion parameters over 10⁵ cells will overfit unless they are shrunken hierarchically."
+  }
+ ],
+ "recap": [
+  "Clustering, factor analysis, NMF, topic models and ICA share one template — a few hidden variables plus independent noise — and differ only in the prior on the hidden variables and the likelihood of the data.",
+  "EM alternates tightening a lower bound (setting the hidden-variable posterior) with raising it over the parameters; the log-likelihood never decreases, and under regularity conditions the iterations converge to a stationary point, which may be a local maximum but is not guaranteed to be one.",
+  "The noise model fixes the variance structure, and a misspecified one shows up as phantom components: a Poisson fit to overdispersed counts inflates the inferred rank.",
+  "Rotation is unidentifiable in Gaussian factor models, and rescaling loadings while inversely rescaling scores changes the marginal unless the score prior moves too; non-negativity and sparsity priors can reduce ambiguity and encourage interpretable parts, but uniqueness requires additional conditions, and scale and permutation are the trivial ambiguities that remain in identifiable cases."
+ ],
+ "quiz": [
+  {
+   "kind": "recall",
+   "prompt": "What does the M-step of EM guarantee about the log-likelihood?",
+   "choices": [
+    "It never decreases; the bound touches the old log-likelihood value",
+    "It reaches the global optimum whenever the model is correctly specified",
+    "It maximizes the posterior distribution over the hidden variables",
+    "It drives the KL divergence between prior and posterior to zero"
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Correct: with $q$ fixed at the old posterior, the bound equals the old log-likelihood, so raising the bound raises the log-likelihood.",
+    "EM is monotone but has no global guarantee; it stops at a stationary point.",
+    "The M-step optimizes parameters; the posterior over hidden variables belongs to the E-step.",
+    "The E-step, not the M-step, drives the KL to the posterior down to zero."
+   ],
+   "explanation": "The monotonicity proof is exactly that the bound touches the log-likelihood after the E-step, so raising the bound from there cannot lower the target."
+  },
+  {
+   "kind": "apply",
+   "prompt": "You replace the Gaussian likelihood of a factor model with a Negative Binomial likelihood for counts. What must change in fitting with EM?",
+   "choices": [
+    "The posterior is not conjugate; variational, MM or gradient steps take over",
+    "Only the M-step changes, since the E-step posterior depends only on the prior",
+    "Nothing changes, because EM never uses the likelihood explicitly",
+    "EM stops being monotone for non-Gaussian likelihoods"
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Correct: count likelihoods give no conjugate posterior for $\\eta$, so exact E-steps are unavailable and the bound is optimized by other means while staying valid.",
+    "The posterior $p(\\eta\\mid x)$ depends on the likelihood, not just the prior.",
+    "The likelihood defines the second term of the bound; EM is built on it.",
+    "Monotonicity comes from the bound structure and holds for any likelihood."
+   ],
+   "explanation": "Changing the likelihood changes the posterior over the hidden variables and hence the E-step; the bound logic itself is untouched."
+  },
+  {
+   "kind": "transfer",
+   "prompt": "A cells-by-peaks single-cell ATAC-seq matrix holds binary accessibility values. Which specification follows the lesson's template?",
+   "choices": [
+    "A Bernoulli likelihood with a logistic-linked mean and sparse loadings",
+    "A Gaussian likelihood on standardized accessibility values with diagonal noise",
+    "A Poisson likelihood with mean equal to the product of non-negative matrices",
+    "A multinomial likelihood with each cell's peaks drawn from a Dirichlet prior"
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Correct: binary outcomes call for a Bernoulli likelihood with a link; the rest of the template — loadings, scores, prior, EM — stays.",
+    "Standardization cannot make a 0/1 variable Gaussian; the generative process would not produce binary data.",
+    "Poisson models unbounded counts, not 0/1 entries.",
+    "A topic model treats a unit as a composition over a vocabulary that sums to one; peaks are individually binary, not compositional."
+   ],
+   "explanation": "The template is likelihood-agnostic; the measurement process (binary accessibility) selects the Bernoulli likelihood with a link function."
+  },
+  {
+   "kind": "recall",
+   "prompt": "In the Negative Binomial with mean $\\mu$ and dispersion $\\alpha$, what happens as $\\alpha$ grows without bound?",
+   "choices": [
+    "The variance approaches the mean and the model becomes Poisson",
+    "The variance grows without bound and the fit destabilizes",
+    "The mean shrinks toward zero, leaving only noise",
+    "The model becomes Gaussian with variance $\\alpha$"
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Correct: $\\mathrm{Var}=\\mu(1+\\mu/\\alpha)$ tends to $\\mu$ as $\\alpha\\to\\infty$, recovering the Poisson.",
+    "Larger $\\alpha$ shrinks the excess variance term toward zero; the opposite direction destabilizes.",
+    "The mean $\\mu$ is a separate parameter and does not move with $\\alpha$.",
+    "The Negative Binomial stays a discrete count distribution for all finite and infinite $\\alpha$."
+   ],
+   "explanation": "The dispersion parameter interpolates between Poisson (large $\\alpha$) and strongly overdispersed counts (small $\\alpha$)."
+  }
+ ],
+ "reviewItems": [
+  {
+   "kind": "recall",
+   "difficulty": 1,
+   "prompt": "Write the linear factor model for one observation and say what each symbol is, plus what a diagonal noise covariance buys.",
+   "answer": "$x=\\Lambda\\eta+\\varepsilon$: $\\eta$ is the $k$-vector of hidden program activities for the observation, $\\Lambda$ the $p\\times k$ loadings mapping programs to genes, $\\varepsilon$ zero-mean idiosyncratic noise. A diagonal $\\Sigma$ keeps all cross-gene covariance in $\\Lambda\\Lambda^\\top$, and the factor form is parsimonious against a free covariance of $p(p+1)/2$ entries only when $k$ is sufficiently small relative to $p$ — at $k=p$ the cost $pk+p$ already exceeds it.",
+   "explanation": "The factor form trades $p(p+1)/2$ covariance entries for $pk+p$ parameters, a saving only for small $k$; the diagonal noise is what forces all cross-gene covariance through the factors.",
+   "id": "ml-130:r1"
+  },
+  {
+   "kind": "recall",
+   "difficulty": 2,
+   "prompt": "Which step makes EM's lower bound touch the log-likelihood?",
+   "choices": [
+    "The E-step, which sets $q$ to the posterior",
+    "The M-step, by maximizing over the parameters",
+    "A good initialization of the parameters",
+    "None; the bound always leaves a gap"
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Correct: the gap is $\\mathrm{KL}(q\\,\\|\\,p(h\\mid x,\\theta))$, which vanishes when $q$ equals the posterior.",
+    "The M-step raises the bound but does not close the gap between bound and target at the current parameters.",
+    "Initialization affects which local optimum you reach, not the bound's tightness.",
+    "At the E-step optimum the gap is exactly zero."
+   ],
+   "explanation": "The identity $\\log p(x\\mid\\theta)-\\mathcal F(q,\\theta)=\\mathrm{KL}(q\\,\\|\\,p(h\\mid x,\\theta))$ locates the touching point in the E-step.",
+   "id": "ml-130:r2"
+  },
+  {
+   "kind": "apply",
+   "difficulty": 2,
+   "prompt": "Your Poisson factor model's residuals on scRNA-seq counts grow faster than the mean. Which single assumption do you change, and what variance function results?",
+   "answer": "Replace the Poisson likelihood with a Negative Binomial, adding a dispersion parameter $\\alpha$, so $\\mathrm{Var}=\\mu(1+\\mu/\\alpha)$ instead of $\\mu$. Refit and check the residual quantiles against the new ±2σ bands; expect the inferred number of programs to drop if the Poisson was inflating it.",
+   "explanation": "Residual spread growing with the mean signals overdispersion; the Negative Binomial adds one parameter that lets the variance exceed the mean, and correcting the misspecification stops phantom programs from absorbing the excess variance.",
+   "id": "ml-130:r3"
+  },
+  {
+   "kind": "critique",
+   "difficulty": 3,
+   "prompt": "A paper reports that BIC selected 9 mutational signatures and concludes the tumor type has 9 active mutational processes. Give the strongest critique from this lesson.",
+   "answer": "The BIC likelihood came from a Poisson NMF, and Pelizzola et al.'s simulations show that with overdispersed counts and a Poisson likelihood, AIC and BIC never recovered the true rank and overestimated it, because extra signatures absorb variance the Poisson model cannot own. Check the residuals against the assumed variance function and refit with a Negative Binomial before believing 9.",
+   "explanation": "Poisson-likelihood BIC on overdispersed counts systematically overestimates the rank, so the number 9 is evidence about the noise model as much as about the biology; residual checks and a refit come first.",
+   "id": "ml-130:r4"
+  },
+  {
+   "kind": "transfer",
+   "difficulty": 3,
+   "prompt": "Design a count-aware factor model for a multi-donor scRNA-seq matrix where you want donor batch regressed out. Name the likelihood, one prior choice, and where batch enters.",
+   "answer": "A Negative Binomial (or Poisson) likelihood for the counts, with the mean structured as a log-linear term: covariate effects plus $\\Lambda\\eta$, where donor and library-size covariates enter as regression terms in the mean, as cosin does with cell covariates. Choose a sparsity or pathway-informed prior on $\\Lambda$, optionally with donor-specific dispersion. Verify with residuals and held-out prediction that donor structure has left the factors.",
+   "explanation": "The template splits cleanly: the likelihood matches the measurement, nuisance covariates enter the mean, and priors shape the loadings; keeping batch out of the factors is a mean-structure job, not a post-hoc cleaning job.",
+   "id": "ml-130:r5"
+  },
+  {
+   "kind": "diagnose",
+   "difficulty": 2,
+   "prompt": "Monte Carlo posterior means of your loadings matrix $\\Lambda$ from a Gibbs sampler look like noise near zero, though individual draws look structured. Diagnose.",
+   "choices": [
+    "Rotation ambiguity: the draws alternate between alignments",
+    "The noise variance $\\Sigma$ is estimated too small overall",
+    "The chain has not yet burned in, so early draws dominate",
+    "The model has too few factors to capture the real structure"
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Correct: $\\Lambda$ and $\\eta$ are identified only up to orthogonal rotations, so averaging differently aligned draws gives values near zero; average the rank-one contributions instead, as Canale et al. do.",
+    "Too-small noise would not average structured draws toward zero.",
+    "Poor burn-in produces drifting means, not a systematic collapse of two separately structured matrices.",
+    "Too few factors would bias the draws themselves, not average them away."
+   ],
+   "explanation": "This is exactly the failure Canale et al. (2026) describe for posterior means of $\\Lambda$ and $\\eta$, and their permutation-matched averaging of $C_h$ is the remedy.",
+   "id": "ml-130:r6"
+  }
+ ],
+ "glossary": [
+  {
+   "term": "latent variable",
+   "definition": "A hidden quantity the model assumes generated the data, such as a cluster label or a factor score. Inference recovers its posterior distribution from the observed counts."
+  },
+  {
+   "term": "loadings ($\\Lambda$)",
+   "definition": "The $p\\times k$ matrix mapping each hidden program to its effect on each gene. Columns are the programs."
+  },
+  {
+   "term": "factor scores ($\\eta$)",
+   "definition": "The per-cell values of the hidden programs; how strongly cell $i$ uses program $h$."
+  },
+  {
+   "term": "EM algorithm",
+   "definition": "An iterative fit for hidden-variable models: set the hidden-variable posterior to tighten a lower bound on the log-likelihood, then raise the bound over the parameters. The log-likelihood never decreases."
+  },
+  {
+   "term": "overdispersion",
+   "definition": "Variance larger than the mean of a count model such as the Poisson allows; the standard symptom is residuals that grow with the mean."
+  },
+  {
+   "term": "negative binomial",
+   "definition": "A Gamma–Poisson mixture for counts with variance $\\mu(1+\\mu/\\alpha)$; as $\\alpha$ grows the model becomes Poisson."
+  },
+  {
+   "term": "rotation ambiguity",
+   "definition": "In Gaussian factor models, any orthogonal rotation of loadings and scores leaves the data distribution unchanged, so directions are unidentifiable from the likelihood alone."
+  },
+  {
+   "term": "gene program",
+   "definition": "A set of genes whose expression covaries across cells, modeled as one loading column with the matching factor score as its activity."
+  },
+  {
+   "term": "mutational signature",
+   "definition": "A probability vector over mutation types characterizing a mutational process; the columns of the $H$ matrix in mutational-count NMF."
+  },
+  {
+   "term": "stick-breaking shrinkage",
+   "definition": "A prior construction in which each factor's probability of being switched off grows with its index, so earlier factors are likely active and the prior expected number of active factors is controlled by one parameter."
+  }
+ ],
+ "sources": [
+  {
+   "id": "canale2026",
+   "title": "Canale et al. (2026) Structured factorization for single-cell gene expression data. arXiv:2305.11669",
+   "url": "https://arxiv.org/abs/2305.11669",
+   "locator": "cosin model, rounding link, pathway-structured shrinkage, rotation non-identifiability and the rank-one fix, lung adenocarcinoma application and GLM-PCA comparison",
+   "role": "landmark"
+  },
+  {
+   "id": "pelizzola2023",
+   "title": "Pelizzola et al. (2023) Model selection and robust inference of mutational signatures using Negative Binomial non-negative matrix factorization. arXiv:2206.03257",
+   "url": "https://arxiv.org/abs/2206.03257",
+   "locator": "Poisson vs Negative Binomial NMF, KL equivalence with Lee–Seung, patient-specific dispersion, SigMoS cross-validation and simulation results on rank selection",
+   "role": "landmark"
+  },
+  {
+   "id": "sun2019",
+   "title": "Sun et al. (2019) A fast and efficient count-based matrix factorization method for detecting cell types from single-cell RNAseq data. BMC systems biology",
+   "url": "https://doi.org/10.1186/s12918-019-0699-6",
+   "locator": "scNBMF: Negative Binomial factor model for scRNA-seq, motivation against zero-inflated models, speed comparison with pCMF and ZINB-WaVE",
+   "role": "resource"
+  }
+ ],
+ "meta": {
+  "created": "2026-12-30",
+  "models": {
+   "sources": "opencode/glm-5.3-flash",
+   "draft": "opencode/glm-5.3-flash",
+   "review": "opencode/gpt-6-luna",
+   "revise": "opencode/glm-5.3",
+   "format": "opencode/glm-5.3",
+   "settled": "opencode/qwen4-max"
+  },
+  "usage": {
+   "requests": 9,
+   "in": 93064,
+   "out": 53951,
+   "usd": 0,
+   "allowance": 0.1149
+  },
+  "evidence": [
+   {
+    "id": "canale2026",
+    "use": "full text",
+    "licence": "cc by"
+   },
+   {
+    "id": "pelizzola2023",
+    "use": "full text",
+    "licence": "cc by"
+   },
+   {
+    "id": "sun2019",
+    "use": "full text",
+    "licence": "cc by"
+   }
+  ],
+  "review": {
+   "model": "opencode/gpt-6-luna",
+   "verdict": "revise",
+   "summary": "The lesson has errors in its parameter-count claim, NMF update code, factor-scale interpretation, convergence guarantee, and identifiability claim.",
+   "comments": [
+    {
+     "where": [
+      "sections[0].blocks[1]",
+      "reviewItems[0]"
+     ],
+     "comment": "The stated parameter counts do not imply that every factor model with $k\\le p$ is parsimonious: at $k=p$, the lesson’s own count $pk+p$ exceeds $p(p+1)/2$.",
+     "fix": "Say that the factor form is parsimonious only when $k$ is sufficiently small relative to $p$; $k\\le p$ alone is not enough."
+    },
+    {
+     "where": [
+      "sections[1].blocks[4]"
+     ],
+     "comment": "The code computes $R=X/(WH)$ before updating $W$, then reuses that stale ratio for the $H$ update, so the latter is not the standard KL-NMF majorize–minimize update. Also, normalizing rows of $H$ without compensating in $W$ changes $WH$, rather than merely removing its scale ambiguity.",
+     "fix": "Recompute $R$ after the $W$ update and, when dividing each row of $H$ by its sum, multiply the matching column of $W$ by that sum."
+    },
+    {
+     "where": [
+      "sections[3].blocks[1]",
+      "recap[3]"
+     ],
+     "comment": "The keyed answer that rescaling a Gaussian factor loading and inversely rescaling its score leaves the distribution over new $x$ unchanged is wrong when scores have the standard Gaussian prior implied by the covariance formula: the conditional product is unchanged, but the score prior and marginal covariance are not. Scale ambiguity applies to factorizations such as NMF, not automatically to Gaussian factor analysis.",
+     "fix": "Distinguish conditional predictor invariance from marginal-distribution invariance; rescaling preserves the latter only if the score prior is transformed too, or if its scale is free."
+    },
+    {
+     "where": [
+      "sections[1].blocks[2]",
+      "sections[1].blocks[4]"
+     ],
+     "comment": "A stationary point is not necessarily a local optimum, so the lesson overstates what EM (and the code note’s MM analogy) can converge to. Monotonicity does not guarantee convergence to a local maximum.",
+     "fix": "Say that, under suitable regularity conditions, EM converges to a stationary point, which may be a local maximum but is not guaranteed to be one or global."
+    },
+    {
+     "where": [
+      "sections[3].blocks[2]",
+      "recap[3]"
+     ],
+     "comment": "Non-negativity or a sparsity prior does not by itself guarantee NMF identifiability, and nontrivial factorizations beyond scale and permutation can exist. The claim that these constraints make programs identifiable is too categorical.",
+     "fix": "Say that these constraints can reduce ambiguity and encourage interpretable parts, but uniqueness requires additional conditions; scale and permutation are only the unavoidable trivial ambiguities in identifiable cases."
+    }
+   ]
+  },
+  "warnings": [
+   "the text says \"guarantee\": is it literally true?"
+  ]
+ }
+}
