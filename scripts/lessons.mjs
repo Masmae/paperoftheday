@@ -6,9 +6,9 @@
 //              and their text fetched (lib/evidence.mjs); without two full texts nothing is written
 //   draft      the whole lesson, written from those sources to the writing guide (lib/style.mjs)
 //   review     a model of another company reads all of it once, only for real errors (lib/review.mjs)
-//   revise     a small model corrects them and any failed format checks, once
+//   revise     another model corrects them and any failed format checks, once
 //   format     only if the format still fails: a small repair of just those pieces, twice at most
-//   settled    only after an error: one small request, whether the revision settled it
+//   settled    only after an error: a quick model says whether the revision settled it
 //
 // Held, not published, when the review rejects it, an error isn't settled or the format is
 // invalid. A run stops before the provider's limits (lib/pace.mjs), a lesson's own limit
@@ -52,7 +52,7 @@ const REDO = arg("--redo", null);
 const DRY = args.includes("--dry-run");
 
 const PROVIDER = provider();
-const WRITERS = PROVIDER.writers, HELPERS = PROVIDER.helpers, REVIEWERS = PROVIDER.reviewers;
+const { writers: WRITERS, reviewers: REVIEWERS, correctors: CORRECTORS, confirmers: CONFIRMERS, helpers: HELPERS } = PROVIDER;
 // No new stage starts after this many minutes, so the run's work is committed before the job's own limit.
 const STOP_AT = Date.now() + Number(process.env.WRITE_MINUTES || 280) * 60_000;
 const MAX_ATTEMPTS = 3;
@@ -303,14 +303,14 @@ async function reviewAndRevise(spec, w, content, evidence, prev, note = "") {
   const reviewed = C;
   for (const [name, list] of [["revise", comments], ["format", []], ["format2", []]]) {
     if (!list.length && !p.errors.length) continue;
-    const r = await stage(w, name, () => small(spec)(name, revisePrompt(spec, contentOf(C), list, p.errors)));
+    const r = await stage(w, name, () => small(spec, CORRECTORS)(name, revisePrompt(spec, contentOf(C), list, p.errors)));
     const patched = applyPatches(contentOf(C), r.out.changes);
     if (patched.missing.length) console.warn(`    ${name}: no such piece: ${patched.missing.join(", ")}`);
     ({ C, p } = build(patched.C));
   }
   if (p.errors.length) return { C, p, review, why: `${p.errors.length} format problems: ${p.errors.slice(0, 6).join("; ")}` };
   if (comments.length) {
-    const s = await stage(w, "settled", () => small(spec)("settled", settledPrompt(reviewed, C, comments)));
+    const s = await stage(w, "settled", () => small(spec, CONFIRMERS)("settled", settledPrompt(reviewed, C, comments)));
     const open = unsettled(s.out, comments);
     if (open.length) return { C, p, review, why: `an error isn't settled: ${open.map((c) => c.comment).join("; ").slice(0, 400)}` };
   }
