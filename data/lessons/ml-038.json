@@ -2,20 +2,47 @@
  "schema": 2,
  "kind": "chapter",
  "id": "ml-038",
- "version": 1,
+ "version": 2,
  "track": "ml",
  "unit": "ml-u08",
  "title": "Normalizing Flows",
  "minutes": 15,
- "question": "How can a deep generative model report exact likelihoods, what architectural price does it pay for that, and when is the price worth paying for biological data?",
- "hook": "Ask a deep generative model for the probability of one cell's expression profile. A VAE hands you a lower bound; a GAN has no density to give; a diffusion model bounds a related quantity. One family hands you an exact number: the normalizing flow. Its training loss is the true average negative log-likelihood of your data, with no variational gap and no adversary, and afterwards the density of any point costs one pass through the network. That exactness is what you want when the density itself is the product: flagging rare cell states, reweighting samples, or acting as a rich prior inside another model. The price is architectural. Every layer needs a tractable inverse and a Jacobian determinant that is cheap to compute; the two directions need not cost the same, as later sections show.",
+ "question": "How can a deep generative model give you both a sample and its exact probability, and what does that exactness cost?",
+ "hook": "Most generative models make you choose what to give up. The VAE gives you a bound on the likelihood, not the likelihood. The GAN gives you samples and no density at all. The energy-based model gives you a density up to a constant you cannot compute. Normalizing flows refuse this menu. Draw noise from a Gaussian, push it through an invertible network, and you get a sample and its exact probability in the same forward pass: no bound, no discriminator, no Markov chain. The trick predates deep learning — the Box-Muller transform that turns uniform noise into Gaussians is a normalizing flow with zero parameters. The modern problem is how to hand this property to a deep network without strangling it, and the answer shapes how these models are built.",
  "sections": [
   {
-   "heading": "The map carries the density with it",
+   "heading": "One equation, and a flow with no parameters",
    "blocks": [
     {
      "type": "text",
-     "text": "The oldest normalizing flow predates neural networks. To draw Gaussian variables, Box and Muller drew two uniforms $U_1, U_2$ and applied an invertible change of coordinates, $Z_1 = \\sqrt{-2\\ln U_1}\\cos(2\\pi U_2)$ and $Z_2 = \\sqrt{-2\\ln U_1}\\sin(2\\pi U_2)$. The output is Gaussian, and because the map inverts on paper, you can compute the output density by hand. The lattice-field-theory tutorial of Albergo et al. (2021) opens with exactly this example, and it contains the whole idea: sample something easy, push it through an invertible differentiable map, and the density comes along for the ride.\n\nThe general rule follows from volume. Let $f$ be invertible and differentiable, $z \\sim r$ a simple prior density, and $x = f(z)$. Wherever $f$ stretches local volume by a factor $J$, the probability that occupied one unit of $z$-space now occupies $J$ units of $x$-space, so the density thins by $1/J$:\n\n$$q(x) \\;=\\; r\\big(f^{-1}(x)\\big)\\;\\Big|\\det \\tfrac{\\partial f}{\\partial z}\\big(f^{-1}(x)\\big)\\Big|^{-1}$$\n\nComposition is free: stack $K$ invertible maps and the determinants multiply, so in logs the layer contributions simply add. The design problem is now on the table. You want $f$ expressive, exactly invertible, and with a determinant you can compute — three demands that fight each other, because a generic $D \\times D$ determinant costs $O(D^3)$ and a generic deep network has no inverse at all.\n\nTraining is maximum likelihood, and it is exact. For data points $y^I$, the flow family lets you write\n\n$$\\log p(\\mathcal{D}\\mid\\theta) \\;=\\; \\sum_{I=1}^{N}\\Big[\\log r\\big(f_\\theta^{-1}(y^I)\\big) \\;+\\; \\log\\big|\\det \\mathrm{J}_{f_\\theta^{-1}}(y^I)\\big|\\Big]$$\n\nand maximize it directly. This is the objective a VAE can only bound. Flow jargon names the two directions (Coccaro et al. 2024): base-to-data is the generative direction, data-to-base is the normalizing direction, so called because the base is usually a Gaussian.\n\nThere is a second way to train, and it matters whenever you know the target only up to a constant. In lattice field theory the target is $p(\\phi) \\propto e^{-S[\\phi]}$ with an intractable normalizer $Z$, so $\\log p$ on data points is unavailable. Albergo et al. (2021) train instead on the reverse KL, estimated entirely from the model's own samples:\n\n$$\\widehat{D}_{KL}(q\\,\\|\\,p) \\;=\\; \\frac{1}{N}\\sum_{i=1}^{N}\\Big[\\log q(\\phi_i) - \\log p(\\phi_i)\\Big], \\qquad \\phi_i \\sim q$$\n\nThe unknown constant cancels, and no samples from $p$ are needed. Two caveats travel with this trick: the loss is only known up to a shift, so its absolute value tells you nothing about fit quality, and the direction of the KL changes what the optimum looks like. Hold that second caveat until the last section."
+     "text": "Start with the classical trick. Draw two independent uniforms, $U_1 = 0.5$ and $U_2 = 0.25$, both from unif(0,1). Apply the Box-Muller transform:\n\n$$Z_1 = \\sqrt{-2\\ln U_1}\\,\\cos(2\\pi U_2), \\qquad Z_2 = \\sqrt{-2\\ln U_1}\\,\\sin(2\\pi U_2).$$\n\nWith our numbers, $\\sqrt{-2\\ln 0.5} \\approx 1.177$ and $2\\pi \\cdot 0.25 = \\pi/2$, so $Z_1 = 1.177 \\cdot \\cos(\\pi/2) = 0$ and $Z_2 = 1.177 \\cdot \\sin(\\pi/2) \\approx 1.177$. The point $(0, 1.177)$ is now a sample from a standard 2D Gaussian. One deterministic map turned a uniform square into a Gaussian cloud."
+    },
+    {
+     "type": "text",
+     "text": "Now the question that defines the field: what is the density at the output? The map is invertible and differentiable, and densities transform by a change of variables:\n\n$$q(x) \\;=\\; r(z)\\,\\left|\\det \\frac{\\partial f}{\\partial z}\\right|^{-1}, \\qquad z = f^{-1}(x),$$\n\nwhere $r$ is the prior density (here flat 1 on the unit square) and $f$ the map. The determinant is a volume factor: if the flow stretches a small patch of input space to four times its area, the mass in that patch spreads over four times the volume, so the density is divided by four. For Box-Muller the Jacobian factor works out to $2\\pi/U_1$, so with $U_1 = 0.5$ we get $q = 1/(4\\pi) \\approx 0.0796$. The Gaussian formula agrees: $\\frac{1}{2\\pi}e^{-(0^2+1.177^2)/2} = \\frac{1}{4\\pi}$. The two routes agree exactly, and that is the entire promise of the method."
+    },
+    {
+     "type": "check",
+     "kind": "concept",
+     "prompt": "A flow locally stretches volume by a factor of 4 around some point, and the prior density there is 0.2. What is the model density at the image of that point?",
+     "choices": [
+      "0.8, because the flow concentrates mass",
+      "0.05, because the same mass is spread over more volume",
+      "0.2, because invertible maps preserve density",
+      "It cannot be computed without knowing the network's parameters"
+     ],
+     "answer": 1,
+     "feedbackByChoice": [
+      "This reverses the direction of the effect: stretching spreads mass, it does not gather it.",
+      "Correct: density is prior density divided by the volume factor, 0.2/4 = 0.05.",
+      "Invertibility preserves probability mass, not density; density changes by the inverse Jacobian factor.",
+      "You do need the Jacobian, but the question gives it: the volume factor of 4 is exactly that determinant."
+     ],
+     "misconception": "Confusing preservation of probability mass with preservation of density."
+    },
+    {
+     "type": "text",
+     "text": "Generalize and you have the definition. A *normalizing flow* is an invertible, differentiable map $f$ from a simple prior $r(z)$ (usually a standard Gaussian) to the data space. Sampling means drawing $z$ and computing $x = f(z)$. Density evaluation means computing $z = f^{-1}(x)$ and reading off the formula above. Both are exact. Nothing here is learned yet — Box-Muller needed no parameters because we already knew the target. Learning enters when we parametrize $f$ by a network and fit it to data by maximum likelihood: pick $\\theta$ to maximize $\\sum_i \\log q_\\theta(x_i)$, which the change of variables makes fully computable.\n\nOne requirement does all the work and is easy to miss: the determinant must be *cheap*. A general $D \\times D$ determinant costs $O(D^3)$, which kills the method at realistic dimensions. Every successful flow architecture is a scheme for making this determinant trivial — and the universal scheme is to make the Jacobian triangular, because a triangular determinant is just the product of its diagonal entries, costing $O(D)$."
     },
     {
      "type": "diagram",
@@ -23,479 +50,429 @@
      "data": {
       "steps": [
        {
-        "label": "Draw z from base",
-        "detail": "Sample the prior, typically a standard Gaussian, which is cheap and has known density."
+        "label": "Sample prior",
+        "detail": "Draw z from a simple density r(z), e.g. a standard Gaussian."
        },
        {
-        "label": "Push through layers",
-        "detail": "Each invertible layer transforms part of z and contributes an additive log-Jacobian term."
+        "label": "Coupling layer 1",
+        "detail": "Freeze one masked part, transform the rest with a network-parameterized bijection; add its log-determinant."
        },
        {
-        "label": "Sample plus density",
-        "detail": "The output x is a sample, and the accumulated log-terms give its exact log density."
+        "label": "Coupling layer 2",
+        "detail": "Same with the complementary mask, so previously frozen coordinates get moved."
        },
        {
-        "label": "Invert for likelihood",
-        "detail": "Running the chain backwards maps any data point to the base, where its density is known."
+        "label": "More layers",
+        "detail": "Stack and alternate masks; log-determinants add along the way."
+       },
+       {
+        "label": "Sample + density",
+        "detail": "Output x is the sample; log r(z) minus the summed log-determinants is the exact log density."
        }
       ]
      },
-     "caption": "One invertible chain serves both directions: base to data for sampling, data to base for exact likelihood.",
-     "alt": "A four-step chain: sample the base distribution, apply the flow layers forward to get a sample and its log-Jacobian accumulation, then note that the inverse chain maps data back to the base for exact density evaluation."
+     "caption": "A discrete normalizing flow: compose cheap invertible layers, accumulating log-Jacobians.",
+     "alt": "Chain from prior sample through alternating coupling layers to a final sample, with exact density computed from the prior density and accumulated log-determinants."
     }
    ]
   },
   {
-   "heading": "Freeze half the coordinates, invert the rest by hand",
+   "heading": "Freeze half the coordinates, move the other half",
    "blocks": [
     {
      "type": "text",
-     "text": "The mainstream solution does not make the network invertible. It makes the network irrelevant to inversion. Before reading on, commit to a guess about how that could work."
+     "text": "Here is the design problem. You want the expressive power of an unconstrained deep network inside your invertible map, but a general network is neither invertible nor cheap-determinant. Before reading on, commit to a guess."
     },
     {
      "type": "check",
      "kind": "predict",
-     "prompt": "You need the whole map exactly invertible with a cheap determinant, but you want the transform driven by a deep network that has no known inverse. What design could still give exact invertibility?",
+     "prompt": "You may use one arbitrary, non-invertible neural network inside each layer, and the whole layer must remain exactly invertible with a cheap determinant. Which construction achieves this?",
      "choices": [
-      "Transform half the coordinates by an invertible map whose parameters come from the untouched half",
-      "Restrict the network's weights so the whole network is monotone, guaranteeing an inverse exists",
-      "Train a second network to approximate the inverse of the first and use it when needed",
-      "Accept approximate invertibility and correct the samples afterwards with MCMC"
+      "Make the network itself invertible by constraining its weights",
+      "Let the network parametrize a simple bijection on other coordinates",
+      "Add the network's output to every coordinate and accept an approximate inverse",
+      "Use the network only at training time and remove it when sampling"
      ],
-     "answer": 0,
+     "answer": 1,
      "feedbackByChoice": [
-      "This is the coupling layer. The network is never inverted because the coordinates it reads pass through the layer untouched.",
-      "This is the route taken by monotone-network flows; it works, but the monotonicity constraints cause training instability and parameter bloat, as the transformer-flow paper of Patacchiola et al. (2024) documents.",
-      "A learned inverse breaks exactness: the reported likelihoods would no longer be exact, and inversion errors compound through a deep composition.",
-      "MCMC can repair sample statistics but not the density. You would lose the exact likelihood that is the point of a flow."
+      "This is possible (monotone networks do it) but it constrains every weight and is exactly what we are trying to avoid.",
+      "Correct: this is the coupling layer. Invertibility rests on the simple bijection, never on the network.",
+      "Approximate inverses break the exactness that is the point of the method.",
+      "The network defines the map; removing it changes the distribution entirely."
      ],
-     "misconception": "invertibility must live inside the network itself"
+     "misconception": "Believing the expressive network itself must carry the invertibility."
     },
     {
      "type": "text",
-     "text": "Split the coordinates $x = (x_1, x_2)$, freeze $x_2$, and transform $x_1$ with a map whose parameters come from any network $s, t$ evaluated on $x_2$:\n\n$$x_1' \\;=\\; e^{s(x_2)}\\, x_1 + t(x_2), \\qquad x_2' \\;=\\; x_2$$\n\nThe layer inverts by arithmetic: $x_1 = (x_1' - t(x_2'))\\,e^{-s(x_2')}$. The step that makes this possible is $x_2' = x_2$. Because the conditioner's input survives the layer unchanged, the conditioner can be an arbitrary network with no inverse of its own. Albergo et al. (2021) point out that this is the same trick leapfrog integrators use when they alternately update positions from momenta and momenta from positions.\n\nThe Jacobian is block-triangular: an identity block for the frozen coordinates, and a diagonal $e^{s_k}$ block for the updated ones. The determinant is $\\prod_k e^{s_k}$, so on the log scale it is just $\\sum_k s_k$, computed in $O(D)$. Notice that $t$ has vanished from the likelihood: translations are free, only scales are priced.\n\nOne layer leaves half the coordinates untouched, so you compose layers with alternating masks. For lattice data Albergo et al. (2021) use checkerboard masks of alternating parity, with small convolutional conditioners and circular padding; the padding encodes translation symmetry exactly, so the output distribution has that symmetry by construction rather than by learning. Sixteen such layers, they show, suffice to build local correlations on an $8\\times 8$ lattice from an independent Gaussian prior. For vector data the standard choice is to split halves and shuffle between layers (Coccaro et al. 2024). Depth now has a geometric meaning: information crosses the partition boundary only through the conditioner, so each layer moves influence one step, and the number of layers sets the interaction range.\n\nThe affine coupling layer, the core of RealNVP, is symmetric in cost: because the inverse is again affine in $s$ and $t$, both directions are one parallel pass. Its expressive limit is real. Each updated coordinate receives a monotone affine map, so a single layer can shift and scale a marginal but cannot bend one mode into two. Expressivity must come from stacking, or from replacing the bijector itself."
+     "text": "The construction that works splits the input $x \\in \\mathbb{R}^D$ into two parts, $x_A$ and $x_B$. A *coupling layer* freezes $x_B$ and transforms each coordinate of $x_A$ by a simple bijection $h$ whose parameters come from a network $\\Theta(x_B)$ that sees only the frozen part:\n\n$$y_A = h(x_A;\\,\\Theta(x_B)), \\qquad y_B = x_B.$$\n\nInvertibility now has nothing to do with the network. Since $y_B = x_B$, you know $x_B$ from the output, you can recompute $\\Theta(x_B)$, and you invert only the simple $h$ coordinate by coordinate. The network can be as deep and tangled as you like; it is never inverted and its internal Jacobian never appears."
+    },
+    {
+     "type": "text",
+     "text": "The determinant is equally protected. Ordering coordinates as $(A, B)$, the layer's Jacobian is block triangular: the $B$-block is the identity, and the $A$-block is diagonal because each coordinate of $x_A$ is transformed independently. So\n\n$$\\det J = \\prod_{i \\in A} \\frac{\\partial h_i}{\\partial x_i},$$\n\nand the off-diagonal terms — where the network's messy derivatives live — simply never enter. Concretely, with the affine bijection $h(u) = e^{s}\\,u + t$: take 2D input $(x_1, x_2) = (1.0, 0.5)$, freeze $x_2$, and let the network output $s(x_2) = x_2^2 = 0.25$ and any $t$. Then $x_1' = e^{0.25} \\cdot 1 \\approx 1.284$, $x_2' = 0.5$, and $\\det J = e^{0.25} \\approx 1.284$, so the output density equals the input density divided by 1.284. The translation $t$ never touches the determinant, and the derivative of $s$ with respect to $x_2$ — potentially complicated — never enters, because that entry sits below the diagonal block."
+    },
+    {
+     "type": "text",
+     "text": "One layer leaves the frozen coordinates unchanged, so you stack layers with complementary masks and the log-determinants add. For spatial data, Albergo et al. 2021 use checkerboard masks so each site is conditioned on its immediate neighbours, with small convolutions as the parameter networks — the locality of the mask matches the locality of the correlations you want to build. The composition of invertible maps is invertible, and this is how expressiveness is bought: not by making one layer powerful, but by composing many cheap ones. The code below is a complete affine coupling layer; note what is absent — no constraint anywhere on the network."
     },
     {
      "type": "code",
      "language": "python",
-     "source": "def forward(self, x):\n    x_frozen = self.mask * x\n    x_active = (1 - self.mask) * x\n    s, t = self.net(x_frozen.unsqueeze(1))[:, 0], self.net(x_frozen.unsqueeze(1))[:, 1]\n    fx = (1 - self.mask) * t + x_active * torch.exp(s) + x_frozen\n    logJ = torch.sum((1 - self.mask) * s, dim=tuple(range(1, s.dim())))\n    return fx, logJ",
+     "source": "class AffineCoupling(torch.nn.Module):\n    def __init__(self, net, mask):\n        super().__init__()\n        self.net, self.mask = net, mask   # mask: 0/1 tensor shaped like x\n\n    def forward(self, x):                 # generative direction\n        frozen = self.mask * x\n        s, t = self.net(frozen)           # any network; never inverted\n        fx = frozen + (1 - self.mask) * (torch.exp(s) * x + t)\n        log_det = ((1 - self.mask) * s).sum(dim=tuple(range(1, x.dim())))\n        return fx, log_det",
      "explain": [
-      "The mask selects frozen coordinates; the conditioner sees only those.",
-      "The active coordinates get an affine map whose scale and shift come from the conditioner.",
-      "The log-Jacobian is the sum of scales over active coordinates only."
+      "The mask selects frozen coordinates; the network sees only those.",
+      "exp(s) scales the active coordinates elementwise; t shifts them; both come from the unconstrained network.",
+      "The log-determinant is just the sum of s over active coordinates — the triangular structure in one line.",
+      "In practice s is often clamped, because exp(s) can overflow early in training."
      ],
-     "note": "Simplified from the affine coupling layer in the Albergo et al. (2021) tutorial; it computes the sample and the exact log-Jacobian in one pass."
+     "note": "Generative direction shown; the inverse recomputes s and t from the (unchanged) frozen half and undoes the affine map. RealNVP is a stack of exactly these layers with alternating masks."
     }
    ]
   },
   {
-   "heading": "One coordinate at a time, and the price of direction",
+   "heading": "One coordinate at a time, and which direction is fast",
    "blocks": [
     {
      "type": "text",
-     "text": "Autoregressive flows push the conditioning to its limit. Instead of a two-block partition, coordinate $i$ is transformed conditional on all preceding coordinates. The masked autoregressive flow (MAF) of Papamakarios et al., as described by Coccaro et al. (2024), uses\n\n$$y_i \\;=\\; e^{\\,s_i(y_{1:i-1})}\\, x_i + t_i(y_{1:i-1})$$\n\nThe Jacobian is lower-triangular, its determinant the product of diagonal terms, and a coupling layer is the special case where the conditioner's input mask is one block. The conditioner sees far more context than any coupling layer, which is why autoregressive flows are usually the more accurate family per layer.\n\nExact likelihood now comes with a directional price. MAF's conditioners read already-transformed coordinates $y_{1:i-1}$, so one masked pass evaluates the density of all coordinates in parallel, but sampling must proceed coordinate by coordinate, $D$ sequential passes. The inverse autoregressive flow (IAF) of Kingma et al. mirrors this: conditioners read base coordinates, sampling is parallel, and density evaluation turns sequential. You choose which side of the model must be fast, and the choice is a modelling decision, not an implementation detail.\n\nThe bijector can also be upgraded. Rational-quadratic splines (Durkan et al. 2019) partition $[-B, B]$ into $K$ bins delimited by knots and place a monotone rational-quadratic function in each, with positive derivatives pinned at the knots; monotonicity holds by construction and the inverse comes from solving a quadratic. An affine map can only shift and scale a coordinate's density; a spline can warp a unimodal marginal into several modes. The cost is a boundary: outside $[-B, B]$ the map is the identity."
-    },
-    {
-     "type": "check",
-     "kind": "concept",
-     "prompt": "A spline flow uses $B = 3$ and is the identity outside $[-B, B]$. One cell in your data has a single gene at a standardized value of 20. What log-density does the flow report?",
-     "choices": [
-      "The base density's tail, since the spline is the identity there",
-      "Zero, since splines have no support outside $[-B, B]$",
-      "A quadratic extrapolation of the last bin's shape",
-      "An undefined value, because monotonicity fails outside the bins"
-     ],
-     "answer": 0,
-     "feedbackByChoice": [
-      "Correct: outside the bins the map stops changing, so every tail value is inherited from the prior. Set $B$ to cover your outliers, or the reported likelihood beyond it is fiction.",
-      "Support is all of $\\mathbb{R}$; outside $B$ the map is simply the identity.",
-      "There is no extrapolation. The construction pins the map to the identity outside the binned interval.",
-      "The identity is monotone, so the map stays invertible; the problem is informativeness, not validity."
-     ],
-     "misconception": "the learned transformation, rather than the prior, controls the tails"
+     "text": "A coupling layer conditions a whole block of coordinates on one other block. Push the partition to its finest — one coordinate at a time — and you get an *autoregressive flow*:\n\n$y_1 = x_1$, and $y_i = h(x_i;\\,\\Theta_i(y_1, \\dots, y_{i-1}))$ for $i = 2, \\dots, D$.\n\nThe Jacobian is again triangular, and its determinant is again the product of the diagonal $\\partial h_i / \\partial x_i$. The gain over coupling is conditioning: coordinate $i$'s transform sees *all* earlier coordinates, not just one complementary block. The cost is sequential dependence — unless you are careful about which side the conditioner reads."
     },
     {
      "type": "text",
-     "text": "Conditioning at scale is where the classical designs strain. MADE-style masked networks dedicate separate parameters to each dimension and zero out a large fraction of their weights, so parameter counts grow with dimensionality, and monotone-network flows inherit training instability from their constraints (Patacchiola et al. 2024). Their answer, the T-NAF, treats each dimension as a token in a transformer and enforces autoregression with an attention mask. One parameter set is shared across all dimensions, the heavy network carries no monotonicity constraint, and a single flow replaces the usual stack. On the UCI tabular benchmarks it matches or beats the neural autoregressive flows with roughly an order of magnitude fewer parameters, and with five layers it outperforms all compared methods on HEPMASS while coming second on BSDS300 and GAS. The limitation is the attention cost, quadratic in the number of dimensions."
+     "text": "This side is the trade-off worth internalizing. If the conditioner reads the *already transformed* coordinates $y_{1:i-1}$ (the data side, as in the masked autoregressive flow, MAF), density evaluation on real data is one parallel pass — a masked network computes all $\\Theta_i$ at once — but *sampling* is inherently sequential, $D$ passes, because you need $y_1$ before $\\Theta_2$, and so on. If instead the conditioner reads the *untransformed* coordinates $x_{1:i-1}$ (the base side, as in inverse autoregressive flows, IAF), the roles swap: sampling is one parallel pass and density evaluation is sequential. Either way the likelihood is exact; you are choosing which operation runs fast at inference time. Coupling layers dodge the choice — both directions are one pass — at the price of weaker conditioning per layer.\n\nThe bijection $h$ itself is a second dial. The affine $e^s u + t$ is trivially invertible but limited: with a Gaussian prior, one affine autoregressive layer can only produce fairly restricted dependence structures. Rational-quadratic splines replace it with a monotone piecewise-rational function on a bounded interval, fitted through learned knots, with identity outside — far more flexible per layer, at the cost of more parameters per coordinate and more numerical care."
     },
     {
      "type": "experiment",
-     "title": "Coccaro, Letizia, Reyes-González and Torre (2024): four flow families on multimodal targets",
+     "title": "Coccaro et al. 2024: four flow families stress-tested on multimodal targets",
      "source": "coccaro2024",
-     "question": "How do coupling and autoregressive flows, with affine or spline bijectors, compare when the target is high-dimensional and multimodal?",
-     "design": "The authors trained RealNVP, MAF, coupling spline (C-RQS) and autoregressive spline (A-RQS) flows on correlated mixtures of three Gaussians with dimensionality from 4 to 400, using 100,000 training points and a small hyperparameter scan without fine-tuning. Quality was measured by two-sample tests between held-out target samples and flow samples: a dimension-averaged Kolmogorov-Smirnov statistic, a sliced Wasserstein distance, and the Frobenius norm of the difference between correlation matrices. The null distribution of each statistic came from comparing two target samples, giving calibrated p-values; each configuration was trained ten times to capture training variance.",
-     "result": "The autoregressive spline flow, A-RQS, stood out in both accuracy and training speed. All four families learned the targets in hours on one GPU without fine-tuning, with one exception: the coupling spline flow C-RQS trained slowly, did not always reach good accuracy, and became unstable at large dimensionalities.",
-     "logic": "The result separates two variables that likelihood scores blur. Spline bijectors beat affine ones, and autoregressive conditioning beats coupling, but the combination matters: expressive splines inside a constrained coupling structure are the unstable case. The two-sample design also shows why validation must go beyond negative log-likelihood, since a model can score well on average while missing a mode. What the study leaves open is transfer: the target densities were known exactly, which real data never affords."
+     "question": "How do coupling versus autoregressive flows, with affine versus spline bijections, compare as dimensionality grows?",
+     "design": "The authors trained RealNVP (coupling, affine), MAF (autoregressive, affine), C-RQS (coupling, spline) and A-RQS (autoregressive, spline) on correlated 3-component Gaussian mixtures with dimensionality from 4 to 400, using 100,000 training points. Model quality was judged not by likelihood but by two-sample tests between target-drawn and flow-generated samples: a Kolmogorov-Smirnov statistic averaged over dimensions, a sliced Wasserstein distance, and the Frobenius norm of the difference of correlation matrices, each with uncertainties from repeated trainings.",
+     "result": "All the families except C-RQS generally learned these distributions to reasonable accuracy in hours on a single GPU without heavy tuning. The autoregressive spline flow (A-RQS) was the standout on both accuracy and training speed. The coupling spline flow (C-RQS) was the exception: it trained markedly slower, was not always accurate, and became unstable at the highest dimensionalities. With test samples as large as the training set, the strongest test could still reject the best models at 2-3 sigma — the flows were close to the target, but statistically distinguishable given enough samples.",
+     "logic": "The comparison isolates two architectural axes at once: conditioning structure (coupling versus autoregressive) and bijector expressiveness (affine versus spline). It rules out the hope that any single 'flow' has a fixed capability: the same spline bijector is the best option in an autoregressive conditioner and the fragile one in a coupling conditioner at high dimension. The two-sample statistics were the authors' chosen methodology for assessing generative accuracy against known targets; whether likelihood alone is an adequate quality signal is a caution raised by Bond-Taylor et al. 2021, not a finding of this study."
+    },
+    {
+     "type": "text",
+     "text": "The conditioner itself is the third dial, and recent work treats it as the main seat of capacity. Patacchiola et al. 2024 replace the masked feedforward conditioner with a transformer: each coordinate of the random variable is a token, autoregression is enforced by masking attention, and one set of parameters is shared across all coordinates. Their Transformer Neural Autoregressive Flows match or outperform earlier neural autoregressive flows on standard UCI density-estimation benchmarks while using an order of magnitude fewer parameters and a single flow rather than a deep stack. The bijection they favour is a small monotone network acting as a cumulative distribution function, mapping each coordinate toward a uniform — inverted at sampling time by bisection. The pattern to notice: all the heavy, unconstrained machinery sits in the conditioner; the invertible part stays tiny and hand-checked."
     }
    ]
   },
   {
-   "heading": "What exact likelihood buys, and what it quietly costs",
+   "heading": "When you have no data, only an energy",
    "blocks": [
     {
      "type": "text",
-     "text": "The reverse KL you would use against an unnormalized energy is mode-seeking. Sampling from $q$, the estimator penalizes every place $q$ puts mass that $p$ lacks, through the negative log-target term $-\\log p$, while the $\\log q$ term actually opposes over-concentration, discouraging the model from piling all its mass in one spot. Mass that $p$ has but $q$ misses receives no penalty at all, because the expectation is taken under $q$: no samples land there, so the loss never sees those regions. Albergo et al. (2021) flag this as zero-forcing and as a disadvantage for multimodal targets. Test the expectation on a case you care about."
+     "text": "Everything so far trains on data samples by maximum likelihood, which is forward KL: $D_{KL}(p \\| q)$, expectation under the target. Some targets give you no samples at all — only a density known up to a constant, $p(x) \\propto e^{-S(x)}$, as in lattice field theory, where $S$ is easy to evaluate but the normalizing constant is an intractable integral. Albergo et al. 2021 meet this head-on with one move: switch to the reverse KL,\n\n$$D_{KL}(q \\| p) \\;=\\; \\mathbb{E}_{x \\sim q}\\big[\\log q(x) - \\log p(x)\\big],$$\n\nestimated using samples drawn from the flow itself. The unknown constant shifts the objective by a fixed number and changes no gradient, so training proceeds with no data from the target at all: draw samples from the flow, evaluate the flow's own log density on them, evaluate the unnormalized target, and step. This is the standard route when the target is an energy you can evaluate but not sample.\n\nThe price is behavioural. Reverse KL penalizes heavily any mass $q$ places where $p$ is zero, but it incurs no penalty where $q$ has zero mass, even if $p$ has plenty there — and that asymmetry makes it mode-seeking: a flow can score well while entirely missing modes of the target, because missing modes cost it nothing. The authors flag this for multimodal targets as an open concern. Their remedy for the remaining inexactness is reweighting: with weights $p(x)/q(x)$ you can correct any expectation over flow samples to the exact target, and the effective sample size — how many of your $N$ samples those weights amount to — tells you how much of the correction is signal versus variance. In this role a flow is a variational proposal that MCMC or reweighting then makes exact."
+    }
+   ]
+  },
+  {
+   "heading": "Let the layers become infinitesimal",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Stacking discrete layers suggests a limit: infinitely many infinitesimal transformations. Write the state as a trajectory $z_t$ obeying an ODE $dz/dt = f(z_t, t)$ with a learned velocity field $f$, start at the prior $z_0 \\sim r$ at $t=0$, and integrate to $t=1$ to get a sample. This is a continuous normalizing flow. Its change of variables is the instantaneous version of the determinant rule:\n\n$$\\frac{d \\log q(z_t)}{dt} \\;=\\; -\\operatorname{tr}\\!\\left(\\frac{\\partial f}{\\partial z}(z_t, t)\\right),$$\n\nand integrating this alongside the trajectory gives the exact log density. The determinant has become a trace, and the structural constraints vanish: $f$ is an ordinary network, with no masks, no triangular structure, no invertibility requirement, because the ODE defines the inverse for free — integrate backwards from $x$ to recover $z$ and the density. This is the FFJORD construction, and it appears as a baseline in the comparisons of Patacchiola et al. 2024; Coccaro et al. 2024, by contrast, compared only the four discrete flow variants (RealNVP, MAF, C-RQS, A-RQS) and did not include a continuous flow."
+    },
+    {
+     "type": "text",
+     "text": "The costs are symmetrical to the gains. Every sample and every density evaluation is now an ODE solve — dozens of network evaluations where a coupling layer needs one. The trace itself costs $O(D^2)$ to form exactly, so in high dimensions it is usually estimated stochastically (Hutchinson's estimator), adding variance to the very quantity that made flows attractive. Continuous flows buy architectural freedom and memory-efficient exact inverses, and pay in compute per evaluation. The ODE view also bridges to the SDE formulation of diffusion and to flow matching, the next lessons in this unit.\n\nSo the exact-likelihood bill, in full: the density is exact, but the model is a bijection between equal-dimension spaces, so data lying on a lower-dimensional manifold forces the flow to smear density off the manifold rather than concentrate on it, and Bond-Taylor et al. 2021 caution that exact likelihood does not by itself buy sample quality — in their comparative review, direct likelihood optimization often produces worse samples than adversarial alternatives. What flows uniquely provide is a differentiable, exactly evaluable density: for anomaly detection, variational priors, importance sampling and scientific inference, that is the property no other family offers."
     },
     {
      "type": "check",
      "kind": "concept",
-     "prompt": "A reverse-KL flow trains against a target with two well-separated modes of unequal weight, say two cell types in one population. What should you expect of the fitted model?",
+     "prompt": "You must deploy a flow on 400-dimensional simulator output where, at inference time, you both generate samples and evaluate densities on incoming points, with both operations latency-critical. Which family fits?",
      "choices": [
-      "Most mass lands on the larger mode, and the smaller mode can be left nearly empty",
-      "Both modes are covered, because the flow can evaluate the target energy anywhere",
-      "Mass spreads evenly over the two modes regardless of their weights",
-      "Training fails, because the loss is only known up to a constant"
+      "A direct autoregressive flow (MAF-style): one parallel pass for densities, and sampling just needs patience",
+      "An inverse autoregressive flow (IAF-style): one pass for samples, and density evaluation just needs patience",
+      "A stack of coupling layers: both directions are single parallel passes",
+      "A continuous flow: both directions are exact and unconstrained"
      ],
-     "answer": 0,
+     "answer": 2,
      "feedbackByChoice": [
-      "This is zero-forcing at work. Missing a mode costs the loss nothing; covering a region the target disowns is heavily penalized.",
-      "Energy evaluations do not create gradient signal. The gradient flows only through the model's own samples, so unvisited modes stay unvisited.",
-      "Even coverage is closer to forward-KL behaviour, which is mass-covering. Reverse KL does the opposite.",
-      "The unknown constant shifts the loss value but not its gradients, so optimization proceeds normally."
+      "Density evaluation is fast, but sampling needs D sequential passes through the conditioner — too slow at inference.",
+      "This mirrors the MAF trade-off: you have only moved the latency from sampling to density evaluation.",
+      "Correct: coupling layers are one pass in each direction; you pay in per-layer expressiveness, not in latency.",
+      "True that both directions are exact, but each is an ODE solve with many network evaluations — the worst latency of the four options."
      ],
-     "misconception": "a flow explores the target because the target energy is available everywhere"
-    },
-    {
-     "type": "text",
-     "text": "Because a flow knows its own density exactly, this failure is measurable, and that is a property no other fast sampler shares. Weight each flow sample by the ratio $p/q$ (both computable up to the shared constant) and you have an importance sampler for the target. The effective sample size, defined from the variance of these weights, tells you how many independent draws from $p$ your batch is worth; when it collapses, $q$ is missing mass, and MCMC steps seeded from flow samples restore exact statistics. Albergo et al. (2021) train exactly this way, monitoring ESS alongside the loss. A sampler that cannot evaluate its own density cannot even compute the weights, so its mode-dropping would be invisible.\n\nThe broader trade-off is the one the comparative review of Bond-Taylor et al. (2021) draws. Among deep generative families, normalizing flows and autoregressive models both offer tractable exact likelihoods; what flows add is parallel cheap sampling in architectures such as couplings, which autoregressive families lack in at least one direction. That combination is why flows serve out-of-distribution detection and appear inside VAEs as expressive priors that give the latent space a multimodal shape a diagonal Gaussian cannot. The same review notes the costs: architectural restrictions on every layer, and the fact that direct likelihood training does not guarantee sample quality, since likelihood and sample fidelity correlate imperfectly across families.\n\nThe last trade-off removes the layers. Replace the composition of $K$ discrete maps by a continuous-time trajectory governed by an ODE, and the sum of log-determinants becomes the time integral of the trace of the network's Jacobian, the instantaneous change of variables. No triangular structure is required, so the velocity field is any network you like; the price is that every sample and every density evaluation becomes an ODE solve, with the trace itself estimated when dimension is large. This is the continuous normalizing flow of FFJORD (Grathwohl et al. 2018), which appears among the baselines in the T-NAF comparison. Relaxing cheap one-pass exact evaluation while keeping continuous transport is precisely the road to the diffusion and flow-matching models of the next two lessons: they give up cheap one-pass exact likelihood, training on bounds in standard diffusion or evaluating densities only through expensive ODE-based calculations such as probability-flow ODEs, and buy freedom of architecture with it."
-    },
-    {
-     "type": "diagram",
-     "template": "table",
-     "data": {
-      "columns": [
-       "Architecture",
-       "Bijector",
-       "Density evaluation",
-       "Sampling"
-      ],
-      "rows": [
-       [
-        "RealNVP (coupling)",
-        "affine",
-        "parallel",
-        "parallel"
-       ],
-       [
-        "MAF (autoregressive)",
-        "affine",
-        "parallel",
-        "sequential, D passes"
-       ],
-       [
-        "IAF (inverse autoregressive)",
-        "affine",
-        "sequential, D passes",
-        "parallel"
-       ],
-       [
-        "A-RQS (autoregressive)",
-        "rational-quadratic spline",
-        "parallel",
-        "sequential, D passes"
-       ]
-      ],
-      "illustrative": true
-     },
-     "caption": "The direction trade-off: which side of an exact-likelihood flow is fast is a property of the conditioning choice, not of the framework.",
-     "alt": "A table listing four flow architectures with their bijector type and the cost of density evaluation versus sampling; coupling flows are parallel in both directions, while MAF and IAF trade parallel density against parallel sampling."
+     "misconception": "Treating autoregressive flows as fast in both directions because the likelihood is exact and one-pass in one of them."
     }
    ]
   }
  ],
  "models": {
-  "process": "Flows meet multiomics data in four places. First, exact density over expression profiles: anomaly and out-of-distribution detection is a listed flow application in the Bond-Taylor et al. (2021) review, and a perturbed or rare cell state should appear as a low-density region, but only if the model actually covered it. Second, tabular density estimation: a targeted gene panel is a real vector of tens to hundreds of dimensions, which is exactly the scale benchmarked by Coccaro et al. (2024) at 4 to 400 dimensions and by Patacchiola et al. (2024) on UCI tabular data; genome-wide matrices need a dimension-reduction stage first. Third, as components: the review describes flows inside VAEs as expressive priors, repairing the multimodal blindness of diagonal Gaussian priors and combating inactive latent variables. Fourth, against unnormalized energies: if you can write an energy for cell state, such as a fitted landscape over latent coordinates, the Albergo et al. (2021) recipe applies directly, with reverse-KL self-training, importance reweighting, and ESS as the honesty metric.",
+  "process": "Reach for a normalizing flow when the density itself is a first-class object: anomaly and out-of-distribution detection, exact compression costs, variational priors for a VAE, importance samplers, or scientific targets where you can evaluate an unnormalized energy but not sample it (Albergo et al. 2021 sample lattice field theories this way). They fit tabular and moderate-dimensional structured data well — Coccaro et al. 2024 show that on multimodal targets up to 400 dimensions, every standard family except the coupling-spline variant learned the targets in hours on one GPU, while that variant was slow, not always accurate, and unstable at high dimension. Avoid them for large natural images, where diffusion models and GANs dominate sample quality, and for discrete data, where the bijection has nothing to grip. The problem property that makes a flow matter is needing to differentiate through, compare, or reweight an exact likelihood.",
   "biases": [
    {
-    "name": "Continuous support on R^D",
-    "why": "Raw UMI counts are non-negative integers with excess zeros; a flow over them is misspecified. Log and arcsinh transforms move the zeros to a boundary rather than removing the problem."
+    "name": "Bijection between equal-dimension spaces",
+    "why": "The change of variables needs a differentiable bijection onto the data space. If data lies on a lower-dimensional manifold, the flow must spread density off the manifold instead of concentrating on it, which inflates likelihoods in uninformative ways and wastes capacity."
    },
    {
-    "name": "Tails belong to the prior",
-    "why": "Spline bijectors are the identity outside [-B, B], so outlier gene values fall in a region where the reported likelihood is the base distribution's tail, not anything learned."
+    "name": "Cheap-Jacobian architecture",
+    "why": "The triangular-Jacobian requirement is what buys the O(D) determinant, and it quietly limits each layer: coupling layers transform blocks independently, autoregressive layers tie coordinate i to a fixed ordering. Expressiveness is recovered only by depth or richer bijections, which bring their own costs."
    },
    {
-    "name": "Mode-seeking under reverse KL",
-    "why": "When training against an energy, the rare cell types you most want to detect are the modes most likely to receive zero mass."
+    "name": "Direction asymmetry (autoregressive)",
+    "why": "Direct autoregressive flows evaluate densities in one pass but sample in D; inverse flows do the opposite. If you pick the wrong orientation for your inference workload, the model is exact but unusably slow in the direction you need."
    },
    {
-    "name": "Coordinate order is arbitrary",
-    "why": "Masks, shuffles and autoregressive orderings are modelling choices; permuting gene indices changes the function class unless symmetry is built into the architecture."
+    "name": "Objective behaviour",
+    "why": "Maximum likelihood (forward KL) is mode-covering but, per Bond-Taylor et al. 2021, does not correlate directly with sample quality. Reverse KL, needed when only an unnormalized energy is available, is mode-seeking and can silently drop modes of a multimodal target."
    },
    {
-    "name": "Exact objective, not exact fit",
-    "why": "The loss is the exact log-likelihood, but the fitted density still carries finite-data error and the family's structural limits. Exactness of the objective says nothing about calibration of the result."
+    "name": "Numerical invertibility",
+    "why": "The affine scale exp(s) must stay in a sane range; Coccaro et al. 2024 found spline coupling layers unstable at high dimension. A layer that is invertible on paper can be ill-conditioned in float32, and the 'exact' likelihood then carries unnoticed error."
    }
   ],
   "tools": [
    {
-    "name": "RealNVP-style coupling flows",
-    "how": "Parallel in both directions, cheap and stable; a sensible default for panels where density scanning and generation are both frequent.",
-    "breaks": "Affine bijectors cannot bend marginals, so multimodal structure across cell types demands many layers, and coverage of separated modes is not guaranteed."
+    "name": "RealNVP",
+    "how": "A stack of affine coupling layers with alternating complementary masks; the workhorse that makes both sampling and density evaluation single passes.",
+    "breaks": "The affine bijection is limited per layer, so it needs depth, and it struggles with sharply multimodal marginals that a single monotone rescaling cannot carve."
    },
    {
-    "name": "RQ-NSF spline flows (Durkan et al. 2019)",
-    "how": "Monotone rational-quadratic splines give per-coordinate expressive maps; in the Coccaro et al. (2024) comparison the autoregressive variant was the most accurate and fastest.",
-    "breaks": "As a coupling stack (C-RQS) the same bijectors trained slowly and became unstable at high dimensionality in that study, and the binned support makes tails fictitious."
+    "name": "MAF and IAF",
+    "how": "Autoregressive flows built on a masked feedforward conditioner (MADE-style), with the conditioner reading the data side (MAF, fast densities) or the base side (IAF, fast sampling).",
+    "breaks": "The wrong orientation is slow in the direction you deploy; masked feedforward conditioners also carry unused masked weights and scale poorly in dimension, which is what motivated transformer conditioners."
    },
    {
-    "name": "T-NAF (Patacchiola et al. 2024)",
-    "how": "A transformer conditioner with attention masking shares one parameter set across all genes and needs only a single flow, an order of magnitude fewer parameters than masked-feedforward competitors at comparable likelihood.",
-    "breaks": "Attention cost grows quadratically with the number of genes, and the architecture adds tuning factors that the simpler designs lack."
+    "name": "Rational-quadratic spline flows (RQ-NSF)",
+    "how": "Replace the affine bijection with a monotone piecewise rational-quadratic spline on a bounded interval, identity outside; usable in both coupling and autoregressive conditioners.",
+    "breaks": "In coupling form (C-RQS), Coccaro et al. 2024 measured slower training, inconsistent accuracy, and instability by dimension 400; the same spline in autoregressive form (A-RQS) was their best performer."
    },
    {
-    "name": "Flows as VAE priors (surveyed by Bond-Taylor et al. 2021)",
-    "how": "A flow warps the latent prior into a multimodal density matched to the aggregate posterior, fighting inactive latents and blurry reconstructions.",
-    "breaks": "The gain is bounded by how well the flow prior matches the aggregate posterior, and the added component raises training cost and tuning burden."
+    "name": "Transformer Neural Autoregressive Flows",
+    "how": "Patacchiola et al. 2024: a transformer conditioner with attention masking enforces autoregression, shares parameters across coordinates, and drives a small monotone CDF bijection inverted by bisection.",
+    "breaks": "Attention is quadratic in the number of coordinates, so FLOPs grow even as parameters shrink; and the model has more moving parts than NAF-style baselines, making failures harder to attribute."
    }
   ],
-  "design": "Decide the direction of cheapness before choosing a family: scanning millions of cells for low density wants parallel normalizing, so MAF or A-RQS or a coupling flow; generating synthetic profiles in bulk wants parallel sampling, so IAF or a coupling flow. Set the spline bound $B$ to cover the standardized range of your data plus outliers, and log how often evaluations land outside the bins. Validate with the global two-sample tests Coccaro et al. (2024) used on their synthetic mixtures, adapted to biological data by stratifying per cell type: average negative log-likelihood can hide a dropped mode that a per-cell-type Kolmogorov-Smirnov or distance statistic exposes. When training against an unnormalized energy, monitor ESS every epoch and treat a falling ESS as the early warning of mode loss; keep an MCMC top-up for final, exactly corrected statistics. Where your data has a symmetry, such as exchangeable replicates or angular cell-cycle phase, build it into masks and conditioners the way the lattice tutorial encodes translation and gauge symmetry: exact symmetry costs fewer parameters than a symmetry the model must learn, and for angular variables choose a torus support with a uniform prior rather than unwrapping angles onto the line."
+  "design": "Decide the inference workload first: if you sample at deployment, prefer coupling stacks or base-side (IAF-style) conditioners; if you evaluate densities on streaming data, prefer data-side (MAF-style); if you do both under latency constraints, use coupling. Then pick the bijector: affine for stability and speed, splines when marginals are multimodal — but keep splines inside autoregressive conditioners at high dimension, where coupling splines were the unstable configuration in Coccaro et al. 2024. Alternate masks (checkerboard for spatial data) so every coordinate is both frozen and active across the stack, and clamp or bound the affine scales. Evaluate with the two-sample methodology of Coccaro et al. 2024 (KS per dimension, sliced Wasserstein, correlation-matrix distances against held-out target samples), and treat likelihood with the caution of Bond-Taylor et al. 2021, who argue it does not by itself guarantee sample quality. If you train against an unnormalized energy with reverse KL, track effective sample size under reweighting: it collapses when modes are dropped."
  },
  "ideas": [
   {
-   "title": "Equivariant flows for exchangeable features",
-   "idea": "Build coupling masks and conditioners that are equivariant to permutations within gene sets (pathways) or across replicate cells, so the learned density is invariant under relabeling, following the symmetry-encoding constructions in the lattice-flow tutorial.",
-   "test": "Train an equivariant flow against a standard RealNVP or MAF on multimodal mixture targets with randomly permuted coordinates, in the style of Coccaro et al. (2024); compare two-sample statistics (KS, sliced Wasserstein) and parameter count at matched accuracy. Success means equal accuracy at far fewer parameters and stable performance under permutation.",
-   "risk": "Real gene panels are only approximately exchangeable within groups, and a forced symmetry may underfit genes whose individual behaviour matters."
+   "title": "Learned variable orderings for autoregressive flows",
+   "idea": "Autoregressive flows commit to a fixed coordinate ordering that is essentially arbitrary; the transformer conditioner of Patacchiola et al. 2024 inherits it through positional encoding. Learn or search the ordering jointly with the flow, for example by permuting tokens with a learned policy or by annealing through random orderings during training.",
+   "test": "Train T-NAF-style models with fixed versus learned orderings on the UCI benchmarks and the multimodal Gaussian mixtures of Coccaro et al. 2024 (dimensions 4 to 400), comparing test log-likelihood and the same two-sample statistics, with parameter counts held equal.",
+   "risk": "Ordering is a discrete choice, so gradients do not flow through it directly; the search may collapse to early orderings and improve nothing, which is itself the informative outcome."
   },
   {
-   "title": "ESS-monitored flows over cell-state energies",
-   "idea": "Take an unnormalized energy for cell state, for example a landscape fitted over the latent space of a multiomics model, train a reverse-KL flow against it, and report reweighted ESS as a first-class quality metric, with MCMC top-up for exact sampling.",
-   "test": "Compare against a forward-KL flow trained on sampled cells: measure ESS stability across training and per-mode coverage on synthetic multimodal energies where ground truth is known. Success is high, stable ESS with every mode represented.",
-   "risk": "If the energy itself is misspecified, the pipeline exactly samples the wrong target; ESS measures agreement with the given energy, not with biology."
+   "title": "Triangular velocity fields for continuous flows",
+   "idea": "Continuous flows pay an O(D^2) trace (or a stochastic Hutchinson estimate) per density evaluation. Constrain the ODE's velocity field f to be triangular in its input coordinates, making the trace exact, cheap and deterministic while keeping the network otherwise unconstrained — a hybrid of coupling-layer structure and ODE freedom.",
+   "test": "On the 400-dimensional multimodal targets from the Coccaro et al. 2024 setup, compare a triangular-velocity continuous flow against A-RQS on accuracy, wall-clock training time, and number of function evaluations per sample, holding network capacity fixed.",
+   "risk": "The triangular constraint may cost expressivity per unit time, so the ODE needs more integration steps — potentially losing the compute advantage the trace saving gained."
   },
   {
-   "title": "Transformer conditioners for high-dimensional panels",
-   "idea": "Extend the T-NAF's shared-parameter transformer conditioner to panels of thousands of genes, using pathway membership in the token embeddings so attention can exploit biological grouping.",
-   "test": "Density estimation on a transformed genome-scale expression matrix, with RealNVP and MAF at matched parameter counts as baselines and the Coccaro et al. (2024) two-sample metrics as the yardstick. Success is matched or better statistics at an order of magnitude fewer parameters.",
-   "risk": "Quadratic attention in gene count, and zero-inflated, heavy-tailed transformed values that stress spline bounds and tails."
+   "title": "ESS-monitored mode recovery under reverse KL",
+   "idea": "Reverse-KL training against an unnormalized energy can silently drop modes. Build a training loop that monitors effective sample size under p/q reweighting (as used by Albergo et al. 2021) and, when it degrades, responds — tempering the target, restarting a fraction of flow samples in low-density regions, or adding a forward-KL term if any target samples exist.",
+   "test": "Use the 3-component correlated Gaussian mixtures of Coccaro et al. 2024 as targets with energies known up to a constant; measure how many components each trained flow captures (via clustering samples) against a plain reverse-KL baseline and an annealed baseline.",
+   "risk": "The ESS signal may respond too late — by the time it collapses, the flow may be trapped in one mode with no gradient pointing out; the monitor then needs to act early, which is harder to tune."
   }
  ],
  "recap": [
-  "A normalizing flow is an invertible differentiable map from a simple base density; the change-of-variables formula makes the training loss the exact log-likelihood, and composition only adds log-Jacobian terms.",
-  "Coupling layers buy cheap exact invertibility by freezing part of the input: the conditioner can be any network because the coordinates it reads pass through unchanged, and only the scale parameters enter the determinant.",
-  "Autoregressive flows condition each coordinate on all preceding ones; MAF and IAF are mirror images that trade which direction, density evaluation or sampling, runs in parallel.",
-  "The reverse KL lets you train against an unnormalized energy but is mode-seeking; because the flow knows its own density, importance weights and ESS make the mode loss measurable and correctable.",
-  "Exact likelihood is exactness of the objective, not of the fit: spline tails inherited from the prior, arbitrary coordinate orderings, and mode-seeking all still bias the density a flow reports."
+  "A normalizing flow is an invertible differentiable map from a simple prior; the change-of-variables formula turns it into a model with both exact sampling and exact density evaluation.",
+  "The determinant is the bottleneck, and every practical architecture solves it the same way: a triangular Jacobian, whose determinant is a product of diagonal terms.",
+  "Coupling layers freeze one coordinate block and transform the other with a network-parameterized bijection, so the expressive network never has to be invertible; autoregressive flows condition each coordinate on all earlier ones, trading conditioning strength for a choice of which direction runs in parallel.",
+  "When the target is known only up to a constant, reverse KL lets a flow train on its own samples, but it is mode-seeking and can drop modes; reweighting with p/q and effective sample size measure and correct the residual error.",
+  "Continuous flows replace the determinant with a trace and remove all architectural constraints, at the price of an ODE solve for every sample and every density evaluation."
  ],
  "quiz": [
   {
    "kind": "recall",
-   "prompt": "In an affine coupling layer, why does the translation network $t(x_2)$ not appear in the log-Jacobian?",
+   "prompt": "In a coupling layer, why can the conditioner network be completely unconstrained?",
    "choices": [
-    "The Jacobian is block-triangular with diagonal blocks $e^s$, so only scales count",
-    "The translation is regularized toward zero, so its contribution is negligible",
-    "The frozen block's identity diagonal cancels the translation terms",
-    "The translation network is set to zero at the end of training"
+    "Because its output is projected onto a low-dimensional subspace before use",
+    "Because invertibility rests on the simple bijection, never on the network",
+    "Because the training objective regularizes it into an invertible function",
+    "Because determinant computation discards all of its contributions"
    ],
-   "answer": 0,
+   "answer": 1,
    "feedbackByChoice": [
-    "Correct: translations shift position without changing volume, so they are free; only local stretching is priced.",
-    "No regularization is involved; the disappearance is exact and structural.",
-    "The frozen block contributes a factor of 1, but nothing cancels $t$; it never appears on the diagonal in the first place.",
-    "The translation network is trained and used; it simply has no determinant contribution."
+    "No projection is involved; the network's outputs are used directly as bijection parameters.",
+    "Correct: the layer inverts by recomputing the parameters from the unchanged frozen block and undoing the simple bijection; the network is never inverted.",
+    "No regularizer enforces invertibility of the conditioner; none is needed.",
+    "Some of its derivatives do enter off-diagonal Jacobian entries, but those are dropped by triangularity, not by the network being constrained."
    ],
-   "explanation": "The determinant of a block-triangular Jacobian is the product of diagonal blocks, and the derivative of $e^s x_1 + t$ with respect to $x_1$ is $e^s$."
+   "explanation": "Invertibility is guaranteed structurally: the frozen block is copied to the output, so the conditioner can be re-evaluated during inversion, and only the simple bijection needs inverting."
   },
   {
    "kind": "apply",
-   "prompt": "A pipeline must compute exact densities for millions of cells in one batched pass, and will rarely generate samples. Which conditioning choice fits?",
+   "prompt": "A 2D flow maps a prior with density 1 on the unit square, and near some point its Jacobian determinant is 4. What is the model density at the image of that point?",
    "choices": [
-    "MAF-style: conditioners read preceding transformed coordinates, so density is parallel",
-    "IAF-style: conditioners read preceding base coordinates, making sampling parallel",
-    "A coupling flow cannot be used here because it has no exact density",
-    "Any autoregressive flow, since both directions are always parallel"
+    "4, since the map magnifies the region",
+    "1, since an invertible map preserves density",
+    "0.25, since the same mass fills four times the area",
+    "It depends on the parameters of the network inside the flow"
    ],
-   "answer": 0,
+   "answer": 2,
    "feedbackByChoice": [
-    "Correct: the normalizing direction is one masked pass; the rarely used sampling direction pays the $D$ sequential passes.",
-    "This optimizes the direction you use rarely and makes the frequent one sequential.",
-    "Coupling flows have exact densities and are parallel in both directions; they are also a valid choice here.",
-    "No autoregressive flow is parallel in both directions; the direction trade-off is unavoidable."
+    "The factor works in the other direction: magnification spreads the probability mass.",
+    "Invertibility preserves probability mass, not density; density scales by the inverse determinant.",
+    "Correct: q = r / |det J| = 1/4.",
+    "The determinant is given, and it is the only property of the map that enters the density."
    ],
-   "explanation": "The direction of conditioning determines which side of an autoregressive flow is parallel, so the workload's dominant direction should pick the family."
+   "explanation": "The change of variables divides the prior density by the Jacobian factor, so a local volume expansion of 4 quarters the density."
   },
   {
    "kind": "transfer",
-   "prompt": "You model cell-cycle phase, an angle, jointly with expression markers. Following the U(1) treatment in the lattice-flow tutorial, what should the base distribution and flow domain be?",
+   "prompt": "A team models 400-dimensional sensor readings. At deployment they evaluate densities on incoming points under a hard one-pass latency budget, and they want the strongest per-coordinate conditioning a single layer can give. Which design serves them?",
    "choices": [
-    "A uniform prior on the torus, with the flow built on angular coordinates",
-    "A Gaussian prior, with angles unwrapped onto the real line",
-    "A Gaussian prior on the pair (cos θ, sin θ), then marginalize back to the angle",
-    "A spline flow with a very large bound B on unwrapped angles"
+    "A coupling stack with affine bijections, since both directions are single passes",
+    "An inverse autoregressive flow (IAF-style), since sampling is one pass",
+    "A direct autoregressive flow (MAF-style): one-pass densities, full conditioning",
+    "A continuous flow with an unconstrained velocity field"
    ],
-   "answer": 0,
+   "answer": 2,
    "feedbackByChoice": [
-    "Correct: matching the flow's domain to the variable's support, as the tutorial does for gauge links, avoids seam artifacts and keeps the prior exact.",
-    "Unwrapping breaks invertibility across the $\\pm\\pi$ seam and imposes a spurious linear ordering on a periodic variable.",
-    "The marginalization step destroys the exact single-pass likelihood that is the point of a flow.",
-    "A large bound does not fix periodicity; the model still treats nearby angles across the seam as far apart."
+    "Both directions are single passes, but coupling layers condition each block only on one complementary block — weaker per-layer conditioning than the requirement asks for.",
+    "This optimizes the direction they never use; density evaluation would need D sequential passes through the conditioner.",
+    "Correct: a data-side conditioner evaluates densities in one masked pass and conditions each coordinate on all earlier coordinates.",
+    "Exact in both directions, but each density evaluation is an ODE solve with many network evaluations — far over the latency budget."
    ],
-   "explanation": "The lattice tutorial builds flows directly on the torus with a uniform (Haar) prior for angular variables, encoding the geometry instead of fighting it."
+   "explanation": "Match both constraints at once: one-pass density evaluation calls for a data-side (direct autoregressive) conditioner, which is also the configuration with the strongest per-layer conditioning."
   },
   {
-   "kind": "apply",
-   "prompt": "A flow trained by reverse KL against an unnormalized energy yields a reweighted effective sample size of 2 percent of the batch. What does this most directly indicate?",
+   "kind": "recall",
+   "prompt": "You must train a flow for a target known only as an unnormalized energy, with no samples available. Which objective is actually computable?",
    "choices": [
-    "Few importance weights dominate: q lacks mass where the target has it",
-    "The batch is too small for stable training and should be increased",
-    "The MCMC correction step has already introduced mixing error",
-    "The energy's normalizing constant was estimated incorrectly"
+    "Forward KL, since it only needs the target's normalized density",
+    "Reverse KL estimated with samples drawn from the flow itself",
+    "Maximum likelihood on held-out target samples",
+    "The Jensen-Shannon divergence between model and target"
    ],
-   "answer": 0,
+   "answer": 1,
    "feedbackByChoice": [
-    "Correct: ESS collapse is the signature of mode loss or tail mismatch; the flow is a poor importance proposal despite a low training loss.",
-    "A larger batch raises ESS in absolute terms, but the fraction is the diagnostic, and a small fraction signals missed mass.",
-    "No MCMC has run yet; ESS here measures the raw reweighted flow samples.",
-    "The unknown constant cancels in the weight ratios and never enters ESS."
+    "Forward KL needs expectations under the target, which requires target samples or a normalized density — neither is available.",
+    "Correct: reverse KL takes its expectation under the model, and the unknown normalizing constant of the target only shifts it by a constant, changing no gradient.",
+    "There are no target samples to hold out.",
+    "Estimating it requires density or sample access to both distributions in a form not available here."
    ],
-   "explanation": "ESS is derived from the variance of the weights p/q; when q starves regions where p has mass, few weights dominate and the effective count collapses."
+   "explanation": "Reverse KL is estimable by self-training: draw from the flow, evaluate the flow density and the unnormalized energy on those draws. The cost is that it is mode-seeking."
   }
  ],
  "reviewItems": [
   {
    "kind": "recall",
    "difficulty": 1,
-   "prompt": "State the change-of-variables formula for a flow and explain the Jacobian factor in words.",
-   "explanation": "The density divides by the Jacobian determinant because the determinant measures local volume change: probability spread over more volume thins proportionally.",
-   "answer": "For $x = f(z)$ with $z \\sim r$, the output density is $q(x) = r(f^{-1}(x))\\,|\\det \\partial f/\\partial z|^{-1}$. The determinant measures local volume change: where the map stretches space by a factor $J$, the same probability is spread over $J$ times the volume, so the density thins by $1/J$.",
+   "prompt": "What does the Jacobian factor in the change-of-variables formula represent physically?",
+   "answer": "It is the local volume change of the map: if the flow stretches a small region of prior space by a factor k, the probability mass fills k times the volume, so the density is divided by k.",
+   "explanation": "The determinant is a volume element; density transforms by its inverse.",
    "id": "ml-038:r1"
   },
   {
    "kind": "recall",
    "difficulty": 1,
-   "prompt": "Why can the conditioner network in a coupling layer be an arbitrary deep network with no inverse?",
+   "prompt": "Why does a triangular Jacobian solve the determinant problem?",
+   "explanation": "A triangular matrix's determinant is the product of its diagonal entries, computable in O(D) instead of the O(D^3) of a general determinant.",
    "choices": [
-    "Because the conditioner's input passes through unchanged, so its inverse is never needed",
-    "Because the conditioner is constrained to be monotone by construction",
-    "Because the conditioner's parameters are tied across layers, guaranteeing consistency",
-    "Because the determinant is always 1 for coupling layers"
+    "Because triangular matrices are always sparse, so most entries are zero",
+    "Because its determinant is the diagonal product, computable in O(D)",
+    "Because triangularity makes the map linear, so no determinant is needed",
+    "Because triangular Jacobians have determinant exactly 1"
    ],
-   "answer": 0,
+   "answer": 1,
    "feedbackByChoice": [
-    "Correct: the analytic inverse of the bijector reuses the conditioner's outputs directly.",
-    "No monotonicity constraint is imposed on the conditioner; only the bijector must invert.",
-    "Parameter sharing is irrelevant to invertibility here.",
-    "The determinant is generally not 1; it is the product of the scale factors."
+    "Triangularity does not imply sparsity; the off-diagonal blocks can be dense.",
+    "Correct: the diagonal product replaces the expensive general determinant.",
+    "The map need not be linear; only the Jacobian's structure matters.",
+    "Only if every diagonal entry is 1, which is a special case (e.g. frozen blocks)."
    ],
-   "explanation": "Invertibility lives in the bijector, not the conditioner, because the conditioner's input is part of the frozen block that survives the layer.",
    "id": "ml-038:r2"
   },
   {
    "kind": "apply",
    "difficulty": 2,
-   "prompt": "Which KL divergence can you estimate without any samples from the target, and what does that buy and cost?",
-   "explanation": "Only the reverse KL is estimable from the model's own samples, which enables training against unnormalized targets at the price of a mode-seeking optimum.",
-   "answer": "The reverse KL, $D_{KL}(q\\|p)$, is estimated from the model's own samples, so it can be optimized against a target known only up to a constant, such as an energy. The cost is that it is mode-seeking: the optimum may leave target modes empty, which is why importance weights and ESS must be monitored.",
+   "prompt": "A coupling layer freezes the first 50 of 100 coordinates and applies affine bijections to the rest. What is the determinant of its Jacobian?",
+   "answer": "The product of exp(s_i) over the 50 transformed coordinates — equivalently exp of the sum of the s_i — times 1 for each frozen coordinate. The network's derivatives with respect to the frozen block sit off the diagonal and never enter.",
+   "explanation": "Block-triangular structure: identity on the frozen block, diagonal on the transformed block.",
    "id": "ml-038:r3"
   },
   {
    "kind": "diagnose",
-   "difficulty": 2,
-   "prompt": "A coupling spline flow (C-RQS) becomes slow and unstable on your 400-dimensional multimodal gene-panel data. Which replacement does the comparative study of Coccaro et al. (2024) support, and why?",
-   "choices": [
-    "An autoregressive spline flow (A-RQS), the best in their study",
-    "A deeper C-RQS stack with many more coupling layers",
-    "A smaller spline bound B to stabilize the bins at high dimension",
-    "More training data at the same architecture and layer count"
-   ],
-   "answer": 0,
-   "feedbackByChoice": [
-    "Correct: in their data A-RQS stood out in accuracy and training speed, while C-RQS was the unstable case at high dimensionality.",
-    "Depth did not rescue the coupling spline structure in their experiments; the instability was tied to the architecture, not its shallowness.",
-    "A smaller B worsens tail coverage and does not address the conditioning structure.",
-    "The instability appeared with 100,000 training points already, so data volume was not the binding constraint in that study."
-   ],
-   "explanation": "Their results separate expressivity of the bijector from the conditioning structure: splines help, but expressive splines inside a constrained coupling structure are the fragile combination.",
+   "difficulty": 3,
+   "prompt": "A colleague's spline coupling flow (C-RQS-style) trains fine in 16 dimensions but diverges and slows sharply at 400 dimensions on a multimodal target. What do you change first, and why?",
+   "answer": "First try moving the spline bijector into an autoregressive conditioner (A-RQS-style), which was the stable and fastest configuration in the Coccaro et al. 2024 comparison at high dimension, or fall back to affine bijections. The failure pattern points at the coupling-plus-spline combination specifically, not at splines or coupling in general.",
+   "explanation": "The comparison study isolated the axes: splines were strongest inside autoregressive conditioners and unstable inside coupling layers at high dimension.",
    "id": "ml-038:r4"
   },
   {
    "kind": "critique",
    "difficulty": 3,
-   "prompt": "A paper claims that because its flow computes exact likelihoods, its density scores are more trustworthy for anomaly detection than a VAE's ELBO-based scores. Critique the claim.",
-   "explanation": "Exactness of the objective removes the variational gap but not finite-data error or structural limits, so trust must be established empirically, not from exactness alone.",
-   "answer": "Exactness removes one error source, the variational gap, but the remaining errors dominate in practice: the fitted density inherits finite-data error, structural limits such as spline tails that revert to the prior outside the binned range, arbitrary coordinate orderings, and mode-seeking if trained by reverse KL. An anomalous cell can score a plausible likelihood simply because it falls in a region the model never learned. Trustworthiness should be established with per-cluster two-sample tests between held-out data and model samples, not from the exactness of the objective alone.",
+   "prompt": "A claim: 'Normalizing flows give exact likelihoods, so they are the best choice for density estimation on natural images.' Critique it.",
+   "answer": "The exactness is real but conditional: the model is a bijection between equal-dimension spaces, so images on lower-dimensional manifolds force density off the manifold; the architectural restrictions needed for cheap determinants bite hardest at image scale; and, per the comparative review of Bond-Taylor et al. 2021, exact likelihood does not correlate directly with sample quality, and direct likelihood optimization often yields worse samples than adversarial training. On natural images, diffusion-based and adversarial models dominate in practice.",
+   "explanation": "Exactness of the likelihood is a property of the computation, not a guarantee of model fit or sample quality.",
    "id": "ml-038:r5"
   },
   {
    "kind": "transfer",
    "difficulty": 2,
-   "prompt": "You must build a flow over a set of features whose ordering carries no meaning, so that permuting them should not change the model. What design principle from the lattice-flow tutorial applies?",
-   "explanation": "Symmetries should hold by construction in the architecture rather than be learned, which also cuts parameters through weight sharing.",
-   "answer": "Build the symmetry into the architecture rather than hoping the model learns it: the tutorial encodes translation symmetry through convolutional conditioners with circular padding and gauge symmetry through equivariant constructions, so the output distribution has the symmetry exactly. An equivariant conditioner and mask over the exchangeable features would guarantee permutation invariance and cut parameter count, the way the CNN shares weights across lattice sites.",
+   "prompt": "You train a flow by reverse KL against a three-mode unnormalized energy. Likelihood-based diagnostics look good, but reweighting gives a tiny effective sample size. What happened and what do you check?",
+   "answer": "The flow likely collapsed onto one or two modes: reverse KL penalizes model mass where the target has none, so it can score well while missing modes entirely. Cluster flow samples to count captured modes, and inspect the p/q weights — a mode with high target density but low model density produces huge weights and destroys the effective sample size. Remedies: temper the target or restart part of the flow's samples, tracking effective sample size throughout training as the early-warning signal.",
+   "explanation": "Reverse KL's mode-seeking behaviour is invisible to its own loss; the reweighting weights expose it.",
    "id": "ml-038:r6"
   }
  ],
  "glossary": [
   {
    "term": "normalizing flow",
-   "definition": "An invertible differentiable map from a simple base distribution to a target; the change-of-variables formula gives exact densities in both directions."
+   "definition": "An invertible, differentiable map from a simple prior distribution to the data space, trained so that the pushed-through distribution matches the target. Both sampling and exact density evaluation are tractable."
   },
   {
-   "term": "Jacobian factor",
-   "definition": "The absolute determinant of the map's derivative at a point; it measures local volume change, and the density transforms by its inverse."
+   "term": "change of variables",
+   "definition": "The rule that a density transforms by the inverse of the Jacobian determinant of the map: spreading volume decreases density, contracting it increases density."
   },
   {
    "term": "coupling layer",
-   "definition": "An invertible layer that freezes part of the input and applies an analytically invertible transform to the rest, parameterized by a network reading only the frozen part."
+   "definition": "An invertible layer that freezes one subset of coordinates and transforms the rest through a simple per-coordinate bijection whose parameters come from an unconstrained network reading only the frozen subset."
   },
   {
    "term": "conditioner",
-   "definition": "The network that computes the parameters of a bijector from some subset of coordinates; it needs no inverse because its input passes through unchanged."
+   "definition": "The unconstrained network that outputs the parameters of a bijection. It never needs to be invertible because it acts only on coordinates the layer does not transform."
   },
   {
-   "term": "masked autoregressive flow (MAF)",
-   "definition": "A flow whose coordinate i is transformed conditional on all preceding transformed coordinates; density evaluation is parallel, sampling is sequential."
-  },
-  {
-   "term": "inverse autoregressive flow (IAF)",
-   "definition": "The mirror of MAF: conditioners read base coordinates, so sampling is parallel and density evaluation is sequential."
+   "term": "autoregressive flow",
+   "definition": "A flow that transforms coordinate i using a bijection conditioned on all earlier coordinates. Direct (MAF-style) conditioners read transformed coordinates, giving one-pass density evaluation; inverse (IAF-style) read untransformed ones, giving one-pass sampling."
   },
   {
    "term": "rational-quadratic spline",
-   "definition": "A monotone piecewise map built from rational quadratics through learned knots, used as an expressive per-coordinate bijector; it is the identity outside its binned range."
-  },
-  {
-   "term": "zero-forcing (mode-seeking)",
-   "definition": "Property of the reverse KL: the optimum would rather leave a target mode empty than place mass where the target has none."
-  },
-  {
-   "term": "effective sample size (ESS)",
-   "definition": "A measure derived from the variance of importance weights p/q; it says how many independent target draws a batch of flow samples is worth after reweighting."
+   "definition": "A monotone piecewise bijection built from rational-quadratic segments through learned knots on a bounded interval, with identity outside. More expressive per layer than an affine map."
   },
   {
    "term": "continuous normalizing flow",
-   "definition": "A flow defined by an ODE instead of a stack of layers; the log-density evolves by the time integral of the Jacobian trace, at the cost of an ODE solve per evaluation."
+   "definition": "The limit of infinitely many infinitesimal flow layers, defined by an ODE with a learned velocity field. The determinant rule becomes a trace rule, and the inverse is obtained by integrating the ODE backwards."
+  },
+  {
+   "term": "reverse KL",
+   "definition": "The divergence with expectation under the model, estimable using only model samples and an unnormalized target density. It is mode-seeking, so it can drop modes of a multimodal target."
+  },
+  {
+   "term": "effective sample size",
+   "definition": "Under importance reweighting with weights p/q, the number of independent samples the weighted set is worth. It measures how well a flow proposal covers the target and collapses when modes are missed."
   }
  ],
  "sources": [
   {
-   "id": "bond2021",
-   "title": "Bond-Taylor et al. (2021) Deep Generative Modelling: A Comparative Review of VAEs, GANs, Normalizing Flows, Energy-Based and Autoregressive Models. arXiv:2103.04922",
-   "url": "https://arxiv.org/abs/2103.04922",
-   "locator": "Comparative trade-offs among generative families; flows for out-of-distribution detection and as expressive VAE priors; likelihood versus sample quality",
-   "role": "review"
-  },
-  {
    "id": "albergo2021",
    "title": "Albergo et al. (2021) Introduction to Normalizing Flows for Lattice Field Theory. arXiv:2101.08176",
    "url": "https://arxiv.org/abs/2101.08176",
-   "locator": "Box-Muller example, change of variables, affine coupling layers and masks, reverse-KL self-training, ESS and reweighting, symmetry-encoding architectures",
+   "locator": "Box-Muller example, change-of-variables derivation, coupling layers with checkerboard masks, forward versus reverse KL training, reweighting and effective sample size",
    "role": "resource"
   },
   {
    "id": "coccaro2024",
    "title": "Coccaro et al. (2024) Comparison of Affine and Rational Quadratic Spline Coupling and Autoregressive Flows through Robust Statistical Tests. arXiv:2302.12024",
    "url": "https://arxiv.org/abs/2302.12024",
-   "locator": "Coupling versus autoregressive, affine versus spline comparison; direction trade-offs; two-sample test methodology and results",
+   "locator": "Comparison of RealNVP, MAF, C-RQS, A-RQS on 4-to-400-dimensional multimodal targets; two-sample test metrics; instability of coupling splines at high dimension",
    "role": "frontier"
   },
   {
    "id": "patacchiola2024",
    "title": "Patacchiola et al. (2024) Transformer Neural Autoregressive Flows. arXiv:2401.01855",
    "url": "https://arxiv.org/abs/2401.01855",
-   "locator": "T-NAF transformer conditioner, MADE scaling limits, parameter efficiency, FFJORD among baselines",
+   "locator": "Transformer conditioner with attention masking, shared parameters, parameter-efficiency results versus NAF/B-NAF, CDF and spline bijections",
    "role": "frontier"
+  },
+  {
+   "id": "bond2021",
+   "title": "Bond-Taylor et al. (2021) Deep Generative Modelling: A Comparative Review of VAEs, GANs, Normalizing Flows, Energy-Based and Autoregressive Models. arXiv:2103.04922",
+   "url": "https://arxiv.org/abs/2103.04922",
+   "locator": "Comparative positioning of flows among VAEs, GANs and EBMs; likelihood versus sample quality; flows as learned priors for VAEs",
+   "role": "review"
   }
  ],
  "meta": {
@@ -505,14 +482,16 @@
    "draft": "opencode/glm-5.3",
    "review": "opencode/deepseek-v4.1-flash",
    "revise": "opencode/glm-5.3",
+   "format": "opencode/glm-5.3",
+   "format2": "opencode/glm-5.3",
    "settled": "opencode/qwen4-max"
   },
   "usage": {
-   "requests": 7,
-   "in": 162899,
-   "out": 70946,
+   "requests": 13,
+   "in": 298172,
+   "out": 116687,
    "usd": 0,
-   "allowance": 0.1435
+   "allowance": 0.2669
   },
   "evidence": [
    {
@@ -539,47 +518,47 @@
   "review": {
    "model": "opencode/deepseek-v4.1-flash",
    "verdict": "revise",
-   "summary": "The lesson contains several overstatements and technical misstatements about exact-likelihood families, inverse cost, reverse-KL penalties, diffusion likelihoods, and what the cited comparison actually tested.",
+   "summary": "The lesson is broadly correct but miscredits FFJORD to Coccaro et al., overstates conclusions of Coccaro et al., contains a false formal characterization of reverse KL, overstates C-RQS performance, and has a multiple-choice question with more than one defensible answer.",
    "comments": [
     {
      "where": [
-      "sections[3].blocks[2]"
+      "sections[4].blocks[0]"
      ],
-     "comment": "It says normalizing flows alone give tractable exact densities among deep generative families, but autoregressive models also provide exact tractable likelihoods (as the cited Bond-Taylor review covers).",
-     "fix": "Say that normalizing flows and autoregressive models both offer tractable exact likelihoods, while flows can also provide parallel cheap sampling in architectures such as couplings."
-    },
-    {
-     "where": [
-      "hook"
-     ],
-     "comment": "Requiring every layer to run backwards as cheaply as forwards is false and contradicts the later MAF/IAF discussion: autoregressive directions can differ between one parallel pass and D sequential passes.",
-     "fix": "Say that each layer needs a tractable inverse and cheap Jacobian determinant; the two directions need not have equal computational cost."
+     "comment": "FFJORD is credited as a baseline in Coccaro et al. 2024, but that study compared only RealNVP, MAF, C-RQS, and A-RQS; only Patacchiola et al. 2024 included FFJORD as a baseline.",
+     "fix": "Say that FFJORD appears as a baseline in Patacchiola et al. 2024, while Coccaro et al. 2024 compared four discrete flow variants only."
     },
     {
      "where": [
       "sections[3].blocks[0]"
      ],
-     "comment": "Mass placed by q where p is absent is penalized by the -log p term, not the log q term; the log q/entropy term actually opposes over-concentration.",
-     "fix": "Attribute the penalty for mass where p has none to the negative log-target term, while missing target modes receive no sample-based penalty because expectation is taken under q."
+     "comment": "The claim that reverse KL is zero whenever q places mass only where p does is false; it is zero only when q=p, and having support contained in p's support merely avoids infinite divergence on q's support. Reverse KL's mode-seeking effect comes from assigning zero mass to parts of p's support costing nothing.",
+     "fix": "Say that reverse KL incurs no penalty where q has zero mass, even if p has mass there, while assigning mass where p is zero is heavily penalized."
     },
     {
      "where": [
-      "sections[3].blocks[2]"
-     ],
-     "comment": "Saying diffusion and flow-matching models give up exact likelihood entirely is too strong: probability-flow ODEs and continuous flow-matching/CNF models can in principle evaluate densities, though only via expensive ODE/trace calculations; standard diffusion training typically gives a bound.",
-     "fix": "Say they give up cheap one-pass tractable exact likelihood, relying on bounds or expensive ODE-based density evaluation."
-    },
-    {
-     "where": [
+      "sections[2].blocks[2]",
       "models.design"
      ],
-     "comment": "Coccaro et al. (2024) performed global two-sample tests and a dimension-averaged KS statistic on synthetic mixture targets; they did not perform tests stratified per cell type or per mixture cluster.",
-     "fix": "Present per-cell-type two-sample testing as an adaptation for biological data, not as something done in Coccaro et al."
+     "comment": "Coccaro et al. did not establish that distributional tests reveal gaps hidden by training loss or that likelihood alone is inadequate; they chose two-sample statistics to assess generative accuracy against known targets. That caution about likelihood and sample quality comes from Bond-Taylor et al., not from a demonstrated finding of Coccaro et al.",
+     "fix": "Present distributional testing as Coccaro et al.'s evaluation methodology without claiming it proves likelihood insufficient, or attribute the likelihood-versus-sample-quality caution to Bond-Taylor et al."
+    },
+    {
+     "where": [
+      "sections[2].blocks[2]",
+      "models.process"
+     ],
+     "comment": "Saying that all four families learned the targets accurately in hours, including at dimension 400, contradicts the source and the next sentence: C-RQS was the exception, trained much more slowly, was not always accurate, and became unstable at high dimensionality.",
+     "fix": "Qualify the claim: all families except C-RQS were generally able to learn the targets reasonably, with C-RQS failing in accuracy or stability especially at large dimensions."
+    },
+    {
+     "where": [
+      "quiz[2]"
+     ],
+     "comment": "The keyed answer MAF is not uniquely correct: the prompt only requires fast or convenient density evaluation at deployment and says sample speed is irrelevant, so the coupling-stack option also serves; its own feedback calls it 'workable'. C-RQS/continuous options are less practical but the prompt does not impose a density-evaluation latency requirement.",
+     "fix": "Either ask explicitly which option maximizes per-layer autoregressive conditioning while keeping density evaluation one-pass, or make the alternatives genuinely unable to meet a stated deployment constraint."
     }
    ]
   },
-  "warnings": [
-   "the text says \"guarantee\": is it literally true?"
-  ]
+  "warnings": []
  }
 }
