@@ -22,18 +22,431 @@
     ],
     "gaps": "CosMx specifically is only touched briefly (in [32], [39]); no dedicated work on CosMx technology, and imaging mass cytometry details beyond CODEX are only thinly covered."
    }
+  },
+  "draft": {
+   "at": "2026-12-30T10:23:55.615Z",
+   "model": "opencode/glm-5.3",
+   "tokens": 49710,
+   "usage": {
+    "requests": 1,
+    "in": 31218,
+    "out": 18492,
+    "usd": 0,
+    "allowance": 0.0373
+   },
+   "out": {
+    "question": "How do imaging-based spatial methods turn single fluorescent spots into maps of hundreds of genes and proteins, and at which step does the measurement quietly break?",
+    "hook": "Fix a cell, add the right short DNA probes, and each of its messenger RNA molecules appears under the microscope as one bright dot. Count the dots and you have the exact copy number of that gene's transcript, with no amplification and no statistics to distrust — and the dot's position tells you where in the cell each molecule sits. The catch is that a microscope offers only a handful of distinguishable colors, so naively you can count a handful of genes. Everything in this lesson is about escaping that limit while keeping the one-molecule-one-dot guarantee: barcodes read out over time, codes that survive their own errors, gels that pull crowded molecules apart, and the computational step that decides which cell each molecule belongs to — the step where most of the real errors now live.",
+    "sections": [
+     {
+      "heading": "One transcript, one fluorescent spot",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Single-molecule FISH works by putting many weak binders on one target. You design a set of short single-stranded DNA probes, each complementary to a different stretch of one transcript, and each carrying a single fluorophore. When a dozen or more probes find their targets along one mRNA, the molecule carries enough fluorophores to appear as a diffraction-limited spot above background. Two spots separated in the image are two molecules, so counting spots measures the transcript's copy number directly, with no amplification step to bias the count. This counting property is what makes smFISH the reference standard against which other transcript measurements are judged.\n\nThe single fluorophore per probe is a deliberate choice. Early versions brightened each probe with several fluorophores, but those probes were hard to synthesize cleanly, shed their fluorophores, and quenched each other, so brightness varied from molecule to molecule and stopped being a reliable sign of identity. With one fluorophore per probe, the signal per molecule depends only on how many probes bound, and spots become uniform enough to count.\n\nPosition comes for free. Because each dot is localized, smFISH shows where in the cell a transcript sits — nucleus, cytoplasm, or a localized compartment — and RNA localization is itself part of how cells regulate expression locally. So the measurement is not just a count but a map, at a resolution of individual molecules.\n\nThe limit is spectral. A microscope separates only a few colors, so plain smFISH measures a few genes. The rest of this lesson is about escaping that limit without giving up the single-molecule guarantee."
+       }
+      ]
+     },
+     {
+      "heading": "Barcodes with room for their own mistakes",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "The escape is to stop identifying genes by color and identify them by time instead. Assign each gene a barcode — a string of bits — and reveal one bit position per round of hybridization and imaging: a fluorescent readout probe binds every molecule whose barcode has a 1 in that position, is imaged, and is stripped off. After $N$ rounds, each spot has been visible in a specific subset of rounds, and that subset spells its gene. With $F$ colors per round the addressing capacity scales as $F^N$: two colors and sixteen rounds address 65,536 gene slots in principle. This is the scheme behind seqFISH, and in principle it covers the whole transcriptome.\n\nBefore trusting that arithmetic, check what the rounds do to errors."
+       },
+       {
+        "type": "check",
+        "kind": "predict",
+        "prompt": "Suppose each round independently misreads a bit with probability p = 1%. As N grows from 4 rounds to 16, what happens to the probability that a molecule's full barcode is read correctly?",
+        "choices": [
+         "It stays near 1, because independent rare errors mostly cancel out over many rounds.",
+         "It falls roughly like $(1-p)^N$ — about 96% at 4 rounds but 85% at 16 — and each wrong barcode silently becomes some other gene.",
+         "It falls linearly with N, losing about 1% per round.",
+         "It improves, because averaging over more rounds suppresses per-round noise."
+        ],
+        "answer": 1,
+        "feedbackByChoice": [
+         "Rare independent errors multiply, they do not cancel: the chance all N rounds are right is the product of the per-round chances.",
+         "Correct: the probability of a clean read is $(1-p)^N$, and because every wrong string is a valid barcode for some gene, errors are silent misidentifications, not lost counts.",
+         "The decay is multiplicative, not additive — exponential in N, which is worse than linear.",
+         "There is no averaging mechanism here: each round produces one hard bit decision, and a single wrong bit corrupts the codeword."
+        ],
+        "misconception": "Treating per-round errors as harmless noise that washes out with more data, when in fact more rounds multiply the chance of a silent wrong identification."
+       },
+       {
+        "type": "text",
+        "text": "This multiplication is why, as Duan et al. (2023) note, after about 16 rounds of plain sequential FISH the majority of RNA molecules would be misidentified. MERFISH's answer is not to make fewer errors but to choose which wrong words are possible. Use only barcodes that differ from one another in at least 4 bit positions — a Hamming distance of 4. Then flipping one bit, or even two, leaves you closer to the true codeword than to any other, and every single-bit error lands on a word that decodes back uniquely. At least 4 bits must be read incorrectly before one gene's codeword turns into another gene's.\n\nIn practice, a 16-bit code at Hamming distance 4 provides 140 usable codewords. Wang et al. (2018) used 129 of them for genes and reserved 11 as blanks — barcodes that no gene owns. A molecule decoded to a blank is by construction a false positive, so the blanks measure the experiment's error rate from inside the experiment, in the very tissue being measured.\n\nOne more design choice makes hundreds of genes affordable: split the probes in two. Encoding probes are gene-specific and hybridized once; each carries several copies of readout sequences but no fluorophore. Readout probes are short, cheap, fluorescent, and applied fresh each round to interrogate one bit position across every molecule at once. The expensive, gene-specific chemistry is done a single time; the per-round cost is the same whether you measure 10 genes or 500."
+       },
+       {
+        "type": "diagram",
+        "template": "flow",
+        "data": {
+         "steps": [
+          {
+           "label": "Encode",
+           "detail": "Gene-specific encoding probes bind each RNA and carry its barcode as readout sequences."
+          },
+          {
+           "label": "Anchor and clear",
+           "detail": "RNAs are fixed to a gel matrix and proteins and lipids are removed to cut fluorescence background."
+          },
+          {
+           "label": "Read out in rounds",
+           "detail": "Fluorescent readout probes reveal one bit position per round, are imaged, then stripped off."
+          },
+          {
+           "label": "Decode",
+           "detail": "Each spot's on/off pattern across rounds forms a barcode, error-corrected against the Hamming-distance-4 code."
+          },
+          {
+           "label": "Segment and assign",
+           "detail": "Decoded points are assigned to cells, producing the cell-by-gene matrix every later analysis consumes."
+          }
+         ]
+        },
+        "caption": "The MERFISH measurement chain: each arrow is also a place where errors or biases enter.",
+        "alt": "A five-step pipeline: encoding probes bind RNAs and carry barcodes; samples are anchored and cleared; rounds of fluorescent readout reveal one barcode bit each; spot patterns across rounds are decoded with error correction; finally points are segmented into cells to build the expression matrix."
+       }
+      ]
+     },
+     {
+      "heading": "When the cell is too full of dots",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Decoding silently assumes each molecule occupies its own patch of pixels. When two mRNAs sit closer than the diffraction limit plus the spot size, their signals merge and neither decodes. The failure is geometric, not chemical, and it goes by the name optical crowding. Simulations in Wang et al. (2018) put the threshold at roughly 3–4 molecules per square micron: beyond that, detection efficiency falls by half. A mammalian cell carries on the order of 50,000–300,000 RNA molecules, and density varies within the cell, so the densest corners of the densest cells are exactly where the measurement goes dark — and the genes you most want to count, the high-abundance ones, are the ones that vanish."
+       },
+       {
+        "type": "experiment",
+        "title": "Wang et al. (2018): expansion microscopy restores MERFISH detection at high RNA density",
+        "source": "wang2018",
+        "question": "Is the loss of detection at high RNA density really caused by molecules being too close together, and can physically spacing them out restore single-molecule accuracy?",
+        "design": "The authors built a 130-gene library deliberately enriched for high-abundance RNAs (106 genes at 40–250 copies per cell), with total abundance about 13,000 molecules per cell — 14-fold higher than libraries MERFISH had measured before. They measured it in human U-2 OS cells with a 16-bit Hamming-distance-4 code, once normally and once with the sample embedded in a swellable gel: RNAs were anchored to the gel only at their poly(A) tails, proteins were digested away, and the gel was expanded 2.3-fold in each dimension (12-fold in volume). Per-gene truth came from conventional smFISH on the same genes, and bulk RNA-seq provided an independent abundance reference.",
+        "result": "Without expansion, only about 20% of RNA copies were detected (16% median against the smFISH reference) and counts correlated with RNA-seq at r = 0.6. With expansion, individual spots resolved, detection efficiency reached essentially 100% (111% median against smFISH), the RNA-seq correlation rose to r = 0.83, and replicate experiments agreed closely.",
+        "logic": "The library, probes, code, and imaging were identical between conditions; only the spacing between molecules changed. That isolates crowding as the cause of the lost efficiency and rules out probe chemistry or barcode errors as the culprit. Anchoring each RNA at a single point — the poly(A) tail, 30–100 nucleotides and long enough for reliable capture — rather than crosslinking at random positions means molecules separate during expansion without being stretched. What remains open is higher density still: some applications with very large panels or extreme local densities exceed even the expanded limit."
+       },
+       {
+        "type": "text",
+        "text": "Expansion also turned out to be compatible with immunofluorescence: cadherin staining survived the full MERFISH procedure with the same peripheral pattern as in untreated controls, and RNA counts were unchanged (copy numbers correlated at r = 0.95 with unstained replicates). Since antibodies can be conjugated to oligos and read out in the same sequential rounds, this points straight at joint RNA-and-protein measurement — which is where protein imaging already lives, as the last part of this lesson shows."
+       }
+      ]
+     },
+     {
+      "heading": "The matrix is manufactured, not measured",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "After decoding, the data is a cloud of labeled points. The cell-by-gene matrix that every downstream method consumes does not exist in the raw data: it is manufactured by segmentation, the computational step that decides which cell each point belongs to. Errors here are not sampling noise; they move whole transcripts between cells, and they do so in a spatially structured way — always toward neighbors.\n\nXenium, a commercial in situ sequencing platform, illustrates the stakes. It reports for every read its three-dimensional position, gene identity, and a Phred-like quality value; panels run 210–392 genes. Across 25 datasets examined by Marco Salas et al. (2025), about 81% of reads were high quality, cells carried on average 186.6 reads, and the default segmentation — nuclei stained with DAPI, then each mask expanded by a fixed 15 µm — assigned 76.8% of reads to cells. Whether that assignment is right is the question.\n\nThe authors asked what the fixed expansion costs by comparing each transcript's distance from its cell's centroid against two references: the cell type's own nuclear expression signature and the surrounding tissue domain's background signature. Transcripts more than about 10.71 µm from the centroid matched the domain background better than their own cell type. Given a mean nuclear radius of 5.06 µm, the ideal expansion was about 5.64 µm — under half the default — and the optimum differed between cell types. A fixed radius that exceeds a cell's true boundary does not add that cell's own cytoplasm; it adds neighboring cells' transcripts and drags each cell's profile toward the local average."
+       },
+       {
+        "type": "check",
+        "kind": "concept",
+        "prompt": "A tumor section contains a giant multinucleate tumor cell pressed against small lymphocytes, all segmented with nuclei plus a fixed 15 µm expansion. What artifact should you most expect?",
+        "choices": [
+         "Nothing in particular — expansion only adds each cell's own cytoplasmic reads.",
+         "Detection efficiency drops inside the large cell because its reads are spread over a bigger mask.",
+         "The small lymphocytes' masks reach into the tumor cell's periphery, so lymphocytes gain tumor reads and each cell's profile drifts toward the local mixed-domain average.",
+         "The tumor cell's nucleus is missed by DAPI, so its reads are discarded entirely."
+        ],
+        "answer": 2,
+        "feedbackByChoice": [
+         "Beyond the true boundary, the mask captures other cells' cytoplasm — this is precisely what the domain-background correlation showed.",
+         "Detection happens at the molecule level before segmentation; masks change assignment, not detection efficiency.",
+         "Correct: an oversized fixed radius pulls in neighbors' transcripts, and the profile is diluted toward the surrounding domain signature — the measured effect beyond ~10.7 µm from the centroid.",
+         "DAPI-based nuclei segmentation finds nuclei regardless of size; the failure mode here is boundary placement, not missed nuclei."
+        ],
+        "misconception": "Believing segmentation expansion recovers each cell's own cytoplasm, when past the true boundary it borrows other cells' transcripts."
+       },
+       {
+        "type": "text",
+        "text": "The benchmark's better option assigns reads by what they are, not just where the nucleus is. Baysor infers cell boundaries from read density and gene composition, optionally with nuclei as a prior, and combined with Cellpose nuclei it was the strongest strategy — it sizes each cell individually and can even recover a cell whose nucleus lies outside the section plane. Fully segmentation-free methods such as SSAM and Points2Regions skip the cell step entirely and identify molecular signatures directly from the point cloud, which is what exposed nuclear- versus cytoplasmic-enriched mRNAs and other subcellular structure in Xenium data. The price is that boundaries between adjacent cells of the same type disappear. And 1.8% of cells overlapped strongly in the z dimension — a reminder that a thin 2D section of 3D tissue mixes sources that only the z coordinate can separate, and most segmentation algorithms ignore it."
+       }
+      ]
+     },
+     {
+      "heading": "Proteins by barcode, and what the neighbors mean",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Proteins can be multiplexed by the same trick of barcodes and cycles. In CODEX, every antibody in the panel carries a DNA barcode oligo, and the whole panel stains the tissue in one go. Then imaging proceeds in cycles: three fluorescent reporter oligos, complementary to three barcodes, bind and are imaged; they are stripped off, and the next three follow. More than 50 markers with three fluorophores, on fresh-frozen or FFPE tissue, and the newest system reaches 100 markers.\n\nUnlike RNA spots, protein readouts are not molecule counts. Each marker's value is fluorescence intensity inside the cell's mask, normalized by cell size, and it inherits antibody-to-antibody affinity variation plus a new error: spillover. In densely packed tissue a cell's mask catches fluorescence from its neighbors, and the telltale symptom is apparent co-expression of mutually exclusive markers such as `CD3` (T cells) and `CD20` (B cells). One correction computes the fraction of shared boundary between every pair of cells as an adjacency matrix and multiplies the raw intensity matrix by its inverse, unmixing neighbors' contributions.\n\nOnce each cell has a type, the first spatial question is who touches whom. Draw a Delaunay graph over cell centroids, count pairs of neighboring types against expectation, and the dominant signals turn out to be homotypic — T cells next to T cells. Mostly this restates anatomy: compartments exist, and a null that shuffles labels globally makes compartments look like findings. So analysis moved up an order, to cell neighborhoods: take each cell, collect its N nearest neighbors (N = 10 worked well in colorectal tumors), describe the window by its type composition, and cluster windows across the tissue. Some resulting neighborhoods match known microanatomy, like the tertiary lymphoid structures at colorectal tumors' invasive front; others, such as a recurring granulocyte-enriched neighborhood found by Schürch et al. (read in Kuswanto et al. 2023), had never been named.\n\nThe clinical value of the spatial layer is clearest where frequencies fail. In cutaneous T cell lymphoma, Phillips et al. (read in Kuswanto et al. 2023) found no significant differences in immune or tumor cell numbers or frequencies between responders and non-responders to PD-1 blockade. Geometry differed: a spatial score, measuring for each PD1+ CD4 T cell its distance to the nearest tumor cell relative to its distance to the nearest regulatory T cell, predicted response. A low score means the T cell sits closer to the tumor than to its suppressor — information that no frequency table contains.\n\nNeighborhoods themselves can become units. Bhate et al.'s tissue schematics builds a graph of which neighborhoods touch which and calls recurring combinations motifs; applied to lymphoid tissue it recovered shared assembly rules across tonsil, lymph node and spleen, and insertion of a tumor neighborhood among T-cell, macrophage and vasculature neighborhoods was associated with worse survival. MISTy, in the same spirit, asks how much of a marker's expression is explained by immediate neighbors versus broader tissue structure — and in imaging mass cytometry of breast cancer, the broader structure explained more. Which scale carries the signal is an empirical question each time, not something a model should assume."
+       }
+      ]
+     }
+    ],
+    "models": {
+     "process": "The measured object in imaging-based spatial transcriptomics is a point cloud: for each decoded molecule, a position (x, y, z), a gene identity, and a quality value. Three structural facts shape everything downstream. First, the assay is targeted: a panel of roughly 100–500 genes is chosen in advance, usually from scRNA-seq marker lists, so 'differential expression' exists only within the panel and panel choice is itself a modeling decision, often circular with the reference used to interpret the data. Second, noise enters at distinct, separable stages: (1) hybridization and decoding — per-bit readout errors, corrected only up to the code's Hamming distance, with residual false positives directly estimable from blank barcodes (no sequencing-based assay has an in-experiment negative control this clean); (2) crowding — detection efficiency falls with local molecular density, so it is gene-specific and region-specific, and highly expressed genes in dense regions are preferentially lost; (3) segmentation — the cell-by-gene matrix is manufactured by an inference step whose errors are spatially structured, moving counts between adjacent cells; (4) on the protein side, values are spillover-contaminated intensities, not counts, with antibody-specific affinity scales. Third, much is invisible: genes outside the panel, proteins without validated antibodies, anything below the efficiency threshold, and all dynamics — these methods image one fixed moment.",
+     "biases": [
+      {
+       "name": "Per-gene, density-dependent thinning",
+       "why": "Observed counts are a thinned version of true abundance where the thinning probability varies by gene and by local density. A model that assumes uniform capture (as scRNA-seq depth-normalization habits suggest) will call crowding artifacts biology. Benchmarks show platform efficiencies differ — Xenium was 1.2–1.5× Chromium v2 and 12.8× Visium per unit area — and the ranking is gene-specific."
+      },
+      {
+       "name": "Blank-calibrated noise",
+       "why": "Blank barcodes give an empirical, in-tissue false-positive distribution. Use it as the noise model instead of a generic Poisson: the decoding error process has structure (per-round dropout, bit correlations) that blanks measure directly."
+      },
+      {
+       "name": "Segmentation as latent structure",
+       "why": "Cell identity is an inferred variable, not an observation. Misassignment is not iid noise — it transfers counts between spatially adjacent cells and biases expression toward the local domain average, which can manufacture spurious 'mixed' phenotypes or erase real boundary-specific signals."
+      },
+      {
+       "name": "Anatomy-aware nulls",
+       "why": "Global label shuffles turn tissue compartments into apparent 'findings' (the homotypic dominance of pairwise interaction tests). Any spatial statistic needs a null that conditions on region or layer identity, or it tests whether anatomy exists rather than whether cells interact."
+      }
+     ],
+     "tools": [
+      {
+       "name": "Baysor",
+       "how": "Bayesian segmentation that assigns reads to cells from read density and gene composition, optionally conditioned on nuclear masks as a prior.",
+       "breaks": "It is essentially 2D and has no membrane information; in very dense or morphologically extreme tissues it cannot resolve cells that share a boundary, and it assumes read composition is informative enough to separate neighbors."
+      },
+      {
+       "name": "Cellpose / Mesmer (TissueNet)",
+       "how": "Deep-learning segmentation producing nuclear and whole-cell masks; Mesmer reached human-level performance on the million-cell TissueNet corpus and enables subcellular signal quantification.",
+       "breaks": "Performance is tied to stains and tissues resembling the training data; whole-cell masks in packed tissue remain approximations, and Mesmer-style training sets must be regenerated for unusual modalities."
+      },
+      {
+       "name": "SSAM / Points2Regions",
+       "how": "Segmentation-free: infer molecular signatures and domains directly from the point cloud, before any cell assignment; they exposed nuclear versus cytoplasmic mRNA pools in Xenium data.",
+       "breaks": "They need dense signal to form signatures, and they abandon individual-cell identity — boundaries between same-type neighbors vanish, so per-cell statistics are impossible."
+      },
+      {
+       "name": "Squidpy / MISTy",
+       "how": "Spatial statistics (Moran's I, Geary's C, neighborhood enrichment) and multiview models that regress marker expression on immediate neighbors versus broader tissue context.",
+       "breaks": "Window and radius choices are user-set and arbitrary; null models often ignore anatomy; and benchmarking showed spatially-variable-feature algorithms disagree substantially and misclassify control probes — Hotspot was the only one keeping false positives on control probes under 5%."
+      }
+     ],
+     "design": "Treat the point cloud, not the cell-by-gene matrix, as the primary data object, and make segmentation a latent variable inside the model rather than a preprocessing step. Concretely: a generative model in which molecules arise from a thinned point process with per-gene efficiency, decoding false positives come from the blank-barcode empirical distribution, and cell assignment carries a spatial prior (adjacency between candidate cells). Report posteriors over assignments and let cell-type proportions inherit that uncertainty. Use the z coordinate. Use blanks and control probes as held-out calibration, not as data to discard. On the protein side, model intensity as a continuous, spillover-contaminated quantity and correct it with the adjacency structure rather than pretending it is a count. Finally, treat panel membership as a known covariate: never let a panel-relative statistic be read as a genome-wide claim."
+    },
+    "ideas": [
+     {
+      "title": "Joint decoding–segmentation inference",
+      "idea": "Build one generative model in which bit-level readout errors and cell assignment are inferred together: a molecule whose barcode is slightly off and a molecule sitting at a cell boundary are both handled by their own likelihood terms, and each molecule contributes soft counts to cells rather than a hard assignment (EM or variational inference over both latent layers).",
+      "test": "Run it on Xenium datasets, whose per-read quality values give a direct handle on decode confidence, and on MERFISH datasets with blank barcodes. Compare cell-type maps and cell-type proportion stability against the standard two-stage Cellpose+Baysor pipeline; the win is measured as reduced proportion error against a matched scRNA-seq reference.",
+      "risk": "Where segmentation is already confident, the joint model may add nothing; and decoding error and spillover can be partially unidentified, so the model may trade one for the other without an independent anchor like smFISH on a few genes."
+     },
+     {
+      "title": "Anatomy-conditional nulls for neighborhood statistics",
+      "idea": "Replace global phenotype shuffles with permutation schemes that condition on region or layer labels (shuffle within annotated domains, or preserve local composition while permuting labels), then re-run pairwise and neighborhood analyses and report which 'interactions' survive.",
+      "test": "Reanalyze published CODEX tumor datasets — the CTCL spatial score cohort and the colorectal neighborhood data. The comparison is which interactions remain significant under the anatomy-aware null versus the standard global shuffle; anything that survives only the global null is a compartment artifact.",
+      "risk": "Region annotations are often derived from the same markers being tested, making the null circular; you would need annotations from an independent modality (morphology, anatomic atlases) to break the loop."
+     },
+     {
+      "title": "Density-corrected molecular counts",
+      "idea": "Learn a detection-efficiency function of local molecular density (estimable from calibration libraries, blank-adjacent measurements, or expanded-versus-unexpanded sample pairs) and use it to de-bias per-gene counts, with uncertainty propagated downstream.",
+      "test": "Wang et al. (2018) provides the calibration shape: the same 130-gene library measured at 14× density with and without expansion. Fit the efficiency curve on half the genes, correct the other half, and test whether corrected counts match the smFISH reference better than uncorrected counts.",
+      "risk": "Local density and true expression are correlated in real tissue, so the correction can remove genuine biology along with crowding loss, and in the densest regions the correction amplifies noise — the method needs honest error bars that grow with density."
+     }
+    ],
+    "glossary": [
+     {
+      "term": "smFISH (single-molecule FISH)",
+      "definition": "A method in which many singly fluorophore-labeled short probes bind along one transcript so each RNA molecule appears as one countable fluorescent spot."
+     },
+     {
+      "term": "encoding probe",
+      "definition": "A gene-specific oligo that binds a transcript and carries several readout sequences but no fluorophore; it is hybridized once and defines the molecule's barcode."
+     },
+     {
+      "term": "readout probe",
+      "definition": "A short fluorescent oligo, applied fresh each imaging round, that binds one readout sequence and thereby reveals one bit of every molecule's barcode at once."
+     },
+     {
+      "term": "Hamming distance (of a barcode code)",
+      "definition": "The minimum number of bit positions in which any two valid barcodes differ. A distance of 4 means one- or two-bit errors still decode uniquely back to the true codeword."
+     },
+     {
+      "term": "blank barcode",
+      "definition": "A valid barcode assigned to no gene, used as an in-experiment negative control: any molecule decoded to it is a false positive, so blanks directly measure the error rate."
+     },
+     {
+      "term": "optical crowding",
+      "definition": "The loss of decodability that occurs when RNA molecules are packed so closely that their fluorescent spots overlap; it makes detection efficiency fall with local molecular density."
+     },
+     {
+      "term": "expansion microscopy (ExM)",
+      "definition": "A technique that anchors molecules to a swellable gel and physically expands it, increasing the spacing between molecules so crowded signals resolve."
+     },
+     {
+      "term": "cell segmentation",
+      "definition": "The computational step that assigns each detected molecule to a cell, converting a point cloud into the cell-by-gene matrix used by all downstream analysis."
+     },
+     {
+      "term": "spatial spillover",
+      "definition": "In multiplexed protein imaging, fluorescence from one cell appearing inside a neighboring cell's mask, producing false co-expression of markers such as `CD3` and `CD20`."
+     },
+     {
+      "term": "cell neighborhood",
+      "definition": "A recurring local mixture of cell types, identified by clustering the type composition of windows around each cell (for example its 10 nearest neighbors)."
+     }
+    ],
+    "sources": [
+     {
+      "id": "duan2023",
+      "locator": "smFISH principles, singly labeled probes, seqFISH F^N scaling, error growth over rounds, MERFISH Hamming-distance-4 coding, optical crowding and ExM/seqFISH+ context",
+      "role": "review"
+     },
+     {
+      "id": "wang2018",
+      "locator": "MERFISH–expansion experiment: high-density 130-gene library, ~20% vs ~100% detection efficiency, r = 0.6 vs 0.83, poly(A) anchoring, density simulation, immunofluorescence compatibility",
+      "role": "landmark"
+     },
+     {
+      "id": "marco2025",
+      "locator": "Xenium benchmark: 25 datasets, read quality and counts per cell, 15 µm expansion critique (10.71 µm crossover, 5.64 µm ideal), Baysor+Cellpose result, segmentation-free methods, platform sensitivity comparison, SVF and imputation benchmarks",
+      "role": "frontier"
+     },
+     {
+      "id": "kuswanto2023",
+      "locator": "CODEX chemistry and cycles, spillover and adjacency-matrix correction, segmentation and phenotyping tools, neighborhood and pairwise analysis, CTCL spatial score, tissue schematics, MISTy",
+      "role": "review"
+     }
+    ],
+    "recap": [
+     "Sequential barcoding multiplies a few fluorophores into thousands of addressable genes ($F^N$), but per-round errors multiply too, which is why error-correcting codes with Hamming distance at least 4 — not better chemistry — make multiplexed FISH trustworthy.",
+     "Optical crowding caps what multiplexed imaging can count: above roughly 3–4 molecules per µm², overlapping spots stop decoding, and physically expanding the sample restored near-100% detection in Wang et al. (2018).",
+     "The cell-by-gene matrix is manufactured by segmentation, and oversized fixed cell expansions borrow neighboring cells' transcripts — in Xenium data, transcripts beyond about 10.7 µm from the centroid matched the surrounding domain better than their own cell type.",
+     "Protein imaging (CODEX) reuses the barcode-and-cycle idea for antibodies, but its values are spillover-contaminated intensities rather than molecule counts.",
+     "Spatial arrangement carries information that frequencies do not: in CTCL, the geometry of PD1+ CD4 T cells relative to tumor cells and regulatory T cells predicted response to PD-1 blockade where cell numbers and frequencies did not."
+    ],
+    "quiz": [
+     {
+      "kind": "recall",
+      "prompt": "Why can MERFISH correct a single-bit readout error instead of silently misidentifying the gene?",
+      "choices": [
+       "Each bit is imaged with two fluorophores and the brighter one is kept.",
+       "Valid barcodes are chosen to differ in at least 4 positions, so a one-bit error decodes uniquely back to the true codeword.",
+       "Readout probes bind twice per round, giving a consistency check.",
+       "Misdecoded molecules are discarded and rescaled using the RNA-seq total."
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "Redundant fluorophores per bit are not the mechanism; the correction lives in the structure of the codeword set.",
+       "Correct: with a minimum Hamming distance of 4, flipping one (or two) bits leaves the observed word closer to the original codeword than to any other, and decoding returns the right gene.",
+       "Probes bind once per round; the code, not repeated binding, provides error correction.",
+       "RNA-seq is not part of the MERFISH measurement, and nothing is rescaled; errors are corrected at the barcode level."
+      ],
+      "explanation": "The error correction is a property of the chosen code: codewords at Hamming distance 4 make single-bit errors self-identifying, and blank barcodes verify that residual false positives stay low."
+     },
+     {
+      "kind": "apply",
+      "prompt": "A MERFISH panel includes several very highly expressed genes, and counts for those genes come out far below smFISH measurements in the same region. What is the most likely cause and remedy?",
+      "choices": [
+       "The barcodes for those genes accumulated probe-synthesis errors; redesign the encoding probes.",
+       "Their molecules crowd together and their spots overlap, so many never decode; expand the sample or otherwise dilute the local density.",
+       "Those genes hybridize too efficiently and saturate the camera; shorten exposure.",
+       "The Hamming-distance-4 code cannot represent high-abundance genes; switch codes."
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "Probe synthesis errors would appear as blank-barcode counts, not as a density-dependent shortfall specific to abundant genes.",
+       "Correct: crowding is the demonstrated failure mode — Wang et al. saw ~20% detection at 14× density, restored to ~100% by expanding the sample 2.3-fold per dimension.",
+       "Saturation affects image intensity, not whether separated spots decode; the loss here is overlapping neighbors.",
+       "The code represents any gene equally; abundance is irrelevant to codeword validity."
+      ],
+      "explanation": "Detection efficiency in multiplexed FISH falls with local molecular density, and abundant genes create the density; expansion microscopy restores it by spacing molecules apart."
+     },
+     {
+      "kind": "apply",
+      "prompt": "You analyze Xenium data using the default segmentation: DAPI nuclei plus a fixed 15 µm expansion. In a region where cells are much smaller than the expansion, what bias do you most expect in the cell-by-gene matrix?",
+      "choices": [
+       "Counts are lost because small cells' masks miss their own nuclei.",
+       "Each cell's expression is pulled toward the surrounding region's average, because the oversized masks capture neighboring cells' transcripts.",
+       "Detection efficiency drops inside small cells.",
+       "Nothing changes, since expansion only adds each cell's own cytoplasm."
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "Nuclei are found by DAPI regardless of expansion; the problem is the outer boundary, not the center.",
+       "Correct: past the true cell boundary the mask collects other cells' transcripts, and the measured crossover — where reads match domain background better than their cell type — was at about 10.7 µm, before even the default radius.",
+       "Detection happens at the molecule level before masks exist; assignment, not detection, is what changes.",
+       "Beyond the true boundary the extra area belongs to other cells, which is exactly the bias."
+      ],
+      "explanation": "Fixed expansion exceeds small cells' real radius, so neighboring transcripts are absorbed and each cell's profile drifts toward the local domain signature; read-based segmentation (Baysor) avoids the fixed-radius assumption."
+     },
+     {
+      "kind": "transfer",
+      "prompt": "You run pairwise cell-type interaction analysis on CODEX data from a layered tissue (cortex-like, with sharp layer boundaries) using a null that shuffles cell labels uniformly across the whole section. What will the test mainly detect?",
+      "choices": [
+       "Genuine paracrine interactions between specific cell pairs.",
+       "Whether cells of the same type sit near each other — largely a restatement that layers exist, not of interactions.",
+       "Antibody staining artifacts in the most abundant markers.",
+       "Nothing, because a uniform shuffle is the correct null for layered tissue."
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "A global shuffle cannot distinguish interaction from compartment structure, so specific pairs are confounded with co-localization by layer.",
+       "Correct: homotypic contacts dominate under global shuffles because compartments exist; the null must condition on layer or region to test interaction rather than anatomy.",
+       "Staining artifacts appear as marker co-expression within cells, not as spatial pairing statistics.",
+       "A uniform shuffle destroys layer structure, making layer composition itself the dominant 'signal' — it is the wrong null here."
+      ],
+      "explanation": "Null choice determines what a spatial statistic tests: conditioning the permutation on annotated layers or preserving local composition is required before pairwise enrichment can be read as interaction rather than anatomy."
+     }
+    ],
+    "reviewItems": [
+     {
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "In smFISH, what does one fluorescent spot correspond to, and why can you count spots to get copy number without any amplification step?",
+      "answer": "One spot is one RNA molecule, because many singly labeled probes bind along that single transcript and together produce enough fluorescence to see. Since each visible spot is one molecule, counting spots directly gives the copy number; there is no amplification whose efficiency could vary and bias the count."
+     },
+     {
+      "kind": "recall",
+      "difficulty": 2,
+      "prompt": "What do blank barcodes measure in a MERFISH experiment, and why is this control unusually strong?",
+      "answer": "Blank barcodes are valid codewords assigned to no gene, so any molecule decoded to one is a false positive. They measure the experiment's misidentification rate inside the very tissue and rounds being measured, giving an empirical noise distribution rather than an assumed one."
+     },
+     {
+      "kind": "apply",
+      "difficulty": 2,
+      "prompt": "Wang et al. (2018) measured a 130-gene library whose total abundance was 14-fold higher than in previous MERFISH experiments. What happened to detection efficiency, and what restored it?",
+      "choices": [
+       "Efficiency stayed near 90% because the code corrected the extra errors; nothing needed restoring.",
+       "Efficiency fell to about 20% because crowded molecules' spots overlapped; expanding the sample about 2.3-fold per dimension restored essentially 100% detection.",
+       "Efficiency fell to about 20% because probes failed on high-abundance genes; redesigning encoding probes restored it.",
+       "Efficiency was unchanged but the correlation with RNA-seq fell; more imaging rounds restored the correlation."
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "The code corrects bit errors, not overlapping spots; the loss was geometric, not decoding.",
+       "Correct: with identical library, probes and code, only spacing changed — unexpanded samples detected ~20% (16% median) against smFISH, expanded samples reached ~100% (111% median).",
+       "The probes worked; the same genes were measured accurately once molecules were separated physically.",
+       "The correlation with RNA-seq rose from 0.6 to 0.83 after expansion, matching the efficiency recovery."
+      ],
+      "explanation": "The experiment isolated optical crowding as the cause of detection loss at high RNA density and showed physical expansion of the sample restores single-molecule accuracy."
+     },
+     {
+      "kind": "diagnose",
+      "difficulty": 3,
+      "prompt": "In a CODEX dataset from lymph node, your segmentation shows a large population of cells co-expressing `CD3` and `CD20`, markers known to be mutually exclusive between T and B cells. What is the most likely cause, and what are two ways to address it?",
+      "answer": "This is spatial spillover: in densely packed lymphoid tissue, each cell's mask catches fluorescence from its neighbors, so a T cell adjacent to a B cell appears to express both. Fixes include correcting intensities with the boundary-sharing adjacency matrix (multiplying by its inverse), and improving segmentation — for example membrane-aware or read-density-aware methods — so masks match true cell boundaries."
+     },
+     {
+      "kind": "critique",
+      "difficulty": 3,
+      "prompt": "A colleague argues the CTCL spatial score is unnecessary because cell-type frequencies already capture the difference between responders and non-responders to PD-1 blockade. What does the study actually show?",
+      "answer": "The study found no significant differences in immune or tumor cell numbers or frequencies between responders and non-responders; what separated them was geometry — the distance from each PD1+ CD4 T cell to the nearest tumor cell relative to the nearest regulatory T cell. The spatial score carries information the frequency table does not contain, so the claim inverts the finding."
+     },
+     {
+      "kind": "transfer",
+      "difficulty": 3,
+      "prompt": "You are designing neighborhood analysis for a spatial proteomics dataset from a tissue whose anatomy is a smooth gradient of cell types rather than sharp compartments (unlike lymph node or layered cortex). How should your null model and window size differ from the standard approach?",
+      "answer": "With smooth gradients, global shuffles are even more misleading, because local composition varies continuously and any window already reflects position along the gradient. The null should preserve position along the gradient — for example permuting labels within narrow position bins or matching windows by their gradient coordinate — and the window size must be chosen against the gradient's correlation length: too small and neighborhoods fragment into position slices, too large and they average away the structure the tissue actually has. One should test stability across window sizes rather than fixing one."
+     }
+    ]
+   }
   }
  },
  "attempts": {
   "sources": 1,
-  "draft": 1
+  "draft": 1,
+  "review": 1
  },
  "status": "new",
  "usage": {
-  "requests": 4,
-  "in": 12658,
-  "out": 636,
+  "requests": 5,
+  "in": 43876,
+  "out": 19128,
   "usd": 0,
-  "allowance": 0.0022
+  "allowance": 0.0395
  }
 }
