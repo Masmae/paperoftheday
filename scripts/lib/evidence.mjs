@@ -21,10 +21,11 @@ async function fromEuropePMC(doi) {
   if (!r || String(r.doi).toLowerCase() !== doi.toLowerCase()) return null;
   const licence = r.license ?? null, abstract = untag(r.abstractText ?? "").trim();
   if (mayUseFullText(licence) && r.pmcid) {
-    try {
-      const text = mainText(await getText(`https://www.ebi.ac.uk/europepmc/webservices/rest/${r.pmcid}/fullTextXML`, { timeout: 90000 }));
+    // Two archives with the same article XML: when one is down, the other answers.
+    for (const url of [`https://www.ebi.ac.uk/europepmc/webservices/rest/${r.pmcid}/fullTextXML`, `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pmc&id=${r.pmcid.replace(/^PMC/, "")}`]) try {
+      const text = mainText(await getText(url, { timeout: 90000 }));
       if (text.length > 3000) return { use: "full text", licence, text: `${abstract}\n${text}` };
-    } catch { /* the abstract then */ }
+    } catch { /* the next archive, or the abstract then */ }
   }
   return abstract ? { use: "abstract", licence, text: abstract } : null;
 }
