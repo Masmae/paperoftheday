@@ -64,8 +64,8 @@ export function chapterBody(C, o) {
 
   const md = C.models;
   const models = h("section", { class: "chap-models", "aria-labelledby": "models-h" },
-    h("h3", { class: "sec-h", id: "models-h" }, C.track === "ml" ? "Using this in a biological model" : "What this means for models"),
-    h("p", { class: "models-k" }, C.track === "ml" ? "Where it shows up in biological data" : "How the data come to be"), ...rich(md.process),
+    h("h3", { class: "sec-h", id: "models-h" }, C.track === "ml" ? "Using and changing this method" : "What this means for models"),
+    h("p", { class: "models-k" }, C.track === "ml" ? "When to use it" : "How the data come to be"), ...rich(md.process),
     h("p", { class: "models-k" }, "What a model should assume"),
     h("ul", { class: "biases", "data-hl": "" }, md.biases.map((x) => h("li", {}, h("b", {}, inline(x.name)), " ", inline(x.why)))),
     h("p", { class: "models-k" }, "How current tools handle it"),

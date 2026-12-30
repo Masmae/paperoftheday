@@ -7,13 +7,14 @@ import { getText } from "./papers.mjs";
 import { mayUseFullText, untag } from "./evidence.mjs";
 
 const PER_SEARCH = 12;
+const PATIENT = { tries: 6, pause: 8000 };     // a search service that is down or busy gets two minutes to recover
 const plain = (q) => String(q ?? "").replace(/[^\p{L}\p{N} -]/gu, " ").split(/\s+/).filter((w) => w.length > 1).slice(0, 7);
 
 async function europePMC(q, reviewsOnly) {
   const words = plain(q);
   if (!words.length) return [];
   const query = `TITLE_ABS:(${words.map((w) => `"${w}"`).join(" AND ")})${reviewsOnly ? ' AND PUB_TYPE:"review"' : ""} AND LICENSE:"CC BY" AND OPEN_ACCESS:y AND IN_EPMC:y`;
-  const r = JSON.parse(await getText(`https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=${encodeURIComponent(query)}&sort=${encodeURIComponent("CITED desc")}&format=json&resultType=core&pageSize=${PER_SEARCH}`));     // the default order is newest first
+  const r = JSON.parse(await getText(`https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=${encodeURIComponent(query)}&sort=${encodeURIComponent("CITED desc")}&format=json&resultType=core&pageSize=${PER_SEARCH}`, PATIENT));     // the default order is newest first
   return (r.resultList?.result ?? []).filter((x) => x.doi && x.pmcid && mayUseFullText(x.license)).map((x) => ({
     url: `https://doi.org/${x.doi.toLowerCase()}`, title: untag(x.title ?? "").replace(/\.$/, ""), year: Number(x.pubYear) || null, cited: x.citedByCount ?? 0,
     firstAuthor: x.authorList?.author?.[0]?.lastName ?? null, authors: x.authorList?.author?.length ?? 1, venue: x.journalInfo?.journal?.title ?? "", abstract: untag(x.abstractText ?? "") }));
@@ -25,7 +26,7 @@ export const fromInverted = (index) => Object.entries(index ?? {}).flatMap(([w, 
 async function arxivWorks(q) {
   const words = plain(q);
   if (!words.length) return [];
-  const r = JSON.parse(await getText(`https://api.openalex.org/works?search=${encodeURIComponent(words.join(" "))}&filter=locations.source.id:s4306400194,best_oa_location.license:cc-by&per_page=${PER_SEARCH}&select=title,publication_year,cited_by_count,authorships,locations,abstract_inverted_index`));
+  const r = JSON.parse(await getText(`https://api.openalex.org/works?search=${encodeURIComponent(words.join(" "))}&filter=locations.source.id:s4306400194,best_oa_location.license:cc-by&per_page=${PER_SEARCH}&select=title,publication_year,cited_by_count,authorships,locations,abstract_inverted_index`, PATIENT));
   return (r.results ?? []).flatMap((x) => {
     const id = (x.locations ?? []).map((l) => l.landing_page_url?.match(/arxiv\.org\/abs\/([\w./-]+?)(v\d+)?$/)?.[1]).find(Boolean);
     if (!id || !x.title) return [];

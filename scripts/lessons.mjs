@@ -26,7 +26,7 @@ import { createHash } from "node:crypto";
 import { redact, Refused } from "./lib/papers.mjs";
 import { openLedger, Budget } from "./lib/ledger.mjs";
 import { ask } from "./lib/ask.mjs";
-import { LEARNER, PURPOSE, BIO_DEPTH, ML_DEPTH, MATH, bookLine } from "./lib/guide.mjs";
+import { LEARNER, ML_LEARNER, PURPOSE, BIO_DEPTH, ML_DEPTH, MATH, bookLine } from "./lib/guide.mjs";
 import { applyPatches, readReview, reviewPrompt, settledPrompt, unsettled } from "./lib/review.mjs";
 import { findSources } from "./lib/find.mjs";
 import { addToCatalog } from "./lib/catalog.mjs";
@@ -162,11 +162,11 @@ BLOCKS:
 
 const modelsBrief = (t) => t === "bio"
   ? `"WHAT THIS MEANS FOR MODELS" (models): this is the heart for this learner, and it must be specific to this biology, not generic ML advice. process: the data-generating process: which molecules or cells are measured, by which assays, where noise and bias enter (sampling, capture, batch, cell composition, timing), and what is invisible to measurement. biases: assumptions or inductive biases a model of this biology should encode (and why). tools: named current tools or model families that handle this, how, and precisely where they break. design: what you would do differently if building a model or tool for this.`
-  : `"USING THIS IN A BIOLOGICAL MODEL" (models): process: where this method or theory meets biological data (which data, which structure or pathology of the data makes it matter). biases: assumptions the method makes and what they mean for biological data. tools: named biological models or tools that use it, how, and where they break. design: concrete guidance for designing a biological model with it, including what to measure to know it helps.`;
+  : `"USING AND CHANGING THIS METHOD" (models): process: when to reach for this method: what kind of data or problem it fits, and which property of the problem makes it matter. biases: the assumptions the method makes, and what happens when each fails. tools: named models or tools that use it, how, and where they break. design: concrete guidance for building with it: which piece to change for which problem, and what to measure to know it helps. Stay with the method in general; biological data only if the lesson's own focus is about it.`;
 
-const draftPrompt = (spec, evidence) => `You are writing one lesson of a premium course for a researcher who builds AI models for biology, from the reliable sources given below. Read them, take what serves the lesson's focus, and explain it as the best textbook author in the field would: rigorous, clear, beautifully explained.
+const draftPrompt = (spec, evidence) => `You are writing one lesson of a premium course for a researcher, from the reliable sources given below. Read them, take what serves the lesson's focus, and explain it as the best teacher in the field would: correct, clear, unhurried.
 
-${LEARNER}
+${spec.track === "bio" ? LEARNER : ML_LEARNER}
 
 ${PURPOSE}
 
@@ -180,7 +180,7 @@ ${evidence}
 
 STRUCTURE
 1. hook: a striking phenomenon or capability.
-2. sections: the narrative, following one concrete example (a gene, a cell, a dataset) as far as it carries. Mechanism and intuition first, then precise detail; a central equation or derivation where it explains (always for AI lessons); one decisive experiment or result as an experiment block with its logic; 2–3 checks inside the text (one "predict" before a key explanation).
+2. sections: the narrative, following one concrete example (${spec.track === "bio" ? "a gene, a cell, an experiment" : "a few numbers, points in the plane, a small dataset"}) as far as it carries. Mechanism and intuition first, then precise detail; a central equation or derivation where it explains (always for AI lessons); one decisive experiment or result as an experiment block with its logic; 2–3 checks inside the text (one "predict" before a key explanation).
 3. ${modelsBrief(spec.track)}
 4. ideas: "Open problems and idea seeds": 2–3 concrete research ideas this learner could pursue, each with the data or test that would show whether it works. Not hype: specific, falsifiable, feasible for one researcher.
 5. glossary, sources, recap, quiz and reviewItems. Questions test understanding of the subject, never the wording of the lesson.
@@ -327,6 +327,7 @@ async function reviewAndRevise(spec, w, content, evidence, prev, note = "") {
 /** One new lesson through the pipeline: the published chapter, or null when it is held. */
 async function writeLesson(spec) {
   const w = loadWork(spec.id, spec.id, digest({ id: spec.id, title: spec.title, focus: spec.focus, v: 6 }));
+  const prev = readJSON(`data/lessons/${spec.id}.json`, null);     // written anew: the version goes up
   const src = await stage(w, "sources", async () => {
     const found = await findSources(specText(spec), spec.track, small(spec));
     const candidates = new Map(found.picks.map((x, i) => [String(i), x]));
@@ -345,7 +346,7 @@ async function writeLesson(spec) {
   console.log(`  sources: ${src.out.ids.map((id) => CATALOG.get(id)?.title).join(" | ")}${src.out.gaps ? `\n  not covered: ${src.out.gaps}` : ""}`);
   if (evidence.used.filter((x) => x.use === "full text").length < 2) throw new Error("the sources' full texts can't be fetched right now");
   const draft = await stage(w, "draft", () => ask(`${spec.id} draft`, draftPrompt(spec, evidence.text), WRITERS, { maxTokens: 60000, effort: "high", session: session(spec.id), needs: ["question", "hook", "sections", "models", "ideas", "glossary", "sources", "recap", "quiz", "reviewItems"] }));
-  const r = await reviewAndRevise(spec, w, draft.out, evidence, null);
+  const r = await reviewAndRevise(spec, w, draft.out, evidence, prev);
   return r.why ? hold(w, r.why) : finish(w, r, evidence.used);
 }
 
@@ -400,9 +401,9 @@ function finish(w, { C, p, review }, evidence) {
 async function outline(unitId) {
   const u = unitOf(cur, unitId);
   if (!u) { console.error(`no unit ${unitId}`); process.exit(2); }
-  const prompt = `Propose three ADVANCED lessons to add to a unit of a course for a researcher who builds AI models for biology.
+  const prompt = `Propose three ADVANCED lessons to add to a unit of a course for a researcher.
 
-${LEARNER}
+${u.track === "bio" ? LEARNER : ML_LEARNER}
 
 ${u.track === "bio" ? BIO_DEPTH : ML_DEPTH}
 

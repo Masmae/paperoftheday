@@ -25,15 +25,19 @@ const STRING_ENDS = /^\s*([}\]:]|,\s*["{[\d\-}\]tfn]|$)/;     // what follows a 
  * Throws (via JSON.parse) on what it can't make sense of.
  */
 function repaired(s) {
-  let out = "", prev = "open";                 // prev: open | value | key | colon
+  let out = "", prev = "open", from = 0;       // prev: open | value | key | colon; from: where the latest value of a key begins in `out`
   const stack = [], match = { "}": "{", "]": "[" }, closer = { "{": "}", "[": "]" };
   const top = () => stack.at(-1);
   const item = () => { if (prev === "value") out += ","; };
   for (let i = s.indexOf("{"); i >= 0 && i < s.length; i++) {
     const c = s[i];
     if (/[\s,]/.test(c)) continue;
-    if (c === ":") { out += c; prev = "colon"; continue; }
-    if (c === "{" || c === "[") { item(); out += c; stack.push(c); prev = "open"; continue; }
+    if (c === ":") { out += c; prev = "colon"; from = out.length; continue; }
+    if (c === "{" || c === "[") {
+      // An object can't follow a value inside an object: the one before it, in a list, was never closed.
+      if (c === "{" && prev === "value" && top() === "{" && stack.at(-2) === "[") out += closer[stack.pop()];
+      item(); out += c; stack.push(c); prev = "open"; continue;
+    }
     if (c === "}" || c === "]") {
       // The outermost object closed while more keys follow: one bracket too many.
       if (stack.length === 1 && /^\s*,?\s*"[A-Za-z]\w*"\s*:/.test(s.slice(i + 1, i + 80))) continue;
@@ -54,6 +58,8 @@ function repaired(s) {
       const isKey = prev !== "colon" && /^\s*:/.test(s.slice(i + 1, i + 20));
       // A key can't stand in a list: the list was never closed.
       if (isKey) while (top() === "[" && stack.length > 1) { out += closer[stack.pop()]; prev = "value"; }
+      // A second text for one key ("choices": "a", "b"]): its list was never opened.
+      if (!isKey && prev === "value" && top() === "{" && out[from] === "\"") { out = `${out.slice(0, from)}[${out.slice(from)}`; stack.push("["); }
       item(); out += `"${text}"`; prev = isKey ? "key" : "value";
       continue;
     }
@@ -81,6 +87,21 @@ export function fixEscapes(text) {
     if ("bfnrt".includes(n) && n !== "" && !LATEX_BFNRT.test(text.slice(i + 1, i + 16))) { out += c; continue; }
     out += "\\\\";
   }
+  return out;
+}
+
+/** Keys of the outermost object that a forgotten bracket left inside a nested one are moved back out. */
+export function hoist(out, needs) {
+  const lost = needs.filter((k) => out[k] == null);
+  if (!lost.length) return out;
+  const find = (v) => {
+    if (!v || typeof v !== "object") return null;
+    if (!Array.isArray(v) && v !== out && lost.every((k) => v[k] != null)) return v;
+    for (const x of Object.values(v)) { const f = find(x); if (f) return f; }
+    return null;
+  };
+  const at = find(out);
+  if (at) for (const k of lost) { out[k] = at[k]; delete at[k]; }
   return out;
 }
 
@@ -119,7 +140,7 @@ export async function ask(label, prompt, models, { maxTokens = 32000, effort = "
           const msg = redact(e.message); errors.push(`${model}: ${msg}`); console.warn(`  ${label}: ${model}: ${msg}`); break;
         }
         try {
-          const out = tidyAll(dollars(lenientJSON(text)));
+          const out = tidyAll(dollars(hoist(lenientJSON(text), needs)));
           const lost = needs.filter((k) => out[k] == null);
           if (lost.length) throw new Error(`incomplete: no ${lost.join(", ")}`);
           console.log(`  ${label}: ${model}${free ? " (free key)" : ""}, ${usage?.total_tokens ?? "?"} tokens, $${cost.toFixed(4)}, ${Math.round((Date.now() - t0) / 1000)}s`);

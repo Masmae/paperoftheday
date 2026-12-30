@@ -7,7 +7,9 @@ export const GUIDE = `HOW IT MUST READ
 The reader is clever, new to this topic, and reading on a phone because they want to understand it. Explain it to them the way a good teacher talks: plainly, in order, with a reason for every step. Being easy to follow never means saying less or saying it loosely.
 
 Order of ideas
-- Begin with something that happens: a cell, an experiment, a measurement, a puzzle. The general rule comes after the case that needs it.
+- Begin with something that happens: an experiment, a measurement, a small case, a puzzle. The general rule comes after the case that needs it.
+- Work every example through. Say what the things in it are, do the steps one after another with actual numbers or objects, then say what it showed. An example the reader has to decode is worse than none: never mention one in passing as if its point were obvious.
+- Go at the pace of a reader who thinks each step over once. If a sentence holds two steps of an argument, make it two sentences. If following a paragraph needs a fact the reader may not have at hand, give the fact there.
 - Give each paragraph one idea and let its first sentence say what the idea is. The rest explains it, shows it or gives the evidence. Move on when it is done; don't sum it up.
 - Start a sentence from what the reader already knows and end it on what is new. The last words carry the stress, so put the word that matters there.
 - Build a picture one part at a time. Introduce two players and what they do to each other before the third arrives.

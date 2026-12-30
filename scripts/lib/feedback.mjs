@@ -17,7 +17,7 @@ const WANTS = {
   dense: "Slow down: fewer ideas per paragraph, more steps between them, more worked examples.",
   thin: "Go further: more mechanism, more evidence and more detail behind each claim.",
   basic: "Assume more and go deeper sooner.",
-  hard: "Assume less biology: explain more of the background before building on it.",
+  hard: "Assume less: explain more of the background before building on it.",
 };
 /** Preferences for the writer from the latest 12 lessons rated, or "" when there's nothing to say. */
 export function preferences(list) {

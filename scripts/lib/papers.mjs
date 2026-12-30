@@ -67,7 +67,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const why = (e) => (e.name === "TimeoutError" ? "timed out" : e.cause?.code ?? e.message);
 
 /** GET a URL as text: a timeout per try, retries on 5xx/429/network errors, fails at once on other 4xx. */
-export async function getText(url, { tries = 3, timeout = 30000 } = {}) {
+export async function getText(url, { tries = 3, timeout = 30000, pause = 2000 } = {}) {
   for (let i = 1; ; i++) {
     let res;
     try {
@@ -75,11 +75,11 @@ export async function getText(url, { tries = 3, timeout = 30000 } = {}) {
       if (res.ok) return await res.text();
     } catch (e) {
       if (i >= tries) throw new Error(`${why(e)} ${url}`);
-      await sleep(2000 * i);
+      await sleep(pause * i);
       continue;
     }
     if ((res.status < 500 && res.status !== 429) || i >= tries) throw new Error(`${res.status} ${url}`);
-    await sleep(2000 * i);
+    await sleep(pause * i);
   }
 }
 

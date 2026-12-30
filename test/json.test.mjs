@@ -1,6 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { lenientJSON } from "../scripts/lib/ask.mjs";
+import { lenientJSON, hoist } from "../scripts/lib/ask.mjs";
+
+test("brackets GLM forgets: a list never opened, an object never closed, keys left inside a nested object", () => {
+  assert.deepEqual(lenientJSON(`{"q": {"answer": 1, "feedback": "No.", "Yes: right.", "No."], "misconception": "m"}}`), { q: { answer: 1, feedback: ["No.", "Yes: right.", "No."], misconception: "m" } });
+  assert.deepEqual(lenientJSON(`{"blocks": [{"type": "text", "text": "One.", {"type": "check"}], "n": 1}`), { blocks: [{ type: "text", text: "One." }, { type: "check" }], n: 1 });
+  assert.deepEqual(hoist({ hook: "h", sections: [{ heading: "a" }, { heading: "b", quiz: [1], recap: [2] }] }, ["hook", "quiz", "recap"]), { hook: "h", sections: [{ heading: "a" }, { heading: "b" }], quiz: [1], recap: [2] });
+});
 
 test("model JSON with unescaped quotes or line breaks, or something after the object, is still read", () => {
   assert.deepEqual(lenientJSON(`{"a": "the "open" state, then
