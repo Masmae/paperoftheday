@@ -22,18 +22,439 @@
     ],
     "gaps": "Detailed mechanics of specific inferCNV algorithms and copy-number phylogeny methods (covered better by neighbours on clonal evolution); environmental carcinogen signatures touched only lightly."
    }
+  },
+  "draft": {
+   "at": "2026-12-30T11:09:39.324Z",
+   "model": "opencode/glm-5.3",
+   "tokens": 57569,
+   "usage": {
+    "requests": 1,
+    "in": 34985,
+    "out": 22584,
+    "usd": 0,
+    "allowance": 0.0443
+   },
+   "out": {
+    "question": "What writes mutations and chromosome copy-number changes into a cancer genome, and how can mutational signatures and inferCNV-style analysis read them back out of sequencing and single-cell expression data?",
+    "hook": "A cancer genome is a diary written by its enemies. Sequence a melanoma and sunlight is printed in the DNA: thymine pairs fused by ultraviolet light, miscopied, and inherited by every descendant cell. Sequence a smoker's lung tumor and you find about ten times more mutations than in a non-smoker's, most of them the work of tobacco carcinogens stuck to guanine. And in a single-cell expression dataset, a tumor's scrambled chromosome copy numbers surface as faint ridges in gene expression, letting you point at each cell and say: malignant, malignant, normal. This lesson is about how those records get written, and how to read them.",
+    "sections": [
+     {
+      "heading": "Damage is constant; repair decides what stays",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Every cell in your body sustains between 10,000 and 1,000,000 DNA lesions per day. Reactive oxygen species from metabolism, hydrolytic attack, and non-enzymatic methylation chip away at the bases continuously; in tumor cells, endogenous damage alone causes an estimated 10–50 double-strand breaks per cell per day. On top of this comes whatever the environment adds: ultraviolet light, ionizing radiation, alkylating chemotherapy.\n\nA lesion is still not a mutation. Most damage is excised and rewritten correctly before the next replication. A mutation is the rare residue: damage that repair missed, misrepaired, or never saw. So the spectrum you eventually sequence is damage minus repair, and to model it you need both terms.\n\nRepair is a small set of pathways, each with a scope. Base excision repair handles small, non-helix-distorting base lesions: a glycosylase enzyme flips the damaged base out of the helix and cuts it free, then a polymerase and a ligase refill the gap. Nucleotide excision repair handles bulky, helix-warping adducts such as UV photodimers, and it finds them by two routes. One route scans the whole genome. The other starts when RNA polymerase stalls on a lesion and summons the repair machinery to the transcribed strand. The second route strips damage faster from the strand that is being read, so mutations pile up on the untranscribed strand — a bias that later lets you name the culprit. Mismatch repair corrects replication copy errors; when it fails, the mutation rate rises and short tandem repeats churn, a phenotype called microsatellite instability.\n\nDouble-strand breaks are the severe case, and the cell has two answers with different prices. Non-homologous end joining rejoins the broken ends quickly, in any phase of the cell cycle, at the risk of small deletions or a translocation if the wrong ends meet. Homologous recombination operates only in S and G2, where the sister chromatid is available as an exact template, and it needs BRCA1 and BRCA2 to load the machinery. A cell that has lost homologous recombination must lean on error-prone end joining, and the misrepairs accumulate into a pattern of their own — which, as we will see, is itself a diagnostic.\n\nThe quietest mutational process needs no carcinogen at all. A methylated cytosine in a CpG context occasionally sheds an amine group by spontaneous deamination and starts to look like thymine; if the cell misses the mismatch before replication, a C>T substitution at a CpG site is fixed forever. This clock runs in every lineage, and in the pan-cancer analysis by Alexandrov and colleagues (2014) two age-associated signatures of this endogenous kind appeared in over 70% of 7,042 cancer genomes, across 26 of 30 tumor types."
+       },
+       {
+        "type": "diagram",
+        "template": "flow",
+        "data": {
+         "steps": [
+          {
+           "label": "Lesion forms",
+           "detail": "A damaging agent alters a base or breaks a strand; 10,000–1,000,000 lesions per cell per day."
+          },
+          {
+           "label": "Repair filters",
+           "detail": "BER, NER, MMR or end-joining attempts to restore the original sequence; failure leaves a mismatch or misjoin."
+          },
+          {
+           "label": "Replication fixes",
+           "detail": "When the cell copies the altered or misrepaired stretch, the change becomes permanent in both daughters."
+          },
+          {
+           "label": "Catalogue counted",
+           "detail": "Sequencing a tumor versus matched normal DNA yields a vector of mutation counts over 96 trinucleotide channels."
+          },
+          {
+           "label": "NMF decomposes",
+           "detail": "Nonnegative matrix factorization separates the cohort's catalogues into a few signatures and per-sample exposures."
+          }
+         ]
+        },
+        "caption": "From damage to signature: a mutation is damage that survived repair and was copied; catalogues of many such events are decomposed into signatures and exposures.",
+        "alt": "A five-step flow: a DNA lesion forms, repair filters it, replication makes it permanent, sequencing counts mutation types, and matrix factorization recovers the underlying signatures."
+       }
+      ]
+     },
+     {
+      "heading": "Every process leaves a fingerprint",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "The first fingerprints were read from a single gene. Researchers sequenced `TP53` exons across many tumors and compared each cancer type's spectrum to mutations made experimentally by known agents. Skin carcinomas were enriched for C>T and CC>TT at dipyrimidine sites, exactly what UV photodimers produce. Lung cancers of smokers were overwhelmed by C>A transversions, the class produced when bulky tobacco adducts form on guanine. Hepatocellular carcinomas carried C>A patterns attributed to aflatoxin, and urothelial carcinomas exposed to aristolochic acid showed T>A at CpTpG sites with a strong transcription-strand bias. These early studies proved that a carcinogen's character survives into the tumor genome. Their weakness was the gene: one gene's spectrum mixes every process that touched it, and selection shapes which mutations you get to see at all.\n\nWhole genomes made the pattern quantitative. A substitution is classified by the six possible base changes, each subdivided by the base immediately 5' and immediately 3' of the mutated pyrimidine, giving 96 mutation types. Context is what separates processes that would otherwise blur together: C>T at a CpG says deamination, C>T at a dipyrimidine says UV. Adding the transcribed versus untranscribed strand doubles this to 192 channels and exposes the repair filters, since transcription-coupled NER strips lesions from one strand faster than the other."
+       },
+       {
+        "type": "check",
+        "kind": "predict",
+        "prompt": "You sequence one tumor and plot its 96-channel spectrum. It matches no known process — a lumpy mix of everything. What do you need before you can recover the individual processes that produced it?",
+        "choices": [
+         "More mutations from this same tumor; extra counts sharpen the same spectrum.",
+         "Many tumors, each mixing the same underlying processes in different proportions.",
+         "The patient's germline genome, to subtract inherited variants.",
+         "An organoid knockout of every candidate repair gene."
+        ],
+        "answer": 1,
+        "feedbackByChoice": [
+         "More counts reduce sampling noise, but the mixture stays mixed. One sample gives one equation with many unknowns.",
+         "Correct. Different mixtures of the same sources are exactly what blind source separation needs to untangle them.",
+         "Subtracting germline variants is a necessary preprocessing step, but it does not unmix the somatic processes in the tumor.",
+         "Knockouts settle the aetiology of an already-extracted signature; they do not separate the signals in one sample."
+        ],
+        "misconception": "That a single sample's spectrum is one process, or that more data from one mixture can unmix it."
+       },
+       {
+        "type": "text",
+        "text": "The unmixing problem is exactly blind source separation: recover unknown source signals from mixed recordings. The framework Alexandrov and colleagues built expresses it as nonnegative matrix factorization. The data are a matrix $M$ of mutation counts, one row per channel $k$, one column per sample $n$. The model says each count is a sum of contributions from $R$ hidden processes, each with its own channel profile $P_{\\cdot r}$ and its own strength $E_{rn}$ in that sample:\n\n$$M_{kn} \\;\\approx\\; \\sum_{r=1}^{R} P_{kr}\\,E_{rn}, \\qquad P_{kr}\\ge 0,\\; E_{rn}\\ge 0$$\n\nRead it back: mutations from different processes simply add, so every factor is nonnegative. A profile column of $P$ is a mutational signature; the corresponding row of $E$ says how much of each process operated in each tumor. Applied first to 21 breast cancer genomes, the method pulled out a CpG-deamination clock signature, a signature with C>T and C>G at TpC trinucleotides that matched the action of APOBEC enzymes (antiviral deaminases that attack cytosines in single-stranded DNA, proposed as APOBEC1, APOBEC3A or APOBEC3B), a rather uniform signature whose activity cleanly separated BRCA1/2 germline-mutant tumors from wild-type ones by clustering, and kataegis — localized showers of mutation at TpC sites, also blamed on APOBEC. Scaled to 7,042 cancer samples and roughly five million somatic mutations across 30 cancer types, the analysis found 27 distinct signatures, of which 22 were validated and 11 had a proposed aetiology. Every cancer type had at least two signatures operative, and most individual samples did too. APOBEC-associated signatures appeared in about 17% of all samples across 16 cancer types, making APOBEC overactivity one of the most prevalent mutational forces in human cancer — comparable in reach to tobacco and UV."
+       },
+       {
+        "type": "experiment",
+        "title": "Repair-gene knockouts in colon organoids (Van Hoeck and colleagues, work described in their 2019 review)",
+        "source": "van2019",
+        "question": "Can a single, known repair defect be shown to cause a specific mutational signature — so that the signature can then be trusted as a marker of that defect in patients?",
+        "design": "Use CRISPR-Cas9 to delete one repair gene at a time in human colon organoids — `MLH1`, essential for mismatch repair, and `NTHL1`, a base-exision-repair glycosylase — culture them, and sequence the mutations that accumulate genome-wide.",
+        "result": "Organoids lacking `MLH1` accumulated a base-substitution signature resembling COSMIC signature 20 together with small indels inside tandem repeats, the classic mismatch-repair fingerprint. Organoids lacking `NTHL1` accumulated mutations attributable to COSMIC signature 30. That signature had been seen in exactly one breast cancer patient in a large cohort; screening her germline revealed a heterozygous `NTHL1` mutation producing a premature stop codon, with loss of the second allele in the tumor.",
+        "logic": "Pan-cancer correlations can only propose an aetiology, because samples differ in many ways at once. A single-gene perturbation with a matching outcome settles the direction: the repair defect causes the signature. The `NTHL1` patient closes the loop in the other direction — a signature found in one genome led back to an inherited cause, showing signature analysis can screen for predisposition genes that targeted panels would miss."
+       }
+      ]
+     },
+     {
+      "heading": "When whole chromosomes missegregate, dosage follows",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "A second kind of instability changes copy number rather than sequence. During mitosis, a chromosome can lag because its kinetochore was grabbed by microtubules from both poles, an error the spindle checkpoint detects poorly. A metaphase delayed by checkpoint signaling can let cohesion between sister chromatids fatigue and part early, after which single chromatids attach to both poles and missegregate. Telomeres that erode too far expose sticky ends that fuse chromosomes into dicentrics, which break again at the next division and repeat — the breakage-fusion-bridge cycle. Each error hands daughter cells an unbalanced karyotype, and the estimates Potapova and colleagues review put roughly 86% of solid tumors and 72% of hematopoietic cancers in the aneuploid range.\n\nWhy does this matter biochemically? Gene dosage. Studies in fungi and mammalian cells show that mRNA and protein levels from genes on aneuploid chromosomes change roughly in proportion to the chromosome copy number. Gain one copy of a large chromosome and thousands of genes shift by about 1.5-fold at once, including transcription factors that then reshape expression on perfectly normal chromosomes. The cost is real: subunits of protein complexes that live on different chromosomes fall out of stoichiometry, chaperones overload, and the cell suffers proteotoxic stress. In a comfortable environment, engineered aneuploid yeast and mouse cells usually grow slower than euploid ones. But in a changed environment the dosage shift can pay: human colonic epithelial cells carrying an extra chromosome 7 outgrew their diploid siblings in serum-free medium, plausibly by overexpressing the epidermal growth factor receptor gene that sits on chromosome 7.\n\nSelection then sculpts the karyotype. Deletions preferentially remove the surviving wild-type copy of tumor suppressors such as p16INK4A and PTEN, since one intact copy still suppresses and losing the chromosome holding it finishes the job. Amplifications preferentially multiply oncogenes such as c-Myc, Cyclin D1 and ErbB-1. Focal amplifications can reach high copy number, while arm-level and whole-chromosome events typically shift by a single copy — a fact that will matter for detection later."
+       },
+       {
+        "type": "check",
+        "kind": "predict",
+        "prompt": "Suppose you could drive chromosome missegregation in a tissue to a very high rate, far above what a moderately unstable tumor shows. What does the evidence on missegregation rates predict about tumorigenesis?",
+        "choices": [
+         "More cancer than at a low rate; instability always helps the tumor.",
+         "Less cancer than at a low rate; extreme missegregation destroys or cripples the daughter cells.",
+         "The same amount; only the karyotypes differ.",
+         "No effect, because p53 eliminates all aneuploid cells."
+        ],
+        "answer": 1,
+        "feedbackByChoice": [
+         "This assumes instability is monotonically useful, but the mouse and clinical data show a peak, not a ramp.",
+         "Correct. Mice with a weakened checkpoint got more tumors in some tissues, but crossing them to genotypes that raise missegregation further suppressed tumors; patients with the very highest instability scores in one breast cancer study fared better than those with intermediate scores.",
+         "Karyotypes certainly differ, but the fitness consequences of extreme missegregation are not neutral.",
+         "p53-dependent surveillance removes many aneuploid cells, but it is frequently inactivated in cancer, and the biphasic effect persists in model systems."
+        ],
+        "misconception": "That genomic instability is monotonically good for a cancer."
+       },
+       {
+        "type": "text",
+        "text": "The biphasic evidence comes from mouse genetics and from patients. Mice heterozygous for the mitotic kinesin Cenp-E have a weakened spindle checkpoint and develop more spontaneous lymphomas and lung adenomas; crossing them to mutants that raise missegregation further suppressed liver tumors instead of accelerating them. In over 2,000 breast cancer patients, those with the very highest expression of CIN70, a 70-gene chromosomal-instability signature, had better prognosis than those with intermediate scores. And Taxol, long assumed to kill tumors by arresting mitosis, appears instead in combined clinical and culture work to kill by pushing cells into multipolar mitoses and lethal levels of missegregation. A little instability feeds evolution; too much shreds the genome.\n\nOne mitotic error also explains how a single chromosome can arrive in pieces. A lagging chromosome gets sealed into its own miniature nucleus at telophase. This micronucleus has a defective envelope: transport in and out fails, so DNA damage inside it does not trigger a robust checkpoint response. Replication inside is defective, and as the cell enters the next mitosis the trapped chromosome condenses, fragments, and its pieces are religated at random by repair enzymes — chromothripsis. Single-cell sequencing has directly demonstrated chromosomes trapped in micronuclei undergoing exactly this. Single-cell sequencing of breast cancers added a temporal surprise: complex aneuploid karyotypes appear early in tumor evolution and expand as whole clones, rather than accreting gradually over time."
+       }
+      ]
+     },
+     {
+      "heading": "Counting chromosomes from expression alone",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "The dosage rule, aneuploid tumors, and single-cell RNA-seq combine into something useful. A tumor biopsy sequenced cell by cell contains malignant cells that are aneuploid, mixed with immune, stromal and normal epithelial cells that are close to diploid. Copy number is hard to fake and stable across a clone, so if you can read it from expression, you have a principled way to label cells malignant or normal. This is the idea behind inferCNV-style methods.\n\nThe numbers set the difficulty. Gaining one copy of an arm raises each gene's expected expression by a factor of about 3/2, a shift of $\\log_2(3/2) \\approx 0.58$; losing one copy gives $-1$. Per gene, single-cell expression is far noisier than that, with dropouts and biological variance orders of magnitude larger than the signal. The saving grace is geometry: a copy-number change moves many genes that sit side by side along the chromosome, while per-gene expression noise is roughly independent from one gene to the next. So order genes by genomic position, and average expression deviations over a window of $n$ adjacent genes: the noise shrinks like $\\sigma/\\sqrt{n}$ while the dosage signal stays put. Formally, for cell $b$ and window $w$:\n\n$$\\bar{z}_{wb}=\\frac{1}{|G_w|}\\sum_{g\\in G_w}\\log_2\\!\\frac{x_{gb}}{\\mu_g}$$\n\nHere $x_{gb}$ is the expression of gene $g$ in cell $b$ and $\\mu_g$ is a reference profile, estimated from cells presumed normal. The method subtracts the reference, averages within windows, smooths along the genome, and calls contiguous deviations a copy-number alteration. A trisomic arm should read near $+0.58$; a hemizygous deletion near $-1$."
+       },
+       {
+        "type": "check",
+        "kind": "concept",
+        "prompt": "A tumor cell carries one extra copy of chromosome arm 7q; the reference cells are diploid. What does the windowing logic expect in the single-cell expression data?",
+        "choices": [
+         "Each 7q gene sits about 1.5-fold above the reference, clearly visible gene by gene.",
+         "Each 7q gene sits about 1.5-fold above the reference on average, but gene by gene the deviation is buried in noise; only the average over many adjacent genes stands out.",
+         "Nothing; regulation compensates and restores diploid expression for the whole arm.",
+         "A random half of 7q genes rise about 1.5-fold while the rest stay unchanged."
+        ],
+        "answer": 1,
+        "feedbackByChoice": [
+         "This overstates per-gene detectability; single-cell noise per gene is much larger than a 0.58 log-shift.",
+         "Correct. Dosage moves every gene on the arm by the same modest factor, and independence of the noise across genes is exactly what the window average exploits.",
+         "The aneuploidy data show mRNA tracks copy number roughly proportionally; wholesale compensation of this kind is not what cells do.",
+         "A whole-arm gain changes the dosage of all genes on the arm, not a random subset."
+        ],
+        "misconception": "That a single-copy arm-level gain should be visible in individual genes, or that dosage compensation erases it."
+       },
+       {
+        "type": "text",
+        "text": "Every assumption here is a failure mode. The reference must be diploid: a copy-number change shared by tumor and reference cancels exactly, and using the tumor cells as their own reference is the classic mistake. The signal needs genes: gene-poor windows are blind. Focal amplifications, small in extent though high in amplitude, can vanish under smoothing. Most subtly, expression is not only dosage — the transcription factors on an aneuploid chromosome reshape expression on other chromosomes, so parts of an inferCNV-style profile reflect the karyotype indirectly rather than the local copy number of the region they sit on. And arm-level events, the ones this method is built for, shift expression by only about 1.5-fold: the whole design lives at the boundary of detectability, which is why the aggregation step is the method, not a convenience."
+       }
+      ]
+     }
+    ],
+    "models": {
+     "process": "Mutational catalogues come from sequencing tumor DNA against matched normal DNA; whole genomes yield 20–50 times more callable mutations than exomes, and signature estimation quality scales with mutation counts, so low-burden tumors (pediatric cancers, adult AML) and targeted panels are the hard regime. Remember that a catalogue is damage net of repair, and that it records history, not activity: a mutational process that switched off years ago still stains the genome, and a subclone's dead processes persist inside it. Epigenetic events are invisible to standard sequencing — BRCA1 silenced by promoter methylation leaves no variant, only its signature. For single-cell RNA-seq, the measured quantity is transcript counts: copy number enters only indirectly, through dosage, and noise enters at capture (low efficiency sampling of each transcript population), at the library-construction level (gene-length and GC effects, batch), and at the tissue level (whatever cell types happened to be sampled). Single-cell DNA sequencing exists but carries its own artifacts; Van Hoeck and colleagues note that single-cell sequencing pipelines can generate numerous artifactual T>C mutations, which can even be captured as a dedicated 'artefact signature' during refitting.",
+     "biases": [
+      {
+       "name": "Additivity of processes",
+       "why": "Mutation catalogues are nonnegative sums of a few processes with fixed channel profiles; this licenses NMF-style models. It fails where selection distorts the counts, which is why signatures should be learned from passenger-rich, unselected regions rather than from one heavily selected gene."
+      },
+      {
+       "name": "Damage times repair",
+       "why": "An observed signature conflates a damage source with the repair filters in front of it; the same spectrum can arise from a new mutagen or from a lost repair pathway. Etiology models should represent both, or they will attribute repair failures to imaginary carcinogens."
+      },
+      {
+       "name": "Dosage proportionality",
+       "why": "mRNA tracks chromosome copy number roughly proportionally, which is the entire license for inferring CNV from expression. It would fail under strong dosage compensation, which the aneuploidy data do not show in general."
+      },
+      {
+       "name": "Spatial coherence along the genome",
+       "why": "Copy-number changes alter expression in contiguous blocks, so priors should be piecewise-constant along ordered gene position, not per-gene; this is what makes window averaging a denoiser rather than a blur."
+      },
+      {
+       "name": "Identifiability limits",
+       "why": "Similar signatures, few mutations, and many active processes make exposures non-identifiable; downstream analyses should carry exposure uncertainty instead of point estimates, and rare signatures found in single cohorts may be pipeline artifacts."
+      }
+     ],
+     "tools": [
+      {
+       "name": "NMF signature extraction (the Alexandrov framework, COSMIC catalogue)",
+       "how": "Factorizes a cohort's 96-channel (or extended) mutation matrix into nonnegative signatures and per-sample exposures; the resulting catalogue is refitted onto single samples for clinical use.",
+       "breaks": "Needs large cohorts and high mutation counts; a validation study cited by Van Hoeck and colleagues found NMF gave on average the largest decomposition error among peer-reviewed frameworks, and similar signatures overlap enough that refitting can mask one with another."
+      },
+      {
+       "name": "HRDetect",
+       "how": "Combines substitution, indel (microhomology-mediated) and rearrangement signatures into a predictor of homologous-recombination deficiency, reaching about 100% sensitivity in a 560-patient breast cancer cohort, against roughly 60% for copy-number-based tests.",
+       "breaks": "It was validated retrospectively on whole-genome data; prospective, exome-only or low-depth use is unproven, and it detects a functional state, not the specific gene causing it."
+      },
+      {
+       "name": "inferCNV-style analysis",
+       "how": "Orders genes by genomic position, averages expression over windows, subtracts a presumed-normal reference profile, and smooths; coherent arm-level deviations mark aneuploid (putatively malignant) cells.",
+       "breaks": "Fails when the reference is aneuploid or the wrong cell type, on focal events below window resolution, in gene-poor regions, and when transcription-factor spillover from aneuploid chromosomes creates expression deviations on other chromosomes that do not reflect local copy number."
+      },
+      {
+       "name": "CopyKAT-style segmentation",
+       "how": "Segments the genome-wide single-cell expression profile with a Bayesian change-point model and clusters cells to separate aneuploid tumor from diploid normal populations.",
+       "breaks": "Its assumptions mirror inferCNV's — dosage proportionality and a normal reference — so it inherits the same confounds from cell-type mixtures and shared lesions."
+      }
+     ],
+     "design": "Build the CNV-from-expression model as a joint hierarchical model rather than a pipeline: per cell, per gene, let the expression mean be a cell-type baseline multiplied by a dosage factor that is piecewise-constant along the genome with few breakpoints. Infer breakpoints and per-cell aneuploidy jointly, and output a posterior probability of malignancy per cell rather than a binary call, because downstream analyses (differential expression, trajectory inference) quietly inherit the label error. Estimate the reference profile from external diploid cells of matched types, and model the transcription-factor spillover from aneuploid chromosomes as a genome-wide confounder so that non-local expression changes are not read as local CNV. For signature work, fit on non-selected regions, propagate exposure uncertainty into any downstream classifier, and include replication timing, chromatin state and strand as features where the biology warrants them — Van Hoeck and colleagues note such features raise resolution between otherwise similar processes."
+    },
+    "ideas": [
+     {
+      "title": "Calibrated posteriors for CNVs from scRNA-seq",
+      "idea": "Replace fixed-window averaging with an explicit change-point model on genes in genomic order, yielding posterior probabilities for breakpoints and for each cell being aneuploid, with honest false-discovery control at short event lengths.",
+      "test": "Datasets with paired single-cell DNA-seq and scRNA-seq from the same tumors, or scRNA-seq from tumors with matched bulk WGS. Compare breakpoint recovery and event-length sensitivity against inferCNV-style smoothing; success means calibrated posteriors and more focal events at a controlled FDR.",
+      "risk": "Per-cell expression may be too sparse for per-cell segmentation, forcing cluster-level inference and blurring within-cluster heterogeneity."
+     },
+     {
+      "title": "Cell-type-aware, reference-free CNV calling",
+      "idea": "Jointly cluster cells and estimate per-cluster genomic dosage profiles so that a normal cell type's expression program cannot masquerade as a copy-number alteration, removing the dependence on a hand-picked diploid reference.",
+      "test": "Tumor suspensions with flow-sorted normal cells spiked in at known fractions, plus datasets of purely normal tissue where any called CNV is false by construction. Baseline: inferCNV with a fixed reference.",
+      "risk": "Cell-type programs and dosage effects may be too entangled for the model to separate without strong priors, trading one confound for another."
+     },
+     {
+      "title": "Repair-aware signature models",
+      "idea": "Parameterize signatures as a damage-source factor composed with a repair-filter factor, and fit the two jointly across cohorts, instead of treating each signature as an atomic 96-vector.",
+      "test": "CRISPR organoid knockouts of repair genes (the `MLH1` and `NTHL1` experiments provide the template): predict held-out knockout spectra from pathway-level priors and compare against standard NMF refitting on the same data.",
+      "risk": "Damage and repair factors may be only weakly identifiable from catalogues alone, requiring engineered perturbations to pin the factorization."
+     }
+    ],
+    "glossary": [
+     {
+      "term": "mutational signature",
+      "definition": "The characteristic channel profile of a mutational process, such as its pattern of base substitutions across trinucleotide contexts, recovered computationally from many cancer genomes."
+     },
+     {
+      "term": "exposure",
+      "definition": "The estimated contribution of one mutational signature to a given sample's catalogue of mutations, interpreted as how much that process operated in that tumor."
+     },
+     {
+      "term": "nonnegative matrix factorization (NMF)",
+      "definition": "A decomposition of a nonnegative data matrix into nonnegative factors; here it splits mutation-count matrices into signatures and exposures on the assumption that processes only add mutations."
+     },
+     {
+      "term": "kataegis",
+      "definition": "A localized hypermutation, a shower of closely spaced mutations along one stretch of genome, associated in breast cancers with APOBEC activity at TpC sites."
+     },
+     {
+      "term": "microsatellite instability (MSI)",
+      "definition": "A hypermutator phenotype in which short tandem repeats churn because mismatch repair is deficient; detectable through characteristic substitution and small-indel signatures."
+     },
+     {
+      "term": "aneuploidy",
+      "definition": "A chromosome content that deviates from a whole-number multiple of the haploid set, produced by chromosome or chromosome-fragment missegregation."
+     },
+     {
+      "term": "gene dosage",
+      "definition": "The number of copies of a gene in a cell; changes in dosage shift mRNA and protein levels roughly proportionally for genes on the affected chromosome."
+     },
+     {
+      "term": "chromothripsis",
+      "definition": "A single catastrophic event in which a chromosome (often one isolated in a micronucleus) breaks into many fragments that religate at random."
+     },
+     {
+      "term": "micronucleus",
+      "definition": "A small extra nucleus formed around a lagging chromosome at cell division; its defective envelope and checkpoint signaling allow DNA damage to persist and escalate."
+     },
+     {
+      "term": "passenger mutation",
+      "definition": "A somatic mutation that neither helps nor hinders the cancer cell; because selection does not shape these, they carry clean information about mutational processes."
+     }
+    ],
+    "sources": [
+     {
+      "id": "alexandrov2014",
+      "locator": "96-channel representation, NMF decomposition, pan-cancer 27 signatures, APOBEC and clock signatures, TP53-era single-gene studies",
+      "role": "landmark"
+     },
+     {
+      "id": "van2019",
+      "locator": "HRDetect performance, WES vs WGS mutation yields, refitting limitations, organoid CRISPR knockout of MLH1 and NTHL1",
+      "role": "review"
+     },
+     {
+      "id": "potapova2017",
+      "locator": "Aneuploidy prevalence, dosage proportionality, proteotoxic stress, biphasic instability evidence, micronuclei and chromothripsis",
+      "role": "review"
+     },
+     {
+      "id": "alhmoud2020",
+      "locator": "Lesion rates per cell per day, repair pathway scopes, BER/NER/MMR/NHEJ/HR mechanisms",
+      "role": "review"
+     }
+    ],
+    "recap": [
+     "A mutation is damage that survived repair and was copied; the spectrum you sequence is the product of a damage process and the repair filters standing in front of it.",
+     "Mutational signatures are nonnegative channel profiles extracted by matrix factorization from many tumors, because any one tumor is a mixture; exposures, not spectra, are per-sample quantities.",
+     "Aneuploidy changes gene dosage, and mRNA tracks copy number roughly proportionally — the mechanism that both feeds tumor evolution and lets copy number be read from single-cell expression.",
+     "Chromosome missegregation has a biphasic relationship with cancer: a little feeds evolution, too much kills, which is why the highest-instability tumors can outlive the moderately unstable ones.",
+     "inferCNV-style methods work because CNVs move many position-adjacent genes coherently while per-gene noise is near independent; they fail on mismatched references, focal events, and expression programs that mimic regional structure."
+    ],
+    "quiz": [
+     {
+      "kind": "recall",
+      "prompt": "Which mutation pattern is the fingerprint of ultraviolet light?",
+      "choices": [
+       "C>T and CC>TT substitutions at dipyrimidine sites",
+       "C>A transversions spread evenly across all contexts",
+       "C>T and C>G substitutions at TpC trinucleotides",
+       "Small indels inside short tandem repeats"
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct: UV fuses adjacent pyrimidines into photodimers, and miscopying those yields C>T and CC>TT at dipyrimidine sites.",
+       "C>A transversions are the tobacco signature, produced by bulky adducts on guanine.",
+       "C>T and C>G at TpC is the APOBEC signature, from cytidine deamination in single-stranded DNA.",
+       "Small indels in tandem repeats mark mismatch-repair deficiency, as seen in the MLH1 knockout organoids."
+      ],
+      "explanation": "Each process couples its chemistry to a characteristic sequence context; UV's target is the adjacent pyrimidine pair."
+     },
+     {
+      "kind": "apply",
+      "prompt": "A tumor genome shows a high contribution from the signature associated with homologous-recombination deficiency, but sequencing finds no pathogenic BRCA1/2 variant. What is the best-supported conclusion?",
+      "choices": [
+       "The signature analysis is wrong, because that signature requires a BRCA mutation",
+       "The tumor may have BRCAness from another cause, such as epigenetic silencing of HR genes, and could still respond to PARP or platinum therapy",
+       "The signature must have come from the patient's germline and is not somatic",
+       "The tumor is mismatch-repair deficient and should be treated with immunotherapy only"
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "HRDetect-type analyses found BRCAness in tumors with no detectable BRCA1/2 variant, so absence of the mutation does not invalidate the signature.",
+       "Correct: HRDetect identified dozens of BRCA-wild-type tumors with the HR-deficiency pattern, plausibly from epigenetic inactivation or other HR defects, and these are candidates for PARP inhibitors and platinum.",
+       "Signatures summarize somatic mutation patterns; germline status is a separate question the catalogue alone does not settle.",
+       "Mismatch-repair deficiency has its own distinct signatures and indel pattern; nothing in the prompt points to MSI."
+      ],
+      "explanation": "The signature reports a functional state, not a gene, which is exactly what makes it useful when the causative lesion is invisible to sequencing."
+     },
+     {
+      "kind": "apply",
+      "prompt": "In a scRNA-seq tumor dataset, one cluster of cells shows expression about 1.5-fold above reference across most genes of chromosome 12 and about half of reference across a stretch of 10q, coherent over hundreds of genes. Other clusters show no coherent deviations. What is the best interpretation?",
+      "choices": [
+       "The deviant cluster is a batch effect and the chromosome pattern is coincidence",
+       "The deviant cluster is an aneuploid, putatively malignant clone; the others are consistent with normal diploid cells",
+       "The deviant cluster is undergoing faster cell-cycle progression, which mimics copy number",
+       "The deviations are too small at 1.5-fold to mean anything"
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "Batch effects do not know about gene order along chromosomes; position-coherent, arm-scale shifts are the CNV signature.",
+       "Correct: arm-level gains and losses shift expression modestly but coherently across every gene on the affected segment, which is what dosage proportionality predicts for an aneuploid clone.",
+       "Cell-cycle state changes expression genome-wide, not in contiguous chromosomal blocks with clean boundaries.",
+       "A 1.5-fold shift per gene is small, but the coherence across hundreds of position-adjacent genes is what the window average is designed to detect."
+      ],
+      "explanation": "The inferCNV-style call rests on the joint structure of the deviation: right magnitude, contiguous along the chromosome, shared by a clonal population."
+     },
+     {
+      "kind": "transfer",
+      "prompt": "Clinicians isolate fluconazole-resistant Candida from a patient, and nearly half of resistant isolates carry an extra copy of chromosome 5, which holds the drug's target gene and a regulator of drug efflux. What does the dosage rule predict this extra chromosome achieves?",
+      "choices": [
+       "Dosage-proportional overexpression of the target and efflux regulator, raising the dose needed to kill the fungus",
+       "No expression change, since fungi compensate dosage chromosome-wide",
+       "Immediate lethality from proteotoxic stress in the pathogen",
+       "Resistance only if a point mutation also appears in the target gene"
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct: mRNA tracks copy number roughly proportionally, so the extra copy overexpresses both the target enzyme and the efflux regulator, yielding resistance without any point mutation.",
+       "The aneuploidy data show roughly proportional expression changes, not wholesale compensation.",
+       "Proteotoxic stress is a real cost of aneuploidy, but it is evidently survivable here since the isolates thrive under drug pressure.",
+       "Resistance can come from dosage alone; the clinical isolates carry the extra chromosome as the recurring event."
+      ],
+      "explanation": "The same dosage mechanism that lets aneuploid mammalian cells survive stress lets pathogens clear a drug without sequence changes."
+     }
+    ],
+    "reviewItems": [
+     {
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "Name the two main repair pathways for double-strand breaks and state the trade-off between them.",
+      "answer": "Non-homologous end joining is fast and works in any cell-cycle phase, but can misjoin ends and cause deletions or translocations; homologous recombination is accurate because it copies the sister chromatid, but it works only in S and G2 and requires BRCA1/2."
+     },
+     {
+      "kind": "apply",
+      "difficulty": 2,
+      "prompt": "Why can signatures extracted from whole-exome data disagree with those extracted from whole-genome data for the same tumor type?",
+      "answer": "Exomes sample only coding regions, and some processes act differently there — transcription-coupled repair, for instance, shapes substitutions within gene footprints specifically. Van Hoeck and colleagues note the resulting WES/WGS discrepancies and suggest WES- and WGS-specific signature sets, or careful refitting with matched thresholds."
+     },
+     {
+      "kind": "diagnose",
+      "difficulty": 2,
+      "prompt": "An analyst runs inferCNV-style analysis on a tumor scRNA-seq dataset but builds the reference expression profile from the largest cluster in the same dataset, which turns out to be the malignant clone. What artifact should you expect, and how would you detect it?",
+      "answer": "Copy-number alterations shared by tumor and reference cancel exactly, so the malignant cells may look diploid while genuinely normal cells now show inverted deviations. Detect it by using an external diploid reference or sorted normal cells, and by checking whether the 'normal' cells' deviations are the mirror image of the tumor's bulk copy-number profile."
+     },
+     {
+      "kind": "critique",
+      "difficulty": 3,
+      "prompt": "A colleague claims that since aneuploidy drives tumor evolution, any intervention that raises chromosome missegregation will worsen cancer. Evaluate this claim using the biphasic evidence.",
+      "answer": "The claim assumes a monotonic relation, but the evidence shows a peak. Cenp-E heterozygous mice with modest missegregation got more tumors, while further increases suppressed them; breast cancer patients with the highest CIN70 instability scores fared better than those with intermediate scores; and Taxol appears to kill tumors by driving massive multipolar missegregation. So pushing missegregation far enough is lethal to the cells, not promotional."
+     },
+     {
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "Why does nonnegative matrix factorization need many tumors to extract mutational signatures?",
+      "choices": [
+       "Because any single tumor contains only one mutational process",
+       "Because each tumor's spectrum is a different mixture of shared processes, and only diverse mixtures make the sources identifiable",
+       "Because NMF cannot run on matrices with fewer than a thousand columns",
+       "Because somatic mutation callers require cohort-level normalization first"
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "Most individual samples carry at least two operative signatures, which is precisely the problem.",
+       "Correct: this is blind source separation; varied mixing proportions across samples are what let the fixed channel profiles be recovered.",
+       "The limit is statistical identifiability, not a hard constraint on matrix size.",
+       "Normalization is a preprocessing step, not the reason cohort diversity is needed."
+      ]
+     }
+    ],
+    "explanation": ""
+   }
   }
  },
  "attempts": {
   "sources": 1,
-  "draft": 1
+  "draft": 1,
+  "review": 1
  },
  "status": "new",
  "usage": {
-  "requests": 4,
-  "in": 13259,
-  "out": 763,
+  "requests": 5,
+  "in": 48244,
+  "out": 23347,
   "usd": 0,
-  "allowance": 0.0024
+  "allowance": 0.0467
  }
 }
