@@ -22,18 +22,431 @@
     ],
     "gaps": ""
    }
+  },
+  "draft": {
+   "at": "2026-12-30T11:16:43.825Z",
+   "model": "opencode/glm-5.3",
+   "tokens": 48621,
+   "usage": {
+    "requests": 1,
+    "in": 28501,
+    "out": 20120,
+    "usd": 0,
+    "allowance": 0.0384
+   },
+   "out": {
+    "question": "How do you extend optimal transport so it can handle populations whose mass changes and datasets that share no coordinates?",
+    "hook": "Sequencing a cell destroys it. A time-course experiment therefore yields snapshots that cannot be paired cell to cell, and the snapshots do not even have the same size: cells divide and die between sampling times, so the changing mass of the distribution is itself the quantity you want to infer. Balanced optimal transport answers by pretending nothing was born or lost, and to keep its books consistent it will invent motion that never happened. A second failure sits beside the first: scRNA-seq measures genes, scATAC-seq measures chromatin peaks, so two views of the same cells share no coordinates in which a cost matrix could even be written. This lesson is about the two generalizations that repair each failure: unbalanced transport and Gromov-Wasserstein.",
+    "sections": [
+     {
+      "heading": "Growth and death break the equal-mass constraint",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "A coupling in $\\Pi(\\mu_1,\\mu_2)$ must move all of $\\mu_1$ into all of $\\mu_2$, so the two measures need equal total mass. Biology violates this twice. Populations grow and shrink, so in time-series single-cell data the mass mismatch is the signal, not noise. And separately sequenced datasets differ in cell-type proportions, so the mismatch reappears whenever you integrate two assays.\n\nBoth standard workarounds damage the science. Normalizing each snapshot to a probability measure erases the growth you wanted to measure. Estimating growth from a prior gene list turns inference into a database choice: Sha et al. (2024) found that in one epithelial-to-mesenchymal transition time course, cell-cycle and apoptosis genes from KEGG imply dividing potential rising at the final stage, while the same analysis with GO gene lists implies growth falling, and the experiment counted fewer cells at day 7. The database, not the data, decided the conclusion."
+       },
+       {
+        "type": "check",
+        "kind": "predict",
+        "prompt": "A simulated tissue contains quiescent cells that never move and a second population that doubles while drifting to a new state. You fit balanced OT between an early and a late snapshot. What must the plan do with the quiescent cells?",
+        "choices": [
+         "Push quiescent cells toward the expanding region, inventing a transition that never happened.",
+         "Leave quiescent cells coupled to themselves and simply ignore the extra mass.",
+         "Split the expanding population's mass evenly across all other cells.",
+         "Assign infinite cost to those pairs so they go unmatched in the plan."
+        ],
+        "answer": 0,
+        "feedbackByChoice": [
+         "Correct: the marginals force the quiescent region to send away the mass the expanding region cannot absorb, so the plan manufactures flow.",
+         "This is exactly what the coupling constraint forbids: a plan in the balanced setting cannot leave mass idle on either side.",
+         "Even splitting still violates the marginals, and the plan is chosen to minimize cost, not to be fair to the extra cells.",
+         "OT plans must move all mass; infinite costs would make the problem infeasible rather than protective."
+        ],
+        "misconception": "That an OT plan can leave mass idle when the marginals disagree."
+       },
+       {
+        "type": "text",
+        "text": "The cleanest way to make mass mismatch measurable is the flat metric, also called the dual bounded-Lipschitz distance. It generalizes the Kantorovich-Rubinstein dual of $W_1$ by allowing the test function to score total mass, not just redistribution:\n\n$$\\rho_F(\\mu,\\nu)=\\sup_{\\lVert f\\rVert_{BL}\\le 1}\\ \\int f\\,\\mathrm{d}(\\mu-\\nu),\\qquad \\lVert f\\rVert_{BL}=\\max\\bigl(\\lVert f\\rVert_\\infty,\\ |f|_{\\mathrm{Lip}}\\bigr)$$\n\nRead it back: a witness function $f$ scores how differently it sees the two measures. Boundedness lets pure mass differences count, so $\\rho_F$ can see that one population has more cells than the other. The Lipschitz constraint keeps geometry: moving mass far changes the score more than moving it near. Without it you would have the total variation norm, which is blind to location — two unit Diracs get the same TV distance whether they sit at the same point or far apart, as Schmidt et al. (2025) stress, and that is useless for data."
+       },
+       {
+        "type": "text",
+        "text": "A theorem of Piccoli and Rossi makes the trade-off explicit, and it is the one line that contains the whole idea of unbalanced transport:\n\n$$\\rho_F(\\mu,\\nu)=\\min_{\\tilde\\mu\\le\\mu,\\ \\tilde\\nu\\le\\nu}\\ \\lVert\\mu-\\tilde\\mu\\rVert_{TV}+\\lVert\\nu-\\tilde\\nu\\rVert_{TV}+W_1(\\tilde\\mu,\\tilde\\nu)$$\n\nYou may delete part of each measure at a price in TV norm and transport what remains at a price in distance. The optimum splits the difference: mass close to its counterpart gets moved, mass with nowhere to go gets destroyed or created, and the metric charges whichever is cheaper. For two unit Diracs at points $a$ and $b$, moving costs $|a-b|$ and deleting both costs 2, so the metric takes the smaller. Deletion has a price, not a prohibition.\n\nComputing $\\rho_F$ means maximizing over the witness, so Schmidt et al. parametrize $f$ by a neural network and enforce the Lipschitz constraint, extending the gradient-penalty Wasserstein approach of Anil et al. to unbalanced measures. Two of their design choices matter for anyone reusing the idea: they calibrate systematic network errors against ground truth so that distances from independently trained networks stay comparable, and they report that the method needs enough samples and becomes expensive from around twenty dimensions. In transcriptomics you would run it on a latent embedding, not on raw genes."
+       },
+       {
+        "type": "text",
+        "text": "The flat metric gives a distance, but integration tasks want a coupling you can read cell by cell. The construction everyone actually solves keeps the flat metric's spirit — deletion priced, not forbidden — while staying amenable to Sinkhorn. It is the subject of the next section."
+       }
+      ]
+     },
+     {
+      "heading": "One relaxed objective prices both transport and creation",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Unbalanced OT in practice replaces the hard marginal constraints of Kantorovich with soft penalties. The objective, in the form SCOT+ implements and uniPort minibatches, is\n\n$$\\min_{P\\ge 0}\\ \\langle C,P\\rangle+\\varepsilon\\,\\mathrm{KL}\\bigl(P\\,\\|\\,\\mu_1\\otimes\\mu_2\\bigr)+\\rho_1\\,\\mathrm{KL}\\bigl(P_{\\#1}\\,\\|\\,\\mu_1\\bigr)+\\rho_2\\,\\mathrm{KL}\\bigl(P_{\\#2}\\,\\|\\,\\mu_2\\bigr)$$\n\nThe entropic term $\\varepsilon$ is the one you know from Sinkhorn. The two $\\rho$ terms say how far the row and column sums of $P$ may drift from the target marginals. Send $\\rho_1,\\rho_2$ to infinity and you recover balanced OT. Lower them, and unmatched mass evaporates from the plan instead of being dragged across the space. Concretely, $\\rho$ is the price of a cell expressed in units of your cost matrix: if a typical displacement in your latent space costs order one, then $\\rho$ of order one means deleting a cell is as expensive as moving it to the far end of the embedding."
+       },
+       {
+        "type": "text",
+        "text": "The choice of penalty is the choice of physics. KL is smooth and strictly convex, so a Sinkhorn-style iteration still converges, and this is why it dominates practice. But KL prices mass creation entropically, blind to where the mass vanishes, whereas the flat metric prices it geometrically. Penalties built on the TV norm, as in the approach Mukherjee et al. introduced and that Schmidt et al. discuss, sit closer to the flat metric but give up smoothness. If you are modelling proliferation and death, this is a modelling decision, not a numerical detail.\n\nScale is the second decision. uniPort solves this objective per minibatch inside a coupled variational autoencoder, which is what makes OT tractable at single-cell dataset sizes, and the unbalanced part earns its keep: when Cao et al. (2022) deleted whole cell types from one modality of mouse spleen data, only uniPort and Seurat kept stable performance among the top methods."
+       },
+       {
+        "type": "text",
+        "text": "For time series there is a more ambitious form. Instead of a coupling between two snapshots, model the whole course as one density evolving in gene-expression space:\n\n$$\\partial_t\\rho+\\nabla\\cdot(v\\,\\rho)=g\\,\\rho$$\n\nHere $v(x,t)$ is the velocity of gene-expression change for cells at state $x$, and $g(x,t)$ is the net growth rate from division minus death. Balanced dynamic OT would force $g=0$. TIGON, from Sha et al. (2024), penalizes $\\int|v|^2\\rho$ as kinetic energy (the quadratic Wasserstein term) and $\\int g^2\\rho$ as growth energy (the Fisher-Rao term); their combination is the Wasserstein-Fisher-Rao distance, and the authors report the result is robust to the relative weight of the two. Two networks approximate $v$ and $g$, and the system is integrated with neural ODEs, so no grid in gene space is ever built. The model then reads out biology at gene level: the gradient $\\nabla g$ ranks growth-related genes, and the Jacobian $\\partial v_i/\\partial x_j$ gives a signed, directed gene regulatory network with $j$ regulating $i$."
+       },
+       {
+        "type": "experiment",
+        "title": "TIGON on a three-gene simulation (Sha et al., 2024)",
+        "source": "sha2024",
+        "question": "Does modelling growth change trajectory inference, or is it decoration on top of a transport model that would do fine anyway?",
+        "design": "A simulated three-gene network generates two subpopulations across five snapshots: quiescent cells with gene C high that never move, and cells that transition from state A to state B while gene B drives cell division. TIGON was compared against its own balanced ablation (the growth term removed) and against two balanced dynamic-OT methods, TrajectoryNet and MIOFlow, measuring velocity fields and population ratios.",
+        "result": "The balanced ablation produced a false transition out of the quiescent state to compensate for the growing population. TIGON recovered the population ratio, identified gene B as the only gene upregulating growth, and reconstructed the toggle-switch regulation between genes A and B. TrajectoryNet and MIOFlow avoided the false transition through other regularizers, but showed disorganized velocities in the quiescent region and nearly flat population ratios, against a ratio that was actually rising.",
+        "logic": "The false transition appears exactly when one term is removed and disappears when it is restored, which settles that growth modelling is causal for the artifact rather than incidental. What it leaves open is real-data ground truth, which the authors could only sample partially."
+       },
+       {
+        "type": "text",
+        "text": "On real data the same method is useful but imperfect, and the honest numbers are worth knowing. In a mouse hematopoiesis dataset with lineage-tracing barcodes providing clonal ground truth, TIGON's inferred growth correlated with the experimental growth at Spearman 0.44 and Pearson 0.62, in the authors' evaluation. The practical requirements are equally concrete: TIGON runs on a low-dimensional latent space, and to push $\\nabla g$ and the velocity Jacobian back to gene level it needs dimension reduction that is reversible and differentiable, such as PCA or an autoencoder, with latent dimension above two for consistent outputs. Sha et al. solved the problem directly at ten dimensions and expect stiffness and memory limits to bite somewhere in the range of thousands of dimensions."
+       }
+      ]
+     },
+     {
+      "heading": "Gromov-Wasserstein matches shapes without shared coordinates",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "The second failure is different in kind. To write a cost matrix $C_{ij}$ you need both datasets to describe their points in one space. scRNA-seq and scATAC-seq do not: one lists gene expression, the other chromatin accessibility, so there is no coordinate in which cell $i$ of one assay and cell $j$ of the other have a distance. What each dataset does have is internal geometry — cells of the same type sit near each other in both, and the pattern of within-dataset distances carries the cell types.\n\nGromov-Wasserstein (GW) transports one geometry onto the other:\n\n$$\\min_{P\\in\\Pi(\\mu_1,\\mu_2)}\\ \\sum_{i,j,k,l}\\bigl|D^X_{ik}-D^Y_{jl}\\bigr|^2\\,P_{ij}\\,P_{kl}$$\n\nRead it back: if the plan carries cell $i$ to cell $j$ and cell $k$ to cell $l$, then the distance between $i$ and $k$ inside the first dataset should match the distance between $j$ and $l$ inside the second. The plan preserves relations, not positions. In SCOT+ the intra-domain distances $D^X$ and $D^Y$ come from shortest paths on a $k$-nearest-neighbour graph, so the geometry being matched is the data's own manifold rather than raw Euclidean distance.\n\nThis objective is quadratic in $P$, hence nonconvex. It is solved by alternating entropic updates in the Sinkhorn family, and the answer you get depends on the regularization $\\varepsilon$, the initialization, and the graph parameter $k$. Baker et al. (2026) recommend tuning $\\varepsilon$ first until the coupling has a sensible density, then the unbalancing strength $\\rho$, and finally the mixing weight when a combined loss is used."
+       },
+       {
+        "type": "check",
+        "kind": "concept",
+        "prompt": "GW aligns single-cell data from lizard pallium and mouse cortex. What does a large entry $P_{ij}$ of the learned plan actually assert about that pair of cells?",
+        "choices": [
+         "The two cells sit at corresponding positions within their respective within-dataset distance structures.",
+         "The two cells are the same physical cell, or its direct descendant, tracked across species.",
+         "The two cells express the same genes at the same levels in a shared feature space.",
+         "The two cells are mutual nearest neighbours once both datasets are embedded jointly."
+        ],
+        "answer": 0,
+        "feedbackByChoice": [
+         "Correct: GW only constrains distances to distances, so a matched pair preserves relational position, not identity or expression values.",
+         "There is no lineage or identity information in the objective; it compares intra-domain geometry alone.",
+         "GW never sees features from the two domains side by side, so it cannot compare expression levels.",
+         "GW produces a coupling before any joint embedding exists, and it does not require mutual-nearest structure."
+        ],
+        "misconception": "Reading a GW coupling as a statement of true cell identity rather than preserved geometry."
+       },
+       {
+        "type": "text",
+        "text": "GW's invariance is both its power and its blindness. Because it never consults a cross-domain cost, it works when no cost exists; but it also refuses to use shared information you may have, and it cannot say anything about features. Three extensions repair this, all available in the SCOT+ suite of Baker et al. (2026). Co-optimal transport (COOT) learns two couplings at once, one over cells and one over features, minimizing a joint loss; the feature coupling is where hypotheses live, pairing genes with chromatin regions or genes with antibodies. Augmented GW (AGW) takes a convex combination of the GW and COOT losses, so cell-level and feature-level correspondence inform each other. And their unbalanced counterpart UAGW — new in that paper — relaxes the marginal constraints with the same KL penalties as before, in the sample space, the feature space, or both; it is the first GW-type formulation that can unbalance features.\n\nThe empirical anchors come from data where some ground truth exists. On CITE-seq data, where antibodies target known genes, AGW placed 73 percent of the feature-coupling mass on biologically validated antibody-gene pairs, where a random coupling would place about 4 percent; with features made unbalanced, UAGW still placed 52 percent. Aligning lizard and mouse brain under supervision from homologous genes, the aggregated cell-type-level alignment matched known biological correspondences at 71 percent accuracy. On PBMC data with cell types downsampled by up to half, unbalanced GW transferred labels at 92.5 percent accuracy, where the balanced formulation is simply not applicable because the marginals disagree."
+       }
+      ]
+     },
+     {
+      "heading": "Choosing a loss for your data",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Every formulation in this lesson answers one of three questions about your data, so the choice is a short decision tree rather than a matter of taste. First, do the datasets live in a shared coordinate space where a cost matrix $C$ means something? Second, is the mass mismatch a signal to infer or a nuisance to tolerate? Third, do you need a coupling between features as well as between cells? One warning overrides all three: if mass changes matter, infer them jointly with transport. Growth estimated from a fixed gene list inherits the database, and Sha et al. showed two databases can give opposite answers on the same data.",
+        "note": null
+       },
+       {
+        "type": "diagram",
+        "template": "flow",
+        "data": {
+         "steps": [
+          {
+           "label": "Shared coordinates?",
+           "detail": "If a meaningful cross-dataset cost exists, use the KL-relaxed unbalanced objective; if not, switch to GW, which matches intra-domain geometries."
+          },
+          {
+           "label": "Mass mismatch?",
+           "detail": "Add KL marginal penalties with strength rho, or a full WFR growth field if the mismatch is the biological signal."
+          },
+          {
+           "label": "Feature pairs needed?",
+           "detail": "Use COOT when feature relations are near-linear and known, or AGW to blend feature supervision with GW geometry."
+          },
+          {
+           "label": "Dynamics needed?",
+           "detail": "Fit velocity and growth fields with a WFR model solved by neural ODEs, on a reversible low-dimensional embedding."
+          }
+         ]
+        },
+        "caption": "Which unbalanced or structure-only loss fits which single-cell integration task.",
+        "alt": "A four-step decision flow: check for shared coordinates, decide whether mass mismatch is signal or nuisance, decide whether feature correspondences are needed, and decide whether continuous dynamics are needed; each answer selects among unbalanced OT, GW, COOT/AGW, and WFR."
+       }
+      ]
+     }
+    ],
+    "models": {
+     "process": "These methods meet biological data at four junctions. Time-series scRNA-seq: sequencing is destructive, so snapshots are unpaired, and the cell counts per time point differ because of division and death, which makes an unbalanced formulation mandatory if growth is the target. Cross-modal integration: scRNA and scATAC share cells but not features, so only GW-type losses apply, and the modalities usually also differ in cell-type proportions, which is where unbalancing helps. Spatial deconvolution: a spot contains several cells while the reference has single cells, so any cell-to-spot coupling is inherently unbalanced, and the OT plan doubles as a probabilistic label assignment, as uniPort demonstrates on mouse brain and tumour data. Cross-species alignment: genomes overlap only partially, so shared features are a subset, and supervision on homologous genes enters as a cost term. The recurring pathology is that cell-type proportion differences confound sampling design with biology, and that growth estimated from gene-list priors is database-dependent.",
+     "biases": [
+      {
+       "name": "Equal mass",
+       "why": "Balanced OT must explain every extra cell by motion, which manufactures false transitions in static populations; normalizing away the mismatch destroys the growth signal you wanted to measure."
+      },
+      {
+       "name": "Entropic mass creation",
+       "why": "The KL marginal penalty is smooth and Sinkhorn-compatible, but it prices creation blind to location, and the price rho only means something relative to the scale of your cost matrix, so an unstandardized embedding silently changes the physics."
+      },
+      {
+       "name": "Geometry is enough",
+       "why": "GW assumes intra-domain distances determine the alignment; it ignores feature relations unless you add a COOT term, and its quadratic nonconvex objective makes results sensitive to epsilon, initialization, and the kNN graph parameter."
+      },
+      {
+       "name": "The latent space is the data",
+       "why": "Dynamic unbalanced OT runs in a low-dimensional embedding, so gene-level claims about growth gradients and regulatory Jacobians hold only if the dimension reduction is reversible and differentiable, as Sha et al. require."
+      },
+      {
+       "name": "Cell counts measure abundance",
+       "why": "Marginals are usually set from sampled cell numbers, so sampling noise and capture bias enter the model as if they were population structure."
+      }
+     ],
+     "tools": [
+      {
+       "name": "TIGON",
+       "how": "Fits velocity and growth fields jointly by minimizing a Wasserstein-Fisher-Rao cost with neural ODEs, then reads out trajectories, growth-related genes from the growth gradient, and a regulatory network from the velocity Jacobian.",
+       "breaks": "It needs reversible dimension reduction and latent dimension above two, adequate cell numbers and time points, and the authors expect numerical stiffness to limit direct high-dimensional solves; growth validation against lineage tracing was moderate (Spearman 0.44), not exact."
+      },
+      {
+       "name": "uniPort",
+       "how": "Combines a coupled VAE with a minibatch unbalanced OT loss on latent embeddings, using both common and dataset-specific genes, and outputs an OT plan for spatial deconvolution and label transfer.",
+       "breaks": "Minibatch OT solves local problems per batch rather than one global plan, and its scATAC integration depends on how gene activity scores are computed, which the authors found materially affects results."
+      },
+      {
+       "name": "SCOT+",
+       "how": "One solver covers GW, UGW, COOT, UCOOT, AGW, and the new UAGW, with a recommended tuning order: epsilon for coupling density, then rho, then the AGW mixing weight in a narrow range.",
+       "breaks": "The GW family is nonconvex, so results depend on hyperparameters and initialization, and the theoretical status of unbalancing AGW is, by the authors' own account, still open."
+      },
+      {
+       "name": "Flat-metric network (Schmidt et al.)",
+       "how": "Trains a Lipschitz-constrained network as the witness function to compute the flat metric between measures of unequal mass, with calibration so distances from separately trained networks are comparable.",
+       "breaks": "It returns a distance, not a coupling, needs enough samples, and becomes expensive from around twenty dimensions, so it serves as a metric on embeddings rather than a full integration engine."
+      }
+     ],
+     "design": "First decide whether mass differences are signal or nuisance, because that picks the machinery: signal means a growth field (WFR-style), nuisance means marginal penalties only. Before choosing rho, standardize the latent space so typical displacements cost order one, then grid epsilon until the coupling density is sensible, then rho, following the SCOT+ recipe. To know that unbalancing helps, run the uniPort-style ablation: delete whole cell types from one dataset and measure label-transfer accuracy against the balanced version. To know that a growth field helps, validate against lineage-tracing clonal expansion where available, as TIGON did in mouse hematopoiesis, and prefer it to any fixed gene-list prior, since Sha et al. showed KEGG and GO priors can give opposite growth conclusions on the same data. If you need gene-level outputs, build the pipeline on a reversible, differentiable embedding and check that conclusions are stable across latent dimensions."
+    },
+    "ideas": [
+     {
+      "title": "Geometric deletion in minibatch unbalanced OT",
+      "idea": "Replace the KL marginal penalty in a minibatch UOT integrator with a flat-metric-style penalty, so that where mass vanishes is priced by the geometry of the embedding rather than entropically.",
+      "test": "On the mouse-spleen unbalanced matching tasks (four cell types removed from one modality), compare label-transfer accuracy and cell-type separation against the KL version used by uniPort and against balanced baselines.",
+      "risk": "A TV-style penalty is nonsmooth, so Sinkhorn no longer applies directly and a proximal scheme is needed; minibatching already breaks global OT guarantees, so gains may be within noise."
+     },
+     {
+      "title": "Growth fields shared across modalities",
+      "idea": "Infer a WFR growth field from an scRNA time course, then use it as a marginal prior in a GW alignment of a simultaneously collected scATAC time course, testing whether growth information improves cross-modal coupling.",
+      "test": "On paired PBMC scRNA/scATAC data with the pairing held out for evaluation only, downsample cell types in one modality and measure whether growth-informed marginals beat uniform relaxed marginals on label-transfer accuracy.",
+      "risk": "Growth and transport both absorb marginal mismatch, so the two may be unidentifiable without strong regularization; the pairing may also be recoverable without growth at all."
+     },
+     {
+      "title": "A lineage-tracing benchmark for growth inference",
+      "idea": "Growth 'ground truth' in current practice comes from database gene lists that Sha et al. showed can contradict each other; assemble a benchmark where clonal expansion from lineage-tracing barcodes is the reference, and compare database-prior methods against inferred growth across systems.",
+      "test": "On the mouse hematopoiesis lineage-tracing data and any other time series with clonal counts, measure Spearman correlation of each method's inferred growth with measured clonal expansion; TIGON's 0.44 is the number to beat.",
+      "risk": "Lineage tracing itself has limited resolution and its own biases, so the benchmark may reward methods that fit barcode noise rather than true proliferation."
+     }
+    ],
+    "glossary": [
+     {
+      "term": "Unbalanced optimal transport",
+      "definition": "A variant of OT in which the coupling's marginals are allowed to deviate from the target measures, so mass can be created or destroyed at a price instead of being forbidden."
+     },
+     {
+      "term": "Flat metric",
+      "definition": "The dual bounded-Lipschitz distance between nonnegative measures of possibly unequal mass; a witness function with bounded amplitude and slope scores both mass differences and their locations."
+     },
+     {
+      "term": "Piccoli-Rossi decomposition",
+      "definition": "The result that the flat metric equals the cheapest combination of deleting mass (priced by total variation) and transporting the remainder (priced by W1)."
+     },
+     {
+      "term": "Wasserstein-Fisher-Rao distance",
+      "definition": "A dynamic unbalanced OT cost that penalizes transport energy quadratically (the Wasserstein part) and growth or death quadratically (the Fisher-Rao part), so a density can both move and change total mass."
+     },
+     {
+      "term": "Marginal relaxation strength (rho)",
+      "definition": "The parameter that sets how far a coupling's row or column sums may drift from the target marginals, in units of the cost matrix; large values recover balanced OT."
+     },
+     {
+      "term": "Gromov-Wasserstein transport",
+      "definition": "An OT problem between datasets with no shared coordinates, which minimizes the distortion between their intra-domain distance matrices rather than a cross-domain cost."
+     },
+     {
+      "term": "Co-optimal transport and AGW",
+      "definition": "COOT learns couplings over samples and features jointly; augmented GW takes a convex combination of GW and COOT so that cell and feature correspondences inform each other."
+     },
+     {
+      "term": "Barycentric projection",
+      "definition": "The standard way to turn a coupling into an aligned dataset: each point of one domain is replaced by the average of the other domain's points, weighted by the coupling."
+     }
+    ],
+    "sources": [
+     {
+      "id": "sha2024",
+      "locator": "TIGON, WFR dynamic unbalanced OT, growth and velocity inference, three-gene benchmark, EMT gene-list comparison, hematopoiesis validation",
+      "role": "landmark"
+     },
+     {
+      "id": "schmidt2025",
+      "locator": "Flat metric definition, Piccoli-Rossi decomposition, neural witness implementation and its limits",
+      "role": "frontier"
+     },
+     {
+      "id": "cao2022b",
+      "locator": "uniPort, minibatch unbalanced OT, coupled VAE, unbalanced matching ablations, spatial deconvolution",
+      "role": "landmark"
+     },
+     {
+      "id": "baker2026",
+      "locator": "SCOT+ unified GW/COOT/AGW/UAGW formulations, tuning recipe, alignment and feature-coupling results",
+      "role": "resource"
+     }
+    ],
+    "recap": [
+     "Balanced OT forces equal mass, and when populations grow it compensates by inventing motion; unbalanced formulations price creation and deletion instead of forbidding them.",
+     "The flat metric charges the cheaper of transporting mass or deleting it, with deletion priced in total variation and transport in W1, which is the whole idea of unbalanced transport in one line.",
+     "In practice unbalanced OT relaxes marginal constraints with KL penalties whose strength rho sets the price of a cell in units of the cost matrix; the penalty's form (KL versus TV-like) is a modelling choice about the physics of birth and death.",
+     "Wasserstein-Fisher-Rao makes the growth rate a field over gene-expression space, letting one model infer velocity, trajectories, and proliferation jointly, as TIGON does with neural ODEs.",
+     "Gromov-Wasserstein matches intra-domain distance structures when no shared cost exists, and its extensions COOT and AGW add feature-level couplings that generate biological hypotheses."
+    ],
+    "quiz": [
+     {
+      "kind": "recall",
+      "prompt": "In the KL-relaxed unbalanced OT objective, what happens as the marginal penalties' strength rho is lowered toward zero?",
+      "choices": [
+       "The coupling sheds mass instead of transporting it, so unmatched cell types can vanish from the plan.",
+       "The coupling becomes denser because entropic blur spreads mass over more pairs of cells.",
+       "The cost matrix is rescaled so that long-distance moves become cheaper than short ones.",
+       "The marginals are enforced more strictly and balanced OT is recovered in the limit."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct: weaker marginal penalties let the plan destroy or ignore mass rather than drag it to a target marginal.",
+       "This confuses rho with epsilon; the entropic term controls diffusion of the plan, not the freedom of its marginals.",
+       "The penalties act on the marginals of P, not on the entries of the cost matrix, so no rescaling occurs.",
+       "This is the opposite limit: rho going to infinity, not zero, recovers the balanced problem."
+      ],
+      "explanation": "The KL terms on the marginals are soft constraints; their strength decides whether mass must be moved toward the targets or is allowed to disappear."
+     },
+     {
+      "kind": "apply",
+      "prompt": "You must align scRNA-seq to scATAC-seq, and the ATAC dataset is missing an entire cell type that the RNA dataset contains. Which change to a GW pipeline most directly addresses this?",
+      "choices": [
+       "Relax the sample marginals with KL penalties so the missing type's mass can vanish.",
+       "Raise epsilon so the coupling becomes denser and spreads over the missing type.",
+       "Increase k in the kNN graphs so intra-domain distances become more global.",
+       "Barycentric-project with row normalization so every RNA cell maps somewhere."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct: unbalancing the marginals is exactly the mechanism for handling cell types present on one side only.",
+       "Denseness changes the spread of the plan, but the marginals still demand a target population that does not exist.",
+       "The graph parameter shapes the geometry being matched; it does nothing about the mass mismatch.",
+       "Projection after a balanced solve would force the missing type's cells onto wrong partners, which is the artifact you are trying to avoid."
+      ],
+      "explanation": "Disproportionate cell-type representation is the canonical case for unbalanced GW, as SCOTv2 and UGW were built to handle."
+     },
+     {
+      "kind": "transfer",
+      "prompt": "You transfer labels from single-cell RNA to spatial spots, where each spot contains several cells. What does the KL marginal penalty contribute to the cell-to-spot coupling?",
+      "choices": [
+       "It lets one spot couple to many reference cells, tolerating the mass mismatch between them.",
+       "It forces every reference cell to be assigned to exactly one spot with equal weight.",
+       "It converts each spot's transcriptome into a probability over cell types before matching.",
+       "It aligns the two datasets' gene features so that a shared cost matrix becomes available."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct: relaxed marginals let the plan's mass per spot and per cell drift from uniform targets, which a spot-versus-cell mismatch requires.",
+       "That is a hard marginal constraint, the thing the penalty replaces; equal-weight assignment is what balanced OT would demand.",
+       "The penalty operates on the coupling, not on any preprocessing of the spot profiles.",
+       "Feature alignment is a separate question; unbalanced OT here addresses the sample-space mismatch."
+      ],
+      "explanation": "A spot aggregates several cells, so per-point masses cannot match; the marginal penalties absorb that structural imbalance, and the coupling then yields cell-type proportions per spot."
+     },
+     {
+      "kind": "recall",
+      "prompt": "In TIGON's dynamic unbalanced model, from which object is the gene regulatory network read out?",
+      "choices": [
+       "The Jacobian of the velocity field, with entry i,j giving regulation of target i by source j.",
+       "The Laplacian of the growth field, with peaks marking self-activating genes.",
+       "The transport plan between consecutive snapshots, with edges following mass movement.",
+       "A feature coupling between genes, learned jointly with the cell coupling."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct: the sign and magnitude of the partial derivative encode directed activation or inhibition between genes.",
+       "The growth field's gradient ranks growth-related genes; the Laplacian plays no role in the construction.",
+       "TIGON's plan is implicit in a fitted velocity field; the network comes from that field's derivatives, not from a discrete coupling.",
+       "No feature coupling exists in this model; it infers dynamics, not a cross-domain feature alignment."
+      ],
+      "explanation": "Because the velocity field is a differentiable function of gene expression, its Jacobian is a signed, directed, weighted regulatory matrix, including self-regulation."
+     }
+    ],
+    "reviewItems": [
+     {
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "State the Piccoli-Rossi decomposition of the flat metric and say what each term prices.",
+      "answer": "The flat metric equals the minimum, over sub-measures of each input, of the total-variation cost of deleting the removed mass plus the W1 cost of transporting what remains. Deletion is priced per unit of mass regardless of location; transport is priced by distance."
+     },
+     {
+      "kind": "apply",
+      "difficulty": 2,
+      "prompt": "Your unbalanced OT plan between two time points came out nearly zero: mass was destroyed rather than moved. Name the most likely cause and one second suspect.",
+      "answer": "Most likely the marginal penalty strength rho is too small relative to the cost scale, so deleting mass is cheaper than any transport; rescale the embedding or raise rho. Second suspect: the target marginals themselves were mis-specified, so the plan is being pulled toward a wrong population."
+     },
+     {
+      "kind": "transfer",
+      "difficulty": 2,
+      "prompt": "You want to align a 20-protein single-cell proteomics dataset to a scRNA-seq dataset of the same tissue, with no shared features and no pairing. Which formulation do you choose, and what extra term would you add if a few protein-gene relations were known?",
+      "answer": "Start with GW or unbalanced GW, since no shared cost exists and the feature spaces differ. If some protein-gene relations are known, add a supervised cost term on the feature coupling as in AGW, letting the known feature correspondences inform the cell alignment while the GW term preserves each domain's geometry."
+     },
+     {
+      "kind": "critique",
+      "difficulty": 3,
+      "prompt": "A paper claims its GW alignment of lizard and mouse brain recovered 'true single-cell correspondences' across species. What is wrong with that claim?",
+      "answer": "GW only constrains within-dataset distances to match; its output is preserved geometry, not identity, and it is invariant to transformations that could scramble which cell matches which. The strongest published evidence in this setting is cell-type-level agreement (71 percent under homolog-gene supervision in SCOT+), not cell-level truth, and the nonconvex objective means the reported coupling is one local optimum among several."
+     },
+     {
+      "kind": "diagnose",
+      "difficulty": 3,
+      "prompt": "In an EMT time course, a tool estimates growth from KEGG cell-cycle genes and concludes dividing potential is highest at the final stage, while the experiment counted fewer cells on day 7. What does this pattern tell you?",
+      "choices": [
+       "The growth prior is database-dependent and likely wrong here; infer growth jointly with transport instead.",
+       "The KEGG gene list is correct and the cell counts at day 7 are contaminated by batch effects.",
+       "The tool needs a denser coupling, so its epsilon should be increased before drawing conclusions.",
+       "Growth cannot be inferred from snapshots at all, so no method would do better here."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct: Sha et al. found GO-based gene lists give the opposite conclusion on the same data, so the prior, not the biology, is driving the result; joint inference is the alternative.",
+       "This dismisses the experimental observation without evidence; the KEGG-derived conclusion is the fragile element.",
+       "Coupling density affects the transport plan's sharpness, not the direction of a gene-list-based growth estimate.",
+       "TIGON infers growth jointly from such snapshots and was validated against lineage-tracing clonal counts, so joint inference is feasible."
+      ],
+      "explanation": "Fixed gene-list priors embed a database's opinion; when two databases disagree, only data-driven inference of the growth field can arbitrate."
+     },
+     {
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "What does the Fisher-Rao part of the Wasserstein-Fisher-Rao cost penalize?",
+      "answer": "It penalizes the growth field quadratically, as an integrated term in the growth rate squared times the density, so deviation from constant mass has an energy price alongside the kinetic energy of transport."
+     }
+    ]
+   }
   }
  },
  "attempts": {
   "sources": 1,
-  "draft": 1
+  "draft": 1,
+  "review": 1
  },
  "status": "new",
  "usage": {
-  "requests": 4,
-  "in": 7457,
-  "out": 723,
+  "requests": 5,
+  "in": 35958,
+  "out": 20843,
   "usd": 0,
-  "allowance": 0.0015
+  "allowance": 0.0399
  }
 }
