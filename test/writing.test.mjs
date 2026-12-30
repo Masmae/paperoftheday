@@ -2,11 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { planDay, mayContinue } from "../scripts/lib/pace.mjs";
 import { readFeedback, preferences, reported } from "../scripts/lib/feedback.mjs";
-import { lineEdit, lostParts, prose } from "../scripts/lib/lineedit.mjs";
-import { counterCheck, fromInverted, setClaim } from "../scripts/lib/counter.mjs";
 import { makeBackup, mergeKey } from "../js/backup.js";
 import { outgoing } from "../js/feedback-data.js";
-import { chapter } from "./fixtures/chapter.mjs";
 
 const NOW = Date.parse("2027-01-10T06:00:00Z");
 const meters = (month, week = 0, five = 0) => [{ name: "month", used: month, share: 100, resetsAt: "2027-01-30T06:00:00Z" }, { name: "week", used: week, share: 50, resetsAt: "2027-01-11T00:00:00Z" }, { name: "5-hour", used: five, share: 20, resetsAt: "2027-01-10T11:00:00Z" }];
@@ -65,34 +62,3 @@ test("feedback: in the backup, the newer wins; only the choices and the redacted
   assert.ok(!sent.note.includes("me.example"));
 });
 
-test("line edit: a piece that loses a number, formula or name, or whose meaning changed, keeps its old text", async () => {
-  assert.equal(lostParts("About 1,300 genes ($x^2$) and `TP53` in 2006.", "In 2006, `TP53` and about 1300 genes; $x^2$."), null);
-  assert.match(lostParts("It took 12 hours in `TP53` cells.", "It took hours in `TP53` cells."), /numbers missing: 12/);
-  assert.match(lostParts("It took hours.", "It took 12 hours."), /numbers added: 12/);
-  assert.match(lostParts("so $a \\le b$", "so $a < b$"), /math/);
-  const C = chapter(), pieces = prose(C), [one, two, three] = pieces.map(([p]) => p);
-  const text = new Map(pieces);
-  const write = async () => ({ out: { changes: [{ where: one, value: `${text.get(one)} Quite.` }, { where: two, value: `${text.get(two)} Indeed 987.` }, { where: three, value: `${text.get(three)} Always.` }, { where: "recap[0]", value: "x" }] } });
-  const { C: D, report } = await lineEdit(C, { write, check: async () => ({ out: { checked: 2, changed: [{ where: three, problem: "always" }] } }) });
-  const after = new Map(prose(D));
-  assert.equal(after.get(one), `${text.get(one)} Quite.`);
-  assert.equal(after.get(two), text.get(two));
-  assert.equal(after.get(three), text.get(three));
-  assert.deepEqual(D.recap, C.recap);
-  assert.equal(report.changed, 1);
-  await assert.rejects(lineEdit(C, { write, check: async () => ({ out: { checked: 1, changed: [] } }) }), /covered 1 of 2/);
-});
-
-test("counter-evidence: a claim is corrected only under its own label, and a failed search is an error, not a clean result", async (t) => {
-  assert.equal(fromInverted({ cells: [1, 3], Some: [0], kill: [2] }), "Some cells kill cells");
-  const brief = () => ({ title: "T", keyPoints: ["one", "two"], misconceptions: [], cautions: [], modelAngle: { process: "p" }, derivation: "", packet: [{ source: "s1", facts: ["f"] }] });
-  const b = brief();
-  assert.ok(setClaim(b, "K1", "TWO") && setClaim(b, "A:process", "P") && setClaim(b, "F:s1:0", "F"));
-  for (const bad of ["K9", "A:constructor", "F:s2:0", "X"]) assert.ok(!setClaim(b, bad, "x"), bad);
-  assert.deepEqual([b.keyPoints, b.modelAngle.process, b.packet[0].facts], [["one", "TWO"], "P", ["F"]]);
-  const real = globalThis.fetch;
-  t.after(() => { globalThis.fetch = real; });
-  globalThis.fetch = async () => new Response("no", { status: 404 });
-  const ask = async (label) => ({ model: "m", out: /plan/.test(label) ? { queries: [{ claim: "K0", terms: ["a"], search: "a" }] } : { claims: [] } });
-  await assert.rejects(counterCheck(brief(), { ask, evidence: "", catalog: new Map() }), /failed/);
-});

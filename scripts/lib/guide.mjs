@@ -1,5 +1,5 @@
 // What every lesson writer is told about the learner, the two tracks and the books they follow.
-// Shared by the brief writer (briefs.mjs) and the lesson writer (lessons.mjs).
+// Used by lessons.mjs.
 
 export const LEARNER = `THE LEARNER: a researcher in AI for transcriptomics and multiomics who builds new models and tools. Computer-science degree; has taken several graduate courses in machine learning and statistics (probability, linear algebra, optimization, deep learning, Bayesian statistics are fluent; measure-theoretic and geometric arguments are welcome). Knows only a little biology, but wants to understand it properly, the way a good textbook teaches it, not as a list of facts or data-analysis recipes. Reads Python. Wants concepts that help invent better models: what generates the data, what a model should assume, where current tools break, and open problems worth working on.`;
 

@@ -4,11 +4,11 @@
 // checker holds the lesson to it. Europe PMC for papers with a DOI, the arXiv API for arXiv papers.
 import { getText } from "./papers.mjs";
 
-const MAX = 60000;      // characters of full text per source
+const MAX = 40000;      // characters of full text per source
 /** Whether a licence lets us give the full text to a model: "cc by", "cc0"; anything else, or none stated, doesn't. */
 export const mayUseFullText = (licence) => /^(cc[ -]?by([ -]?\d(\.\d)?)?|cc[ -]?0|public domain)$/i.test(String(licence ?? "").trim());
 
-const untag = (s) => s.replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)));
+export const untag = (s) => s.replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)));
 /** The main text of a JATS article: no figures, tables, display formulas, references or methods. */
 export function mainText(xml) {
   const body = xml.match(/<body[\s\S]*?<\/body>/)?.[0] ?? "";
@@ -28,13 +28,29 @@ async function fromEuropePMC(doi) {
   }
   return abstract ? { use: "abstract", licence, text: abstract } : null;
 }
+/** The main text of arXiv's HTML version: formulas as $LaTeX$, no figures, tables, references or appendices. */
+export function arxivText(html) {
+  const doc = (html.match(/<article[\s\S]*<\/article>/)?.[0] ?? "").split(/<section[^>]*class="[^"]*ltx_(?:bibliography|appendix)/)[0];
+  return untag(doc.replace(/<(script|style|figure|nav|table class="ltx_tabular)\b[\s\S]*?<\/(script|style|figure|nav|table)>/g, " ")
+    .replace(/<math\b[^>]*?alttext="([^"]*)"[\s\S]*?<\/math>/g, (_, tex) => ` $${tex}$ `).replace(/<\/(p|h\d|div|section)>/g, "\n"))
+    .replace(/&nbsp;|\u00a0/g, " ").replace(/[ \t]+/g, " ").replace(/\n\s*\n+/g, "\n").trim().slice(0, MAX);
+}
 async function fromArxiv(id) {
-  const xml = await getText(`https://export.arxiv.org/api/query?id_list=${encodeURIComponent(id)}`);
-  const text = untag(xml.match(/<summary>([\s\S]*?)<\/summary>/)?.[1] ?? "").trim();
-  return text ? { use: "abstract", licence: null, text } : null;
+  const bare = id.replace(/v\d+$/, "");
+  const record = await getText(`https://oaipmh.arxiv.org/oai?verb=GetRecord&identifier=oai:arXiv.org:${bare}&metadataPrefix=arXiv`);
+  const abstract = untag(record.match(/<abstract>([\s\S]*?)<\/abstract>/)?.[1] ?? "").trim();
+  const url = record.match(/<license>([^<]*)<\/license>/)?.[1] ?? "";
+  const licence = /creativecommons\.org\/licenses\/by\/\d/.test(url) ? "cc by" : /creativecommons\.org\/publicdomain\/zero/.test(url) ? "cc0" : null;
+  if (mayUseFullText(licence)) {
+    try {
+      const text = arxivText(await getText(`https://arxiv.org/html/${bare}`, { timeout: 90000 }));
+      if (text.length > 3000) return { use: "full text", licence, text: `${abstract}\n${text}` };
+    } catch { /* no HTML version: the abstract then */ }
+  }
+  return abstract ? { use: "abstract", licence, text: abstract } : null;
 }
 
-/** The evidence for a brief's sources: { text (for a prompt), used: [{ id, use, licence }] }. A source without any is listed as such. */
+/** The evidence for a lesson's sources: { text (for a prompt), used: [{ id, use, licence }] }. A source without any is listed as such. */
 export async function evidenceFor(ids, catalog) {
   const got = await Promise.all(ids.map(async (id) => {
     const url = catalog.get(id)?.url ?? "";

@@ -69,15 +69,13 @@ Your own syllabus, expanded: two tracks, **Biology** and **AI**, in `learn/curri
 
 `scripts/lessons.mjs` and `.github/workflows/lessons.yml`, in resumable stages saved in `data/lessons/work/`:
 
-1. **Brief** (`scripts/briefs.mjs`): key points in teaching order, one example to follow throughout, misconceptions, the derivation, the model angle, idea seeds and references. Every reference is checked (Crossref, the arXiv API) and only verified ones are kept, in `learn/sources.json`.
-2. **Counter-evidence** (`scripts/lib/counter.mjs`): for each key claim the checker says what a contradicting finding would look like, Europe PMC and OpenAlex are searched for it, and the brief is corrected before anything is written. What changed is kept in the brief's `counter`.
-3. **Draft**, then an independent **assessment** pass (recap, quiz, review prompts), both to one writing guide (`scripts/lib/style.mjs`) and the reader's feedback so far.
-4. **Format checks:** structure, lengths, question formats, sources from the catalogue, balanced math.
-5. **Science check** (`scripts/lib/checker.mjs`) by a different model: it lists every claim and tries to break each one, the questions in a separate request, and holds statements about a study to what the study says. `scripts/lib/evidence.mjs` fetches the abstract, or the full text only when the licence is CC BY or CC0; nothing fetched is stored here. After any **repair** the whole check runs again, at most twice.
-6. **Line edit** (`scripts/lib/lineedit.mjs`): the writer improves the prose only. A changed piece that loses a number, formula or name, or whose meaning the checker says has changed, keeps its old text.
-7. **Published only if** the last full check found no critical or major problem; otherwise held. There is no unchecked fallback. The lesson's footer says which AI wrote it, which checked it, and that no person has reviewed it.
+1. **Sources** (`scripts/lib/find.mjs`): a small model names a few searches; reviews (Europe PMC, for Biology) and surveys, tutorials or lecture notes (arXiv through OpenAlex, for AI) are searched, and it picks the best 2–4. Only works under CC BY or CC0 whose full text can be read (`scripts/lib/evidence.mjs`; nothing fetched is stored here). With fewer than two, nothing is written.
+2. **Draft:** the whole lesson, questions included, written from those texts to one writing guide (`scripts/lib/style.mjs`) and the reader's feedback so far.
+3. **Review** (`scripts/lib/review.mjs`): a different model reads the whole lesson once, next to its sources, and leaves at most 8 comments on it as a whole.
+4. **Revise once:** the writer settles the comments and anything the format check found (structure, lengths, question formats, balanced math).
+5. **Published unless** the review rejected the lesson, a serious comment isn't settled (one small request looks only at that) or the format is still invalid; then it is held. The lesson's footer says which AI wrote it, which reviewed it, and that no person has.
 
-**Provider** (`scripts/lib/provider.mjs`; `LESSON_PROVIDER` repository variable): `go`, OpenCode Go (GLM 5.3 writes, GLM 5.3 Flash checks; `OPENCODE_API_KEY`; a run stops a lesson at 2% of the month's allowance), or `gemini` (Flash writes, Helium checks, inside the budget above). OpenCode Go is a subscription with a fixed allowance: its usage is read from its own endpoint before requests, a run stops with a tenth of the month to spare, and if OpenCode refuses a request everything stops until the owner clears `blocked` in `data/learn/writing.json`.
+**Provider** (`scripts/lib/provider.mjs`; `LESSON_PROVIDER` repository variable): `go`, OpenCode Go (GLM 5.3 writes, GLM 5.3 Flash finds sources and reviews; `OPENCODE_API_KEY`; a run starts no further step of a lesson that has used 1% of the month's allowance), or `gemini` (Flash writes, Helium checks, inside the budget above). OpenCode Go is a subscription with a fixed allowance: its usage is read from its own endpoint before requests, a run stops with a tenth of the month to spare, and if OpenCode refuses a request everything stops until the owner clears `blocked` in `data/learn/writing.json`.
 
 **Pace and order:** `learn/order.json` lists the next lessons, then two Biology lessons to one AI lesson. `scripts/lib/pace.mjs` spreads the month's remaining allowance over its remaining days. **Nothing starts by itself:** lessons are written when you run the Lessons workflow (Actions tab) or tap *Write this lesson now*. Its `daily` task does what a day's run would, at most `LESSONS_PER_DAY` (repository variable; unset means none).
 
@@ -105,7 +103,6 @@ node scripts/fetch-papers.mjs --reindex          # rebuild data/index.json and d
 node scripts/fetch-papers.mjs --enrich 10        # bring up to 10 older papers up to date (key figures work without a key)
 node scripts/watch.mjs --dry-run                 # what the watch rules would find
 node scripts/lessons.mjs --dry-run              # which lessons would be written next
-node scripts/lessons.mjs --print-prompt bio-012  # read a lesson's draft prompt
 node scripts/lessons.mjs --reindex               # rebuild the lesson indexes
 node scripts/fulltext.mjs --limit 5              # fetch open full text for Listen
 ```

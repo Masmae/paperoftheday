@@ -1,4 +1,4 @@
-// One request to a model for the lesson writers (lessons.mjs, briefs.mjs): the first model in a list
+// One request to a model for the lesson writer (lessons.mjs): the first model in a list
 // that returns parseable JSON wins. Every call is priced and guarded by the cost ledger (in chat(),
 // ledger.mjs): a model the month's budget can't afford is skipped, and when none is left the run
 // stops (Budget). A model out of its daily quota (429 per day) is dropped for the run; "high demand"

@@ -1,5 +1,4 @@
-// How the lessons must read: one guide for the writer (draft, repair) and the line editor, in our
-// own words. The ideas come from William Strunk Jr., The Elements of Style (1918, public domain; via
+// How the lessons must read: the writer's guide, in our own words. The ideas come from William Strunk Jr., The Elements of Style (1918, public domain; via
 // obra/the-elements-of-style), blader/humanizer (MIT), backnotprop/pstack "teach" and
 // "technical-writing" (MIT), mattpocock/skills "teach" (MIT) and lyndonkl/claude "socratic teaching
 // scaffolds" (MIT). The example pairs were written for this project.

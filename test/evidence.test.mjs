@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mayUseFullText, mainText } from "../scripts/lib/evidence.mjs";
-import { applyPatches, pieces, questionCheckPrompt, textCheckPrompt } from "../scripts/lib/checker.mjs";
+import { mayUseFullText, mainText, arxivText } from "../scripts/lib/evidence.mjs";
+import { applyPatches, readReview, settledPrompt, unsettled } from "../scripts/lib/review.mjs";
+import { findSources } from "../scripts/lib/find.mjs";
 import { chapter } from "./fixtures/chapter.mjs";
 
 test("full text goes to a model only under CC BY or CC0, never NC, ND or an unstated licence", () => {
@@ -15,17 +16,34 @@ test("an article's main text leaves out its figures and methods", () => {
   assert.ok(!/caption|mice/.test(t), t);
 });
 
-test("every question reaches the question checker, and no question is left in the text check", () => {
-  const C = chapter(), p = pieces(C);
-  const checks = C.sections.flatMap((s) => s.blocks).filter((b) => b.type === "check");
-  assert.equal(p.questions.length, checks.length + C.quiz.length + C.reviewItems.length);
-  for (const q of [...checks, ...C.quiz, ...C.reviewItems]) {
-    assert.ok(questionCheckPrompt(C).includes(JSON.stringify(q.prompt).slice(1, -1)));
-    assert.ok(!textCheckPrompt(C).includes(JSON.stringify(q.prompt).slice(1, -1)));
-  }
+test("an arXiv paper's text keeps its formulas and leaves out figures and references", () => {
+  const t = arxivText('<html><nav>Menu</nav><article><p>Let <math alttext="x\\in\\mathbb{R}^{d}"><mi>x</mi></math> be a point.</p><figure>Caption</figure><section class="ltx_bibliography"><p>Refs</p></section></article></html>');
+  assert.match(t, /Let \$x\\in\\mathbb\{R\}\^\{d\}\$ be a point\./);
+  assert.ok(!/Menu|Caption|Refs|<mi>/.test(t), t);
 });
 
-test("a repair changes only the pieces it names, and reports a piece that doesn't exist", () => {
+test("sources: only openly licensed search results can be picked, and an outage isn't an empty result", async (t) => {
+  const real = globalThis.fetch;
+  t.after(() => { globalThis.fetch = real; });
+  const work = (n, license) => ({ doi: `10.1/${n}`, pmcid: `PMC${n}`, license, title: `Work ${n}`, pubYear: "2020", abstractText: "Text" });
+  globalThis.fetch = async () => new Response(JSON.stringify({ resultList: { result: [work(1, "cc by"), work(2, "cc by-nc"), work(3, "cc by")] } }));
+  let shown = "";
+  const ask = async (label, prompt) => { if (label === "searches") return { model: "m", out: { searches: ["chromatin", "nucleosome"] } }; shown = prompt; return { model: "m", out: { picks: [{ n: 1 }, { n: 1 }, { n: 7 }, { n: "constructor" }] } }; };
+  assert.deepEqual((await findSources("T", "bio", ask)).picks.map((p) => p.title), ["Work 3"]);
+  assert.ok(!shown.includes("Work 2"));
+  globalThis.fetch = async () => new Response("no", { status: 404 });
+  await assert.rejects(findSources("T", "bio", ask), /searches failed/);
+});
+
+test("a review without a verdict is an error, and a serious comment nobody calls settled stays open", () => {
+  assert.throws(() => readReview({ comments: [] }), /verdict/);
+  const serious = [{ where: ["hook"], comment: "a", fix: "" }, { where: ["recap[0]"], comment: "b", fix: "" }, { where: [], comment: "c", fix: "" }];
+  assert.deepEqual(unsettled({ comments: [{ n: 0, settled: true }, { n: 1, settled: "yes" }] }, serious).map((c) => c.comment), ["b", "c"]);
+  const C = chapter(), D = { ...C, hook: "A new hook." }, p = settledPrompt(C, D, serious);
+  assert.ok(p.includes("A new hook.") && p.includes(C.recap[0]) && !p.includes(C.recap[1]), "the changed pieces and the named unchanged ones, nothing else");
+});
+
+test("a revision changes only the pieces it names, and reports a piece that doesn't exist", () => {
   const C = chapter(), before = structuredClone(C);
   const i = C.sections[0].blocks.findIndex((b) => b.type === "text");
   const { C: D, missing } = applyPatches(C, [
