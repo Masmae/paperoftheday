@@ -22,18 +22,458 @@
     ],
     "gaps": "EM for HMM parameter learning is only touched via Spectacle and the skill-rating tutorial; explicit connections to Mamba/selective-scan variants and classical extended-Kalman smoothing derivations are only partially covered."
    }
+  },
+  "draft": {
+   "at": "2026-12-30T10:34:20.510Z",
+   "model": "opencode/glm-5.3",
+   "tokens": 70548,
+   "usage": {
+    "requests": 1,
+    "in": 43430,
+    "out": 27118,
+    "usd": 0,
+    "allowance": 0.0538
+   },
+   "out": {
+    "question": "When can a model recover hidden dynamics from noisy, partial and irregular observations, and what must it assume, or quietly give up, to do so?",
+    "hook": "An electrophysiologist seals a pipette onto one neuron and records its voltage while injecting current. A published model of zebra finch HVC neurons carries 12 state variables and 72 parameters; the electrode reads exactly one state. The gating variables that open and close ion channels, and every parameter, stay hidden, and the trace is noisy. Least-squares fitting fails for a blunt reason: if the model's spikes drift slightly against the data's, the error explodes. Yet sequential filters recover the hidden states and the parameters from that single trace well enough to reproduce the neuron's qualitative excitability. This lesson is about why that works, what it assumes, and exactly where it breaks.",
+    "sections": [
+     {
+      "heading": "One recursion, two worlds where it is exact",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "The electrode and the chromatin assay share one mathematical shape. In both, a quantity you care about, the ion-channel gates, the regulatory state of a genomic segment, sits behind a noisy measurement and moves under its own rules. The state-space model names this shape: a hidden state $x_k$ that evolves Markovianly, and an observation $y_k$ that depends only on the current state. Its joint law over a trajectory and its measurements is\n\n$$p(x_{0:K},\\, y_{1:K}) \\;=\\; p(x_0)\\,\\prod_{k=1}^{K} M_{k-1,\\,k}(x_{k-1}, x_k)\\; G_k(y_k \\mid x_k).$$\n\nThe transition kernel $M$ is a prior over how the state can move; the emission $G$ scores how well each state explains a measurement. Nothing forces observations onto a clock: $M$ can carry the belief across any gap, so irregular or missing observations cost nothing conceptually, a point Duffield et al. (2024) build their whole framework on. A hidden Markov model is the special case where $x$ lives on a finite set of size $S$; a linear dynamical system is the case where $x$ is a vector and both $M$ and $G$ are linear maps plus Gaussian noise.\n\nThree inference tasks come in a fixed order of dependence. Filtering asks for $p(x_k \\mid y_{1:k})$, the belief about now given everything seen, and serves online decisions. Smoothing asks for $p(x_{0:K} \\mid y_{1:K})$, the whole trajectory given all the data. Parameter estimation asks which $\\theta$ makes the observations probable. The order binds: the parameters govern the filter, wrong parameters corrupt the filtered beliefs, and estimating parameters requires the smoother, which is built from the filters."
+       },
+       {
+        "type": "text",
+        "text": "Filtering itself is two moves, repeated. Before the algebra, say what they must express: push today's belief through the dynamics to a prediction for the next observation time, then reweight that prediction by how well each state explains the new measurement.\n\n$$\\text{Predict}_{k+1\\mid k}(x') = \\int \\text{Filter}_k(x)\\, M_{k,\\,k+1}(x, x')\\, dx, \\qquad \\text{Filter}_{k+1}(x') \\;\\propto\\; \\text{Predict}_{k+1\\mid k}(x')\\, G_{k+1}(y_{k+1}\\mid x').$$\n\nThis is Bayes' rule with the dynamics as the prior, applied once per observation, and it is always exact. The real question is whether you can represent its output: both operators must map some manageable family of distributions to itself. Exactly two families cooperate. On a finite state space, both operators are matrix operations on length-$S$ vectors. Under linear-Gaussian dynamics and emissions, both operators keep Gaussians Gaussian. Outside those two worlds, every method in this lesson is a choice about which approximation to buy, and the honest ones print the price on the label."
+       },
+       {
+        "type": "diagram",
+        "template": "flow",
+        "data": {
+         "steps": [
+          {
+           "label": "Propagate",
+           "detail": "Push the filtered belief through the transition kernel to the next observation time; irregular gaps just change the kernel."
+          },
+          {
+           "label": "Assimilate",
+           "detail": "Reweight the predicted belief by how well each state explains the new observation."
+          },
+          {
+           "label": "Repeat",
+           "detail": "One filter step per observation; the product of one-step predictive probabilities gives the data likelihood."
+          },
+          {
+           "label": "Smooth backward",
+           "detail": "Given all filters, a backward pass bridges adjacent time points and never calls the emission again."
+          }
+         ]
+        },
+        "caption": "The filter cycle. Smoothing reuses the stored filters, so it adds no likelihood evaluations.",
+        "alt": "A cycle of four steps: propagate the belief through the dynamics, assimilate the new observation by reweighting, repeat per observation, then smooth backward from the final filter using the stored filters."
+       }
+      ]
+     },
+     {
+      "heading": "The Kalman gain weighs model honesty against trust in the data",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "In the linear-Gaussian world both operators close. Propagation maps a Gaussian through the dynamics: mean $A\\mu$, covariance $A P A^\\top + Q$. Assimilation multiplies two Gaussians, and the new mean is a blend of prediction and measurement,\n\n$$K \\;=\\; P^{f} H^{\\top}\\bigl(H P^{f} H^{\\top} + R\\bigr)^{-1}, \\qquad \\mu^{\\text{new}} = \\mu^{f} + K\\,(y - H\\mu^{f}).$$\n\nRead the gain $K$ as a ratio of confidences. When the predicted spread $H P^f H^\\top$ dwarfs the measurement noise $R$, the filter moves most of the way to the measurement; when the model is confident and the device noisy, it barely moves. And $Q$ is not measurement noise, which lives in $R$. $Q$ is declared model error: the covariance you grant to the possibility that your dynamics are wrong. It keeps the filtered covariance from collapsing and the filter from locking onto a bad trajectory. Moye et al. (2018), fitting neuronal models, state the practical truth: you can ground $R$ in your device, but model error is practically impossible to know a priori, and estimating it from prediction residuals struggles exactly when few states are observed. In a biological model, $Q$ is where the incompleteness of your equations lives. Choosing it is a modelling act.\n\nBreak the linearity and the operators stop closing: between observations, gates saturate and spikes fire. Two repairs exist. The extended Kalman filter linearizes the dynamics at the current mean and keeps the Gaussian algebra; it holds only when the dynamics are nearly linear over one gap, and it can diverge. The unscented Kalman filter keeps the nonlinearity and gives up exactness elsewhere: it picks a small deterministic ensemble, sigma points, whose mean and covariance match the current belief exactly, pushes every point through the true dynamics, and reads the mean and covariance off the pushed-forward cloud. A Gaussian in $d$ dimensions is fixed by its mean and covariance, so roughly $2d{+}1$ symmetric points carry everything the filter can express, while sampling the nonlinearity at several well-placed sites instead of one."
+       },
+       {
+        "type": "check",
+        "kind": "predict",
+        "prompt": "You must track a hidden state through strongly nonlinear dynamics with widely spaced observations. Which repair do you expect to hold up, and why?",
+        "choices": [
+         "The unscented filter: it samples the nonlinearity at several points, so its error grows with how non-Gaussian the pushforward becomes, not with the curvature at one point.",
+         "The extended filter: linearization is exact at the current mean, and its accuracy improves as the observation gaps widen.",
+         "Either one, since both compute the same posterior mean given enough observations.",
+         "Neither: nonlinear dynamics force you to abandon Gaussian beliefs and discretize the state."
+        ],
+        "answer": 0,
+        "feedbackByChoice": [
+         "Correct. The sigma-point ensemble integrates the true map at several sites, so it degrades gracefully as the pushforward departs from Gaussian.",
+         "Linearization error compounds over the gap; wider spacing makes the local approximation worse, not better, which is why the extended filter diverges on spiking dynamics.",
+         "They generally disagree; the extended filter can diverge while the unscented filter stays stable on the same problem.",
+         "Gaussian moment tracking is a choice, not a necessity for nonlinearity; the unscented filter exists precisely to keep nonlinear maps with two-moment beliefs."
+        ],
+        "misconception": "Because linearization is locally exact, it stays reliable over long gaps."
+       },
+       {
+        "type": "text",
+        "text": "Parameters can ride along as extra states. Promote the unknown $\\theta$ into the state vector with pseudo-dynamics $\\theta_{k+1} = \\theta_k + \\text{noise}$, and one filter pass estimates states and parameters together. The price is quiet but real: the artificial noise turns static parameters into random walks, so what you converge to is a filtered estimate of a drifting quantity, and its variance is a tuning knob. Moye et al. used it for exactly that, convergence and tuning, while noting the alternative of freezing parameter evolution."
+       },
+       {
+        "type": "experiment",
+        "title": "Moye et al. 2018: one voltage trace, the hidden neuron recovered",
+        "source": "moye2018",
+        "question": "Can sequential data assimilation recover parameters and hidden gating states of a nonlinear neuronal model from a single noisy voltage recording?",
+        "design": "The authors ran an unscented Kalman filter and a variational method (weak 4D-Var) on the Morris-Lecar model, with voltage as the only observed state and all gating variables and parameters hidden in an augmented state. Initial parameter guesses were deliberately taken from a different excitability regime than the recorded trace.",
+        "result": "Both methods identified parameter sets that reproduce the correct bifurcation structure, the qualitative type of excitability of the presented trace, across the model's regimes, from wrong-regime initializations.",
+        "logic": "Least squares over a whole trace fails when a model spike is slightly offset in time, because error compounds along the trajectory. A filter scores one-step innovations, so timing drift does not accumulate in the objective, and the simultaneously estimated hidden gates stop the parameters from absorbing their variation. Left open: the choice of $Q$ and $R$, handled by tuning, because low observability defeats residual-based estimation of model error."
+       },
+       {
+        "type": "text",
+        "text": "The deep state-space models behind S4 and Mamba sit inside this picture. They keep the linear recursion but let a neural network set the transition and emission parameters as functions of the input, and they train by backpropagation through the unrolled filter, which computes the smoothing-weighted complete-data gradient. The same linearity that makes the Kalman filter exact is what lets the unrolled recursion be rewritten as a convolution and evaluated with a parallel scan, so no sequential assimilation is needed. Make the dynamics nonlinear or mode-switching and that rewrite dies; you return to the world of this lesson, and eventually to particles, which is the next lesson."
+       }
+      ]
+     },
+     {
+      "heading": "Switching modes, and buying speed at a priced error",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "A cell does not obey one linear rule from birth to terminal state; it moves through regimes. The standard extension is the switching linear dynamical system: a discrete mode $s_k$ follows its own Markov chain, and given the mode the continuous state follows $(A^{(s)}, Q^{(s)})$. The cost is brutal. Each step, every mode history spawns $r$ new ones, and each history needs its own Gaussian, because different dynamics propagate a shared belief differently. After $k$ steps the exact posterior is a mixture with up to $r^k$ components. Practice truncates the memory to the last $u$ modes, which still means running on the order of $r^u$ filters per step (Karimi et al. 2022).\n\nKarimi et al. then ask a question you can port straight into biology: if $r$ modes is too many, which can you merge, and what does merging cost? They decide offline, before any data arrive. Build a graph whose nodes are the modes, and define the dissimilarity of two modes as the extra mean-squared error a filter suffers when it must cover both with one model instead of two. Cluster the graph down to a target number of modes. Under the assumption that the true mode is always detected, and detected within its own cluster, they prove the penalty exact: the clustered filter's MSE equals the full filter's MSE plus a computable weighted sum of within-cluster dissimilarities. In their simulation, a 60-dimensional switching diffusion with four diffusivity values, merging the two close pairs cut a switching filter's runtime from 0.13 to 0.05 seconds with a penalty the theory predicted exactly; merging the wrong pair violated the detection assumption, and the measured error then disagreed with the predicted price.\n\nTwo lessons transfer. The number of discrete regimes in your model is a computational budget with a computable error price, not a biological constant. And the clustering is safe exactly when between-cluster dissimilarities dwarf within-cluster ones and members stay separable in the data, which is a checkable condition rather than a hope."
+       }
+      ]
+     },
+     {
+      "heading": "EM follows the likelihood, and the likelihood follows the majority",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Learning $\\theta$ has two standard routes. EM alternates an E-step, the smoothing distribution under current parameters, with an M-step that maximizes the smoothed complete-data log-likelihood. The guarantee that each full iteration ascends the likelihood holds only when the E-step is exact; run EM on an approximate smoother, a factorial decoupling or a truncated switching posterior, and the guarantee is quietly gone, as Duffield et al. make explicit for their skill models. The gradient route uses Fisher's identity,\n\n$$\\nabla_{\\theta} \\log p(y_{1:K} \\mid \\theta) \\;=\\; \\mathbb{E}_{p(x_{0:K}\\mid y_{1:K},\\,\\theta)}\\Bigl[ \\nabla_{\\theta} \\log p(x_{0:K},\\, y_{1:K} \\mid \\theta) \\Bigr],$$\n\nso the log-likelihood gradient is the smoothing average of the complete-data gradient. The expectation separates across the model's pieces, letting initial-law, dynamics and emission parameters update independently, some in closed form, some by gradient steps.\n\nNow the failure that matters for biology. Chromatin state annotation treats the genome as a sequence of bins, with an HMM whose hidden states are chromatin states and whose observations are combinations of histone marks. In the ENCODE cell types Song et al. (2015) examined, roughly 90% of the genome sits in a null state with no marks. Maximum likelihood allocates parameters where the probability mass is: ChromHMM, the EM-trained standard, spent three of twenty hidden states on the null state, covering about 88% of the genome with background models, while the functional states fought over the remainder. The same criterion runs your single-cell models: a quiescent majority will attract latent states at the expense of the rare differentiating subpopulation you actually care about."
+       },
+       {
+        "type": "check",
+        "kind": "concept",
+        "prompt": "Your time-course model must recover rare, functionally critical states that occupy a few percent of the data, under a large dominant class. Which change actually helps?",
+        "choices": [
+         "Change the estimation criterion, for instance to moment matching or a reweighted objective, because the failure is the criterion spending capacity on the majority.",
+         "Initialize EM from a moment-based solution and run it to convergence, since a better start point reaches a better optimum.",
+         "Run EM longer with more random restarts, since imbalance is a local-optimum problem.",
+         "Subsample the dominant class, since rebalancing works the same way as in independent-sample classification."
+        ],
+        "answer": 0,
+        "feedbackByChoice": [
+         "Correct. The allocation of states follows the global optimum of the criterion, so only the criterion can move it.",
+         "Song et al. tried exactly this: spectral-initialized EM converged back to the ChromHMM solution, so the start point does not change where the criterion sends you.",
+         "The majority capture is a property of the optimum itself, not of the basin you fall into.",
+         "In a sequence model the length distribution of states carries the Markov structure and cannot be resampled away, as Song et al. note."
+        ],
+        "misconception": "Better initialization or more compute fixes a criterion's bias."
+       },
+       {
+        "type": "text",
+        "text": "Song et al. replaced EM with spectral learning, a method-of-moments estimator: express observable statistics of the sequence as functions of the parameters, estimate the statistics from data, and solve. For HMMs the statistics are probabilities of short observation subsequences, and the parameters fall out of a singular value decomposition, with no iterations and no local optima. The cost is sample efficiency, and the human genome, unusually, has samples to spare."
+       },
+       {
+        "type": "experiment",
+        "title": "Song et al. 2015: the criterion, not the initialization, decides the states",
+        "source": "song2015",
+        "question": "Does the estimation principle, rather than initialization, determine which chromatin states a model discovers in imbalanced data?",
+        "design": "The authors trained Spectacle, a spectral-learning HMM, and ChromHMM, the EM-trained standard, on the same binarized ChIP-seq data for eight marks in three ENCODE cell types, with twenty hidden states, then compared annotations against external signals such as GWAS SNP enrichment.",
+        "result": "Spectacle was 97 times faster at fifteen states (37 versus 3599.5 seconds) and 110 times faster at twenty. It used one state for the null background against ChromHMM's three, and found an enhancer subtype, split from a broader enhancer state by its H3K9ac signal, that carried the strongest enrichment of autoimmune-disease GWAS SNPs, leading for ten of sixteen autoimmune phenotypes in GM12878. When EM was initialized with the spectral parameters and run to convergence, it returned to the ChromHMM solution.",
+        "logic": "The last result is decisive: the same data and model family, with only the estimation principle changed, yield different state allocations, and feeding the better solution back into the worse criterion destroys it. The observation space also matters: of $2^{16}$ possible mark combinations only about 15% occur, and 409 combinations cover 99% of the genome, so the combinatorial explosion is real in theory and sparse in practice, which is what keeps a moment method feasible. Left open: the robustness to imbalance is empirical; the authors flag the theory as an open question."
+       }
+      ]
+     },
+     {
+      "heading": "What a snapshot can never tell you",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Single-cell RNA sequencing destroys the cell it measures. Every cell in a time course is observed exactly once, at one time, on its own trajectory. Filtering is impossible on such data for a structural reason, not a computational one: the likelihood contains no pair of observations from the same unit, so the transition kernel never connects two things you saw. You can estimate the emission, the map from latent state to counts, and the marginal distribution of states at each sampled time. But any two transition kernels that carry the day-0 marginal to the day-2 marginal and on to day 4 leave the likelihood unchanged. The dynamics are identified only up to that equivalence class, and for short time courses the class is enormous. Every method that extracts dynamics from snapshots, RNA velocity through its spliced/unspliced lag, optimal transport through its coupling assumption, adds an assumption that shrinks the class, and the estimate inherits exactly that assumption."
+       },
+       {
+        "type": "check",
+        "kind": "concept",
+        "prompt": "Given snapshots at days 0, 2 and 4, each cell measured once and then destroyed, what does the likelihood of a latent state-space model pin down?",
+        "choices": [
+         "The emission map and the one-time marginals; the transition only up to all kernels that map each marginal to the next.",
+         "The transition kernel itself, because three time points supply two transitions, enough for a Markov model.",
+         "Nothing at all, since the cells at different times are different cells.",
+         "Only the stationary distribution of the transition kernel."
+        ],
+        "answer": 0,
+        "feedbackByChoice": [
+         "Correct: without a joint observation of one unit at two times, the likelihood is indifferent within that whole class of kernels.",
+         "Two transitions connect population marginals, not individual trajectories, so the joint of consecutive states never enters the likelihood.",
+         "Too strong: cross-sectional data still constrain the emission and each marginal.",
+         "Even the stationary distribution is unpinned unless you assume the population is at stationarity."
+        ],
+        "misconception": "Population-level time series identify individual-level dynamics."
+       },
+       {
+        "type": "text",
+        "text": "The skill-rating systems Duffield et al. analyze show the same mathematics working, and why: each player competes in many matches, so each trajectory is observed repeatedly, and the framework needs each player's state only at their own match times, collapsing the joint model from order $N{\\times}K$ terms to order $N{+}K$. Two habits follow for your own models. If you want dynamics, design the measurement for repeated observation of the same unit; even a small tracked subset, lineage tracing or live reporters alongside snapshots, breaks the equivalence class that blinds snapshot-only fits. And audit identifiability directly: fit two structurally different dynamical families to the same snapshots; what they agree on is what the data identify, and what they disagree on is what your assumption is choosing for you."
+       }
+      ]
+     }
+    ],
+    "models": {
+     "process": "This machinery meets biological data in four forms. Chromatin segmentation: bins along the genome, HMM hidden states, observations as combinations of histone marks; the sequence index is genome position, so the transition matrix encodes the spatial correlation length of states along the genome, not temporal change. The data are extremely imbalanced, about 90% null bins in the ENCODE cell types Song et al. examined, and combinatorially sparse, with only about 15% of possible mark combinations occurring and 409 combinations covering 99% of the genome. Live imaging and time courses give genuine repeated observations of one cell, so filtering and smoothing apply directly, and irregular frame spacing costs nothing because the kernel absorbs the gap. Differentiation is naturally a noisy-dynamics problem: a continuous latent state with process noise standing in for unmodeled regulation, and regime changes motivating switching models. Snapshot multiomics gives each cell one observation on its own trajectory, which constrains emissions and marginals but not transitions.",
+     "biases": [
+      {
+       "name": "The state must be sufficient",
+       "why": "Any variable left out of the state is absorbed into the process noise $Q$, which then overstates the system's intrinsic randomness. Test whether filtering residuals are white; structured residuals mean the state is too small."
+      },
+      {
+       "name": "Gaussian posteriors are unimodal",
+       "why": "A cell approaching a fate bifurcation has a multimodal belief; one Kalman component averages the branches and will place the mean between fates where no cell goes. Switching or mixture structure is the repair, at the mode costs of the previous section."
+      },
+      {
+       "name": "Maximum likelihood follows the majority",
+       "why": "Under class imbalance, EM spends parameters on the dominant class; ChromHMM used three of twenty states for the null background. Rare functional states need a changed criterion, not a better initializer."
+      },
+      {
+       "name": "One observation per unit kills transition identifiability",
+       "why": "Snapshot data leave the transition kernel identified only up to the class of kernels mapping successive marginals; any recovered dynamics rest entirely on the extra assumption that shrinks that class."
+      }
+     ],
+     "tools": [
+      {
+       "name": "ChromHMM",
+       "how": "HMM over genome bins with EM parameter estimation and Viterbi-style segmentation; the long-standing chromatin annotation standard.",
+       "breaks": "Slow at many states (3599.5 seconds versus 37 for spectral learning at fifteen states on the same data), and under imbalance it devotes multiple states to the null background, losing rare enhancer subtypes."
+      },
+      {
+       "name": "Spectacle",
+       "how": "Replaces EM with spectral learning, a method-of-moments estimator built on an SVD of short-subsequence statistics, with no iterations or local optima.",
+       "breaks": "Sample-hungry, relies on the empirical sparsity of mark combinations, and its imbalance robustness is empirical rather than proved; the theory is still exponential in the number of marks."
+      },
+      {
+       "name": "TrueSkill-style rating as extended Kalman filtering",
+       "how": "Duffield et al. recast Glicko and TrueSkill as EKF-type Gaussian filters on a factorial state-space model of time-varying skills with pairwise sigmoidal emissions, with a decoupled posterior across players as the stated bias that makes the computation scale.",
+       "breaks": "The Gaussian approximation of a non-Gaussian posterior is the standing approximation; the exact posterior couples players through every match they share."
+      },
+      {
+       "name": "Unscented data assimilation for conductance models",
+       "how": "Moye et al. estimate hidden gating variables and parameters of Morris-Lecar-type models from current-clamp voltage traces, with parameters augmented into the state.",
+       "breaks": "The augmented-state trick turns static parameters into random walks whose variance is a tuning knob, and $Q$ cannot be estimated from residuals when only one coordinate is observed."
+      }
+     ],
+     "design": "Design the experiment for repeated observation of the same unit if you want dynamics; a small lineage-tracked or live-reported subset alongside snapshots collapses the transition equivalence class. Treat $Q$ as the declared incompleteness of your dynamics and tune it on held-out one-step predictions, not on the likelihood of the data you fit. Before running any switching filter, price the mode count: compute pairwise mode dissimilarities and cluster offline, then check that between-cluster dissimilarities dwarf within-cluster ones. For rare functional states, change the estimation criterion, by moment matching or reweighting, and do not expect a better initializer to survive EM. Validate identifiability by fitting two structurally different dynamics families to the same data: their agreement, not either one's fit quality, is the identified content. Check the filtered posterior for multimodality where biology branches; a single Gaussian component there is a silent failure."
+    },
+    "ideas": [
+     {
+      "title": "Snapshot identifiability audit",
+      "idea": "Characterize the equivalence class of transition kernels consistent with a sequence of snapshot marginals, for example all $(A, Q)$ pairs carrying one Gaussian marginal to the next in a linear-Gaussian SSM, and quantify how much lineage tracing of a small random subset of cells shrinks it.",
+      "test": "Simulate ground-truth differentiating dynamics, fit models with and without a tracked subset, and measure transition-parameter error against the fraction of tracked cells; compare against RNA-velocity and optimal-transport baselines on the same simulations.",
+      "risk": "With few time points the class may stay large even with tracking, and nonlinear emissions can make the marginal-matching equations hard to solve."
+     },
+     {
+      "title": "Priced mode clustering for cell-state dynamics",
+      "idea": "Port the graph dissimilarity of Karimi et al. to switching models of differentiating cells, where modes are cell fates or regulatory regimes, so switching filters run at scale with an explicitly priced MSE penalty.",
+      "test": "On simulated switching systems with known modes, compare clustered versus truncated switching filters on estimation error and runtime; then apply to live-imaging time courses of differentiating cells and score by held-out one-step prediction.",
+      "risk": "The exact-price theorem assumes perfect mode detection, which is optimistic for noisy single-cell data; the dissimilarities may need to be estimated rather than computed, voiding the exactness."
+     },
+     {
+      "title": "Imbalance-robust estimation for rare-subpopulation dynamics",
+      "idea": "Build moment-based or reweighted objectives for latent dynamics models whose biologically important states are rare, extending the spectral-learning observation from HMMs to models with continuous latent states, and keep the moment solution as the estimator rather than feeding it to EM.",
+      "test": "On simulated bifurcating time courses with a dominant quiescent branch, measure recovery of the rare branch against EM, then on real data check downstream enrichment of the rare states, in the way Song et al. used GWAS SNP enrichment.",
+      "risk": "Moment methods need large samples and can be unstable with high-dimensional emissions, and the imbalance robustness Song et al. observed is empirical, with the theory explicitly open."
+     }
+    ],
+    "glossary": [
+     {
+      "term": "state-space model",
+      "definition": "A model with a hidden Markovian state observed only through a noisy emission that depends on the current state."
+     },
+     {
+      "term": "filtering",
+      "definition": "Computing the belief about the current hidden state given all observations so far; smoothing instead uses all observations to infer past states."
+     },
+     {
+      "term": "Kalman gain",
+      "definition": "The matrix that weights how far a filter moves its prediction toward a new measurement, set by the ratio of predicted uncertainty to measurement noise."
+     },
+     {
+      "term": "process noise",
+      "definition": "The covariance $Q$ granted to model error in the dynamics; it is a modelling choice, not a property of the measurement device."
+     },
+     {
+      "term": "sigma point",
+      "definition": "One of a small deterministic ensemble whose mean and covariance match the current belief exactly; the unscented filter pushes them through the true nonlinear dynamics."
+     },
+     {
+      "term": "switching linear dynamical system",
+      "definition": "A state-space model whose linear dynamics are selected at each step by a discrete Markov mode, making the exact posterior a mixture with one component per mode history."
+     },
+     {
+      "term": "spectral learning",
+      "definition": "A method-of-moments estimator that solves for parameters from statistics of short observation subsequences via a singular value decomposition, avoiding EM's iterations and local optima."
+     },
+     {
+      "term": "augmented state",
+      "definition": "A state vector extended with unknown parameters, given pseudo-dynamics so that a filter estimates states and parameters together."
+     },
+     {
+      "term": "snapshot data",
+      "definition": "Measurements in which each unit is observed once and then destroyed, so the likelihood never connects two observations of the same trajectory."
+     },
+     {
+      "term": "factorial approximation",
+      "definition": "Approximating a joint posterior over many agents' states by a product of per-agent posteriors, the declared bias that lets large coupled systems scale."
+     }
+    ],
+    "sources": [
+     {
+      "id": "duffield2024",
+      "locator": "State-space framing of skill rating; filtering, smoothing, parameter estimation; EM guarantees and Fisher identity; factorial approximation and sparsity",
+      "role": "review"
+     },
+     {
+      "id": "moye2018",
+      "locator": "Kalman and unscented filtering, augmented-state parameter estimation, Q and R selection, Morris-Lecar recovery",
+      "role": "textbook"
+     },
+     {
+      "id": "karimi2022",
+      "locator": "Switching Kalman filter cost, graph mode clustering, exact clustering-error theorem",
+      "role": "frontier"
+     },
+     {
+      "id": "song2015",
+      "locator": "Chromatin HMM segmentation; EM class imbalance; spectral learning speed and GWAS enrichment results",
+      "role": "landmark"
+     }
+    ],
+    "recap": [
+     "Filtering is two moves, propagate the belief through the dynamics and reweight by the observation, and it is exact only where those operators close on a family: finite state spaces and linear-Gaussian models.",
+     "The process noise $Q$ declares model error; it is the main modelling knob of biological filtering and cannot be read off the measurement device.",
+     "The unscented filter keeps nonlinear dynamics by pushing a deterministic ensemble through them, trading local linearization error for departure-from-Gaussianity error.",
+     "Exact switching filtering costs one Gaussian per mode history; offline mode clustering buys speed at an exactly priced MSE penalty, but only when modes are reliably detected within their clusters.",
+     "Under class imbalance, maximum likelihood spends parameters on the majority, and no initialization fixes that; only a changed criterion does.",
+     "Snapshot data identify emissions and one-time marginals; transitions are identified only up to the kernels that map successive marginals, so any recovered dynamics inherit an assumption."
+    ],
+    "quiz": [
+     {
+      "kind": "recall",
+      "prompt": "Why is exact filtering confined to finite-state and linear-Gaussian models?",
+      "choices": [
+       "Because the propagate and assimilate operators must map a representable family of distributions to itself, and only those two families are closed under both.",
+       "Because Bayes' rule requires Gaussian observation noise to yield a closed-form posterior.",
+       "Because the Markov assumption fails for any other state space.",
+       "Because nonlinear dynamics make the likelihood undefined."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct: the recursion is always valid; exactness is a question of representational closure.",
+       "Gaussian observation noise alone does not close the family if the dynamics are nonlinear.",
+       "Markov structure is assumed in all cases here and is not what breaks exactness.",
+       "Nonlinear models have well-defined likelihoods; the difficulty is representing the filtered posterior."
+      ],
+      "explanation": "The recursion holds generally; it becomes computable in closed form only when both operators preserve a tractable family, which happens for finite state spaces and linear-Gaussian models."
+     },
+     {
+      "kind": "apply",
+      "prompt": "You image a differentiating cell every 12 hours, and between frames its gene regulation is strongly nonlinear with saturating feedback. You need filtered estimates of a hidden four-dimensional state. Which method fits?",
+      "choices": [
+       "An unscented Kalman filter, which samples the nonlinearity at several points and tracks two moments of the belief.",
+       "An extended Kalman filter, since linearization error stays small over any gap if the model is smooth.",
+       "Global EM over the whole trajectory, since nonlinearity disqualifies all sequential methods.",
+       "Discretizing the state into a fine grid HMM, since cost grows only linearly with the number of cells."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct: it keeps the true nonlinear map and pays only in departure from Gaussianity of the pushforward.",
+       "Smoothness does not bound accumulated linearization error over a long gap; this is where the extended filter diverges.",
+       "Sequential methods apply to nonlinear models; that is precisely what the unscented filter is for.",
+       "Grid HMM cost grows exponentially with state dimension, which is prohibitive already at four dimensions."
+      ],
+      "explanation": "Widely spaced observations over strongly nonlinear dynamics favor propagating a deterministic ensemble through the true map over tracking a single linearization."
+     },
+     {
+      "kind": "transfer",
+      "prompt": "A colleague segments chromatin with an HMM along the genome and reports transition rates between chromatin states during differentiation. What is wrong?",
+      "choices": [
+       "The sequence index is genome position, so the transitions summarize the spatial correlation length of mark patterns, not temporal change.",
+       "HMMs cannot represent combinations of histone marks, so the rates are meaningless.",
+       "Transition rates are only meaningful when parameters are learned by spectral learning rather than EM.",
+       "Nothing, provided the data come from a single differentiated cell type."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct: the Markov chain runs along the genome, so its matrix describes how long state segments run along DNA.",
+       "HMMs handle arbitrary discrete observations, including mark combinations; ChromHMM and Spectacle both do this.",
+       "The estimation method affects accuracy and speed, not what the index of the chain means.",
+       "The cell type affects which states appear, not the spatial-versus-temporal interpretation of transitions."
+      ],
+      "explanation": "In chromatin segmentation the chain's index is genomic position, so the transition matrix is a statement about the length of chromatin-state domains along DNA, not about dynamics over time."
+     },
+     {
+      "kind": "apply",
+      "prompt": "You fit a latent state-space model to snapshot time-course data at days 0, 2 and 4, each cell measured once. Which claim about the fitted transition kernel is defensible?",
+      "choices": [
+       "It is one member of a large equivalence class of kernels that map each observed marginal to the next; the data cannot distinguish among them.",
+       "It is uniquely identified, because two consecutive transitions pin a Markov kernel.",
+       "It is meaningless, because snapshot data carry no information about any model component.",
+       "Only its stationary distribution is identified."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct: without two observations of the same unit, the likelihood is constant across that whole class.",
+       "The transitions connect population marginals, not individual trajectories, so no joint of consecutive states ever enters the likelihood.",
+       "Too strong: the emission and each time point's marginal are still constrained.",
+       "Even the stationary distribution is unidentified unless stationarity is assumed."
+      ],
+      "explanation": "Snapshot likelihoods constrain emissions and marginals; the transition is free within the class of kernels consistent with marginal evolution, so any point estimate inherits an assumption."
+     }
+    ],
+    "reviewItems": [
+     {
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "In a filter for a biological system, what does the process noise covariance $Q$ represent, and why can it not be read off the measurement device?",
+      "answer": "$Q$ is declared model error, the covariance granted to the possibility that the dynamics are wrong or incomplete; measurement noise is $R$. Model error cannot be known a priori and is hard to estimate from residuals when few states are observed, so choosing $Q$ is a modelling decision, typically tuned on held-out one-step predictions."
+     },
+     {
+      "kind": "apply",
+      "difficulty": 2,
+      "prompt": "You have a switching model with eight modes and collapse it to three clusters using a Karimi-style dissimilarity before filtering. Under what condition is the predicted MSE penalty reliable?",
+      "choices": [
+       "When between-cluster dissimilarities are much larger than within-cluster ones, and cluster members remain separable from the observations.",
+       "Always, because the penalty formula is a theorem.",
+       "Only when the observation noise is Gaussian.",
+       "Only after the hidden state has decayed to zero."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct: the theorem assumes the true mode is always detected within its own cluster, which holds exactly under this separation condition.",
+       "The theorem's exactness rests on a perfect-detection assumption; when it fails, the measured penalty disagrees with the prediction.",
+       "The result is about mode confusion, not about the noise family.",
+       "State decay shrinks dissimilarities and simplifies clustering, but it is not the condition the theorem needs."
+      ],
+      "explanation": "The exact price holds under reliable within-cluster detection; when a merged mode is confused with another cluster's representative, the predicted penalty is wrong, as Karimi et al.'s wrong-merge experiment showed."
+     },
+     {
+      "kind": "transfer",
+      "difficulty": 3,
+      "prompt": "A paper fits an HMM to chromatin data across several genomic positions and interprets the transition probabilities as rates of chromatin change over developmental time. Diagnose the error and say what evidence would be needed instead.",
+      "answer": "The HMM's chain runs along genome position, so its transitions describe the spatial correlation length of chromatin states along DNA, not temporal change. To support claims about change over time, the authors would need observations of the same genomic loci or cells at multiple time points, such as time-course data with repeated observation of the same unit."
+     },
+     {
+      "kind": "critique",
+      "difficulty": 3,
+      "prompt": "A methods paper states: we run EM with a truncated switching smoother, so every iteration is guaranteed to increase the data likelihood. Critique this claim.",
+      "answer": "The ascent guarantee requires an exact E-step. A truncated or otherwise approximate smoother only approximates the smoothing expectation, so the guarantee no longer holds and an iteration can decrease the likelihood. The guarantee can be restored only by treating the approximation explicitly, or by using exact smoothing where it is tractable."
+     },
+     {
+      "kind": "diagnose",
+      "difficulty": 2,
+      "prompt": "An EM-trained latent dynamics model on imbalanced single-cell time-course data uses six of fifteen latent states for a quiescent majority, merging the rare differentiating subpopulations you care about. Diagnose the mechanism and give two remedies that actually work.",
+      "answer": "The mechanism is maximum likelihood allocating parameters in proportion to probability mass, so the dominant class attracts states; this is a property of the criterion's optimum, matching ChromHMM's three null states on 90%-null chromatin data. Working remedies change the criterion, for example a reweighted or moment-based objective or constrained state roles; initializing EM differently does not work, since Song et al. found spectral-initialized EM converged back to the majority-capturing solution."
+     }
+    ]
+   }
   }
  },
  "attempts": {
   "sources": 2,
-  "draft": 1
+  "draft": 1,
+  "review": 1
  },
  "status": "new",
  "usage": {
-  "requests": 4,
-  "in": 13070,
-  "out": 1305,
+  "requests": 5,
+  "in": 56500,
+  "out": 28423,
   "usd": 0,
-  "allowance": 0.0026
+  "allowance": 0.0564
  }
 }
