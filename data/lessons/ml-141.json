@@ -1,0 +1,489 @@
+{
+ "schema": 2,
+ "kind": "chapter",
+ "id": "ml-141",
+ "version": 1,
+ "track": "ml",
+ "unit": "ml-u22",
+ "title": "Spectral Manifold Learning: Laplacians, Diffusion Maps, and What They Recover",
+ "minutes": 15,
+ "question": "When does a neighbourhood graph built from data consistently estimate the geometry of the space the data came from, and what does that consistency buy or cost a model of cells?",
+ "hook": "Take a bone-marrow sample and measure the transcriptome of each of ten thousand cells, with no time stamps and no labels. Among those cells are stem cells and their descendants at every stage of becoming red blood cells. Build the simplest object you can from the data: a graph joining each cell to the cells with similar expression profiles. From that graph alone, diffusion-pseudotime tools recover a plausible developmental ordering, and diffusion embeddings reveal branches the raw counts do not show. Nothing in the graph stores coordinates, trajectories, or a continuum. Yet under the right assumptions the graph contains a consistent estimate of a differential operator on the space the cells were sampled from, and that operator's eigenfunctions are the smoothest coordinates that space has. This lesson is about exactly what the graph knows, and when it is lying.",
+ "sections": [
+  {
+   "heading": "A cell graph measures smoothness, and its eigenvectors are the smoothest labelings",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Start from the data as a point cloud. Each cell is a point $X_i \\in \\mathbb{R}^p$ (one coordinate per gene), and you have $n$ of them. Choose a single scale parameter $t$ with the dimensions of a squared distance, and connect every pair with a Gaussian weight\n\n$$w_t(x,y) = (4\\pi t)^{-d/2}\\exp(-\\|x-y\\|_2^2/4t),$$\n\ngiving an adjacency matrix $W$ with $W_{ij} = w_t(X_i,X_j)/n$ and a diagonal degree matrix $D$ with $D_{ii} = \\sum_j W_{ij}$. The unnormalized graph Laplacian is $\\mathscr{L} = \\frac{1}{t}(D-W)$, and one identity drives everything:\n\n$$\\langle u, \\mathscr{L} u\\rangle = \\frac{1}{2nt}\\sum_{i=1}^{n}\\sum_{j=1}^{n} w_t(X_i,X_j)\\,(u_i-u_j)^2.$$\n\nRead it in words: the energy of a labeling $u \\in \\mathbb{R}^n$ is the weighted average of squared differences between the labels of nearby points. It is zero exactly when $u$ is constant on each connected component of the graph. So the eigenproblem $\\mathscr{L} u = \\lambda u$, which minimizes this energy under $\\|u\\|=1$, ranks the labelings of your cells from smoothest to roughest. The constant vector is the first eigenvector, with eigenvalue zero; because the Gaussian weight is strictly positive, the graph is connected and the zero eigenvalue is simple. With non-negative weights that can vanish, the multiplicity of zero equals the number of connected components — remember this; it will diagnose batch effects later.\n\nThe claim that needs justifying is the manifold claim. If the $X_i$ are drawn from a $d$-dimensional manifold $\\mathcal{M}$ embedded in $\\mathbb{R}^p$, then as $n$ grows these discrete eigenvectors converge to samples of the eigenfunctions of the Laplace–Beltrami operator $\\Delta$ of $\\mathcal{M}$ — the intrinsic divergence of the intrinsic gradient, an object that knows the manifold's geometry and nothing about the embedding or your gene choice. Why a sum over ambient Euclidean distances should approximate an intrinsic differential operator is not obvious, and two facts do all the work."
+    }
+   ]
+  },
+  {
+   "heading": "The Gaussian kernel is a small-time heat kernel, and that is the whole proof",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "The first fact is about Brownian motion. Run a Brownian motion on $\\mathcal{M}$ for time $t$; its transition density is the heat kernel $k_t(x,y)$. The associated smoothing operator $(e^{-t\\Delta}f)(x) = \\int_{\\mathcal{M}} k_t(x,y)f(y)\\,dy$ shares eigenfunctions with $\\Delta$, and its eigenvalues are $e^{-\\mu_j t}$ where $\\Delta \\phi_j = \\mu_j \\phi_j$. Since $(I - e^{-t\\Delta})/t \\to \\Delta$ as $t \\to 0$, the spectrum of $\\Delta$ can be read off from the heat semigroup at small time. The heat kernel also has the expansion $k_t(x,y) = \\sum_j e^{-\\mu_j t}\\phi_j(x)\\phi_j(y)$ (Wahl 2024, Eq. 1.7), and two structural facts follow from it: the multiplicity of $\\mu = 0$ is the number of connected components of $\\mathcal{M}$, and $\\mu_j$ grows at least like $j^{2/d}$ — the spectrum thickens fast when the intrinsic dimension is high, the curse of dimensionality announcing itself early.\n\nThe second fact connects the two kernels. When $t$ is small compared with the squared curvature radius of $\\mathcal{M}$, a Brownian step is too short to feel curvature: it sees a flat tangent space, so $k_t(x,y)$ is approximately a Gaussian in the ambient distance $\\|x-y\\|$, which is itself close to the intrinsic distance at that range. Your kernel $w_t$ is therefore a stand-in for the heat kernel, and the price of the substitution is an error that shrinks as $t$ shrinks. Wahl (2024) builds the analysis on this substitution, and adds a second lens: since the expansion above makes $k_t$ positive semi-definite, embedding each point as $x \\mapsto k_t(x,\\cdot)$ turns the heat semigroup into the covariance operator of the embedded random variable — Laplacian Eigenmaps is kernel PCA in disguise, with a very particular kernel — and this is how Wahl imports concentration results for empirical covariance operators to bound the graph Laplacian's error."
+    },
+    {
+     "type": "check",
+     "kind": "predict",
+     "prompt": "You keep $n$ and the bandwidth $t$ fixed, and move to a manifold with intrinsic dimension 20 instead of 2, with the same total volume. What happens to your graph?",
+     "choices": [
+      "Nothing changes, because the points per unit volume are unchanged.",
+      "Neighbour counts within the bandwidth shrink like $t^{d/2}$, so edge averages get noisy.",
+      "The graph disconnects for any $t$: a 20-dimensional manifold cannot be covered by $n$ points."
+     ],
+     "answer": 1,
+     "feedbackByChoice": [
+      "Points per unit volume is fixed, but each point's bandwidth covers a volume that scales like $t^{d/2}$, so the *local* count changes with $d$.",
+      "Correct: the expected number of points within the bandwidth is $n t^{d/2}$ of order, and this count, not $n$, controls the noise in every edge average.",
+      "The graph stays connected because the Gaussian weight is positive everywhere; the problem is noise, not disconnection."
+     ],
+     "misconception": "Sample size per unit volume is the wrong statistic; what matters is the effective neighbour count at the chosen bandwidth, which decays exponentially in intrinsic dimension."
+    },
+    {
+     "type": "text",
+     "text": "Now the error budget. Replacing the heat kernel by the Gaussian gives an *approximation error* that grows with $t$; replacing the population by the empirical measure gives a *stochastic error* that grows as $t$ shrinks, because fewer effective neighbours fall inside the bandwidth. Wahl (2024) makes this tradeoff quantitative. Under i.i.d. uniform sampling on a closed manifold of volume 1, provided $\\log n / (n t^{d/2})$ is small enough, the graph Laplacian's eigenvalues satisfy, with high probability,\n\n$$|\\lambda_j(\\mathscr{L}) - \\mu_j| \\le C\\Big(\\sqrt{\\tfrac{\\log n}{n t^{d/2+2}}} + \\mu_j\\, t\\log^2(\\tfrac{e}{t}) + (\\mu_j^2\\vee 1)\\, t\\Big) \\quad \\text{for all } j.$$\n\nThe first term is the stochastic error, and it is essentially one over the square root of your effective neighbour count. The last two are biases: the Gaussian-for-heat-kernel substitution costs $\\mu_j t$ up to logs, and linearizing $(1-e^{-\\mu t})/t$ as $\\mu$ costs $(\\mu_j^2\\vee 1)t$ — the order-one term bites even for small positive $\\mu_j$, so this bias never falls below order $t$. Notice what the bound does not contain: no dependence on the ambient dimension $p$. The estimator is intrinsic — but its cost is exponential in $d$ through $t^{d/2}$, so a cell manifold with intrinsic dimension 15 needs vastly more cells at the same bandwidth than one with dimension 3.\n\nFor the eigenvectors themselves, Wahl's second corollary says the sampled eigenfunctions $\\frac{1}{\\sqrt{n}}(\\phi_j(X_1),\\dots,\\phi_j(X_n))$ match the eigenvectors $u_j$ up to an orthogonal rotation, with error carrying a factor $1/(\\mu_{j+1}-\\mu_j)$. That factor is the design lesson: when two eigenvalues are close, the individual eigenvectors are unstable even though the subspace they span is well estimated. Since $\\mu_j$ grows only like $j^{2/d}$, eigenvalue clusters are the norm at moderate $j$ in high dimension. Trust subspaces, not single eigenvectors — the sign-and-basis ambiguity that spectral graph neural networks must handle explicitly, as Bo et al. (2023) document for eigenvector-based positional encodings."
+    }
+   ]
+  },
+  {
+   "heading": "Diffusion distance and the fight with sampling density",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "So far the graph was treated as a symmetric object. Normalize it into a random walk and you get the most useful metric in single-cell analysis. Let $P = D^{-1}W$ be the row-stochastic transition matrix: from cell $i$, jump to a similar cell with probability proportional to similarity. The random-walk Laplacian is $I - P$, its eigenvectors are the same up to degree rescaling, and the *diffusion map* at scale $m$ reweights the $k$-th eigenvector by $\\lambda_k^m$, so that low-frequency coordinates dominate as $m$ grows. The diffusion distance between two cells is their distance in this space, and it equals a comparison of the two distributions of an $m$-step random walk started at each cell — many short walks, averaged. This is why the metric is robust: one bad edge perturbs a single step of a single walk, while geodesic and nearest-neighbour distances move wholesale. That robustness is why diffusion distances, not geodesics, underlie trajectory tools on noisy count data.\n\nBut the walk inherits the sampling density, and in biology the density is not uniform — cell states differ in abundance by orders of magnitude. Green et al. (2023) state the population-level consequence: with design density $p$, the graph Laplacian converges to the density-weighted operator\n\n$$\\Delta_P f = -\\tfrac{1}{p}\\,\\mathrm{div}\\big(p^2 \\nabla f\\big),$$\n\nwhose eigenfunctions entangle the shape of the support with the shape of the density. This entanglement is exactly what makes spectral clustering find data clusters, because density valleys act as barriers. It is exactly what you do *not* want if you aim for the geometry of the state space: whether a transitional cell state is rare is a fact about sampling, not about the geometry of differentiation.\n\nThe classical repair is the $\\alpha$-normalization: replace the weights by $w_t(x,y)/(q(x)q(y))^{\\alpha}$, with $q$ estimated by the vertex degrees. With $\\alpha=0$ you keep $\\Delta_P$, and the walk drifts toward dense regions — its stationary distribution is the data density. With $\\alpha=1$ the density effects cancel to first order and the limiting operator is, approximately, the plain Laplace–Beltrami operator of the uniform measure: pure geometry. Values in between interpolate. The catch is that $\\hat{q}(x)$, the degree, is itself a noisy estimate, and it is noisiest exactly where the correction matters most — in sparse regions, which in a cell graph are the rare transitional states everyone cares about. The theory of Green et al. assumes the density is Lipschitz and bounded away from zero and infinity; biology routinely violates both."
+    },
+    {
+     "type": "check",
+     "kind": "concept",
+     "prompt": "One region of your cell graph has ten times lower sampling density than the rest — a rare transitional state. With $\\alpha = 0$, how does the diffusion distance from those cells to everyone else behave, compared with $\\alpha = 1$?",
+     "choices": [
+      "Identical, because the normalization only changes eigenvectors, not distances.",
+      "Larger: the walk leaves the sparse region quickly, so its $m$-step distributions stand apart.",
+      "Smaller, because sparse regions are geometrically close to everything by construction."
+     ],
+     "answer": 1,
+     "feedbackByChoice": [
+      "The normalization changes the limiting operator, from the density-weighted $\\Delta_P$ to (approximately) the uniform-measure Laplacian, and distances follow the operator.",
+      "Correct: with $\\alpha=0$ the walk spends time proportional to density, so rare states are transient and their walk distributions stand apart from everyone else's; $\\alpha=1$ removes this to first order, at the price of dividing by a noisy degree estimate.",
+      "Sparseness has no such geometric consequence; the effect here is dynamical, coming from the walk's stationary distribution."
+     ],
+     "misconception": "Treating the diffusion distance as a purely geometric quantity, forgetting that with $\\alpha=0$ it is density-weighted."
+    },
+    {
+     "type": "code",
+     "language": "python",
+     "source": "import numpy as np\nfrom scipy.spatial.distance import cdist\nfrom scipy.sparse.linalg import eigsh\n\n# X: n x p matrix of cells (log-normalized counts)\nsq = cdist(X, X) ** 2\nW = np.exp(-sq / (4 * t))            # kernel, bandwidth t\nq = W.sum(1)                          # degree ~ density estimate\nWa = W / np.outer(q ** alpha, q ** alpha)   # alpha-normalization\nd = np.sqrt(Wa.sum(1))\nS = Wa / np.outer(d, d)               # symmetric D^{-1/2} W_a D^{-1/2}\nlam, V = eigsh(S, k=15, which='LM')   # symmetric solver on S\norder = np.argsort(-lam); lam, V = lam[order], V[:, order]\nU = V / d[:, None]                    # right eigenvectors of P\nm = 3                                 # diffusion time\nPhi = U[:, 1:] * (lam[1:] ** m)       # drop trivial mode, diffusion coords",
+     "explain": [
+      "The bandwidth $t$ is a squared distance: it must sit above the noise scale and below the curvature scale of the data.",
+      "$P = D^{-1}W_a$ is not symmetric, and a symmetric solver cannot be applied to it; $S = D^{-1/2}W_aD^{-1/2}$ is symmetric, shares $P$'s eigenvalues, and its eigenvectors $V$ give right eigenvectors of $P$ as $D^{-1/2}V$.",
+      "Sorting by descending eigenvalue puts the trivial mode (eigenvalue 1) first, so column 0 is dropped explicitly rather than left to chance."
+     ],
+     "note": "Assumes exact eigendecomposition is affordable; for large n use sparse kNN graphs, which changes the theory (weights can vanish) but not the lesson."
+    }
+   ]
+  },
+  {
+   "heading": "Noise, holes, and smoothing that invents structure",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Every theorem above assumes the points lie exactly on the manifold. Measurement noise breaks the substitution at the heart of the proof. If each point is perturbed by noise of scale $\\sigma$, then ambient distance stops tracking intrinsic distance below $\\sigma$, and a bandwidth below $\\sigma$ wires the graph by noise rather than geometry. At the other end, the small-time Gaussian approximation of the heat kernel needs the bandwidth below the curvature scale — Green et al.'s manifold model formalizes this with a positive *reach*, the radius of the largest ball that rolls along the manifold. A workable bandwidth must fit in the window between the noise scale and the reach. Single-cell data, with dropout and extreme count sparsity, pushes $\\sigma$ up; the bandwidth follows; and fine structure is then smoothed away not by accident but by construction. There is no bandwidth at which the method recovers structure below the noise floor.\n\nWhat about topology? Holes in a manifold are invisible to the scalar Laplacian's eigenvalues alone, but the framework extends. Lerch et al. (2025) study *Hodge Laplacians* on graphs: instead of functions on vertices, take alternating functions on ordered tuples of vertices — 1-forms live on edges and describe flows. The coboundary $\\delta$ maps a function to its edge differences (a discrete gradient), and maps an edge flow to its circulation around triangles (a discrete curl). The Hodge Laplacian $\\mathscr{L}_1 = \\delta^*\\delta + \\delta\\delta^*$ then decomposes every flow into a gradient part, a curl part, and a remainder, and the dimension of its kernel is the first Betti number: the number of independent loops. On a cell graph, that is a principled way to ask whether an apparent cycle — cell cycle, or a return trajectory — is really a hole in the state space. Lerch et al. prove a high-probability error bound for the empirical Dirichlet form of these operators under uniform sampling on a closed manifold; specialized to functions it improves the known Dirichlet-form rates for graph Laplacians, with the dimension dependence pushed into lower-order terms. Two honest caveats from the paper itself: the bound is at the level of quadratic forms, not yet eigenvalues or Betti numbers, and the weights are built from the true heat kernel, which a statistician does not have — replacing it by a Gaussian kernel is left to future work.\n\nThe same operator returns in deep learning, wearing a different hat. Bo et al. (2023) survey spectral graph neural networks: a graph signal is transformed into the eigenvector basis (graph Fourier transform), filtered by a function $g(\\lambda)$ of the eigenvalues, and transformed back. GCN is the degenerate case — a *linear* filter, the first-order truncation of a Chebyshev expansion — and linear filters can scale the spectrum but cannot reshape it. Repeated multiplication by such a filter preserves amplitude only along the trivial eigenvector, the constant one, while every other frequency decays: this is over-smoothing, and it is the same phenomenon as running diffusion for too long. Polynomial filters restore the ability to shape the response, at the cost of numerical stability; the survey also records that spectral filtering escapes the 1-WL expressiveness bound of message passing, and points to work connecting the graph spectrum to self-supervised objectives through data augmentation."
+    },
+    {
+     "type": "check",
+     "kind": "concept",
+     "prompt": "A diffusion-based imputation tool smooths each gene's expression over the cell graph: it replaces the measured values by their projection onto the span of the leading Laplacian eigenvectors. After many rounds of smoothing, what survives?",
+     "choices": [
+      "All biological structure survives, because smoothing removes only noise.",
+      "Only the constant eigenvector survives; real low-frequency detail decays too.",
+      "High-frequency eigenvectors survive, because they carry the most information."
+     ],
+     "answer": 1,
+     "feedbackByChoice": [
+      "Smoothing removes whatever is not low-frequency on the graph; whether this is noise or signal is an assumption, not a fact.",
+      "Correct: the filter is low-pass, so in the limit only the trivial eigenvector remains — every non-constant component decays, real or not. Denoising is justified exactly when the signal is low-frequency and the noise is not, and for no other reason.",
+      "High-frequency components are precisely what a low-pass filter suppresses, most strongly."
+     ],
+     "misconception": "Treating graph smoothing as unconditionally beneficial denoising rather than as a projection with an explicit, testable assumption."
+    },
+    {
+     "type": "experiment",
+     "title": "Green, Balakrishnan and Tibshirani (2023): regression on estimated Laplacian features",
+     "source": "green2023",
+     "question": "Eigenvectors of the graph Laplacian are only noisy estimates of the true eigenfunctions, and the best known convergence bounds for a single eigenvector are slow. Is regression on these estimated features therefore doomed to be suboptimal?",
+     "design": "The authors study principal components regression with Laplacian Eigenmaps (PCR-LE): given pairs $(X_i, Y_i)$ with $X_i$ from an unknown design distribution and $Y_i = f_0(X_i) + $ noise, run ordinary least squares of the responses on the first $K$ eigenvectors of the neighbourhood graph Laplacian. They compare it theoretically and empirically against population-level spectral series regression, the oracle that uses the true eigenfunctions of the density-weighted Laplacian, with $f_0$ ranging over Sobolev balls of smoothness $s$.",
+     "result": "PCR-LE achieves the minimax estimation rate $n^{-2s/(2s+d)}$ in squared $L^2$ and the minimax testing rate $n^{-4s/(4s+d)}$ (the latter for $d \\le 4$). When the design lies on an intrinsic-dimension-$m$ manifold it adapts for smoothness $s\\in\\{1,2,3\\}$, achieving $n^{-2s/(2s+m)}$ without being told $m$, with the manifold testing counterpart restricted to $m \\le 4$. Empirically, at moderate sample sizes PCR-LE was competitive with the oracle. The surprise: the known eigenvector convergence bound, of order $n^{-2/(4+d)}$ as they discuss via Cheng and Wu's result, is far too slow to explain this.",
+     "logic": "The proof bypasses eigenvector convergence entirely: the bias is bounded through graph functionals — the quadratic form $f_0^{\\top} L^s f_0$ and the eigenvalue $\\lambda_{K+1}$ — which converge faster and only need to be stochastically bounded, not consistent. The general lesson for model builders: downstream tasks can be provably optimal on estimated features even when the features themselves are estimated slowly, so feature-quality panic is not a valid reason to avoid Laplacian representations. What the result leaves open are genuine gaps from the minimax rates for some combinations of $s$ and $d$, and the absence of lower bounds on eigenvector convergence itself."
+    }
+   ]
+  }
+ ],
+ "models": {
+  "process": "Single-cell and multiomics data meet this theory as a point cloud of cells in gene space with three pathologies that matter. First, density varies by orders of magnitude across cell states, so the raw graph converges to the density-weighted operator $\\Delta_P$ and every distance and pseudotime inherits cell abundance; the $\\alpha$-normalization is the dial, and the degree-based density estimate behind it is weakest exactly at rare transitional states. Second, count sparsity and dropout set a noise floor: the bandwidth must sit above it and below the curvature scale, and inside that window choose $t$ so the effective neighbour count $n t^{d/2}$ is comfortably large — check it by counting bandwidth neighbours per cell. Third, batch effects can make the zero eigenvalue multiple: the multiplicity of zero equals the number of connected components, so a repeated zero (or a tiny $\\lambda_2$) is a direct diagnostic that the graph splits by batch rather than biology.",
+  "biases": [
+   {
+    "name": "Uniform or bounded density",
+    "why": "The cleanest convergence theorems (Wahl 2024) assume uniform sampling; Green et al. (2023) need the density Lipschitz and bounded away from zero and infinity. When density swings by orders of magnitude, either the operator is density-weighted by default or the $\\alpha$-correction divides by a noisy estimate."
+   },
+   {
+    "name": "Noise-free samples on the manifold",
+    "why": "The Gaussian-for-heat-kernel substitution needs ambient distance to track intrinsic distance, which fails below the noise scale. With heavy dropout there may be no bandwidth that is both above the noise and below the curvature scale, and then no tuning rescues the graph."
+   },
+   {
+    "name": "Closed manifold, no boundary",
+    "why": "The theory assumes compact manifolds without boundary. Differentiation has endpoints; near a boundary the spectrum changes character and eigenvectors bend in ways the theory does not cover."
+   },
+   {
+    "name": "Signal smoothness for any smoothing or imputation",
+    "why": "Diffusion-based imputation projects each gene onto leading eigenvectors. It is honest only if that gene is low-frequency on the graph; otherwise the smoothness in the output was put there by the operator."
+   }
+  ],
+  "tools": [
+   {
+    "name": "Diffusion pseudotime",
+    "how": "Uses the diffusion geometry (random-walk distances from a chosen root cell) to order cells along a trajectory, exploiting the robustness of many-walks-averaged distances to noisy edges.",
+    "breaks": "It assumes a tree-like geometry with a meaningful root. On cyclic or confluent trajectories the ordering is undefined, and uncorrected density weighting makes rare states look distant."
+   },
+   {
+    "name": "PHATE",
+    "how": "Builds an embedding from a diffusion-based potential distance, keeping local and global structure so that plain diffusion's over-smoothing does not wash out branches.",
+    "breaks": "It is still a fixed operator on a fixed graph: if the graph wires noise or batches together, the embedding displays that faithfully and beautifully."
+   },
+   {
+    "name": "MAGIC-style diffusion imputation",
+    "how": "Smooths expression over the cell graph, which is exactly a low-pass filtering in the Laplacian eigenbasis.",
+    "breaks": "Genes that are not smooth on the graph get values invented by the operator; the projection is confident wherever the data is silent. Masking experiments are the honest check."
+   },
+   {
+    "name": "Spectral graph neural networks (GCN, ChebNet family)",
+    "how": "Filter graph signals by functions of the Laplacian eigenvalues; polynomial filters avoid the eigendecomposition while retaining the ability to shape the frequency response.",
+    "breaks": "Linear filters like GCN cannot reshape the spectrum, and stacking them drives representations toward the constant eigenvector — over-smoothing, the same failure as diffusion run too long (Bo et al. 2023)."
+   }
+  ],
+  "design": "Design the graph before trusting anything downstream. (1) Pick the bandwidth in the window between noise scale and curvature scale, then verify the effective neighbour count per cell is large; if it is not, either raise the bandwidth and accept smoothing, or get more cells. (2) Decide deliberately where you sit between $\\alpha=0$ and $\\alpha=1$; if rare states matter, correct toward geometry but smooth the degree estimate first. (3) Before interpreting any single eigenvector, look at the eigenvalue gaps: near-degenerate eigenvalues mean the subspace is real and the individual vectors are not. (4) For any smoothing or imputation, run a masking test per gene and report which genes fail it. (5) Judge the whole pipeline against a PCA baseline on a downstream task with a ground truth you trust (a known time course or marker), because a prettier embedding is not evidence of better geometry."
+ },
+ "ideas": [
+  {
+   "title": "Per-gene frequency budgets for imputation",
+   "idea": "Replace global diffusion smoothing with per-gene truncation: project each gene onto the first $K_g$ Laplacian eigenvectors, choosing $K_g$ by held-out reconstruction error, so that genes which are not smooth on the graph are imputed weakly or not at all.",
+   "test": "On a public single-cell RNA-seq dataset with a known time course, mask 20% of measured values, impute with per-gene budgets versus a fixed global K (MAGIC-style), and compare per-gene imputation error plus recovery of a sharp known transition.",
+   "risk": "Held-out count error may reward under-smoothing for technical reasons unrelated to biological smoothness, so the chosen $K_g$ could reflect dropout structure rather than geometry."
+  },
+  {
+   "title": "Local bandwidths from local intrinsic dimension",
+   "idea": "Estimate the local intrinsic dimension (from the previous lesson) and set a per-cell bandwidth, so that each cell has a comparable effective neighbour count $n_i t_i^{d_i/2}$ instead of the global $t$ that over-smooths dense regions and starves sparse ones.",
+   "test": "On differentiation data with rare transitional states, compare pseudotime ordering and the placement of the rare states under global versus adaptive bandwidth, using a marker-based or time-course ground truth as reference.",
+   "risk": "Local dimension and density estimates are themselves noisy exactly in sparse regions; the adaptive scheme could amplify the noise it was meant to correct, so the comparison must include the noise-propagation baseline."
+  },
+  {
+   "title": "Hodge Laplacians to test whether a cell-graph loop is real",
+   "idea": "Compute the $\\ell=1$ Hodge (Helmholtz) Laplacian on a single-cell kNN graph and use the near-kernel of the operator, calibrated against the Dirichlet-form error bounds of Lerch et al. (2025), to distinguish genuine cycles (cell cycle, reprogramming returns) from loops created by density or batch artifacts.",
+   "test": "On a dataset with a known cell-cycle signal plus a known bifurcation, check whether the near-kernel dimension tracks the designed loop count as sampling density and noise vary, against persistent homology as the baseline.",
+   "risk": "The theory is at the quadratic-form level with heat-kernel weights, and Gaussian-kernel plus eigenvalue-level guarantees do not yet exist; the calibration may be too loose at realistic sample sizes."
+  }
+ ],
+ "recap": [
+  "A kernel graph's Laplacian converges to the Laplace–Beltrami operator of the sampled manifold because a short-time heat kernel is approximately a Gaussian in ambient distance; the eigenvectors are the smoothest coordinates the data supports.",
+  "The error budget has a stochastic term controlled by the effective neighbour count $n t^{d/2}$ and bias terms growing like $\\mu_j t$ and $(\\mu_j^2\\vee 1)t$ — an order-one cost even for small positive $\\mu_j$ — so bandwidth selection is a tradeoff, and the cost is exponential in intrinsic dimension, not ambient dimension.",
+  "Under nonuniform sampling the limit is the density-weighted operator $-\\frac{1}{p}\\mathrm{div}(p^2\\nabla f)$; the α-normalization with $\\alpha=1$ removes density to first order but relies on a degree estimate that is noisiest exactly at rare cell states.",
+  "Diffusion distance compares many-walk-averaged transition distributions, which makes it robust to single bad edges; imputation and GCN smoothing are low-pass filtering in the same eigenbasis and invent structure whenever the target signal is not low-frequency.",
+  "Green et al. (2023) showed regression on estimated Laplacian eigenvectors can be minimax optimal even though the eigenvectors themselves are known to converge slowly: downstream tasks can tolerate feature error that would alarm you."
+ ],
+ "quiz": [
+  {
+   "kind": "recall",
+   "prompt": "With non-negative weights that can be zero, the multiplicity of the zero eigenvalue of the unnormalized graph Laplacian equals which quantity?",
+   "choices": [
+    "The number of clusters in the data.",
+    "The number of connected components of the graph.",
+    "The intrinsic dimension of the sampled manifold.",
+    "The reciprocal of the spectral gap."
+   ],
+   "answer": 1,
+   "feedbackByChoice": [
+    "Clusters are found using the low eigenvectors, but the zero eigenvector count itself is exactly components, not clusters.",
+    "Correct: each component carries its own constant eigenvector of eigenvalue zero; a repeated zero eigenvalue means the graph splits.",
+    "Intrinsic dimension controls how the eigenvalues grow with index, not how many are exactly zero.",
+    "The spectral gap is the first nonzero eigenvalue, a different object from the zero-eigenvalue multiplicity."
+   ],
+   "explanation": "The zero-eigenvalue multiplicity counts connected components, which is why a tiny or repeated $\\lambda_2$ on a cell graph is a direct diagnostic of batch-driven splitting."
+  },
+  {
+   "kind": "apply",
+   "prompt": "Your single-cell data has measurement noise of scale $\\sigma$ and the state manifold has curvature scale (reach) $R$, with $R$ much larger than $\\sigma$. How should you choose the kernel bandwidth $t$, a squared length?",
+   "choices": [
+    "As small as possible, to minimize the bias terms in the bound.",
+    "So $\\sqrt{t}$ lies between $\\sigma$ and $R$, with many neighbours.",
+    "Exactly at $\\sigma^2$, so the kernel width matches the noise scale."
+   ],
+   "answer": 1,
+   "feedbackByChoice": [
+    "Below the noise scale, ambient distance stops tracking intrinsic distance and the graph wires noise; small $t$ also shrinks the effective neighbour count.",
+    "Correct: above the noise the kernel averages noise out; below the reach the Gaussian still approximates the heat kernel; then check that $n t^{d/2}$ is large.",
+    "At the noise scale the kernel neither averages the noise nor resolves geometry reliably; it is the worst of both regimes."
+   ],
+   "explanation": "A workable bandwidth must fit inside the noise-to-curvature window; structure below the noise floor is unrecoverable at any bandwidth."
+  },
+  {
+   "kind": "apply",
+   "prompt": "A cell state you care about is sampled ten times less densely than its neighbours. You want distances that reflect the geometry of the state space rather than cell abundance. What is the right move, and what does it cost?",
+   "choices": [
+    "Use $\\alpha = 0$ so that the walk concentrates where data is dense and noise is lowest.",
+    "Use $\\alpha = 1$ to cancel density to first order, at the cost of a noisy degree estimate there.",
+    "Increase the bandwidth until the rare state has as many neighbours as the dense regions."
+   ],
+   "answer": 1,
+   "feedbackByChoice": [
+    "With $\\alpha=0$ the limit is the density-weighted operator, so the rare state's distances inflate for reasons of abundance, not geometry.",
+    "Correct: $\\alpha=1$ targets the uniform-measure Laplacian; the cost is dividing by a small, noisy degree estimate precisely where the correction matters most.",
+    "Raising the bandwidth smooths over the fine structure of the rare state and its neighbours, trading a density artifact for a smoothing artifact."
+   ],
+   "explanation": "The α-dial is the explicit choice between density-weighted and approximately geometric operators, and its correction is weakest where data is sparsest."
+  },
+  {
+   "kind": "transfer",
+   "prompt": "A colleague proposes regressing a protein abundance measurement (one noisy response per cell) on the first K eigenvectors of the cell graph Laplacian, but abandons the idea because known eigenvector convergence bounds are slow. What does the analysis of Green et al. (2023) say about this?",
+   "choices": [
+    "It confirms the concern: slow eigenvector convergence makes any regression on those features suboptimal.",
+    "It shows such regression can still be minimax optimal, via graph functionals rather than eigenvector bounds.",
+    "It shows the concern applies only when the responses are noiseless."
+   ],
+   "answer": 1,
+   "feedbackByChoice": [
+    "This is the natural but wrong inference; the paper's central finding is the opposite for this regression problem.",
+    "Correct: PCR-LE achieved minimax and manifold-adaptive rates, with the bias controlled by $f_0^{\\top} L^s f_0$ and $\\lambda_{K+1}$, not by eigenvector convergence.",
+    "Noise in the responses is part of the model they analyze; it is not what decides whether estimated features suffice."
+   ],
+   "explanation": "Downstream statistical tasks can be provably optimal on slowly-converging features, so feature-quality bounds alone should not veto a Laplacian representation."
+  }
+ ],
+ "reviewItems": [
+  {
+   "kind": "recall",
+   "difficulty": 1,
+   "prompt": "In the eigenvalue error bound, what does the quantity $n t^{d/2}$ represent physically, and what condition on it do the theorems impose?",
+   "choices": [
+    "The total number of data points; it must exceed the ambient dimension.",
+    "The expected neighbour count within one bandwidth; it must be large.",
+    "The number of eigenvalues below the spectral gap; it must be small."
+   ],
+   "answer": 1,
+   "feedbackByChoice": [
+    "The total count $n$ appears only through this local quantity; ambient dimension does not enter at all.",
+    "Correct: the bandwidth covers a volume of order $t^{d/2}$ of a unit-volume manifold, so this is the effective neighbour count, and the theorems need $\\log n$ divided by it to be small.",
+    "It is a sampling statistic, not a spectral count."
+   ],
+   "explanation": "All noise in the graph Laplacian scales with the effective neighbour count, which decays exponentially in intrinsic dimension at fixed bandwidth.",
+   "id": "ml-141:r1"
+  },
+  {
+   "kind": "apply",
+   "difficulty": 2,
+   "prompt": "Two eigenvalues of your cell graph Laplacian are nearly equal. What should you conclude about the corresponding eigenvectors, and what should you do in a downstream model?",
+   "answer": "Individually the eigenvectors are unstable — the eigenspace error bound carries a factor of one over the eigenvalue gap — but the two-dimensional subspace they span is well estimated. Use the subspace (distances or projections onto it) rather than committing to either single eigenvector, the same ambiguity spectral GNN positional encodings handle explicitly.",
+   "explanation": "Near-degenerate eigenvalues make individual eigenvectors identifiable only up to rotation within the eigenspace; subspace-level quantities are the stable objects.",
+   "id": "ml-141:r2"
+  },
+  {
+   "kind": "critique",
+   "difficulty": 3,
+   "prompt": "A paper claims that diffusion-based imputation 'recovers fine-grained gene programs that the sparse counts hide'. What assumption does this claim silently rest on, and how would you test it?",
+   "answer": "It rests on the assumption that those gene programs are low-frequency functions on the cell graph, because imputation is a low-pass projection onto leading Laplacian eigenvectors; whatever is not smooth on the graph is not recovered but replaced. Test it by masking measured values, imputing, and measuring per-gene held-out error: genes with large held-out error are being invented, not recovered. In the limit of repeated smoothing, only the constant eigenvector survives.",
+   "explanation": "The projection is honest exactly when signal is low-frequency and noise is high-frequency; masking makes that assumption falsifiable per gene.",
+   "id": "ml-141:r3"
+  },
+  {
+   "kind": "diagnose",
+   "difficulty": 2,
+   "prompt": "After building a kNN graph on an integrated single-cell dataset, you find the Laplacian's second-smallest eigenvalue is essentially zero (a repeated zero eigenvalue). What is the most direct interpretation and first check?",
+   "choices": [
+    "The manifold has a hole; run a first Hodge Laplacian analysis on the flows.",
+    "The graph has more than one component; check whether the split is batch-driven.",
+    "The bandwidth was much too large; re-run the whole graph with a far smaller $t$."
+   ],
+   "answer": 1,
+   "feedbackByChoice": [
+    "Holes are read from the kernel of the first Hodge Laplacian on edge flows, not from repeated zeros of the scalar Laplacian.",
+    "Correct: zero-eigenvalue multiplicity equals the number of connected components, and with a kNN graph a split usually traces to batch or sampling structure.",
+    "Too large a bandwidth would over-connect the graph, not disconnect it."
+   ],
+   "explanation": "The zero-eigenvalue multiplicity is a component counter, making it a cheap and direct batch-effect diagnostic on cell graphs.",
+   "id": "ml-141:r4"
+  },
+  {
+   "kind": "transfer",
+   "difficulty": 3,
+   "prompt": "You want to decide whether an apparent loop in a cell-state graph is a genuine cyclic process or an artifact. What does the first Hodge Laplacian offer, and what is the current theoretical limitation?",
+   "answer": "The first Hodge (Helmholtz) Laplacian acts on edge flows and its kernel dimension equals the first Betti number, the number of independent loops, so a genuine cycle should appear as a near-kernel flow that is curl-free and divergence-free but not exact — harmonic, in $\\ker\\delta_1\\cap\\ker\\delta_0^*$: neither a gradient nor a co-gradient in $\\operatorname{im}\\delta_1^*$. The limitation, per Lerch et al. (2025), is that current guarantees are error bounds for the Dirichlet form (quadratic forms) under heat-kernel weights, not yet eigenvalue- or Betti-number-level results with practical Gaussian kernels, so calibration at realistic sample sizes is unproven.",
+   "explanation": "Topology is in principle readable from higher-order operators, but the statistical theory is one step short of what practice needs.",
+   "id": "ml-141:r5"
+  }
+ ],
+ "glossary": [
+  {
+   "term": "Graph Laplacian",
+   "definition": "The matrix $\\frac{1}{t}(D-W)$ built from kernel weights on a data graph; its quadratic form measures how much a labeling of the vertices varies across edges."
+  },
+  {
+   "term": "Dirichlet form (energy)",
+   "definition": "The quadratic form of the Laplacian: a weighted sum of squared differences of a function across nearby points; on a manifold its limit is $\\int \\|\\nabla f\\|^2$, the Laplace–Beltrami energy."
+  },
+  {
+   "term": "Laplace–Beltrami operator",
+   "definition": "The intrinsic divergence of the gradient on a Riemannian manifold; its eigenfunctions are the manifold's natural smooth frequency basis, independent of any embedding."
+  },
+  {
+   "term": "Heat kernel",
+   "definition": "The transition density of Brownian motion run for time $t$ on a manifold; for short times it is approximately a Gaussian in the ambient distance, which is why kernel graphs approximate it."
+  },
+  {
+   "term": "Diffusion maps and diffusion distance",
+   "definition": "Coordinates built from the random-walk Laplacian's eigenvectors, reweighted by powers of the eigenvalues; the associated distance compares the distributions of many-step random walks started at two points."
+  },
+  {
+   "term": "α-normalization",
+   "definition": "Rescaling kernel weights by powers of the estimated sampling density (vertex degrees). $\\alpha=0$ keeps a density-weighted operator; $\\alpha=1$ removes density effects to first order."
+  },
+  {
+   "term": "Density-weighted Laplacian",
+   "definition": "The operator $-\\frac{1}{p}\\mathrm{div}(p^2 \\nabla f)$ that a graph Laplacian converges to under nonuniform sampling with density $p$; its eigenfunctions mix geometry with density."
+  },
+  {
+   "term": "Hodge Laplacian",
+   "definition": "A higher-order graph Laplacian acting on edge flows (1-forms) and higher tuples; it splits a flow into gradient, curl, and remainder parts."
+  },
+  {
+   "term": "Betti number",
+   "definition": "The dimension of the kernel of the $\\ell$-th Hodge Laplacian; for $\\ell=1$ it counts independent loops (holes) in the graph or manifold."
+  },
+  {
+   "term": "Over-smoothing",
+   "definition": "The decay of all non-constant frequency components under repeated low-pass graph filtering; in the limit only the constant eigenvector survives."
+  },
+  {
+   "term": "Reach",
+   "definition": "The largest radius of a ball that can roll along a manifold without hitting it twice; a formal measure of the curvature scale that kernel widths must stay below."
+  }
+ ],
+ "sources": [
+  {
+   "id": "martin2024",
+   "title": "Martin (2024) A kernel-based analysis of Laplacian Eigenmaps. arXiv:2402.16481",
+   "url": "https://arxiv.org/abs/2402.16481",
+   "locator": "Non-asymptotic eigenvalue and eigenvector error bounds for graph Laplacians; heat-kernel PCA framework; error decomposition",
+   "role": "frontier"
+  },
+  {
+   "id": "green2023",
+   "title": "Green et al. (2023) Minimax optimal regression over Sobolev spaces via Laplacian Eigenmaps on neighbourhood graphs. arXiv:2111.07394",
+   "url": "https://arxiv.org/abs/2111.07394",
+   "locator": "Density-weighted Laplacian as population limit; PCR-LE minimax and manifold-adaptive rates; experiment on estimated versus oracle features",
+   "role": "frontier"
+  },
+  {
+   "id": "lerch2025",
+   "title": "Lerch et al. (2025) On empirical Hodge Laplacians under the manifold hypothesis. arXiv:2504.03427",
+   "url": "https://arxiv.org/abs/2504.03427",
+   "locator": "Hodge Laplacians on graphs, Betti numbers, Dirichlet-form error bounds, improved graph-Laplacian rates",
+   "role": "frontier"
+  },
+  {
+   "id": "ref2023b",
+   "title": "Bo et al. (2023) A Survey on Spectral Graph Neural Networks. arXiv:2302.05631",
+   "url": "https://arxiv.org/abs/2302.05631",
+   "locator": "Spectral GNNs: graph Fourier transform, linear and polynomial filters, over-smoothing of GCN, eigenvector ambiguity, spectral self-supervised learning",
+   "role": "review"
+  }
+ ],
+ "meta": {
+  "created": "2026-12-30",
+  "models": {
+   "sources": "opencode/glm-5.3-flash",
+   "draft": "opencode/glm-5.3",
+   "review": "opencode/deepseek-v4.1-flash",
+   "revise": "opencode/glm-5.3",
+   "format": "opencode/glm-5.3",
+   "format2": "opencode/glm-5.3",
+   "settled": "opencode/qwen4-max"
+  },
+  "usage": {
+   "requests": 10,
+   "in": 165724,
+   "out": 71481,
+   "usd": 0,
+   "allowance": 0.1851
+  },
+  "evidence": [
+   {
+    "id": "martin2024",
+    "use": "full text",
+    "licence": "cc by"
+   },
+   {
+    "id": "green2023",
+    "use": "full text",
+    "licence": "cc by"
+   },
+   {
+    "id": "lerch2025",
+    "use": "full text",
+    "licence": "cc by"
+   },
+   {
+    "id": "ref2023b",
+    "use": "full text",
+    "licence": "cc by"
+   }
+  ],
+  "review": {
+   "model": "opencode/deepseek-v4.1-flash",
+   "verdict": "revise",
+   "summary": "The lesson has a missing $1/t$ in its foundational energy identity, an over-sharp eigenvalue bound, an unqualified manifold-adaptivity claim, a nonsymmetric-matrix code error, and a reversed statement about curl-freeness in the Hodge review.",
+   "comments": [
+    {
+     "where": [
+      "sections[0].blocks[0]"
+     ],
+     "comment": "The stated quadratic-form identity omits the factor 1/t from $\\mathscr{L}=(D-W)/t$: the right-hand side is $\\tfrac{1}{2n t}\\sum w_t(X_i,X_j)(u_i-u_j)^2$, not the version without $1/t$.",
+     "fix": "Add $1/t$ to the displayed identity: $\\langle u,\\mathscr{L}u\\rangle=\\frac{1}{2nt}\\sum_{i,j}w_t(X_i,X_j)(u_i-u_j)^2$."
+    },
+    {
+     "where": [
+      "sections[1].blocks[2]",
+      "recap[1]"
+     ],
+     "comment": "The stated eigenvalue bound drops the $\\vee 1$ in Wahl's final bias term, giving merely $\\mu_j^2 t$ where the source gives $(\\mu_j^2\\vee 1)t$; the order-one term cannot be omitted for small positive $\\mu_j$.",
+     "fix": "Replace $\\mu_j^2t$ by $(\\mu_j^2\\vee 1)t$, and describe the bias accordingly in the prose and recap."
+    },
+    {
+     "where": [
+      "sections[3].blocks[3]"
+     ],
+     "comment": "The manifold-adaptivity guarantee is stated without its parameter restriction: Green et al.'s manifold theorem establishes the $n^{-2s/(2s+m)}$ estimation rate for $s\\in\\{1,2,3\\}$, not unrestricted smoothness $s$.",
+     "fix": "Qualify the manifold-adaptive estimation claim as holding for $s\\in\\{1,2,3\\}$ (with the testing counterpart restricted to $m\\le4$)."
+    },
+    {
+     "where": [
+      "sections[2].blocks[2]"
+     ],
+     "comment": "$P=D^{-1}W_a$ is nonsymmetric, whereas scipy's `eigsh` assumes a symmetric/Hermitian operator; applying it directly to $P$ is invalid and the unsorted eigenpairs also leave the identity of the trivial mode unchecked.",
+     "fix": "Either use a nonsymmetric eigensolver or apply `eigsh` to $S=D^{-1/2}W_aD^{-1/2}$ and recover right eigenvectors of $P$ by $D^{-1/2}$-scaling; then sort by descending eigenvalue and remove the trivial mode explicitly."
+    },
+    {
+     "where": [
+      "reviewItems[4]"
+     ],
+     "comment": "A harmonic 1-form lies in $\\ker\\delta_1\\cap\\ker\\delta_0^*$, so it is curl-free as well as divergence-free; it is not a gradient and not a co-gradient/curl-generated flow. Calling it not curl-free is backwards.",
+     "fix": "Describe a genuine loop as a near-harmonic flow that is curl-free and divergence-free but not exact—i.e., neither a gradient nor a co-gradient in $\\operatorname{im}\\delta_1^*$."
+    }
+   ]
+  },
+  "warnings": [
+   "the text says \"prove\": is it literally true?"
+  ]
+ }
+}
