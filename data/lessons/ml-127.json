@@ -1,0 +1,502 @@
+{
+ "schema": 2,
+ "kind": "chapter",
+ "id": "ml-127",
+ "version": 1,
+ "track": "ml",
+ "unit": "ml-u23",
+ "title": "Likelihood on Trees: Felsenstein's Pruning Algorithm",
+ "minutes": 15,
+ "question": "Why can the likelihood of an evolutionary tree be computed in linear time, and what assumptions and priors do you pay for when you build a model on that recursion?",
+ "hook": "Seventeen genomes of dengue virus serotype 4, isolated between 1956 and 1994, are enough to date the ancestor of the sampled lineage to about 1924 and to estimate its mutation rate at roughly $10^{-4}$ substitutions per site per year. Nothing in the data says which virus descended from which. Every rooted history connecting seventeen tips is a candidate, and there are about $10^{17}$ of them. What makes such an inference thinkable is one dynamic program: a recursion that scores any candidate tree in time proportional to the number of tips. Tree search, bootstrap support and Bayesian evolutionary dating are all machinery built on top of that recursion, and this lesson follows the stack from the bottom up.",
+ "sections": [
+  {
+   "heading": "Evolution is a Markov chain on a clock",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Along one branch, a sequence position is a letter that jumps between states while time passes. The standard model is a continuous-time Markov chain: a rate matrix $Q$ whose entry $Q_{ab}$ is the instantaneous rate of substituting $b$ for $a$, with rows summing to zero. The probability of ending at $b$ after a branch of length $t$ is the $(a,b)$ entry of\n\n$$P(t) = e^{Qt}.$$\n\nA branch length is measured in expected substitutions per site, so it fuses physical time with speed. Two histories with the same branch length — a fast branch over a short time, a slow branch over a long one — are indistinguishable to the likelihood. Recovering time in years therefore needs extra structure, which arrives below as clocks and dated tips.\n\nThe workhorse substitution model is the general time-reversible (GTR) family. It builds $Q$ from two parts: a symmetric matrix of exchangeabilities and a vector $\\pi$ of stationary frequencies, with $Q_{ab}$ proportional to $\\pi_b$. Detailed balance $\\pi_a Q_{ab} = \\pi_b Q_{ba}$ follows, and it buys two things. The vector $\\pi$ is the composition the sequence drifts toward, and $Q$ becomes diagonalizable with a real spectrum, so the matrix exponential stays cheap. Every common nucleotide model is nested inside GTR, and BEAST exposes the whole nested family, including codon models for protein-coding sequence (Drummond et al. 2007). If the true composition drifts across the tree, a single $\\pi$ is wrong, and the error gets absorbed into branch lengths you will read with unjustified confidence.\n\nRates differ between sites as well as branches. Sites are assumed independent given the tree, each inheriting the same $Q$ scaled by a site-specific rate. That rate can be drawn from a $\\Gamma$ distribution, partly replaced by invariant sites, or handled by explicit partitions: BEAST lets each codon position have its own rate and its own rate heterogeneity while sharing the transition/transversion ratio across positions (Drummond et al. 2007). Branches get their own layer: a strict molecular clock gives every branch the same rate, while relaxed-clock models draw each branch's rate from a distribution such as an uncorrelated lognormal (Drummond et al. 2007). Assume a strict clock when rates actually vary, and the error lands in the dates."
+    },
+    {
+     "type": "diagram",
+     "template": "flow",
+     "data": {
+      "steps": [
+       {
+        "label": "Branch: $e^{Qt}$",
+        "detail": "The substitution model turns each branch length into a 4-by-4 transition matrix."
+       },
+       {
+        "label": "Prune each site",
+        "detail": "A post-order pass marginalizes ancestral letters in linear time per site."
+       },
+       {
+        "label": "Product over sites",
+        "detail": "Site independence turns per-site likelihoods into the alignment likelihood for one tree."
+       },
+       {
+        "label": "Move in tree space",
+        "detail": "Local subtree swaps or MCMC walk the discrete space of topologies and parameters."
+       },
+       {
+        "label": "Weigh by priors",
+        "detail": "Tree priors and clocks shape the posterior; stepping-stone turns it into model evidence."
+       }
+      ]
+     },
+     "caption": "The stack that every Bayesian phylogenetic engine climbs, one layer per assumption.",
+     "alt": "A five-step vertical flow: the substitution model converts each branch into a transition matrix; pruning computes per-site likelihoods bottom-up; the site product gives the alignment likelihood; search moves through tree space; and priors turn the posterior into model evidence."
+    }
+   ]
+  },
+  {
+   "heading": "Pruning turns a sum over histories into one pass",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Fix a tree with branch lengths. The data are letters at the tips; the letters at internal nodes were never observed, and the likelihood must marginalize over them. The direct sum runs over every assignment of letters to the $n-1$ internal nodes."
+    },
+    {
+     "type": "check",
+     "kind": "predict",
+     "prompt": "Before any cleverness: for one site on a tree with $n$ tips over a $k$-letter alphabet, what does that direct sum cost?",
+     "choices": [
+      "About $k^{n-1}$ terms, exponential in tree size",
+      "About $nk^2$, like one traversal of the tree",
+      "About $k^3$, dominated by the matrix exponential",
+      "Constant per site once the matrices are precomputed"
+     ],
+     "answer": 0,
+     "feedbackByChoice": [
+      "Correct. Each internal node contributes an independent factor of $k$ choices to the sum.",
+      "That is the cost after pruning; the naive sum is exponentially larger.",
+      "The exponential is computed once per branch, but the ancestral sum is what explodes.",
+      "Precomputing matrices removes nothing from the sum over ancestral configurations."
+     ],
+     "misconception": "Underestimating the cost of marginalizing hidden variables: the unobserved ancestral states, not the observed tips, drive the blow-up."
+    },
+    {
+     "type": "text",
+     "text": "Felsenstein's pruning algorithm (1981) removes the exponential by marginalizing bottom-up — the paper that, as Oaks et al. (2019) put it, made phylogenetics feasible as a likelihood-based statistical enterprise. Define $L_v(a)$ as the probability of all the data below node $v$, given that $v$ carried letter $a$. For a leaf this is an indicator vector: one at the observed letter, zero elsewhere. For an internal node $v$ with children $v_1, v_2$ at branch distances $t_1, t_2$,\n\n$$L_v(a) = \\Big(\\sum_b P_{ab}(t_1)\\,L_{v_1}(b)\\Big)\\Big(\\sum_b P_{ab}(t_2)\\,L_{v_2}(b)\\Big).$$\n\nRead it back: given $v$'s letter, the two subtrees evolved independently, so their probabilities multiply, and summing over each child's letter converts its vector into a conditional on $v$'s state. The site likelihood is then $\\ell = \\sum_a \\pi_a L_{\\text{root}}(a)$: weight the root states by the stationary frequencies. One post-order traversal costs $O(nk^2)$ per site, and the alignment likelihood is the product over sites. If you have met belief propagation, this is belief propagation: the tree is a tree-structured factor graph, and the next lesson in this unit makes that correspondence exact."
+    },
+    {
+     "type": "code",
+     "language": "python",
+     "source": "def prune(v, seq, P):              # P[c] = exp(Q * t_c), a 4x4 matrix\n    if v.is_leaf():\n        L = [0.0] * 4\n        L[seq[v.id]] = 1.0\n        return L\n    acc = [1.0] * 4\n    for c in v.children:\n        Lc = prune(c, seq, P)\n        acc = [acc[i] * sum(P[c][i][j] * Lc[j] for j in range(4))\n               for i in range(4)]\n    return acc\n\n# alignment log-likelihood:\n#   sum over sites of log(sum(pi[a] * prune(root, site, P)[a]))",
+     "explain": [
+      "Each internal node holds a 4-vector, the subtree likelihood conditioned on each possible ancestral letter.",
+      "A missing leaf letter would return [1, 1, 1, 1] instead of an indicator."
+     ],
+     "note": "Assumes a binary tree in units of substitutions per site; real implementations carry log-scaled vectors to avoid underflow on deep trees."
+    },
+    {
+     "type": "check",
+     "kind": "concept",
+     "prompt": "A failed read erases one tip's letter entirely. In the pruning recursion, what vector should that leaf return?",
+     "choices": [
+      "One in every state: the tip is uninformative",
+      "Zero in every state: the tip is impossible",
+      "The stationary frequencies $\\pi$",
+      "One only at the most frequent letter in the alignment"
+     ],
+     "answer": 0,
+     "feedbackByChoice": [
+      "Correct. Rows of $P(t)$ sum to one, so a vector of ones contributes exactly a factor of 1 to the parent's sum.",
+      "Zeros would make the whole subtree impossible and zero the entire site likelihood.",
+      "That double-weights composition information and does not cancel as cleanly; it is not the missing-data limit.",
+      "Inventing an observation biases the tree toward whatever shares that letter."
+     ],
+     "misconception": "Treating missing data as a special case requiring new inference, rather than as a likelihood vector the existing recursion already handles."
+    },
+    {
+     "type": "text",
+     "text": "The missing leaf is worth pausing on because it generalizes. Since the rows of $P(t)$ sum to one, a vector of ones contributes exactly a factor of 1: the unobserved tip neither supports nor contradicts any topology, and pruning marginalizes it away for free. Two assumptions are doing the work throughout. First, given a node's state, its descendant subtrees are independent — the Markov property inherited from the tree. Break it with horizontal transfer or recombination, and no tree-structured recursion is valid at all. Second, sites are independent given the tree and parameters. Break it with linked selection, or with one molecular event scarring several positions at once, and the product form overstates the effective sample size."
+    }
+   ]
+  },
+  {
+   "heading": "A space of ten-to-the-seventeen histories",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Now count what the data must choose among. Rooted binary topologies on $n$ labelled tips number $(2n-3)(2n-5)\\cdots 1$, and for 17 tips Drummond et al. (2007) put the space at $1.19 \\times 10^{17}$. The space is discrete, with no gradient to follow and no metric under which nearby trees are necessarily similar. Search proceeds by local rearrangements — swap subtrees across a branch, keep the move if the likelihood improves — or by MCMC over the whole model. Superexponential growth is why phylogenetics is a model-selection problem rather than a pure optimization problem: no enumeration is possible, and every search is a heuristic whose coverage is hard to certify.\n\nBootstrap support asks how much a particular split depends on the particular sites observed. Resample the sites with replacement, rerun the search on each replicate, and report the fraction of replicates whose trees contain the split. The site is the exchangeable unit, and resampling sites is legitimate only because the model assumes sites are independent and identically distributed given the tree. On heavily linked data the support values lose their meaning; and even when valid, they measure resampling stability, not the probability that the split is true.\n\nA Bayesian analysis adds a different summary: the credible set, the smallest collection of topologies whose posterior mass reaches a stated percentage. Drummond et al. (2007) use the 95% set as a hypothesis test — a proposed phylogeny outside it is rejected. Concentration of the posterior is the real signal measure: in the dengue example below, 38 of the roughly $10^{17}$ trees carried half the posterior under the best model. But asking which clock, which partitioning, or which tree prior generated the data means comparing models, not trees, and that requires marginal likelihoods."
+    }
+   ]
+  },
+  {
+   "heading": "Averaging over trees costs you a prior",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "A phylogenetic posterior puts mass on the topology $T$, on branch lengths and substitution parameters $\\theta$, and on everything upstream of them. To compare models you need each model's evidence — the probability of the data averaged over all of that:\n\n$$p(D \\mid M) = \\sum_T \\int_\\theta p(D \\mid T, \\theta, M)\\, p(T, \\theta \\mid M)\\, d\\theta.$$\n\nA Bayes factor is the ratio of two of these: the factor by which the data move the prior odds between models. Drummond et al. (2007) call a factor above 20 strong support. Averaging penalizes complexity automatically, because each new parameter adds a dimension integrated under its prior; if that prior places weight where the likelihood is small, the marginal likelihood falls — unlike the maximum likelihood, which can only stay or rise when a model is enlarged (Oaks et al. 2019).\n\nThe penalty is the prior, and that is the trap. Oaks et al. (2019) drive it home with a coin: four beta priors over the head rate, 50 heads in 100 flips, and the four posteriors are nearly indistinguishable — yet the marginal likelihoods differ enormously, because each averages the likelihood over prior mass that the data would never visit. Posteriors can be robust to priors while model comparison is not. Improper, flat priors make the marginal likelihood undefined outright, so the priors that feel safest for estimation are unusable for model choice.\n\nEstimating the integral is its own field. Sampling parameters from the prior misses the likelihood peak and underestimates; sampling from the posterior, as the harmonic-mean estimator does, almost always overestimates, because the sample contains too few points from the low-likelihood region where the prior weight does its penalizing (Oaks et al. 2019). Path sampling and stepping-stone sampling instead run MCMC on a ladder of power posteriors — the likelihood raised to an exponent $\\beta$ between 0 and 1 — with most rungs near the prior end, where most of the change happens. The generalized stepping-stone method starts the ladder from a reference distribution matched to the posterior's moments rather than from the prior; since a reference distribution over tree topologies exists (Holder et al. 2014, cited in Oaks et al. 2019), the topology can move freely, and Oaks et al. call it the most accurate estimator available."
+    },
+    {
+     "type": "check",
+     "kind": "concept",
+     "prompt": "Two colleagues compare nested clock models with the harmonic-mean estimator, and the most parameter-rich model wins on every dataset they try. What should you suspect first?",
+     "choices": [
+      "The estimator: it under-penalizes rich models, so the wins may be artefacts",
+      "Nothing: the richer model contains the simpler one, so it must fit better",
+      "The priors were improper, since all phylogenetic priors are",
+      "MCMC convergence, since the harmonic mean is exact at convergence"
+     ],
+     "answer": 0,
+     "feedbackByChoice": [
+      "Correct. Posterior samples rarely visit the low-likelihood region where extra parameters are punished, so rich models are favoured spuriously — a pattern Oaks et al. document across empirical studies.",
+      "Maximum likelihood works that way; marginal likelihoods do not, and the estimator may be hiding the difference.",
+      "BEAST-style priors can be proper; this is a claim to check, not an assumption to make.",
+      "The estimator's bias is a finite-sample property that convergence does not remove; it is not an ESS problem."
+     ],
+     "misconception": "Believing that a theoretically unbiased estimator is therefore safe, when its Monte Carlo error is systematic and model-dependent."
+    },
+    {
+     "type": "text",
+     "text": "Applied carefully, these comparisons have overturned defaults. Lartillot and Philippe compared amino-acid substitution models and found the harmonic mean favoured the richest model on all five datasets, while path sampling favoured simpler models on three (reviewed in Oaks et al. 2019). On a four-gene cicada alignment, Fan et al. found the harmonic mean picked a 12-subset partitioning while generalized stepping-stone picked 3 (reviewed in Oaks et al. 2019). And Baele et al. showed that for herpesvirus alignments, providing the viruses' sampling dates made a strict clock the best fit, while removing the dates made relaxed clocks strongly preferred (reviewed in Oaks et al. 2019): the time signal lived in the tips, and discarding it reshaped the model choice."
+    },
+    {
+     "type": "experiment",
+     "title": "Drummond et al. (2007): dating dengue from seventeen sampled genomes",
+     "source": "drummond2007",
+     "question": "Can a Bayesian model over trees, clocks and dates recover the history and rate of dengue serotype 4, and which model components does the data actually need?",
+     "design": "Seventeen dengue-4 sequences isolated between 1956 and 1994 were analysed under four models crossing two site-rate schemes (GTR with codon-position rates versus GTR with $\\Gamma$ plus invariant sites, same free-parameter count) with two branch-rate schemes (strict clock versus uncorrelated lognormal relaxed clock), under a constant-size coalescent tree prior. Each MCMC ran 10 million steps, discarding 100,000 as burn-in, with effective sample sizes for the posterior probability above 1,000.",
+     "result": "The codon-position model fit far better than GTR+$\\Gamma$+I and supported a different consensus topology. The strict and relaxed clocks differed by a log Bayes factor of only 0.8, marking the data as clock-like. Under the strict clock with codon-position rates, the root dated to 1924 (95% highest posterior density 1911–1936) at a substitution rate of $8.38 \\times 10^{-4}$ per site per year (95% HPD $6.40 \\times 10^{-4}$ to $1.05 \\times 10^{-3}$). The codon-position models concentrated the posterior almost an order of magnitude more tightly: 38 of the $1.19 \\times 10^{17}$ rooted trees carried half the total posterior probability.",
+     "logic": "The isolation dates act as calibrations, so the tip ages separate rate from time — which is why the root year and the per-year rate are both identifiable from 17 short genomes. The Bayes factors show which structure the data demands (codon-position rates) and which it does not (a relaxed clock), settling the choices by evidence rather than convention. What it leaves open is prior sensitivity: with so few sequences, the credible intervals and the model comparison both lean on priors that the data only partly constrain."
+    }
+   ]
+  }
+ ],
+ "models": {
+  "process": "Lineage tracing writes the same recursion onto cells. A CRISPR recorder keeps an array of target loci that accumulate edits as cells divide, and a daughter inherits its mother's array, so the arrays across a clone form a multiple sequence alignment whose tree is the cell lineage — enormous, and observed with heavy dropout. The tree must be rooted: under an irreversible edit model moving away from the unedited reference state, the direction of edits and that reference state carry root information, so the root's state and placement are estimated with an explicit root distribution rather than being unidentified. Scoring a candidate lineage tree is the pruning algorithm again, with a substitution model per locus in which edits move irreversibly away from the unedited state, and a failed read is a leaf vector of ones. The tree prior becomes a branching process: a Yule pure-birth prior for an exponentially growing clone, a coalescent for a sampled population, a birth-death process when lineages die. The combinatorial problem is worse than in phylogenetics, because with hundreds of cells the number of topologies is beyond any search, so the prior and the move set do much of the inference — which makes the model-selection question, not the point estimate, the scientifically loaded one.",
+  "biases": [
+   {
+    "name": "Sites independent given the tree",
+    "why": "Pruning multiplies per-locus likelihoods, so one event that scars several targets, or selection linking loci, inflates the apparent evidence and concentrates the posterior on wrong trees."
+   },
+   {
+    "name": "Identical states are homologous",
+    "why": "In an irreversible edit process the model treats two cells sharing a scar as descendants of one ancestor; convergent edits, whose probability grows with target count and time, manufacture false clades unless the model carries parallel-edit rates."
+   },
+   {
+    "name": "Priors carry model choice",
+    "why": "Marginal likelihoods are prior averages, so a diffuse prior on, say, branch-rate variance can sink an otherwise good model; Oaks et al. (2019) show posteriors can be prior-robust while Bayes factors are not."
+   },
+   {
+    "name": "Missing data is missing at random",
+    "why": "The vector-of-ones trick makes dropout uninformative only if dropout is independent of the lineage; if failure probability grows with depth or with edit load, the tree estimates inherit that bias."
+   }
+  ],
+  "tools": [
+   {
+    "name": "BEAST (Drummond et al. 2007)",
+    "how": "Assembles the model from interchangeable components — substitution model, site-rate model, branch-rate model, tree, tree prior — with parameters linkable across partitions, and samples the joint posterior by Metropolis-Hastings MCMC; supports relaxed clocks, dated tips and coalescent tree priors.",
+    "breaks": "Every parameter needs a prior, and the burden sits on the researcher to check that priors are not driving posteriors; its harmonic-mean route to marginal likelihoods is acknowledged to behave badly."
+   },
+   {
+    "name": "MrBayes (as characterized in Drummond et al. 2007)",
+    "how": "Bayesian MCMC for phylogenetic inference, the package whose adoption made Bayesian phylogenetics mainstream.",
+    "breaks": "Focused on tree inference itself, so model comparison and calibrated dating of the kind BEAST targets fall outside its core design."
+   },
+   {
+    "name": "Stepping-stone and generalized stepping-stone (reviewed in Oaks et al. 2019)",
+    "how": "Estimate marginal likelihoods from a ladder of power posteriors, most rungs near the reference end; the generalized version replaces the prior with a moment-matched reference, including a reference over topologies due to Holder et al. (2014).",
+    "breaks": "Each rung needs its own MCMC run, so the cost multiplies; accuracy should be checked by rerunning with different seeds and looking for agreement within a log unit or two, with a stable ranking among models."
+   }
+  ],
+  "design": "Separate the two jobs. For parameter estimation, diffuse priors — and even improper priors when the posterior remains proper and the data are informative — can be defensible, because informative data dominates the posterior. For model comparison, by contrast, priors must be deliberately chosen and proper, with real prior mass where biology actually lives, and evidence estimated with stepping-stone or generalized stepping-stone, never the harmonic mean. Diagnose runs the way the dengue analysis did: report effective sample sizes and treat values around 1,000 as adequate; rerun each marginal-likelihood estimate with new seeds and require estimates within a log unit or two and a consistent ranking. Use the credible set as your signal measure — if a handful of topologies carries most of the posterior, the data are speaking; if the posterior smears across tree space, no point estimate deserves trust. For a somatic-evolution model, specify the per-locus edit process (rates, irreversibility, parallel-edit probability) and the dropout process explicitly, then reuse pruning unchanged, and measure how posterior concentration over cell trees grows as you add recording targets — that concentration is the recorder's information content."
+ },
+ "ideas": [
+  {
+   "title": "Neural proposals for tree space",
+   "idea": "Learn proposals for MCMC or sequential Monte Carlo over topologies from site-pattern summaries of the alignment, so that the sampler is guided toward high-likelihood regions instead of blind local swaps.",
+   "test": "Simulate alignments under known trees and known substitution models, then compare effective sample size per likelihood evaluation against standard Metropolis-Hastings with subtree-swap proposals, on trees of 20 to 100 tips.",
+   "risk": "The proposal may only fit the simulator's distribution of site patterns and fail on real data whose heterogeneity the simulator omits."
+  },
+  {
+   "title": "Stepping-stone for lineage-tracing models",
+   "idea": "Port generalized stepping-stone, including a reference distribution over cell-tree topologies in the spirit of Holder et al. (2014), to compare lineage-tracing models — irreversible versus reversible edit processes, dropout models, tree priors — by marginal likelihood.",
+   "test": "On simulated CRISPR recordings with known ground-truth trees and injected dropout, check whether Bayes factors recover the generating model and whether posterior trees match truth, against a maximum-likelihood search baseline.",
+   "risk": "A reference distribution that covers tree space at hundreds of tips may be too loose, making the normalizing-constant ratio hard to estimate within a log unit."
+  },
+  {
+   "title": "Concentration as a recorder-design objective",
+   "idea": "Choose the number and diversity of recording targets to maximize posterior concentration over cell trees under realistic dropout and convergent-edit rates, turning recorder design into an information calculation rather than a rule of thumb.",
+   "test": "Sweep target count, edit rate and dropout in a simulator, measuring credible-set mass at fixed tree size, and identify where concentration saturates.",
+   "risk": "Convergent edits may dominate once targets multiply, so concentration could saturate early and the optimum could be small rather than large — a useful negative result if so."
+  }
+ ],
+ "recap": [
+  "A substitution model is a continuous-time Markov chain, and the likelihood of a fixed tree marginalizes over unobserved ancestral letters — pruning does that in one post-order pass costing $O(nk^2)$ per site.",
+  "Pruning's two load-bearing assumptions are subtree independence given a node's state and site independence given the tree; horizontal transfer breaks the first, linked selection or multi-target scarring breaks the second, and each failure invalidates the product form rather than merely perturbing it.",
+  "Missing data costs nothing: a leaf vector of ones contributes exactly a factor of one, which is why the same recursion tolerates the dropout-riddled alignments of lineage tracing.",
+  "Tree space grows superexponentially — about $10^{17}$ rooted trees for 17 tips — so topology inference is heuristic search, and posterior concentration, not a single best tree, is the meaningful signal measure.",
+  "Marginal likelihoods are prior averages: they penalize complexity automatically but inherit the prior's shape, so model comparison needs deliberately chosen proper priors and stepping-stone-style estimators, not the harmonic mean."
+ ],
+ "quiz": [
+  {
+   "kind": "recall",
+   "prompt": "Which property makes the pruning recursion a single post-order pass rather than a sum over all ancestral configurations?",
+   "choices": [
+    "Given a node's state, its descendant subtrees are independent",
+    "The rate matrix Q is reversible",
+    "Sites are identically distributed across the alignment",
+    "Branch lengths are measured in substitutions per site"
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Correct: the Markov property on each branch lets each node merge its children's vectors locally, so nothing needs to be revisited.",
+    "Reversibility cheapens the matrix exponential but is irrelevant to the tree-structured marginalization.",
+    "That assumption gives the product over sites, not the linear pass within a site.",
+    "Units affect identifiability of time, not the recursion's structure."
+   ],
+   "explanation": "The recursion factorizes at each node because the Markov chain on each branch forgets everything above the parent; that local conditional independence is what belief propagation on a tree exploits."
+  },
+  {
+   "kind": "apply",
+   "prompt": "You enlarge a clock model with a per-branch rate parameter. The maximum likelihood can only stay the same or rise. What can happen to the marginal likelihood, and why?",
+   "choices": [
+    "It can fall, because the prior may place mass where the likelihood is small",
+    "It must rise too, since the larger nested model always contains the smaller one",
+    "It can only fall if MCMC fails to converge on the new posterior",
+    "It is unchanged, because the rate parameter is orthogonal to the topology"
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Correct, and this automatic penalty is exactly why Bayes factors can prefer the simpler clock.",
+    "That is the maximum-likelihood logic; averaging under the prior breaks it, as Oaks et al. emphasize.",
+    "This is a property of the integral itself, not of the sampler used to approximate it.",
+    "Orthogonality has no bearing on prior-volume penalties."
+   ],
+   "explanation": "A marginal likelihood averages rather than maximizes, so any prior volume spent in low-likelihood regions is charged against the model."
+  },
+  {
+   "kind": "transfer",
+   "prompt": "In CRISPR lineage tracing, edits are irreversible: once a target is cut, neither it nor anything downstream returns to the unedited state. Compared with a GTR rate matrix, what structurally changes?",
+   "choices": [
+    "No full-support stationary frequencies exist, so the root needs an explicit prior",
+    "Nothing changes; GTR's symmetric exchangeabilities already cover irreversible edits",
+    "The state space must first be discretized into small time steps before pruning applies",
+    "Pruning no longer applies, because the likelihood loses its product form over sites"
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Correct: an absorbing, directed chain lacks the positive full-support equilibrium that would weight the root states, and detailed balance fails, so you must specify an explicit root-state distribution.",
+    "GTR assumes detailed balance, which irreversible edits violate by construction.",
+    "Time can stay continuous; the matrix exponential handles directed chains fine.",
+    "The product form over sites is a separate assumption and survives."
+   ],
+   "explanation": "Irreversibility keeps pruning valid but changes what the substitution model buys you: there are no full-support stationary frequencies to place at the root, no reversibility shortcut for $e^{Qt}$, and a state space ordered by accumulated edits."
+  },
+  {
+   "kind": "apply",
+   "prompt": "A study compares a strict clock with an uncorrelated relaxed clock using Bayes factors estimated by the harmonic mean, with deliberately vague priors on the relaxed clock's rate distribution. The relaxed clock wins by a large factor. What is the soundest diagnosis?",
+   "choices": [
+    "Unreliable: the harmonic mean favours rich models and vague priors distort the evidence",
+    "Safe, because vague priors are objective and simply let the data speak for themselves",
+    "Safe, because the harmonic-mean estimator is unbiased in samples of realistic size",
+    "Safe overall, since only the topology search needs checking, not the estimator itself"
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Correct on both counts: posterior-only samples miss the low-likelihood region that punishes extra parameters, and diffuse priors put mass exactly where the evidence is most sensitive.",
+    "Oaks et al. show that flat-feeling priors can sink good models precisely when comparing them.",
+    "Unbiasedness is an asymptotic property; the documented empirical behaviour is systematic overestimation favouring rich models.",
+    "The estimator sits between the posterior and the evidence, so it directly shapes which model wins."
+   ],
+   "explanation": "Re-estimate both marginal likelihoods with stepping-stone or generalized stepping-stone under considered priors, and check that the ranking is stable across seeds before trusting the relaxed clock."
+  }
+ ],
+ "reviewItems": [
+  {
+   "kind": "recall",
+   "difficulty": 1,
+   "prompt": "Why does the pruning algorithm avoid summing over all joint assignments of letters to internal nodes?",
+   "answer": "Because the Markov property on each branch makes subtrees conditionally independent given their parent's state, each node can marginalize its children's likelihood vectors locally, and these local sums compose into the full marginalization in one bottom-up pass.",
+   "explanation": "The Markov property lets each node's computation depend only on its own state and its children's vectors, so the exponential joint sum factorizes into local sums performed during a single post-order traversal.",
+   "id": "ml-127:r1"
+  },
+  {
+   "kind": "recall",
+   "difficulty": 1,
+   "prompt": "Which marginal-likelihood estimator runs MCMC on a ladder of power posteriors with most exponents placed near the reference end, and why are they placed there?",
+   "choices": [
+    "Stepping-stone sampling; most change happens at small likelihood powers",
+    "The harmonic-mean estimator; the posterior's tails need the densest sampling",
+    "Path sampling only, with exponents evenly spaced across the unit interval",
+    "Prior sampling; the prior is the closest match to the reference distribution"
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Correct: the likelihood begins to dominate even at small powers, so the rungs concentrate where the distributions change fastest.",
+    "The harmonic mean uses only posterior samples and has no ladder.",
+    "Even spacing was the earlier path-sampling default; concentrating rungs is the improvement.",
+    "Prior sampling underestimates the marginal likelihood by missing the likelihood peak."
+   ],
+   "explanation": "Concentrating the ladder where the distribution shifts fastest is what lets stepping-stone beat naive schemes in accuracy per rung.",
+   "id": "ml-127:r2"
+  },
+  {
+   "kind": "apply",
+   "difficulty": 2,
+   "prompt": "A leaf's letter is unobserved. What vector does pruning assign that leaf, and why does it make the tip exactly uninformative?",
+   "answer": "A vector of ones in every state. Because each row of the transition matrix $P(t)$ sums to one, the missing leaf's contribution to its parent's conditional is exactly a factor of one, so it neither supports nor contradicts any topology — provided the failure is independent of the lineage.",
+   "explanation": "Rows of $P(t)$ sum to one, so a ones-vector leaf contributes a factor of exactly one at its parent; the tip becomes uninformative only when the dropout mechanism is independent of the lineage.",
+   "id": "ml-127:r3"
+  },
+  {
+   "kind": "critique",
+   "difficulty": 2,
+   "prompt": "A colleague argues that because their posteriors are robust to a wide range of proper priors, their Bayes factors between substitution models will be robust too. Critique the claim.",
+   "answer": "The two robustnesses come apart: posteriors are dominated by the likelihood when data are informative, but marginal likelihoods average the likelihood over the entire prior, including regions the data never visit. Oaks et al.'s coin example shows four priors with nearly identical posteriors can have very different marginal likelihoods, so model choice needs deliberately chosen, proper priors and a check of sensitivity.",
+   "explanation": "Marginal likelihoods integrate the likelihood over the whole prior, so prior regions the data never visit still shape the evidence; posterior robustness therefore does not transfer to Bayes factors.",
+   "id": "ml-127:r4"
+  },
+  {
+   "kind": "transfer",
+   "difficulty": 3,
+   "prompt": "You are building a Bayesian model over cell lineages in an exponentially expanding clone, using CRISPR scar arrays as characters. Which tree prior fits the process, and what does it assume that could fail?",
+   "answer": "A Yule pure-birth prior on branching times fits a uniformly expanding clone, assuming births at a constant rate and no lineage extinction. If subclones expand at different rates, die out, or are differentially sampled, the prior misassigns probability to tree shapes and, with so little per-cell data, the posterior inherits the error.",
+   "id": "ml-127:r5",
+   "explanation": "The Yule process generates growing trees with births at a constant per-lineage rate, matching an exponentially expanding clone; it assumes no extinction and uniform growth, so differential subclone expansion, death or sampling shifts the posterior toward the wrong tree shapes."
+  },
+  {
+   "kind": "diagnose",
+   "difficulty": 3,
+   "prompt": "Dengue sequences sampled over decades are analysed under a strict and an uncorrelated lognormal relaxed clock; the log Bayes factor between them is 0.8. What should you conclude about the data?",
+   "choices": [
+    "The data are effectively clock-like, so the strict clock is a defensible simplification",
+    "The relaxed clock is decisively favoured by these sequences and should be adopted",
+    "Neither clock model fits the data and a third model must be constructed",
+    "The Bayes factor carries no meaning here without a bootstrap analysis first"
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Correct: Drummond et al. found little difference between the clocks for dengue serotype 4, consistent with earlier suggestions that these data are clock-like.",
+    "A log factor of 0.8 is nowhere near the conventional threshold of 20 for strong support.",
+    "A near-tie between a model and its own generalization argues for the simpler one, not a third model.",
+    "Bootstrap addresses splits within a tree, not Bayes factors between clock models."
+   ],
+   "explanation": "When a rich model barely beats its nested simpler rival, the data do not demand the extra flexibility — which is exactly the kind of conclusion only an evidence comparison, not a point estimate, can support.",
+   "id": "ml-127:r6"
+  }
+ ],
+ "glossary": [
+  {
+   "term": "substitution model",
+   "definition": "A continuous-time Markov chain over letters, given by a rate matrix $Q$ with rows summing to zero; the transition matrix over a branch of length $t$ is $e^{Qt}$."
+  },
+  {
+   "term": "general time-reversible model",
+   "definition": "A substitution model built from symmetric exchangeabilities and stationary frequencies $\\pi$ with detailed balance, making $\\pi$ the long-run composition and the matrix exponential cheap to compute."
+  },
+  {
+   "term": "branch length",
+   "definition": "The expected number of substitutions per site along a branch, fusing physical time with evolutionary rate; only clocks or dated tips can separate the two."
+  },
+  {
+   "term": "pruning algorithm",
+   "definition": "Felsenstein's bottom-up recursion that marginalizes unobserved ancestral letters, computing a site likelihood on a fixed tree in time linear in the number of tips."
+  },
+  {
+   "term": "relaxed molecular clock",
+   "definition": "A model that draws each branch's evolutionary rate from a distribution, such as an uncorrelated lognormal, instead of forcing one shared rate as a strict clock does."
+  },
+  {
+   "term": "bootstrap support",
+   "definition": "The fraction of site-resampled replicates whose inferred trees contain a given split; it measures resampling stability, valid only under the assumption that sites are independent given the tree."
+  },
+  {
+   "term": "credible set",
+   "definition": "The smallest collection of tree topologies whose posterior probability reaches a stated threshold, usable to reject any phylogeny outside it."
+  },
+  {
+   "term": "tree prior",
+   "definition": "A distribution over topology and node heights, such as the Yule pure-birth process or the coalescent, that supplies the Bayesian model's beliefs about how trees arise."
+  },
+  {
+   "term": "marginal likelihood",
+   "definition": "The probability of the data averaged, under the prior, over all of a model's parameters including the topology; the ratio of two models' marginal likelihoods is the Bayes factor."
+  },
+  {
+   "term": "stepping-stone sampling",
+   "definition": "An estimator of the marginal likelihood that runs MCMC on a ladder of power posteriors between a reference and the posterior; unlike the harmonic-mean estimator, it visits the low-likelihood region where extra parameters are penalized."
+  }
+ ],
+ "sources": [
+  {
+   "id": "drummond2007",
+   "title": "Drummond et al. (2007) BEAST: Bayesian evolutionary analysis by sampling trees. BMC evolutionary biology",
+   "url": "https://doi.org/10.1186/1471-2148-7-214",
+   "locator": "BEAST model components, GTR family, partitions, relaxed clocks, tree priors, credible sets, harmonic-mean caveat, dengue serotype 4 example with rates, dates and Bayes factors",
+   "role": "landmark"
+  },
+  {
+   "id": "oaks2019",
+   "title": "Oaks et al. (2019) Marginal Likelihoods in Phylogenetics: A Review of Methods and Applications. arXiv:1805.04072",
+   "url": "https://arxiv.org/abs/1805.04072",
+   "locator": "Marginal likelihood definition and Bayes factors, prior sensitivity via the coin example, estimator taxonomy (harmonic mean, path sampling, stepping-stone, generalized stepping-stone), empirical model-comparison lessons",
+   "role": "review"
+  }
+ ],
+ "meta": {
+  "created": "2026-12-30",
+  "models": {
+   "sources": "opencode/glm-5.3-flash",
+   "draft": "opencode/glm-5.3",
+   "review": "opencode/deepseek-v4.1-flash",
+   "revise": "opencode/glm-5.3",
+   "format": "opencode/glm-5.3",
+   "settled": "opencode/qwen4-max",
+   "revise2": "opencode/glm-5.3",
+   "format3": "opencode/glm-5.3",
+   "settled2": "opencode/qwen4-max"
+  },
+  "usage": {
+   "requests": 12,
+   "in": 99977,
+   "out": 58109,
+   "usd": 0,
+   "allowance": 0.1336
+  },
+  "evidence": [
+   {
+    "id": "drummond2007",
+    "use": "full text",
+    "licence": "cc by"
+   },
+   {
+    "id": "oaks2019",
+    "use": "full text",
+    "licence": "cc by"
+   }
+  ],
+  "review": {
+   "model": "opencode/deepseek-v4.1-flash",
+   "verdict": "revise",
+   "summary": "The lesson has three real errors: an overstatement that estimation priors must be proper, a false claim that irreversible absorbing chains have no stationary distribution, and an incorrect claim that an irreversible CRISPR lineage model leaves the tree inherently unrooted.",
+   "comments": [
+    {
+     "where": [
+      "models.design"
+     ],
+     "comment": "It says parameter-estimation priors need to be proper, contradicting Oaks et al. and the lesson's own earlier account: improper priors can be defensible for posterior inference when the posterior remains proper and the data are informative; properness becomes essential for marginal-likelihood model comparison.",
+     "fix": "Say that for parameter estimation diffuse priors—and even improper priors when the posterior is proper and data are informative—can be defensible, whereas model comparison requires deliberately chosen proper priors."
+    },
+    {
+     "where": [
+      "quiz[2]"
+     ],
+     "comment": "The keyed choice and explanation say an absorbing, irreversible edit chain has no stationary distribution. A finite chain with absorbing states does have a stationary distribution concentrated on the absorbing states; what it lacks is a positive full-support equilibrium distribution suitable for rooting the tree and detailed balance over all states.",
+     "fix": "Say that there are no full-support stationary root frequencies and the chain is not reversible in the usual positive-probability sense; an explicit root-state distribution is required. Remove 'has no stationary distribution'."
+    },
+    {
+     "where": [
+      "models.process"
+     ],
+     "comment": "Calling the CRISPR cell-lineage tree inherently unrooted from the data alone conflicts with the same paragraph's irreversible-edit model away from the unedited state, whose direction and unedited reference state carry root information; root placement can be inferred or estimated rather than being unidentified.",
+     "fix": "Say that the tree must be rooted or that its root state and placement are estimated with an explicit root distribution under the irreversible model."
+    }
+   ]
+  },
+  "warnings": []
+ }
+}
