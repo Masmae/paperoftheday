@@ -462,20 +462,276 @@
      }
     ]
    }
+  },
+  "revise": {
+   "at": "2026-12-30T11:17:12.603Z",
+   "model": "opencode/glm-5.3",
+   "tokens": 18157,
+   "usage": {
+    "requests": 1,
+    "in": 11083,
+    "out": 7074,
+    "usd": 0,
+    "allowance": 0.014
+   },
+   "out": {
+    "changes": [
+     {
+      "where": "sections[0].blocks[0]",
+      "value": {
+       "type": "text",
+       "text": "The Kantorovich problem from the previous lesson asks for a matrix $\\Pi\\ge 0$ with row sums $a$, column sums $b$, and minimal cost $\\langle D,\\Pi\\rangle$. It is a linear program, and every difficulty follows from that. Exact solvers need about $O(n^3\\log n)$ time (Bao et al. 2022); the optimum sits on the boundary of the transport polytope with only about $n+m-1$ nonzero entries; and it need not be unique. At $n=50$ none of this matters. At $n=20{,}000$ cells per sample the cost matrix alone is $4\\times10^8$ numbers before the solver starts.\n\nCuturi's move is to pay for smoothness: add $\\lambda$ times the plan's negative Shannon entropy,\n\n$$\\min_{\\Pi\\in U(a,b)}\\ \\langle D,\\Pi\\rangle+\\lambda\\sum_{ij}\\Pi_{ij}\\log\\Pi_{ij},$$\n\nand read the objective as transport cost plus $\\lambda$ times the randomness of the plan. One term buys three things at once (Bao et al. 2022): the objective becomes strictly convex on the polytope, so the solution is unique; the dual becomes a smooth unconstrained problem with a clean primal-dual map; and the solution becomes dense, which is the bill we audit in the last section.\n\nThe derivation is one line of calculus. With multipliers $\\alpha$ for the rows and $\\beta$ for the columns, stationarity in $\\Pi_{ij}$ gives $\\Pi_{ij}=\\exp\\big((-D_{ij}-\\alpha_i-\\beta_j)/\\lambda\\big)$. Substitute $u_i=e^{-\\alpha_i/\\lambda}$, $v_j=e^{-\\beta_j/\\lambda}$ and the Gibbs kernel $K_{ij}=e^{-D_{ij}/\\lambda}$, and the plan is the entrywise product of exactly those three positive factors:\n\n$$\\Pi=\\mathrm{diag}(u)\\,K\\,\\mathrm{diag}(v).$$\n\nA whole polytope of matrices collapses to two nonnegative vectors rescaling one fixed, strictly positive kernel. Sinkhorn's algorithm finds those vectors by alternately enforcing each marginal: $u\\leftarrow a/(Kv)$, then $v\\leftarrow b/(K^\\top u)$. Each sweep costs two matrix-vector products, $O(nm)$, and nothing in the loop knows it is solving a transport problem. The iterations are alternating projections onto the row and column constraint sets of a positive matrix.\n\nThe guarantees come in the form a model builder needs. To meet the coupling constraints within $\\ell_1$ error $\\epsilon$, Sinkhorn takes on the order of $n^2\\log n\\,\\epsilon^{-3}$ time (Altschuler et al., as reported in Bao et al. 2022). Read that as what must beat what: halving the marginal error costs roughly eight times the compute. The numerics live inside the kernel, too. When $\\lambda$ is small next to the cost scale, $e^{-D/\\lambda}$ underflows to zero, which is why Wang et al. 2023 keep the regularization proportional to the $k$-th power of the space's diameter."
+      }
+     },
+     {
+      "where": "sections[2].blocks[0]",
+      "value": {
+       "type": "text",
+       "text": "Differentiability is the second purchase. The entropic cost is smooth in the marginals, in the cost matrix, and in anything upstream of them, because the dual optimum is a smooth function of its inputs and Danskin's theorem hands over the gradient. Tong et al. 2021 note that this turns the cost into a differentiable loss for parametrized distributions, and Bao et al. 2022 point out the same property makes Sinkhorn easy to embed in end-to-end pipelines. In practice you backprop through a fixed number of sweeps, or differentiate the converged dual.\n\nWang et al. 2023 push the gradient one level deeper, onto the discretization itself. Instead of transporting two samples of 20,000 cells, compress each marginal to $m$ weighted atoms $\\mu_m=\\sum_i w_i\\delta_{y_i}$ and learn the positions and weights by SGD on the entropic Wasserstein distance to the underlying sampler; the gradient in $y_i$ and $w_i$ comes from implicit differentiation of the dual. Their Proposition 1 licenses the reduction: approximate both marginals well in entropic Wasserstein, and the plan between the discretizations approximates the plan between the measures. The payoff is steep in their 1-D mixture examples. A 5-point learned discretization beat 95% of naive i.i.d. samplings of size 40, and 75% of samplings above size 100 (Wang et al. 2023). They also state the scaling rule worth stealing: the regularization must be proportional to $\\mathrm{diam}(X)^k$, and they used values from $10^{-4}$ to $0.01$ on diameter-1 spaces.\n\nWhen the marginals themselves are huge, Wang et al.'s adaptive procedure attacks the discretization step, not the final coupling. It partitions the space into cells and discretizes each region of each marginal separately, placing per-cell support sizes $m_i\\propto (p_i\\,\\mathrm{diam}(X_i)^k)^{d/(k+d)}$ so every atom contributes comparably to the distance. The final transport between the learned atoms is still solved globally, so mass that must cross between regions of the partition appears in the plan as usual. The assumption doing the work is local adequacy of the discretization: each region's atom budget, set by its share of mass and its diameter, must actually cover the structure there. If a thin subpopulation sits in a metrically distant region with a tiny budget, its atoms may be too few to represent it, and any transition through it is distorted by the marginals you learned, not by the partition of the plan."
+      }
+     },
+     {
+      "where": "sections[1].blocks[2]",
+      "value": {
+       "type": "check",
+       "kind": "concept",
+       "prompt": "Given Tong et al.'s deconvolution result, what is a defensible way to think about the entropic transport cost between two noisy single-cell replicates?",
+       "choices": [
+        "As a noise-aware comparison: a well-chosen $\\lambda$ can improve scarce-sample estimates.",
+        "As proof that Sinkhorn recovers the exact Wasserstein distance once $\\lambda$ is small enough.",
+        "As a reason to make $\\lambda$ as large as the hardware allows, since more smoothing always helps.",
+        "As evidence that entropic OT only applies to Gaussian marginals."
+       ],
+       "answer": 0,
+       "feedbackByChoice": [
+        "This is the estimator view: the regularization plays the role of an explicit noise model, and Tong et al.'s experiments support it in the scarce-sample, high-dimension regime.",
+        "The cost only approaches the Wasserstein value as lambda shrinks, with the epsilon^{-3} rate and kernel underflow in the way, and the plan stays dense regardless.",
+        "Too-large lambda collapses the coupling toward independence; Tong et al.'s gains held at adequately small lambda only.",
+        "The Gaussian case is where the answer is closed-form; the deconvolution theorem holds for any measure with a density and finite second moment."
+       ],
+       "misconception": "Treating lambda as a purely computational parameter with no statistical meaning."
+      }
+     },
+     {
+      "where": "sections[3].blocks[1]",
+      "value": {
+       "type": "check",
+       "kind": "concept",
+       "prompt": "A converged Sinkhorn plan between control and treated cells yields barycentric projections that look like averages over distant subpopulations. Which piece do you change?",
+       "choices": [
+        "Run more iterations; the converged plan must be sharp.",
+        "Lower $\\lambda$ and iterate longer until the plan sharpens.",
+        "Use a regularizer whose dual map can output zero, like $q$-entropy.",
+        "Rescale the marginals so each control cell carries less mass."
+       ],
+       "answer": 2,
+       "feedbackByChoice": [
+        "Convergence is not the issue: the converged Shannon plan is exactly the dense one. In Bao et al.'s experiment every converged plan had sparsity zero.",
+        "Smaller lambda moves toward the sparse LP plan, but the kernel underflows, the epsilon^{-3} rate bites, and Bao et al. still measured zero sparsity at every lambda they ran.",
+        "Density is decided by the dual map; a kernel with compact support zeroes out entries beyond a distance cutoff.",
+        "Changing marginal mass changes the problem's normalization, not the plan's support; the support comes from the exponential dual map."
+       ],
+       "misconception": "That the dense plan is an artifact of incomplete convergence rather than of the Shannon regularizer."
+      }
+     },
+     {
+      "where": "models.biases[3]",
+      "value": {
+       "name": "Discretization locality",
+       "why": "Wang et al.'s adaptive procedure allocates atoms per region of each marginal by its mass and diameter, assuming local coverage is adequate. A thin subpopulation in a metrically distant region may receive too few atoms; the distortion enters through the learned marginals, since the final plan between atoms is still solved globally."
+      }
+     },
+     {
+      "where": "models.tools[2]",
+      "value": {
+       "name": "EDOT (Wang et al. 2023)",
+       "how": "Compresses each marginal to a few learned weighted atoms by SGD on the entropic Wasserstein distance to the underlying sampler, discretizing each region adaptively with per-region atom budgets, then solves the small transport globally.",
+       "breaks": "Per-region atom budgets can under-discretize thin populations in metrically distant regions, and the regularization must be re-scaled with each region's diameter; coverage gaps in the learned marginals, not splitting of the final plan, are what the scheme can lose."
+      }
+     },
+     {
+      "where": "ideas[2]",
+      "value": {
+       "title": "Atlas-scale transport by adaptive discretization",
+       "idea": "Extend Wang et al. 2023's adaptive discretization to million-cell atlases, partitioning the latent space with per-region support sizes $m_i\\propto(p_i\\,\\mathrm{diam}_i^k)^{d/(k+d)}$ so each atom contributes comparably to the distance, while the final plan between atoms is solved globally.",
+       "test": "On subsampled atlases where exact Sinkhorn on the raw points is feasible, measure each region's discretization error (entropic Wasserstein between the empirical measure and its atoms) and compare plan quality and wall-clock time against a uniform-atom discretization of matched size.",
+       "risk": "If thin populations sit in metrically distant regions, per-region budgets under-discretize them and the compressed marginals misrepresent the data; the comparison against uniform atoms on subsamples is the direct falsifier."
+      }
+     },
+     {
+      "where": "quiz[0]",
+      "value": {
+       "kind": "recall",
+       "prompt": "Why is an entropic OT plan strictly positive wherever the kernel is defined?",
+       "choices": [
+        "Sinkhorn's initialization is positive and the updates preserve positivity.",
+        "Stationarity ties every entry to the Gibbs kernel, which is positive for any finite cost.",
+        "The marginals have full support, so every row and column of the plan is positive.",
+        "Projection onto the marginal constraints spreads each row's mass uniformly."
+       ],
+       "answer": 1,
+       "feedbackByChoice": [
+        "Positivity is preserved, but feasibility alone does not force it: LP optima are feasible and sparse. The forcing happens through the objective's stationary point.",
+        "Correct: the plan factorizes through $e^{-D/\\lambda}$, which never vanishes, so no entry can be zero at any lambda.",
+        "Positive marginals do not imply positive entries; the unregularized LP has sparse feasible optima with the same marginals.",
+        "Alternating projections rescale rows and columns but do not redistribute mass uniformly; the support comes from the kernel, not the projection."
+       ],
+       "explanation": "Density is a property of the regularizer's stationary condition, not of the algorithm or the marginals."
+      }
+     },
+     {
+      "where": "quiz[3]",
+      "value": {
+       "kind": "transfer",
+       "prompt": "A drug kills 40% of the treated cells, and you run standard balanced Sinkhorn between 10,000 controls and 6,000 survivors. What happens?",
+       "choices": [
+        "Nothing: Sinkhorn normalizes both marginals, so unequal raw counts are harmless.",
+        "The entropy term automatically absorbs the missing mass as extra transport cost.",
+        "Normalization forces all control mass onto the survivors, misreading cell death as movement.",
+        "The solver fails to converge because the two raw sample counts differ."
+       ],
+       "answer": 2,
+       "feedbackByChoice": [
+        "Normalization makes the algorithm run, but it silently erases the biology: death and proliferation are exactly the signal you discarded.",
+        "The entropy term penalizes plan randomness, not population imbalance; it has no mechanism for absorbing missing cells.",
+        "Correct: the balanced polytope assumes equal total mass on both sides after normalization, so cell loss is misread as movement. Unbalanced transport, the next lesson, is the right tool.",
+        "Sinkhorn converges fine on normalized marginals; the failure is in the model's assumption, not the solver."
+       ],
+       "explanation": "Balanced OT encodes mass conservation; any process that changes cell number needs the unbalanced formulation."
+      }
+     },
+     {
+      "where": "reviewItems[1]",
+      "value": {
+       "kind": "apply",
+       "difficulty": 2,
+       "prompt": "Two Gaussians share covariance $I$ in dimension $n$, so every eigenvalue $\\nu_{0,i}=1$. Compute the coupling's correlation eigenvalue at $\\lambda=1$ and say what it means.",
+       "answer": "Each eigenvalue is $(1+1)^{1/2}-1=\\sqrt2-1\\approx0.41$. The coupling keeps less than half of the correlation that the deterministic OT map would have ($\\nu=1$ at $\\lambda=0$), so a unit-bandwidth entropy already moves the plan a large fraction of the way toward independent matching.",
+       "explanation": "Tong et al.'s eigenvalue formula $\\nu_\\lambda=(\\nu_0+\\lambda^2)^{1/2}-\\lambda$, with $\\nu_0=\\lambda=1$, gives $\\sqrt2-1\\approx0.41$: monotone decorrelation in the bandwidth, at unit bandwidth already well past half the decay to independence.",
+       "id": "ml-049:r2"
+      }
+     },
+     {
+      "where": "reviewItems[2]",
+      "value": {
+       "kind": "critique",
+       "difficulty": 3,
+       "prompt": "A colleague claims: \"Set $\\lambda=10^{-5}$ and Sinkhorn gives you essentially the exact Wasserstein plan; you just iterate longer.\" Critique the claim.",
+       "answer": "Three things break. The runtime to reach marginal error $\\epsilon$ grows like $\\epsilon^{-3}$, so exactness is expensive to approach. The kernel $e^{-D/\\lambda}$ underflows to zero in ordinary floating point at that scale, the regime where Bao et al. observed instability. And even a fully converged plan remains strictly dense, so the plan, as opposed to the scalar cost, is never the sparse LP plan; Bao et al. measured zero sparsity at every $\\lambda$ they ran.",
+       "explanation": "Approach to the Wasserstein value is blocked simultaneously by the $\\epsilon^{-3}$ runtime, kernel underflow at small $\\lambda$, and the permanent density of the Shannon plan.",
+       "id": "ml-049:r3"
+      }
+     },
+     {
+      "where": "reviewItems[3]",
+      "value": {
+       "kind": "diagnose",
+       "difficulty": 2,
+       "prompt": "Fate projections from a converged Sinkhorn plan between time points look like averages over several distinct subpopulations, and individual cell matches are unusable. Which component is responsible, and what is the minimal change?",
+       "choices": [
+        "The marginals; renormalize the cell counts so each cell carries equal mass.",
+        "The solver; the plan has not converged and more iterations will separate the subpopulations.",
+        "The regularizer; its dual map never outputs zero, so swap it for one that can.",
+        "The number of cells; subsampling sharpens every plan by concentrating the mass."
+       ],
+       "answer": 2,
+       "feedbackByChoice": [
+        "Marginal normalization changes the mass budget, not the plan's support.",
+        "Convergence makes the plan denser in effect: the converged Shannon plan is the dense one, with sparsity zero in Bao et al.'s measurements.",
+        "Correct: density is decided by $\\nabla\\Omega^\\star$, so swapping the regularizer is the minimal, targeted fix.",
+        "Fewer cells concentrate the averaging over fewer targets but leave the support dense."
+       ],
+       "explanation": "The support structure of the plan is a property of the regularizer's dual map, not of convergence or marginals.",
+       "id": "ml-049:r4"
+      }
+     },
+     {
+      "where": "reviewItems[4]",
+      "value": {
+       "kind": "transfer",
+       "difficulty": 3,
+       "prompt": "You want to run Wang et al. 2023's adaptive, divide-and-conquer discretization on a million-cell atlas before transporting. The final plan between the atoms is solved globally; what must you check about the discretization itself, and how?",
+       "answer": "Check that each region's atom budget, allocated as $m_i\\propto(p_i\\,\\mathrm{diam}_i^k)^{d/(k+d)}$, actually covers the structure there, especially thin populations in metrically distant regions. On subsamples where the raw measures are tractable, compare each region's discretization error (entropic Wasserstein between the empirical measure and its atoms) against a uniform-atom discretization of the same size, and boost budgets or re-partition where adaptive coverage lags.",
+       "explanation": "The adaptivity is entirely in how each marginal is discretized; a global solve of the final plan cannot recover structure the atoms never captured, so region-level coverage is the assumption to verify.",
+       "id": "ml-049:r5"
+      }
+     }
+    ]
+   }
+  },
+  "format": {
+   "at": "2026-12-30T11:17:17.568Z",
+   "model": "opencode/glm-5.3",
+   "tokens": 11356,
+   "usage": {
+    "requests": 1,
+    "in": 10810,
+    "out": 546,
+    "usd": 0,
+    "allowance": 0.0052
+   },
+   "out": {
+    "changes": [
+     {
+      "where": "quiz[3].choices",
+      "value": [
+       "Nothing: Sinkhorn normalizes both marginals, so unequal raw counts are harmless.",
+       "The entropy term automatically absorbs the missing mass as extra transport cost.",
+       "All control mass is forced onto survivors, misreading cell death as movement.",
+       "The solver fails to converge because the two raw sample counts differ."
+      ]
+     }
+    ]
+   }
+  },
+  "settled": {
+   "at": "2026-12-30T11:17:23.315Z",
+   "model": "opencode/qwen4-max",
+   "tokens": 4692,
+   "usage": {
+    "requests": 1,
+    "in": 4271,
+    "out": 421,
+    "usd": 0,
+    "allowance": 0.0332
+   },
+   "out": {
+    "comments": [
+     {
+      "n": 0,
+      "settled": true,
+      "why": "All cited pieces now localize the warning to per-region marginal discretization, state the final plan is global, and use region-level coverage error as falsifier."
+     },
+     {
+      "n": 1,
+      "settled": true,
+      "why": "Prompt now gives 10,000 controls vs 6,000 survivors, matching the 40% kill and making keyed answer 2 follow."
+     },
+     {
+      "n": 2,
+      "settled": true,
+      "why": "Stationarity now reads exp((-D-α-β)/λ), consistent with u=e^{-α/λ}, v=e^{-β/λ} and diag(u)Kdiag(v)."
+     }
+    ]
+   }
   }
  },
  "attempts": {
   "sources": 1,
   "draft": 1,
   "review": 1,
-  "revise": 1
+  "revise": 1,
+  "format": 1,
+  "settled": 1
  },
- "status": "new",
+ "status": "published",
  "usage": {
-  "requests": 6,
-  "in": 82575,
-  "out": 60383,
+  "requests": 9,
+  "in": 108739,
+  "out": 68424,
   "usd": 0,
-  "allowance": 0.0706
- }
+  "allowance": 0.123
+ },
+ "problems": [],
+ "published": "2026-12-30"
 }
