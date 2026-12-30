@@ -432,19 +432,274 @@
      }
     ]
    }
+  },
+  "review": {
+   "at": "2026-12-30T10:55:45.804Z",
+   "model": "opencode/deepseek-v4.1-flash",
+   "tokens": 68964,
+   "usage": {
+    "requests": 1,
+    "in": 54232,
+    "out": 14732,
+    "usd": 0,
+    "allowance": 0.0102
+   },
+   "out": {
+    "verdict": "revise",
+    "summary": "The core exposition is sound, but one prediction question has an incorrect key and two sign/direction statements contradict the sources.",
+    "comments": [
+     {
+      "where": [
+       "sections[0].blocks[1]"
+      ],
+      "comment": "With the score set to zero, the reversed VP drift is $-f=+\\tfrac12\\beta(1-\\tau)y$, which is repelling, not an OU process relaxing to a stationary Gaussian. From $\\mathcal{N}(0,I)$ its variance obeys $V'=\\beta(1-\\tau)(V+1)$ and reaches $2e^{\\int_0^1\\beta(t)\\,dt}-1$, so the keyed choice is wrong (and 'diverge to infinity' is only colloquial unless the integral is unbounded).",
+      "fix": "Replace the keyed answer with an expanding, anti-OU Gaussian whose variance blows up with the total forward noise, independent of the data, and rekey the question; do not describe it as relaxing to stationarity."
+     },
+     {
+      "where": [
+       "sections[1].blocks[0]"
+      ],
+      "comment": "The conditional score for $X_t=\\mu_t(X_0)+\\sigma_t\\epsilon$ is $-\\epsilon/\\sigma_t$, so $\\sigma_t s_\\theta$ approximates $-\\epsilon$, not the added noise $\\epsilon$ that DDPM predicts. Thus the loss $\\|\\sigma_t s_\\theta+\\epsilon\\|^2$ becomes DDPM's predict-the-noise loss only with the opposite sign.",
+      "fix": "Define $\\epsilon_\\theta:=-\\sigma_t s_\\theta$ (equivalently write $\\|\\epsilon_\\theta-\\epsilon\\|^2$); with $\\epsilon_\\theta=+\\sigma_t s_\\theta$ the network predicts the negative noise."
+     },
+     {
+      "where": [
+       "sections[2].blocks[0]"
+      ],
+      "comment": "Tang and Zhao state that CDPM forces contraction on the backward/generative process to narrow score-matching errors. Its CVP forward SDE has positive drift $+\\tfrac12\\beta(t)x$ and expands rather than shrinking the forward process.",
+      "fix": "Say that CDPM introduces contraction in the backward process (equivalently an expanding forward process), paying with noise-approximation bias."
+     }
+    ]
+   }
+  },
+  "revise": {
+   "at": "2026-12-30T10:56:00.656Z",
+   "model": "opencode/glm-5.3",
+   "tokens": 15027,
+   "usage": {
+    "requests": 1,
+    "in": 10299,
+    "out": 4728,
+    "usd": 0,
+    "allowance": 0.0105
+   },
+   "out": {
+    "changes": [
+     {
+      "where": "sections[0].blocks[1]",
+      "value": {
+       "type": "check",
+       "kind": "predict",
+       "prompt": "Suppose you set the score to zero, $s\\equiv 0$, and ran the reversed VP process from $\\mathcal{N}(0,I)$. What would come out at $\\tau=1$?",
+       "choices": [
+        "A Gaussian wider than the start",
+        "Samples from the data distribution",
+        "A stationary Gaussian, as in OU",
+        "The starting noise, unchanged"
+       ],
+       "answer": 0,
+       "feedbackByChoice": [
+        "Correct: the reversed drift is $-f=+\\tfrac{1}{2}\\beta(1-\\tau)y$, an expanding, anti-OU drift. From $\\mathcal{N}(0,I)$ the variance obeys $V'=\\beta(1-\\tau)(V+1)$ and grows to $2e^{\\int_0^1\\beta(t)\\,dt}-1$, set by the total forward noise and nothing about your data.",
+        "The score term is the only place the data enters the dynamics; with it gone, no data information can appear.",
+        "The sign is flipped relative to OU relaxation: the drift pushes outward from the origin, so the law keeps widening rather than settling.",
+        "The process still moves under the reversed drift; it does not freeze."
+       ],
+       "misconception": "That the reverse dynamics somehow encodes the data beyond the score term, and that zeroing the score leaves a relaxing rather than an expanding process."
+      }
+     },
+     {
+      "where": "sections[1].blocks[0]",
+      "value": {
+       "type": "text",
+       "text": "The natural loss — explicit score matching, $\\mathbb{E}|s_\\theta(t,X)-\\nabla\\log p_t(X)|^2$ — is unusable because the target is the unknown. Hyvärinen's integration by parts replaces the score with a divergence: $\\mathbb{E}[|s_\\theta|^2+2\\nabla\\cdot s_\\theta]$, equal up to a constant. But evaluating $\\nabla\\cdot s_\\theta$ costs one backward pass per coordinate, linear in dimension $d$ (Tang and Zhao 2025). Sliced score matching fixes the cost with random projections, since $\\nabla\\cdot s_\\theta=\\mathbb{E}_v[v^\\top\\nabla s_\\theta v]$; empirically one projection per sample often suffices. The workhorse, though, is denoising.\n\nDenoising score matching (DSM) rests on one identity. The conditional score of the corruption, $\\nabla\\log p(X_t\\mid X_0)$, is an unbiased estimator of the marginal score: its posterior mean given $X_t=x$ is exactly $\\nabla\\log p_t(x)$ (Fu et al. 2026 prove it in two lines via the orthogonality of regressing onto a noisy target). Regressing on an unbiased but random target equals regressing on its mean plus a constant, so the minimizer is unchanged.\n\nFor Gaussian conditionals $X_t\\mid X_0\\sim\\mathcal{N}(\\mu_t(X_0),\\sigma_t^2 I)$, the conditional score is $(\\mu_t(X_0)-X_t)/\\sigma_t^2=-\\epsilon/\\sigma_t$, computable from the sampled pair. With the weighting $\\lambda(t)=\\sigma_t^2$ (motivated, as Tang and Zhao 2025 explain, by an ELBO on the KL between generated and true distributions), the objective becomes\n\n$$\\tilde J(\\theta)=\\mathbb{E}_{t,X_0,\\epsilon}\\,\\big\\|\\,\\sigma_t\\,s_\\theta\\big(t,\\mu_t(X_0)+\\sigma_t\\epsilon\\big)+\\epsilon\\big\\|^2$$\n\nSince $\\sigma_t s_\\theta$ approximates $-\\epsilon$, this is DDPM's predict-the-noise loss $\\|\\epsilon_\\theta-\\epsilon\\|^2$ once you define $\\epsilon_\\theta:=-\\sigma_t s_\\theta$; with the opposite sign, $\\epsilon_\\theta=+\\sigma_t s_\\theta$, the network would predict the negative of the noise. That is the equivalence: DDPM's $\\epsilon$-prediction and score-SDE training are one objective in two parameterizations; Fu et al. (2026) catalog the family ($x_0$, $\\epsilon$, $v$, velocity) as reparameterized score predictors differing only in time weighting.\n\nTweedie's formula closes the circle: $\\mathbb{E}[\\mu_t(X_0)\\mid X_t]=X_t+\\sigma_t^2\\nabla\\log p_t(X_t)$. The marginal score is the rescaled minimum-MSE denoiser at every noise level, which is why one trained network serves generation and denoising alike. What DSM cannot remove is the randomness of the conditional target at fixed $X_t$; its variance adds a model-independent floor to the loss, quantified in the experiment below."
+      }
+     },
+     {
+      "where": "sections[2].blocks[0]",
+      "value": {
+       "type": "text",
+       "text": "DDPM's forward chain $x_k=\\sqrt{1-\\beta_k}\\,x_{k-1}+\\sqrt{\\beta_k}\\,z_k$ becomes the VP SDE by Taylor expansion: with $\\beta_k=\\beta(t_k)\\Delta t$, $\\sqrt{1-\\beta\\Delta t}\\approx 1-\\tfrac{1}{2}\\beta\\Delta t$ and $\\sqrt{\\beta\\Delta t}\\,z$ is a Brownian increment, so the chain is an Euler–Maruyama step of the VP SDE (Fu et al. 2026; Ranganath et al. 2026). The match can be made exact on a grid: with $h_k=\\int\\beta$ over the interval, the one-step conditionals of chain and SDE coincide precisely when $a_k=e^{-h_k}$, $b_k=1-e^{-h_k}$ (Fu et al. 2026). Tang and Zhao (2025) draw the conclusion: there is no conceptual distinction — discrete models are discretizations of continuous ones, and continuous ones are their limits. Discretizing the reverse-time SDE gives DDPM's ancestral sampler; the $\\epsilon$-network is the reparameterized score.\n\nThe pair $(f,g)$ is a modeling choice, not a fixed recipe (Ranganath et al. 2026). The variance-exploding (VE) process injects pure noise, $dX_t=\\sqrt{d\\sigma^2/dt}\\,dW_t$, with $\\sigma$ typically geometric from very small to very large — suited to heavy-tailed data, which want a large $\\sigma_{\\max}$. Tang and Zhao (2025) record that large image models use VP while consistency models build on VE, and that the contractive variant CDPM forces contraction on the backward, generative process — equivalently its CVP forward SDE has positive drift $+\\tfrac{1}{2}\\beta(t)x$ and expands rather than shrinks — to narrow score-matching errors, paying with noise-approximation bias. The schedule is where you trade learning error against initialization bias."
+      }
+     },
+     {
+      "where": "sections[1].blocks[1]",
+      "value": {
+       "type": "check",
+       "kind": "concept",
+       "prompt": "At large $\\sigma_t$, many different clean cells could have produced the same noisy $x_t$. What does DSM train the network to output at that $x_t$?",
+       "choices": [
+        "The single clean cell paired with $x_t$ in training",
+        "The posterior average over all consistent clean cells",
+        "Zero, since the target is ambiguous there",
+        "The prior mean of the dataset, ignoring $x_t$"
+       ],
+       "answer": 1,
+       "feedbackByChoice": [
+        "That partner is unknowable from $x_t$ alone, and trying to hit it is exactly what the loss floor measures; the network can only match the average.",
+        "Correct: the posterior mean of the conditional score is the marginal score, $\\mathbb{E}[\\mu_t(X_0)-x_t\\mid X_t=x_t]/\\sigma_t^2$, and that is the best the network can do pointwise.",
+        "Zero would hold only if no information survived; the posterior mean is nonzero whenever $x_t$ carries any signal.",
+        "The prior mean ignores $x_t$; the regression is conditional on the noisy input."
+       ],
+       "misconception": "That the network memorizes the specific clean partner of each noisy sample rather than the posterior average."
+      }
+     },
+     {
+      "where": "sections[3].blocks[1]",
+      "value": {
+       "type": "check",
+       "kind": "concept",
+       "prompt": "You want exact likelihoods on held-out profiles, and separately a robust conditional sampler for imputation where the score is only approximate. Which sampler for which job?",
+       "choices": [
+        "ODE for likelihoods; SDE for conditional sampling",
+        "The probability-flow ODE for both jobs",
+        "The reverse-time SDE for both jobs",
+        "It cannot matter, since they are equivalent"
+       ],
+       "answer": 0,
+       "feedbackByChoice": [
+        "Correct: the ODE gives likelihoods by change of variables, while the SDE's per-step noise partially corrects score errors under conditioning.",
+        "The ODE's deterministic error accumulates and, under conditioning, can be amplified.",
+        "The SDE gives samples, not densities; likelihoods require the deterministic flow.",
+        "They are equivalent only in one-time marginals under an exact score; with approximate scores and conditioning their behavior differs."
+       ],
+       "misconception": "Reading marginal equivalence of SDE and ODE as behavioral equivalence under approximate scores."
+      }
+     },
+     {
+      "where": "quiz[2]",
+      "value": {
+       "kind": "apply",
+       "prompt": "A team has a trained DDPM $\\epsilon$-network and wants exact likelihoods on held-out data without retraining. What should they do?",
+       "choices": [
+        "Integrate the probability-flow ODE from the same score",
+        "Retrain with $x_0$-prediction for direct likelihoods",
+        "Sample many SDE trajectories and average them",
+        "Settle for a variational bound, since exact is impossible"
+       ],
+       "answer": 0,
+       "feedbackByChoice": [
+        "Correct: the ODE gives exact likelihoods via the instantaneous change-of-variables identity, using only the already-learned score.",
+        "Prediction parameterizations differ only in weighting; none yields likelihoods without the ODE.",
+        "SDE sampling produces draws from the model, not a density value at a given point.",
+        "Exact likelihoods are available in principle; only discretization error degrades them in practice."
+       ],
+       "explanation": "The parameterization is irrelevant: any of them reconstruct the score, and the score is all the probability-flow ODE needs."
+      }
+     },
+     {
+      "where": "quiz[3]",
+      "value": {
+       "kind": "transfer",
+       "prompt": "Two diffusion models trained on the same single-cell dataset with different noise ranges have raw DSM losses 0.031 and 0.028. What can you conclude?",
+       "choices": [
+        "The second model fits the data better, since its loss is lower",
+        "Nothing yet: the losses carry different model-independent floors",
+        "The second model has a tighter ELBO by the same margin",
+        "The two models must have used identical schedules"
+       ],
+       "answer": 1,
+       "feedbackByChoice": [
+        "The lower loss could reflect a smaller irreducible floor rather than a better score, which is exactly the failure Raju et al. (2026) exhibit.",
+        "Correct: the floor depends on noise range and weighting, so raw losses are not comparable until floors are matched or subtracted.",
+        "The ELBO link explains a particular weighting, not comparability across different noise ranges.",
+        "Different raw loss values with different floors are consistent with different schedules."
+       ],
+       "explanation": "Raju et al. (2026) showed a ranking inversion across configurations that floor subtraction repaired, so raw loss orderings across schedules are uninformative."
+      }
+     },
+     {
+      "where": "reviewItems[0].explanation",
+      "value": "Because the gradient of the log kills additive constants, score estimation never touches the partition function that makes direct density fitting intractable."
+     },
+     {
+      "where": "reviewItems[1].explanation",
+      "value": "Tweedie ties the score to the optimal denoiser, so one trained field serves both generation and denoising at every noise level."
+     },
+     {
+      "where": "reviewItems[2].explanation",
+      "value": "VP conditionals are Gaussian with closed-form mean and variance, which is what makes the DSM target computable from a sampled (data, noise) pair."
+     },
+     {
+      "where": "reviewItems[3]",
+      "value": {
+       "kind": "critique",
+       "difficulty": 2,
+       "prompt": "A colleague claims the probability-flow ODE and the reverse-time SDE produce identical trajectories because they have the same marginals. What is wrong?",
+       "choices": [
+        "Nothing; identical marginals imply identical paths",
+        "They share one-time marginals only, not path laws",
+        "They share trajectories but differ in marginals",
+        "Neither has well-defined marginals then"
+       ],
+       "answer": 1,
+       "feedbackByChoice": [
+        "Marginal equality constrains each time slice separately and says nothing about joint path behavior.",
+        "Correct: Ranganath et al. (2026) stress that all SDE/ODE equivalence statements hold at the level of one-time marginals only; the two processes induce different laws over whole paths.",
+        "The marginals are the part that does agree.",
+        "Marginals are well-defined regardless; the issue is path-level, not marginal-level."
+       ],
+       "explanation": "Equivalence of samplers is a statement about one-time laws, not about trajectories.",
+       "id": "ml-040:r4"
+      }
+     },
+     {
+      "where": "reviewItems[4].explanation",
+      "value": "The noise proxy must match the forward endpoint; under-noising leaves data structure at initialization that biases sampling toward dominant populations."
+     },
+     {
+      "where": "reviewItems[5].explanation",
+      "value": "A new corruption kernel needs its own conditional score as the target and its own reverse dynamics; the loss-floor and marginal-score logic carry over."
+     }
+    ]
+   }
+  },
+  "settled": {
+   "at": "2026-12-30T10:56:06.116Z",
+   "model": "opencode/qwen4-max",
+   "tokens": 4489,
+   "usage": {
+    "requests": 1,
+    "in": 4075,
+    "out": 414,
+    "usd": 0,
+    "allowance": 0.0319
+   },
+   "out": {
+    "comments": [
+     {
+      "n": 0,
+      "settled": true,
+      "why": "Keyed to the wider Gaussian; feedback gives expanding anti-OU drift, V'=β(1-τ)(V+1), and 2e^{∫β}-1, data-independent."
+     },
+     {
+      "n": 1,
+      "settled": true,
+      "why": "Now defines ε_θ:=-σ_t s_θ, states σ_t s_θ≈-ε, and flags the opposite sign as predicting negative noise."
+     },
+     {
+      "n": 2,
+      "settled": true,
+      "why": "Text now says contraction on the backward process, equivalently expanding CVP forward drift +½β(t)x, with noise-approximation bias."
+     }
+    ]
+   }
   }
  },
  "attempts": {
   "sources": 1,
   "draft": 1,
-  "review": 1
+  "review": 1,
+  "revise": 1,
+  "settled": 1
  },
- "status": "new",
+ "status": "published",
  "usage": {
-  "requests": 5,
-  "in": 68804,
-  "out": 19940,
+  "requests": 8,
+  "in": 137410,
+  "out": 39814,
   "usd": 0,
-  "allowance": 0.051
- }
+  "allowance": 0.1036
+ },
+ "problems": [],
+ "published": "2026-12-30"
 }
