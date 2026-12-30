@@ -1,0 +1,445 @@
+{
+ "schema": 2,
+ "kind": "chapter",
+ "id": "ml-120",
+ "version": 1,
+ "track": "ml",
+ "unit": "ml-u22",
+ "title": "Representational Similarity and the Geometry of Learned Features",
+ "minutes": 15,
+ "question": "How can we tell whether two learned representations, or a network and the biology it models, encode the same features, when nothing about their coordinates matches?",
+ "hook": "Run the same 1.3-billion-parameter single-cell model on the same cells and ask how well each of its 24 layers preserves developmental time. Civale et al. (2026) did exactly this and the answer swung from 0.08 in the shallow layers to 0.76 at 60% depth, then fell back to 0.58 at the final layer that every benchmark extracts by default. In resting T cells, the first layer beat all 23 deeper ones. Somewhere inside that model sits a representation of hematopoietic differentiation that the standard pipeline throws away. Before you can even ask whether a bigger model learned anything new, you face a harder problem: two networks trained on the same data agree in no coordinate at all. This lesson is about comparing what models have learned when nothing lines up, and about what each comparison quietly assumes.",
+ "sections": [
+  {
+   "heading": "Nothing in the coordinates matches",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Train two networks on the same data from different random seeds and try to compare a layer of one with the corresponding layer of the other. Neuron 17 of the first has no counterpart in the second, so correlating columns or measuring distances between weight matrices tells you nothing. The situation is worse than unmatched neurons: replace a layer's output $h$ by $Wh$ for any invertible matrix $W$ and absorb $W^{-1}$ into the next layer's weights, and the network computes an identical function while every coordinate changes. A meaningful comparison must therefore be invariant to the whole group of invertible linear maps, not just to permutations or rotations.\n\nCanonical correlation analysis meets this requirement by construction. Given two views of the same $N$ items, $A \\in \\mathbb{R}^{N \\times d_A}$ and $B \\in \\mathbb{R}^{N \\times d_B}$, it searches for a direction $w$ in the first space and $v$ in the second whose projections are maximally correlated:\n\n$$\\rho \\;=\\; \\frac{\\langle w^\\top A,\\; v^\\top B \\rangle}{\\lVert w^\\top A \\rVert\\, \\lVert v^\\top B \\rVert}$$\n\nRead it back: $\\rho$ is the largest correlation any linear readout from $A$ can achieve with any linear readout from $B$. Because the search runs over all pairs of directions, applying an invertible map to either side just relabels the optimum and leaves $\\rho$ unchanged. CCA compares content, not coordinates, and that property is why Saphra et al. (2019) could track a language model's representations against independently trained taggers across epochs of training.\n\nThe optimization over all directions is also CCA's weakness. In the low-variance tail of the spectrum, correlation is cheap: CCA will happily report a canonical pair with correlation 0.99 that carries a negligible fraction of either representation's variance. And classic CCA needs more items than dimensions, or the sample covariance is singular and correlations can be driven to 1 by noise. SVCCA, introduced by Raghu et al. (2017) and used by Saphra et al. (2019), patches both problems: truncate each representation by SVD to the subspace holding 99% of its variance, then run CCA on the truncated views. The patch quietly assumes that variance equals importance. In transcriptomics that assumption is load-bearing and sometimes false, because a rare population of differentiating cells can live entirely in a low-variance direction that the 99% cut deletes. When you borrow the tool, you inherit the assumption."
+    }
+   ]
+  },
+  {
+   "heading": "Compare the geometry, not the axes",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "CCA still asks whether some direction in one space can be matched to some direction in the other. There is a weaker and often more honest question: do the two representations agree about which items are similar to which? Center the features and form the Gram matrix $K = XX^\\top$, an items-by-items matrix of inner products. If two representations give similar Gram matrices, then neighborhoods, clusters and trajectories live in the same places, even if no axis of one corresponds to any axis of the other. The Gram matrix is unchanged when the features are rotated ($X \\to XQ$ for orthogonal $Q$), which is exactly the residual freedom you cannot remove without running an optimization.\n\nCentered kernel alignment makes this precise. With column-centered $X$ and $Y$ over the same items,\n\n$$\\mathrm{CKA}(X,Y) \\;=\\; \\frac{\\lVert Y^\\top X \\rVert_F^2}{\\lVert X^\\top X \\rVert_F \\, \\lVert Y^\\top Y \\rVert_F}$$\n\nThis is the cosine similarity between the two Gram matrices. It is invariant to orthogonal rotations and, after centering, to translations, but it is not invariant to a general invertible linear map, because anisotropically rescaling feature axes changes the Gram. So the measures form a ladder of invariance: raw correlation sees coordinates, CKA sees geometry up to rotation, CCA sees content up to any invertible reparameterization. Each rung tolerates more transformations and will therefore call more pairs of representations similar. Pick the rung by which reparameterizations you believe are irrelevant to your question, not by habit.\n\nComparing Gram matrices is also the core of representational similarity analysis (Kriegeskorte et al. 2008, cited by Civale et al. 2026). Their bio-facing version replaces one of the two networks with biology itself: for each CRISPRi perturbation they build a biological similarity $S^{\\mathrm{bio}}$ from Spearman correlations of differential-expression profiles, an embedding similarity $S^{(\\ell)}$ from cosine similarities of layer-$\\ell$ embedding centroids, and score the layer by the Spearman correlation between the vectorized upper triangles of the two matrices. The move to steal is that the reference object need not be another network; it can be any biological similarity structure you can build independently of the model.",
+     "layout": null
+    },
+    {
+     "type": "check",
+     "kind": "predict",
+     "prompt": "Two single-cell models both encode total UMI count, that is, library size, in a single direction that dominates the variance of both embeddings. Everything else about the two representations differs. Before reading on: what linear CKA value do you expect between them?",
+     "choices": [
+      "Near 1, since one shared dominant direction carries most of the Gram inner product",
+      "Near 0, because the two representations differ in everything except that one direction",
+      "Near 0.5, averaging the shared dominant direction with all the unshared structure",
+      "Undefined, because linear CKA requires the two models to have the same width"
+     ],
+     "answer": 0,
+     "feedbackByChoice": [
+      "Correct. The Frobenius inner product between Grams is dominated by the top eigencomponents, so a shared rank-one axis carries the score even when nothing else agrees.",
+      "The rest of the structure contributes little to the Frobenius inner product when one direction dominates both spectra, so it cannot pull the score down.",
+      "The score is not an average over directions; it is weighted by squared magnitudes, and the dominant direction takes essentially all the weight.",
+      "CKA is defined for any pair of widths; it compares item-by-item similarity structures, not feature axes."
+     ],
+     "misconception": "A high similarity index certifies that two representations are the same, rather than that they share a dominant direction."
+    },
+    {
+     "type": "text",
+     "text": "An anisotropic embedding, one whose spectrum is concentrated on a few directions, makes a similarity index measure the shared dominant axes rather than the representation. If both models encode library size or batch strongly, CKA will report near 1 and tell you almost nothing about cell biology. The defenses are concrete: center the features so a shared mean cannot dominate; check the effective rank or participation ratio of each embedding before trusting any score; decompose the similarity by eigencomponent to see which directions carry it; or use rank-based agreement over similarity entries, as Civale et al. did, which resists domination by magnitude though not by a truly dominant shared axis. And report similarity per layer and per biological condition, because a single pooled number averages away exactly the structure you are looking for."
+    },
+    {
+     "type": "code",
+     "language": "python",
+     "source": "import numpy as np\n\ndef linear_cka(X, Y):\n    # rows are items (cells), columns are features\n    X = X - X.mean(0)\n    Y = Y - Y.mean(0)\n    cross = np.linalg.norm(X.T @ Y, \"fro\") ** 2\n    return cross / (np.linalg.norm(X.T @ X, \"fro\")\n                    * np.linalg.norm(Y.T @ Y, \"fro\"))",
+     "explain": [
+      "Centering each embedding removes the shared mean direction, which otherwise dominates the Gram of most real activations.",
+      "The numerator is the squared Frobenius norm of the cross-Gram $Y^\\top X$, summed over all pairs of feature directions.",
+      "The denominator normalizes by each side's self-similarity, so the result is the cosine between the two Gram matrices and is bounded by 1."
+     ],
+     "note": "Six lines; assumes matched rows (the same items in both matrices) and enough items that the sample Gram is stable."
+    }
+   ]
+  },
+  {
+   "heading": "A score of 0.6 means nothing until you calibrate it",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Saphra et al. (2019) trained a two-layer LSTM language model on 227 million tokens of Wikipedia and used SVCCA to compare each layer at each epoch with independently trained taggers for part of speech, semantic class and document topic. Their first finding is about the scale itself, and it transfers directly to biological models. Two language models with identical architecture trained on the same data from different seeds converged to a maximum similarity around 0.64, not 1. Taggers trained on randomly shuffled labels still reached clearly nonzero similarity, because the structure of the input shapes representations even when the target is noise. So the effective range of the score in practice ran from a nonzero floor to a ceiling near 0.64, and any raw number must be read against that empirical ladder: floor from shuffled targets, ceiling from same-task reinitializations, and different tasks in between.\n\nThe dynamics they measured with this calibrated tool are a model for what to look for anywhere. At recurrent layers, similarity to a part-of-speech tagger dominated and stabilized early, while topic, a global property, stabilized last; early in training the topic similarity even fell below the shuffled-label baseline, which suggests the model first strips the long-range context that topic identification needs and only later readmits it. The first recurrent layer showed an initial dip in similarity to every tagger: early training builds features that any model on this input would build, and the layer then specializes away from them. The embedding layers of different models started highly similar and diverged over training, a natural analog of initializing from pretrained word vectors.\n\nThey also ran the standard alternative, diagnostic classifiers trained to predict a label from a frozen layer, and it failed in an instructive way. Probe accuracy stayed flat across epochs while SVCCA showed the representations moving substantially, so the probe was insensitive to exactly the changes they cared about. Probes also memorize: given enough probe training data, randomly initialized embeddings can beat pretrained ones, so high probe accuracy can reflect lookup rather than structure. Similarity to an independently trained predictor tracks geometry, needs no labels on the evaluation set, and in their experiments ran in hours rather than days."
+    },
+    {
+     "type": "check",
+     "kind": "concept",
+     "prompt": "You measure an SVCCA similarity of 0.6 between your model's layer 8 and an independently trained tagger. Your reinitialization ceiling, from two same-task models with different seeds, is 0.64, and your shuffled-label floor is 0.25. What is the correct reading?",
+     "choices": [
+      "It is nearly at the ceiling for same-task models, which is strong evidence of shared structure",
+      "0.6 is a middling value on the scale's theoretical 0-to-1 range, so the evidence is weak",
+      "The score proves the layer causally uses the tagger's feature when making its predictions",
+      "The reading stays inconclusive unless a diagnostic classifier run on the layer confirms it"
+     ],
+     "answer": 0,
+     "feedbackByChoice": [
+      "Correct. Against an empirical ceiling of 0.64, a score of 0.6 sits near the top of what same-task models achieve, which is the comparison that matters.",
+      "The theoretical 0 to 1 range is not the operative one; same-task models plateau near 0.64, so 0.6 is close to the ceiling, not middling.",
+      "Similarity is a structural, not causal, measurement; a layer can share geometry with a tagger without using that feature in its computations.",
+      "Saphra et al. (2019) found probes insensitive to representation change and prone to memorization, so a probe would add a confound, not confirmation."
+     ],
+     "misconception": "Reading raw similarity scores against the theoretical 0 to 1 range instead of against empirical ceilings and floors."
+    }
+   ]
+  },
+  {
+   "heading": "Did the bigger model learn anything new?",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Similarity scores are descriptive; they say two representations share structure, not that they are interchangeable. Model stitching tests interchangeability directly: freeze two networks, learn a linear adapter that maps an intermediate layer of one into the corresponding layer of the other, and run the hybrid end to end (model stitching in this form goes back to layered transfer experiments of the early 2010s and was popularized by Lenc and Vedaldi and later Bansal et al. 2021). If the stitched model performs, the representations are linearly compatible, which is the operational content of linear identifiability: the features of one are recoverable from the other up to a linear map. Stitching also exposes what CKA hides. A CKA score driven by one dominant direction does not make a layer replaceable, because the adapter must carry every direction faithfully, including the ones the similarity index was blind to.\n\nStitching and similarity together frame the question of convergence at scale. The platonic representation hypothesis (Huh et al. 2024) is the empirical claim that as models scale and improve, their internal representations converge toward a shared model of reality, across architectures and even across modalities. It is a hypothesis with contested edges, but it sharpens the biological question exactly: when a 1.3-billion-parameter model is set beside a 100-million-parameter one, is the extra capacity buying new biology or a re-encoding of the same biology?"
+    },
+    {
+     "type": "experiment",
+     "title": "Layer-wise evaluation of single-cell foundation models (Civale et al. 2026)",
+     "source": "civale2026",
+     "question": "Do final-layer embeddings, the universal default, actually contain the best biological representations, and does the larger model learn biology the smaller one misses?",
+     "design": "The authors extracted hidden states after every transformer block of scFoundation (100M parameters, 12 layers) and Tahoe-X1 (1.3B parameters, 24 layers), with layer indices normalized by depth. Trajectory inference was scored by building a k-nearest-neighbor graph per layer, computing a layer-derived diffusion pseudotime, and correlating it with a reference pseudotime on a clonally resolved human hematopoiesis dataset. Perturbation response was scored by representational similarity: a biological matrix from Spearman correlations of differential-expression profiles across CRISPRi perturbations of primary human CD4+ T cells, an embedding matrix from cosine similarities of layer centroids, and the Spearman correlation between the vectorized matrices, computed separately for three T cell activation states.",
+     "result": "For trajectory inference, Tahoe-X1 peaked at 60% depth with a correlation of 0.76, 31% above its own final layer (0.58) and 27% above scFoundation's best layer (0.60); scFoundation rose almost monotonically to its penultimate layer. For perturbation response, the optimal depth shifted from 0% in resting T cells, where the first layer beat every deeper one, to 96% after 48 hours of stimulation; performance improved by roughly 50% from rest to full activation in both models, and Tahoe-X1's advantage over scFoundation shrank to 8 to 12%.",
+     "logic": "The design rules out the default: if final layers were optimal, depth would not matter, and a 31% gain at 60% depth on the same model and cells says the standard pipeline discards biological signal. The comparison across two model sizes answers the scale question with a task index rather than a single verdict: scale bought substantial new trajectory structure but little additional perturbation structure in their data. What it leaves open is generalization beyond two architectures and two tasks, and whether the layer optima they measured are stable across donors and batches."
+    },
+    {
+     "type": "diagram",
+     "template": "bars",
+     "data": {
+      "unit": "Spearman ρ vs reference pseudotime",
+      "categories": [
+       "shallow (<30% depth)",
+       "30% depth",
+       "60% depth",
+       "80% depth",
+       "final (100%)"
+      ],
+      "series": [
+       {
+        "label": "Tahoe-X1 trajectory preservation",
+        "values": [
+         0.08,
+         0.25,
+         0.76,
+         0.47,
+         0.58
+        ]
+       }
+      ],
+      "illustrative": true,
+      "sourceId": "civale2026"
+     },
+     "caption": "Tahoe-X1 layer depth versus trajectory preservation. The peak at 60% depth beats the final layer by 31%; values quoted from Civale et al. (2026), shallow and 30% bars are approximate within their reported range.",
+     "alt": "Bar chart: trajectory preservation is below 0.3 in shallow layers, jumps to 0.76 at 60% depth, dips to 0.47 at 80% and recovers to 0.58 at the final layer."
+    },
+    {
+     "type": "text",
+     "text": "The context dependence is the most usable finding. In quiescent T cells the perturbation signal sits in the first layer, which fits the biology: knocking a gene down in a resting cell produces expression shifts that need little sequential integration, while an activated cell reorganizes whole regulatory programs that reward deeper composition. So any claim that single-cell foundation models are converging on shared biology must be indexed by task, by cellular context and by depth. The measurement you trust should carry those indexes too: a single CKA between two final layers, uncalibrated and uncorrected for anisotropy, is the weakest instrument in the toolbox, and it is currently the field's default."
+    }
+   ]
+  }
+ ],
+ "models": {
+  "process": "Pick a held-out set of cells that spans the biological states you care about, and extract activations after every transformer block, not just the last one; Civale et al. (2026) took post-feedforward, post-residual, post-layernorm states and normalized layer indices by depth. Then build two kinds of comparison. Model versus model: center the features, check the effective rank of each embedding, and compute CKA (or SVCCA where widths are large or samples scarce) per layer. Model versus biology: build a reference similarity matrix from something independent of the models, such as differential-expression profile correlations across perturbations, a reference pseudotime, or marker-based cell-type similarity, and correlate its vectorized upper triangle with the embedding's, as Civale et al. did. Calibrate every number with two extra runs: the same architecture retrained from a different seed gives the ceiling, and a model trained on shuffled targets gives the floor. Saphra et al. (2019) showed both bounds are far from 0 and 1 in practice.",
+  "biases": [
+   {
+    "name": "Variance equals importance",
+    "why": "SVCCA's 99%-of-variance truncation assumes low-variance directions are noise. In single-cell data a rare transitional population can live in a low-variance direction, and the cut deletes exactly the cells a trajectory model should find."
+   },
+   {
+    "name": "Pairwise similarity is the representation",
+    "why": "Gram-matrix methods discard higher-order structure. Two embeddings can agree on every pairwise similarity yet support different downstream computations, so a high CKA does not certify interchangeability."
+   },
+   {
+    "name": "A linear map connects the two spaces",
+    "why": "CCA and stitching assume the alignment is linear. If one model encodes a process nonlinearly warped relative to another, linear measures will underreport shared biology."
+   },
+   {
+    "name": "One score per model",
+    "why": "Civale et al. found optima shifting from 0% to 96% depth across T cell activation states. A single pooled similarity averages over contexts and can hide entirely different representations."
+   }
+  ],
+  "tools": [
+   {
+    "name": "SVCCA (Raghu et al. 2017)",
+    "how": "SVD to 99% variance, then CCA on the truncated views; Saphra et al. (2019) used it to track representation dynamics against taggers without labeled evaluation data.",
+    "breaks": "When the signal of interest is low-variance (rare cell types), or when retained dimensions approach the number of sampled items, the truncation or the sample noise dominates the score."
+   },
+   {
+    "name": "CKA / RSA pipelines (Kriegeskorte et al. 2008 style, as in Civale et al. 2026)",
+    "how": "Compare vectorized similarity matrices, with Spearman correlation for robustness; the reference matrix can be biological (DE profiles, pseudotime) rather than another model.",
+    "breaks": "Anisotropic embeddings dominated by technical axes such as library size or batch make the score measure the shared axis; rank correlation resists magnitude domination but not a truly dominant direction."
+   },
+   {
+    "name": "Diagnostic classifiers (probes)",
+    "how": "Train a predictor of a label (cell type, perturbation) from a frozen layer; still the default probing tool across single-cell and protein models.",
+    "breaks": "Saphra et al. (2019) found probes insensitive to representation change over training and prone to memorization, since with enough probe data random embeddings can beat pretrained ones."
+   },
+   {
+    "name": "Layer-wise benchmark practice (Civale et al. 2026, code released)",
+    "how": "Evaluate every layer on the downstream biological task with a calibrated reference, replacing the final-layer default.",
+    "breaks": "Their sweep covers two models and two tasks; layer optima measured on one donor and batch may not transfer, and the method says where signal lives, not what the model computes with it."
+   }
+  ],
+  "design": "When you design or evaluate a biological model, make layer selection an explicit, reported choice: sweep depth per task and per biological condition, and report the curve, not the argmax alone. Before trusting any cross-model similarity, report the effective rank of both embeddings and the per-eigencomponent decomposition of the score, so a library-size axis cannot masquerade as shared biology. To decide whether a bigger model learned anything new, do not compare raw CKA; use a conditional test, such as predicting perturbation differential expression from each model's best-layer embeddings and measuring what the larger model captures beyond the smaller one's predictions. Always publish the reinitialization ceiling and shuffled-target floor next to every similarity number, following Saphra et al. (2019), so readers can interpret the scale. If you claim two models converged, support it functionally: stitch mid-layers with a learned linear adapter and test the hybrid end to end."
+ },
+ "ideas": [
+  {
+   "title": "A calibrated, context-indexed similarity benchmark for single-cell foundation models",
+   "idea": "Build a benchmark that reports model-versus-model CKA and model-versus-biology RSA per layer and per cellular context, always alongside reinitialization ceilings, shuffled-target floors and effective-rank diagnostics, so every score is interpretable and anisotropy is visible.",
+   "test": "Run it on at least three public single-cell foundation models over the CRISPRi T cell activation states used by Civale et al. (2026). It works if the calibrated layer-wise similarity predicts downstream biological fidelity better than final-layer CKA does, measured by rank correlation across models and tasks.",
+   "risk": "Similarity may be dominated by technical axes that co-vary with data scale rather than biology, so the benchmark's predictive advantage could vanish once effective rank is controlled for."
+  },
+  {
+   "title": "Stitching single-cell models as a test of linear identifiability",
+   "idea": "Learn linear adapters between mid-layers of two single-cell foundation models and run the hybrids end to end on perturbation prediction and trajectory inference, testing whether their representations are linearly compatible rather than merely similar.",
+   "test": "Compare stitched hybrids against each parent model on held-out perturbations; compatibility is supported if hybrids match the better parent, and the adapter's failure modes (which perturbations degrade) localize where the models' biology diverges.",
+   "risk": "Different pretraining objectives (masked-expression versus read-depth-aware reconstruction) may encode gene programs with nonlinear warping, so no linear adapter exists even when CKA is high, which would itself be an informative negative result."
+  },
+  {
+   "title": "A scale-novelty curve for biological foundation models",
+   "idea": "For each biological task, plot fidelity against model scale together with cross-model similarity, and test whether the similarity a larger model adds over a smaller one predicts the additional biology it captures, giving the platonic hypothesis a biological, task-indexed form.",
+   "test": "Across the two scales and tasks in Civale et al. (2026), plus any additional public checkpoints, check whether the change in best-layer similarity between model sizes tracks the change in perturbation or trajectory fidelity, condition by condition.",
+   "risk": "With only a few scales available the curve is anecdotal, and shared technical variance could inflate similarity gains that have no biological content."
+  }
+ ],
+ "recap": [
+  "A comparison between representations must be invariant to invertible linear reparameterization, because such maps leave the network's function unchanged; CCA achieves this by optimizing over all projection directions, while CKA is invariant only to orthogonal rotations.",
+  "CKA and RSA compare similarity structure, which lets the reference be biology itself, such as a matrix of differential-expression correlations, rather than another network.",
+  "Similarity indices are dominated by a few shared directions when embeddings are anisotropic, so a high score can certify a shared library-size axis rather than shared biology; check effective rank and decompose the score before interpreting it.",
+  "Raw similarity scores need empirical calibration: Saphra et al. (2019) found same-task models plateau near 0.64 and shuffled-target models give a nonzero floor.",
+  "Civale et al. (2026) found that where you extract features matters as much as what the model learned, with optimal depth shifting by up to 96 percentage points across T cell activation states and scale gains that are task-dependent."
+ ],
+ "quiz": [
+  {
+   "kind": "recall",
+   "prompt": "In SVCCA, why is the SVD step run before CCA?",
+   "choices": [
+    "It removes low-variance directions where CCA finds cheap correlations and keeps dimension below the item count",
+    "It makes the resulting similarity invariant to orthogonal transformations applied to either set of features",
+    "It aligns the feature axes of the two representations so that corresponding columns can be matched",
+    "It normalizes the scale so that two identical representations receive a score of exactly 1"
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Correct: the truncation keeps 99% of variance, discarding the tail where correlation is cheap, and brings dimension below the item count.",
+    "CCA is already invariant to orthogonal transformations—indeed to any invertible linear transformation—so this invariance holds with or without SVD truncation; it is not the SVD step's purpose.",
+    "No alignment of axes happens at any stage; the whole point is to compare content without matching columns.",
+    "The score's scale is set by the data and by empirical bounds, not by the SVD step."
+   ],
+   "explanation": "The SVD step exists because CCA's optimization over all directions makes correlation cheap in the low-variance tail, and because classic CCA needs more items than dimensions."
+  },
+  {
+   "kind": "apply",
+   "prompt": "Layer $\\ell$ of network B is replaced by its image under an invertible but non-orthogonal matrix $W$, with the next layer's weights adjusted so the function is unchanged. What happens to CCA and linear CKA between A and that layer?",
+   "choices": [
+    "CCA is unchanged, while CKA generally changes",
+    "Both are unchanged, since the network computes the same function",
+    "CCA generally changes, while CKA is unchanged",
+    "Both generally change, since the coordinates changed"
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Correct: CCA optimizes over all projection pairs, so any invertible reparameterization is absorbed; CKA compares Gram matrices, which anisotropic rescaling distorts.",
+    "CKA is invariant only to orthogonal maps; a non-orthogonal $W$ changes the Gram even though the function is identical.",
+    "CKA is the more invariant measure here only up to rotation; the full invertible group is CCA's territory, not CKA's.",
+    "CCA is exactly the measure that survives arbitrary invertible reparameterization of either side."
+   ],
+   "explanation": "The two measures sit on an invariance ladder: CKA sees geometry up to rotation, CCA sees content up to any invertible linear map."
+  },
+  {
+   "kind": "apply",
+   "prompt": "Two protein language models get linear CKA 0.92 on a held-out protein set, yet they differ clearly on remote-homology detection downstream. What is the most likely explanation?",
+   "choices": [
+    "The score is dominated by a few shared directions; the differing signal is in low-variance directions",
+    "CKA is simply the wrong measure here and CCA would have reported the difference correctly",
+    "The two models must have different widths, and that mismatch invalidates the CKA computation",
+    "The downstream task measures something unrelated to any structure that the embeddings contain"
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Correct: a shared axis such as mean residue composition can carry a nearly rank-one Gram and dominate the cosine, hiding disagreement elsewhere.",
+    "CCA has the opposite bias: it can find high correlation in low-variance directions and would not reliably expose the difference either.",
+    "CKA compares item-by-item similarity structures and is defined for any pair of widths.",
+    "If the downstream signal exists in the embeddings at all, the point is that the index underweights where it lives, not that it is absent."
+   ],
+   "explanation": "Anisotropy makes a similarity index measure the shared dominant axes; decompose the score by eigencomponent and check effective rank before concluding the models agree."
+  },
+  {
+   "kind": "transfer",
+   "prompt": "You want to know whether two single-cell models encode perturbation effects the way the cell does, using the Civale et al. (2026) approach. Which design follows it?",
+   "choices": [
+    "Correlate a perturbation-pair DE-similarity matrix with a layer's centroid-similarity matrix, vectorized",
+    "Train a probe on each layer to classify perturbation identity and compare accuracies across the two models",
+    "Compute CCA between the two models' final-layer weight matrices and report the canonical correlations",
+    "Measure cosine similarity between matched gene-token embeddings across the two models' vocabularies"
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Correct: this is representational similarity analysis with a biological reference, and it can be run per layer and per condition.",
+    "Probe accuracy conflates structure with memorization and was found insensitive to representation change by Saphra et al. (2019).",
+    "Final-layer weights alone discard the depth dimension that Civale et al. showed matters, and weights are not the representation.",
+    "Matched gene tokens need not correspond across models, and token-level similarity says nothing about cell-level perturbation structure."
+   ],
+   "explanation": "The bio-facing move is to replace one of the two models in the comparison with an independent biological similarity structure."
+  }
+ ],
+ "reviewItems": [
+  {
+   "kind": "recall",
+   "difficulty": 1,
+   "prompt": "What two empirical bounds did Saphra et al. (2019) establish for interpreting SVCCA scores, and what were their approximate values in that setting?",
+   "answer": "A ceiling: two identically trained language models from different seeds converged to a maximum similarity near 0.64. A floor: taggers trained on randomly shuffled labels still reached clearly nonzero similarity, because input structure shapes representations even with random targets.",
+   "explanation": "These bounds calibrate the scale: a raw SVCCA score only means something when read between the same-task ceiling and the shuffled-target floor, both of which sit far from 1 and 0 in their data.",
+   "id": "ml-120:r1"
+  },
+  {
+   "kind": "apply",
+   "difficulty": 2,
+   "prompt": "Your two single-cell models have CKA 0.95 at mid-depth, but a learned linear adapter stitching one into the other fails on perturbation prediction. Give one explanation consistent with both observations.",
+   "answer": "The CKA score can be dominated by a few shared directions, such as a library-size axis, while stitching requires a linear map that carries every direction faithfully, including the ones the similarity index barely weighted. High second-order similarity therefore does not imply linear interchangeability.",
+   "explanation": "CKA weights directions by squared magnitude, so a dominant shared axis can carry the score while the adapter, which must transmit all directions, fails on exactly the ones the index ignored.",
+   "id": "ml-120:r2"
+  },
+  {
+   "kind": "critique",
+   "difficulty": 3,
+   "prompt": "A benchmark concludes that a new 3-billion-parameter single-cell model 'learns the same biology as existing models' because final-layer CKA against scFoundation is 0.9. Name three weaknesses of this claim.",
+   "answer": "First, the score may be dominated by a few shared technical directions (library size, batch), so effective rank and a per-eigencomponent decomposition are needed. Second, it lacks calibration: no reinitialization ceiling or shuffled-target floor, so 0.9 has no reference. Third, it uses only final layers, and Civale et al. (2026) found optimal depth shifts by up to 96 percentage points across cellular contexts, so a final-layer score can miss where the biology actually lives.",
+   "explanation": "A similarity claim needs anisotropy diagnostics, empirical calibration, and layer-wise context indexing; without these, 0.9 may reflect a shared technical axis at an unrepresentative depth.",
+   "id": "ml-120:r3"
+  },
+  {
+   "kind": "diagnose",
+   "difficulty": 2,
+   "prompt": "A perturbation-similarity score is high when embeddings come from deep layers of stimulated T cells, but highest at the first layer in quiescent T cells. What does this pattern suggest about the biology and the model?",
+   "choices": [
+    "Perturbation shifts in resting cells are simple; activated cells need deeper composition",
+    "The model failed to learn anything about quiescent cells, so the first-layer result is just noise",
+    "The reference pseudotime is wrong for resting cells and should be recomputed before trusting it",
+    "Stimulation introduces batch effects that make deep layers artificially similar to each other"
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "This matches the interpretation offered by Civale et al. (2026), who observed first-layer optima in resting cells and deep optima after 48 hours of stimulation.",
+    "A first layer beating all deeper ones is a systematic result in their data, not noise, and it recovers real perturbation similarity.",
+    "The measurement is a similarity between perturbation structures, not a pseudotime, so the reference object is different.",
+    "Batch effects would be a competing explanation to check, but the graded shift across activation states tracks biology rather than a single artifact."
+   ],
+   "explanation": "Where perturbation information lives in depth is context-dependent, which is why layer selection must be tailored to cellular state.",
+   "id": "ml-120:r4"
+  },
+  {
+   "kind": "transfer",
+   "difficulty": 3,
+   "prompt": "You are comparing two models trained on multiome data (RNA plus chromatin accessibility) where the top principal component of every embedding is developmental stage. How should you adapt your similarity analysis so it does not just measure shared staging?",
+   "answer": "Either regress out or project out the stage direction and compare the residuals, or decompose the CKA score by eigencomponent and report the similarity contributed by directions beyond the top one, together with each embedding's effective rank. Then calibrate the residual score against reinitialization ceilings and shuffled-target floors as usual.",
+   "explanation": "A shared dominant axis inflates similarity without carrying any biology beyond staging; removing or decomposing that direction, plus the usual calibration, restores interpretability to the score.",
+   "id": "ml-120:r5"
+  }
+ ],
+ "glossary": [
+  {
+   "term": "Canonical correlation analysis (CCA)",
+   "definition": "A method that finds pairs of linear projections of two views of the same items whose correlations are maximal. It is invariant to any invertible linear map applied to either view."
+  },
+  {
+   "term": "SVCCA",
+   "definition": "SVD truncation of each representation to a chosen fraction of variance (typically 99%), followed by CCA on the reduced views. Introduced by Raghu et al. (2017) for comparing network layers and training snapshots."
+  },
+  {
+   "term": "Gram matrix",
+   "definition": "The items-by-items matrix of inner products of a centered representation. It encodes which items are similar to which and is unchanged by orthogonal rotation of the features."
+  },
+  {
+   "term": "Centered kernel alignment (CKA)",
+   "definition": "The cosine similarity between two representations' Gram matrices, equivalently the normalized squared Frobenius norm of their cross-Gram. Invariant to orthogonal rotations and translations, but not to general invertible linear maps."
+  },
+  {
+   "term": "Representational similarity analysis (RSA)",
+   "definition": "Comparing representations through their similarity matrices, correlating the vectorized matrices. The reference matrix can come from another model or from an independent measurement of the data's structure."
+  },
+  {
+   "term": "Anisotropy",
+   "definition": "The concentration of a representation's variance on a few directions. High anisotropy lets a shared dominant axis dominate similarity scores while the rest of the representations differs."
+  },
+  {
+   "term": "Diagnostic classifier (probe)",
+   "definition": "A model trained to predict a label from a frozen layer's activations. Saphra et al. (2019) found probes insensitive to representation dynamics and prone to memorizing label-activation associations."
+  },
+  {
+   "term": "Model stitching",
+   "definition": "Freezing two networks and learning a linear adapter from an intermediate layer of one into the other, then running the hybrid end to end. Success shows the representations are linearly compatible."
+  },
+  {
+   "term": "Platonic representation hypothesis",
+   "definition": "The empirical claim (Huh et al. 2024) that as models scale and improve, their representations converge toward a shared model of reality across architectures and modalities."
+  }
+ ],
+ "sources": [
+  {
+   "id": "saphra2019",
+   "title": "Saphra et al. (2019) Understanding Learning Dynamics Of Language Models with SVCCA. arXiv:1811.00225",
+   "url": "https://arxiv.org/abs/1811.00225",
+   "locator": "SVCCA method and learning dynamics; empirical ceiling 0.64 across seeds; shuffled-label floor; POS learned before topic; initial dip at first recurrent layer; diagnostic classifiers insensitive and prone to memorization",
+   "role": "frontier"
+  },
+  {
+   "id": "civale2026",
+   "title": "Civale et al. (2026) Intermediate Layers Encode Optimal Biological Representations in Single-Cell Foundation Models. arXiv:2604.14838",
+   "url": "https://arxiv.org/abs/2604.14838",
+   "locator": "Layer-wise evaluation of scFoundation and Tahoe-X1; trajectory peak at 60% depth; perturbation optima shifting 0 to 96% across T cell activation states; RSA-style perturbation metric",
+   "role": "frontier"
+  }
+ ],
+ "meta": {
+  "created": "2026-12-30",
+  "models": {
+   "sources": "opencode/glm-5.3-flash",
+   "draft": "opencode/glm-5.3",
+   "review": "opencode/deepseek-v4.1-flash",
+   "revise": "opencode/glm-5.3",
+   "format": "opencode/glm-5.3",
+   "settled": "opencode/qwen4-max"
+  },
+  "usage": {
+   "requests": 9,
+   "in": 66430,
+   "out": 43895,
+   "usd": 0,
+   "allowance": 0.0729
+  },
+  "evidence": [
+   {
+    "id": "saphra2019",
+    "use": "full text",
+    "licence": "cc by"
+   },
+   {
+    "id": "civale2026",
+    "use": "full text",
+    "licence": "cc by"
+   }
+  ],
+  "review": {
+   "model": "opencode/deepseek-v4.1-flash",
+   "verdict": "revise",
+   "summary": "One explanatory feedback statement misattributes SVCCA's orthogonal invariance to a Gram matrix rather than to CCA.",
+   "comments": [
+    {
+     "where": [
+      "quiz[0].feedbackByChoice[1]"
+     ],
+     "comment": "The feedback says orthogonal invariance comes from the Gram matrix, but this quiz concerns SVCCA, which uses SVD followed by CCA, not a Gram matrix. Orthogonal invariance already follows from CCA's invariance to arbitrary invertible maps and is not produced by the Gram matrix here.",
+     "fix": "Say that CCA is already invariant to orthogonal transformations—indeed to any invertible linear transformation—so this invariance holds with or without SVD truncation; it is not the SVD step's purpose."
+    }
+   ]
+  },
+  "warnings": []
+ }
+}
