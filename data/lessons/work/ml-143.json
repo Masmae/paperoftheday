@@ -461,20 +461,384 @@
      }
     ]
    }
+  },
+  "revise": {
+   "at": "2026-12-30T10:04:11.684Z",
+   "model": "opencode/glm-5.3",
+   "tokens": 17951,
+   "usage": {
+    "requests": 1,
+    "in": 10830,
+    "out": 7121,
+    "usd": 0,
+    "allowance": 0.0139
+   },
+   "out": {
+    "changes": [
+     {
+      "where": "models.process",
+      "value": "Single-cell assays describe a cell by a vector over thousands of genes, but the states a cell can actually occupy, the coherent regulatory programs, form a thin subset of that space, and diffusion models have already been taken up in computational biology (Zhang et al. 2026 cite Watson et al. 2023 and Guo et al. 2024 among the applications). The lesson's picture meets such data at four points. Generation: a model that samples expression profiles must land them on the viable set, and the small-noise projection is what does that; anything interfering with it, a poor noise schedule or guidance at the wrong time, yields profiles with incoherent marker combinations. Auditing: a new profile can be a genuine novel state or an artefact, a doublet, ambient-RNA contamination, a batch effect, and the lift-map-detect logic flags profiles the model drags onto the training manifold — but that flag may also catch genuine novel or rare states, so separating artefacts from rare real states requires independent biological validation, not geometry alone. Choosing the space: you can diffuse in expression space or in the latent space of an encoder, the VAE-first strategy Zhang et al. credit Stable Diffusion with; the theory says the ambient penalty is polynomial, so the choice should turn on which geometry you can audit, not on fear of $D$. Guidance: conditional generation toward a cell type or a post-perturbation state should be injected in the large-noise regime, where the stiffness argument says it can move samples along the manifold instead of off it."
+     },
+     {
+      "where": "models.biases[3]",
+      "value": {
+       "name": "Compact, boundaryless manifold",
+       "why": "Both theory papers assume no boundary; differentiation endpoints violate boundarylessness. Disconnectedness alone is not excluded: finite separated smooth components of the same dimension can still meet the assumptions. It becomes a problem only if components bring differing dimensions, vanishing reach, failure of compactness, or inability to meet the density bounds — and no rate is known for the excluded cases."
+      }
+     },
+     {
+      "where": "sections[1].blocks[0]",
+      "value": {
+       "type": "text",
+       "text": "The two-regime structure is not just description; it sets the price of learning. Zhang et al. (2026) build a ReLU network that approximates the manifold score to accuracy $\\epsilon$ with $\\widetilde{\\mathcal{O}}(\\epsilon^{-d/\\beta})$ nonzero weights, exponential only in the intrinsic dimension $d$, with the dependence on the ambient $D$ merely polynomial, of a degree governed by $d$ and the curvature. From this they derive a Wasserstein rate for the learned law, and Fu et al. (2026) obtain the same exponent independently with the ambient dependence made explicit:\n\n$$\\mathsf{W}_1(\\text{data},\\text{generated})\\;=\\;\\widetilde{\\mathcal{O}}\\Big(D^{\\mathcal{O}_\\beta(d)}\\;n^{-(\\beta+1)/(d+2\\beta)}\\Big).$$\n\nRead the exponent first. With $d=10$ and a $\\beta=2$-smooth density, $(\\beta+1)/(d+2\\beta)=3/14\\approx 0.21$: a hundredfold increase in samples cuts the Wasserstein error by a factor of about 2.6. Had the same exponent been written in the ambient dimension, a generic law in $\\mathbb{R}^{20{,}000}$ would give roughly $3/20004\\approx 0.0015$, and no attainable sample size would help. The exponent is the classical minimax rate for estimating a $\\beta$-Hölder density in $d$ dimensions: the diffusion model, though it works entirely in $\\mathbb{R}^D$, pays the intrinsic price. That is the precise sense in which the manifold hypothesis rescues generative modelling.\n\nThe two papers agree on the exponent and differ in how the ambient factor is earned. A generic treatment of the nearest-projection map as a smooth $D$-variate function would cost $\\epsilon^{-D/\\beta}$ and quietly destroy the story. Fu et al. instead compute the projection in intrinsic coordinates, using finitely many anchors and unrolled Gauss–Newton steps inside each $d$-dimensional chart, which keeps the ambient dependence polynomial and honest. The design lesson generalizes: build the manifold's coordinates into the architecture, and the ambient dimension only multiplies constants.\n\nEvery assumption in the display is doing work, and each fails in a way you can name. The manifold must be compact and without boundary, and differentiation endpoints violate the boundarylessness. Disconnectedness is not by itself an exclusion: a finite union of separated smooth components of the same dimension can still have positive reach and meet the density bounds. It becomes a problem only when the components bring differing dimensions, vanishing reach, failure of compactness, or an inability to satisfy the density assumptions — and for the excluded cases no corresponding rate is known. The density must be $\\beta$-Hölder and bounded below by some $p_{\\min}>0$; the constants carry a $p_{\\min}^{-C}$ factor, so a law that thins out in transition regions between states makes the guarantee degrade. The case $d\\le 2$ pays an extra cap term and a slower rate. And $D$ may grow with $n$, but no faster than a power $n^{a_{\\beta,d}}$; the polynomial part of the bill is what growing multiomic assays eventually collect. One further separation, reported in Zhang et al.'s survey of Li and colleagues: recovering the manifold requires a less accurate score than recovering the distribution on it. Expect a model to learn the shape of cell-state space before it learns which states are common."
+      }
+     },
+     {
+      "where": "sections[2].blocks[0]",
+      "value": {
+       "type": "text",
+       "text": "An exact likelihood is the wrong thing to compute about a manifold law. A normalizing flow is a diffeomorphism of $\\mathbb{R}^D$, and its change-of-variables formula returns a density against Lebesgue measure in $\\mathbb{R}^D$; a law concentrated on a $d<D$ manifold is singular against that measure, so the exact likelihood does not exist. Every practical fix smuggles in width. Razavi et al. (2022) make the smuggling explicit and put it to work: the flow's output is split into a manifold part $u$ (the first $d$ coordinates) and an off-manifold part $v$ (the rest), $v$ is given a standard Gaussian prior, and training adds a per-coordinate Huber penalty on reconstruction, so coordinates the model treats as off-manifold are penalized linearly instead of quadratically. This contrasts with the denoising normalizing flow work they cite, which adds low-variance Gaussian noise to the input to give the data width. Sampling draws $u$, pads $v$ with zeros, and inverts the flow. The Huber switch is the whole trick: it tells the optimizer which coordinates are structure and which are nuisance, a soft, learnable version of the projection a diffusion model gets through its orthogonal spring.\n\nTheir second finding is a warning about objectives. Maximizing likelihood in $\\mathbb{R}^D$ weights every mode equally, and in high dimensions the model spends capacity spreading mass rather than shaping the modes that matter; Razavi et al. argue this is why likelihood-based models generate diverse but low-quality samples while GANs learn fewer modes better. Even after the split, the transformed $u$ is far from Gaussian at high dimension, so they train hierarchically: learn a sub-manifold, then fit the density on that lower-dimensional object, and repeat. The construction works on face images at 32×32, and it rests, by the authors' own statement, on a single global chart. For image manifolds, and more so for the branching manifolds of cell states, that is the assumption to attack first.\n\nIf likelihood misprices manifold data, it should also misjudge membership, and it does: Liu et al. (2024) recount that several studies found generative likelihoods assigning higher values to out-of-domain images than to in-domain ones. The membership information is not in any scalar density. It is in the geometry of the learned field: how strongly the orthogonal spring pulls, and where the projection lands."
+      }
+     },
+     {
+      "where": "sections[2].blocks[1]",
+      "value": {
+       "type": "check",
+       "kind": "concept",
+       "prompt": "A normalizing flow is trained on data that lie on a 12-dimensional manifold in $\\mathbb{R}^{3000}$, and it reports a finite, sensible-looking likelihood for every sample. What should you conclude?",
+       "choices": [
+        "The manifold hypothesis is wrong for this data; the data truly fill the ambient space.",
+        "The flow carries off-manifold width, so the numbers price a thickened law, not the manifold law.",
+        "The flow's Jacobian is non-square, so the change-of-variables formula does not apply here.",
+        "The likelihood is exact, because flows are universal density estimators."
+       ],
+       "answer": 1,
+       "feedbackByChoice": [
+        "Finite flow likelihoods are consistent with manifold data; they just measure a thickened version of it.",
+        "Correct: a bijective flow maps a singular law to a singular law, so a finite number means the inputs or the base measure carry off-manifold width.",
+        "A flow by definition has a square Jacobian; the non-square issue arises only with injective, dimension-reducing maps.",
+        "Universality holds for laws with densities against Lebesgue measure in $\\mathbb{R}^D$, which a manifold law is not."
+       ],
+       "misconception": "Reading flow likelihoods on near-manifold data as densities of the true law rather than of a thickened surrogate."
+      }
+     },
+     {
+      "where": "sections[3].blocks[3]",
+      "value": {
+       "type": "check",
+       "kind": "concept",
+       "prompt": "You steer a trained diffusion model by adding a fixed guidance vector to the score at every noise level. Judging from the score decomposition, at which noise level is the added vector most able to push a sample off the data manifold?",
+       "choices": [
+        "At the smallest noise levels, where the score is largest and the model is most responsive.",
+        "At the largest noise levels, where the manifold's pull is spread weakly over many charts.",
+        "At a middle noise level, where normal and tangential components are exactly balanced.",
+        "It makes no difference, because the guidance adds equally to both components."
+       ],
+       "answer": 1,
+       "feedbackByChoice": [
+        "The score is largest there, which is why the spring wins: guidance is overwhelmed and projected away.",
+        "Correct: the contraction toward the manifold is weakest in the large-noise regime, so an added vector moves the sample freely.",
+        "Balance does not protect the sample; the question is which term dominates, and near the middle the spring is already strong.",
+        "Both components receive the vector, but they compete with spring terms of very different stiffness at different noise levels."
+       ],
+       "misconception": "Believing guidance strength matters uniformly across the noise schedule, when the manifold-restoring stiffness varies by orders of magnitude."
+      }
+     },
+     {
+      "where": "quiz[0]",
+      "value": {
+       "kind": "recall",
+       "prompt": "For data supported on a smooth manifold, what did Zhang et al. (2026) find the score does in the large-noise regime?",
+       "choices": [
+        "A weighted sum of chart-local scores, each pairing an on-support term with a spring toward that chart's tangent plane.",
+        "It reduces to the nearest-point projection onto the manifold, the same form it takes at small noise.",
+        "It vanishes outside a tube around the manifold, so training sees no gradient far from the data.",
+        "It points toward the global data mean, because individual charts are indistinguishable at high noise."
+       ],
+       "answer": 0,
+       "feedbackByChoice": [
+        "Correct: the weights are Gaussian probabilities that the noisy state arose from each chart.",
+        "Nearest projection requires a unique closest point, which the coarse large-noise view does not resolve.",
+        "The Gaussian weights decay off-tube but never vanish exactly, and gradients are still defined everywhere.",
+        "The field is a blend of local attractions, not a single global direction."
+       ],
+       "explanation": "In the large-noise regime the manifold is seen only through tangent planes at chart centers, and the score is their weighted combination."
+      }
+     },
+     {
+      "where": "quiz[2]",
+      "value": {
+       "kind": "transfer",
+       "prompt": "A lab trains a diffusion model directly on proteomics profiles and finds that a fraction of samples land in protein configurations that no real cell shows. Judging from this lesson, what is the most likely failure?",
+       "choices": [
+        "The manifold-landing failed: mis-estimated low-noise scores or guidance beating the projection left them off the set.",
+        "The ambient dimension exceeds the sample size, so no diffusion model can ever work on proteomics data.",
+        "They used a variance-preserving schedule, and a variance-exploding one avoids manifolds entirely.",
+        "The samples are on the true manifold, and the manifold itself is wrong because geometry cannot be learned from samples."
+       ],
+       "answer": 0,
+       "feedbackByChoice": [
+        "Correct: landing on the set is the job of the small-noise projection, and it is the most delicate step.",
+        "Both theory papers show the ambient dependence is polynomial, not a hard barrier at $D>n$.",
+        "The schedule family changes coordinates, not the geometric obligation to project at small noise.",
+        "Geometry is learnable, and more cheaply than the distribution, per the separation Zhang et al. survey."
+       ],
+       "explanation": "Off-manifold samples point to a failure of the projection stage or of interference with it, not to ambient dimension as such."
+      }
+     },
+     {
+      "where": "quiz[3]",
+      "value": {
+       "kind": "recall",
+       "prompt": "Why does the reach of the data manifold appear in the statistical bounds of both Zhang et al. (2026) and Fu et al. (2026)?",
+       "choices": [
+        "It bounds the number of charts and the curvature effects, entering both papers' constants.",
+        "It is the intrinsic dimension in disguise; the two coincide for embedded manifolds.",
+        "It sets the earliest time $t_0$ at which score-matching training can stably begin.",
+        "It measures the Hölder smoothness $\\beta$ of the data density in geometric form."
+       ],
+       "answer": 0,
+       "feedbackByChoice": [
+        "Correct: reach lower-bounds the injectivity radius and upper-bounds chart counts, so it multiplies both approximation and estimation bounds.",
+        "Reach is a geometric scale with units of distance; intrinsic dimension is a count.",
+        "The early stopping time is set by the diverging score magnitude, not by reach.",
+        "Smoothness of the density is a separate assumption from the geometry of its support."
+       ],
+       "explanation": "Reach controls how many local coordinate patches the manifold needs and how sharply they bend, so it enters the approximation and estimation constants of both results."
+      }
+     },
+     {
+      "where": "reviewItems[0]",
+      "value": {
+       "kind": "recall",
+       "difficulty": 1,
+       "prompt": "Define the reach of a manifold in plain words, and say what a small reach means for a cell-state manifold.",
+       "answer": "The reach is the largest radius around the manifold within which every point has a unique nearest point on it. A small reach means the manifold bends tightly or has sheets passing close together; for cell states this happens near fate decisions, where branches nearly touch, and it multiplies the number of charts the score must resolve.",
+       "explanation": "The reach is the largest radius around the manifold within which every point has a unique nearest point on it. Small reach means tight bends or sheets in near contact — near fate decisions for cell states — and it multiplies the charts the score must resolve.",
+       "id": "ml-143:r1"
+      }
+     },
+     {
+      "where": "reviewItems[1]",
+      "value": {
+       "kind": "recall",
+       "difficulty": 2,
+       "prompt": "From the score decomposition, explain why score-matching training uses an early stopping time $t_0>0$.",
+       "answer": "The orthogonal component of the score behaves like a spring of stiffness $1/h_t$ pulling states onto the data set, so its magnitude diverges as the noise level $h_t\\to 0$. Optimizing against, and sampling with, an unboundedly growing field is ill-conditioned, so training and sampling are truncated at a small positive noise level.",
+       "explanation": "The orthogonal score is a spring of stiffness $1/h_t$, which diverges as $h_t\\to 0$; training and sampling are truncated at a small positive noise level because an unboundedly growing field is ill-conditioned.",
+       "id": "ml-143:r2"
+      }
+     },
+     {
+      "where": "reviewItems[2]",
+      "value": {
+       "kind": "apply",
+       "difficulty": 2,
+       "prompt": "A generated-cell model produces samples that are coherent but nearly identical to individual training cells. Diagnose this using the small-noise picture, and name one remedy the theory suggests.",
+       "answer": "At noise levels small relative to local sample spacing, the denoising target $\\mathbb{E}[X_0\\mid X_t=x]$ collapses onto the nearest training points, so sampling replays data: memorization. Remedies include more samples (the cross-over recedes at the intrinsic rate in $n$), or stopping the sampler at a larger $t_0$ so the final steps average over many neighbours along the manifold.",
+       "explanation": "When the noise radius is small relative to sample spacing, the denoising target collapses onto the nearest training points, so sampling replays data. Remedies: more samples (the cross-over recedes at the intrinsic rate), or a larger stopping time $t_0$ so the final steps average many neighbours.",
+       "id": "ml-143:r3"
+      }
+     },
+     {
+      "where": "reviewItems[3]",
+      "value": {
+       "kind": "critique",
+       "difficulty": 3,
+       "prompt": "A colleague argues that because their normalizing flow assigns higher likelihood to their generated cells than to any held-out real cells, the generated cells must be in-distribution. Critique the inference.",
+       "answer": "The likelihood is computed against Lebesgue measure in the ambient space after the flow thickens the manifold law with off-manifold width, so it prices the thickened surrogate, not the cell-state manifold. Empirically, likelihoods are known to misrank out-of-domain data, sometimes scoring it higher. Membership should be tested geometrically, for instance by whether a diffusion model trained on real cells maps the generated ones back near themselves.",
+       "explanation": "Flow likelihood prices a thickened surrogate, not the manifold law, and is known to misrank out-of-domain data. Membership should be tested geometrically, e.g. by whether a diffusion model trained on real cells maps the generated ones back near themselves.",
+       "id": "ml-143:r4"
+      }
+     },
+     {
+      "where": "reviewItems[4]",
+      "value": {
+       "kind": "transfer",
+       "difficulty": 3,
+       "prompt": "You want to adapt Lift-Map-Detect to flag artefacts in single-cell RNA-seq. Which instantiation best preserves its logic?",
+       "choices": [
+        "Mask a random block of genes, denoise with a diffusion model trained on the real cells, and measure displacement; artefacts move far.",
+        "Compute the likelihood of each profile under a normalizing flow and flag the lowest-likelihood profiles as artefacts.",
+        "Flag profiles whose nearest-neighbour distance in raw count space exceeds a threshold set on the training set.",
+        "Train a supervised classifier on labelled artefacts and apply it to the new profiles."
+       ],
+       "answer": 0,
+       "feedbackByChoice": [
+        "Correct: this keeps the lift-mask-map-measure logic, and the median over several masks handles stochastic reconstructions.",
+        "Likelihood misranks data near manifolds and is the approach LMD was designed to beat.",
+        "Nearest-neighbour distance conflates rare real states with artefacts, which the round trip separates better.",
+        "The unsupervised setting assumes no labelled artefacts are available; that is the point of the adaptation."
+       ],
+       "explanation": "The method's signal is displacement under the model's projection, not density, raw distance, or labels.",
+       "id": "ml-143:r5"
+      }
+     },
+     {
+      "where": "sources",
+      "value": [
+       {
+        "id": "zhang2026",
+        "locator": "Score decomposition into on-support and orthogonal parts; large-noise weighted chart mixture and small-noise projection with curvature interaction; network size $\\epsilon^{-d/\\beta}$ and Wasserstein rate $n^{-(\\beta+1)/(d+2\\beta)}$; reach and injectivity radius; Stable Diffusion's VAE design; computational-biology applications; Li et al. separation between geometry and distribution.",
+        "role": "frontier"
+       },
+       {
+        "id": "ref2026",
+        "locator": "Same intrinsic exponent with explicit polynomial ambient factor $D^{\\mathcal{O}_\\beta(d)}$; assumptions ($d>2$, $p_{\\min}$, compact boundaryless manifold); tangent-cell and projection-centered de-Gaussianized approximations; Gauss–Newton projection network in intrinsic coordinates.",
+        "role": "frontier"
+       },
+       {
+        "id": "razavi2022",
+        "locator": "Flows cannot learn manifolds by bijection; manifold/off-manifold split with a standard Gaussian prior on off-manifold coordinates and per-pixel Huber penalty; contrast with denoising normalizing flows' low-variance input noise; hierarchical training; KL mass-spreading argument; single-chart limitation.",
+        "role": "landmark"
+       },
+       {
+        "id": "liu2024",
+        "locator": "Lift-Map-Detect method and results (mean ROC-AUC 0.907, +9% over best baseline); likelihood misranking of out-of-distribution data; mask, metric, and reconstruction-count ablations.",
+        "role": "frontier"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  "format": {
+   "at": "2026-12-30T10:04:14.113Z",
+   "model": "opencode/glm-5.3",
+   "tokens": 11026,
+   "usage": {
+    "requests": 1,
+    "in": 10644,
+    "out": 382,
+    "usd": 0,
+    "allowance": 0.0049
+   },
+   "out": {
+    "changes": [
+     {
+      "where": "quiz[0]",
+      "value": {
+       "kind": "recall",
+       "prompt": "For data supported on a smooth manifold, what did Zhang et al. (2026) find the score does in the large-noise regime?",
+       "choices": [
+        "A weighted sum of chart-local scores, each with a spring toward that chart's tangent plane.",
+        "It reduces to the nearest-point projection onto the manifold, the same form it takes at small noise.",
+        "It vanishes outside a tube around the manifold, so training sees no gradient far from the data.",
+        "It points toward the global data mean, because individual charts are indistinguishable at high noise."
+       ],
+       "answer": 0,
+       "feedbackByChoice": [
+        "Correct: the weights are Gaussian probabilities that the noisy state arose from each chart, and each term has a spring toward that chart's shrunk tangent plane.",
+        "Nearest projection requires a unique closest point, which the coarse large-noise view does not resolve.",
+        "The Gaussian weights decay off-tube but never vanish exactly, and gradients are still defined everywhere.",
+        "The field is a blend of local attractions, not a single global direction."
+       ],
+       "explanation": "In the large-noise regime the manifold is seen only through tangent planes at chart centers, and the score is their weighted combination."
+      }
+     }
+    ]
+   }
+  },
+  "settled": {
+   "at": "2026-12-30T10:04:21.245Z",
+   "model": "opencode/qwen4-max",
+   "tokens": 5137,
+   "usage": {
+    "requests": 1,
+    "in": 4587,
+    "out": 550,
+    "usd": 0,
+    "allowance": 0.0374
+   },
+   "out": {
+    "comments": [
+     {
+      "n": 0,
+      "settled": false,
+      "why": "models.process is fixed, but reviewItems[4] feedback still claims the round trip separates rare real states from artefacts better."
+     },
+     {
+      "n": 1,
+      "settled": true,
+      "why": "Both pieces now attribute violation to boundarylessness and treat disconnectedness as conditional, allowing finite separated same-dimension components."
+     },
+     {
+      "n": 2,
+      "settled": true,
+      "why": "Text now gives v a standard Gaussian prior, pads zeros when sampling, and contrasts DNF's low-variance input noise."
+     }
+    ]
+   }
+  },
+  "revise2": {
+   "at": "2026-12-30T10:04:24.196Z",
+   "model": "opencode/glm-5.3",
+   "tokens": 11152,
+   "usage": {
+    "requests": 1,
+    "in": 10732,
+    "out": 420,
+    "usd": 0,
+    "allowance": 0.0049
+   },
+   "out": {
+    "changes": [
+     {
+      "where": "reviewItems[4].feedbackByChoice[2]",
+      "value": "Nearest-neighbour distance conflates rare real states with artefacts, but so does the round trip: both deviate from the training manifold and get dragged by the model. Geometry alone cannot separate them; that requires independent biological validation."
+     },
+     {
+      "where": "ideas[1]",
+      "value": {
+       "title": "Lift-map-detect for single-cell quality control",
+       "idea": "Use gene-block masking plus diffusion denoising as an artefact detector: profiles that deviate from the training manifold, such as simulated doublets and contaminated profiles, should be dragged far onto it and score high. But a genuine novel or rare state also deviates and is dragged too, so the detector flags deviation from the training manifold, not badness.",
+       "test": "Simulate doublets by mixing count vectors and hold out a rare but real population; check whether the round trip separates the two groups. If both score high, the flag is a deviation detector and separating artefacts from rare genuine states needs independent biological validation, such as orthogonal assays or marker-based annotation.",
+       "risk": "The detector may flag exactly the rare real states it is meant to pass; separating 'new' from 'wrong' may not be possible from geometry alone."
+      }
+     }
+    ]
+   }
+  },
+  "settled2": {
+   "at": "2026-12-30T10:04:27.141Z",
+   "model": "opencode/qwen4-max",
+   "tokens": 4800,
+   "usage": {
+    "requests": 1,
+    "in": 4633,
+    "out": 167,
+    "usd": 0,
+    "allowance": 0.0308
+   },
+   "out": {
+    "comments": [
+     {
+      "n": 0,
+      "settled": true,
+      "why": "reviewItems[4] feedback now states the round trip also flags rare real states; geometry alone can't separate them, needing biological validation."
+     }
+    ]
+   }
   }
  },
  "attempts": {
   "sources": 1,
   "draft": 1,
   "review": 1,
-  "revise": 1
+  "revise": 1,
+  "format": 1,
+  "settled": 1,
+  "revise2": 1,
+  "settled2": 1
  },
- "status": "new",
+ "status": "published",
  "usage": {
-  "requests": 6,
-  "in": 97228,
-  "out": 38742,
+  "requests": 11,
+  "in": 138654,
+  "out": 47382,
   "usd": 0,
-  "allowance": 0.0608
- }
+  "allowance": 0.1527
+ },
+ "problems": [],
+ "published": "2026-12-30"
 }
