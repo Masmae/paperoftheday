@@ -1,0 +1,475 @@
+{
+ "schema": 2,
+ "kind": "chapter",
+ "id": "ml-039",
+ "version": 1,
+ "track": "ml",
+ "unit": "ml-u08",
+ "title": "Denoising Diffusion Probabilistic Models",
+ "minutes": 15,
+ "question": "Why does training a network to predict added noise yield a generative model, and which design choices quietly decide whether it works?",
+ "hook": "In 2020 a generative model produced high-quality images from a training loop you can hold in your head: pick an example, add Gaussian noise, and ask a network to name the noise you added. Nothing in that loop looks like generation, yet the model samples data it has never seen, and Turner et al. (2024) list its descendants across video, weather forecasting, protein and material synthesis, and neural surrogates for PDEs. The recipe is moving into transcriptomics, where the goal is to sample plausible single-cell expression profiles the way these models sample images. This lesson takes the denoising diffusion probabilistic model apart: why corrupting data teaches generation, what the objective really is, what the trained network actually computes, and where the quiet choices — prediction target, loss space, schedule, architecture — decide the outcome.",
+ "sections": [
+  {
+   "heading": "Corrupt the data into a form you can sample",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Suppose two genes form a circuit: one drives the other, and across a population of cells their expression values trace a curved ridge in the plane. You want new pairs that sit on that ridge — plausible cells, not copies of the ones you measured. Fitting the density directly is hard: it is unknown, and in real data it lives in a space of thousands of genes, not two. Any one-step strategy, mapping a Gaussian draw straight to data in a single leap, asks one model to do all the work at once.\n\nDiffusion splits that leap into many small ones. Turner et al. (2024) reconstruct the method as a sequence of design moves, and the first move is to stop modelling the data alone. Augment every training point with $T$ progressively corrupted versions $x_1,\\dots,x_T$, arranged so that three conditions hold: the top level $x_0$ is the data itself; the bottom level $x_T$ has a distribution you can sample from directly; and each step up, $p(x_{t-1}\\mid x_t)$, is a simple regression problem. When the conditions hold, generation needs no leap. Sample $x_T$, then climb: $x_{t-1}\\sim p(x_{t-1}\\mid x_t)$ for $t=T,\\dots,1$. Chen (2025) reads this as a deep latent-variable model, a chain $Y_T\\to\\dots\\to Y_0$ in place of the VAE's single $Z$.\n\nThe corruption is a first-order Gaussian process: each level contracts the previous one by $\\sqrt{\\alpha_t}$ and adds independent noise of variance $1-\\alpha_t$. Unrolling that recursion expresses any level directly in terms of the data,\n\n$$x_t=\\sqrt{\\bar{\\alpha}_t}\\,x_0+\\sqrt{1-\\bar{\\alpha}_t}\\,\\epsilon,\\qquad \\bar{\\alpha}_t=\\textstyle\\prod_{s\\le t}\\alpha_s,$$\n\nwhere $\\bar{\\alpha}_t$ is the fraction of the data's variance that survives to level $t$. Setting the added variance to $1-\\alpha_t$ keeps every level's total variance equal to the data's — the variance-preserving schedule. Read the formula at its ends: when $\\bar{\\alpha}_t\\approx1$ the level is nearly the data; when the product of the $\\alpha_s$ tends to zero the data are forgotten and $x_T\\approx\\mathcal{N}(0,1)$, whatever the data were. Forgetting satisfies the second condition, and because only a little noise separates adjacent levels, each denoising regression stays easy — the third."
+    },
+    {
+     "type": "check",
+     "kind": "predict",
+     "prompt": "Your ridge dataset uses T = 50 levels. A colleague proposes making every denoising step trivial by setting each α_t = 0.9999, so almost no noise is added per step. Which of the three augmentation conditions fails?",
+     "choices": [
+      "Condition 1: x_0 is no longer the original data",
+      "Condition 2: x_T is no longer easy to sample",
+      "Condition 3: each reverse regression becomes hard to learn",
+      "None — gentler steps only improve the model"
+     ],
+     "answer": 1,
+     "feedbackByChoice": [
+      "The construction is unchanged: level 0 is still the data point you drew.",
+      "Correct. With 50 almost-identity steps the product of the α stays near 1, so x_T still remembers the ridge and cannot be sampled without already knowing the data.",
+      "The opposite: with less noise per step the regressions get easier, which is exactly the temptation.",
+      "This misses the tension: making steps easy and making the endpoint simple pull in opposite directions."
+     ],
+     "misconception": "Gentler noising steps are always better, because easier regressions are always better."
+    },
+    {
+     "type": "text",
+     "text": "The two requirements pull against each other, as Turner et al. (2024) stress. Strong noise per step reaches the Gaussian endpoint quickly but leaves hard regressions; gentle noise leaves easy regressions but a bottom level that still remembers the data. A large $T$ reconciles them approximately, and theory they cite — results of Benton et al. (2024) and Chen et al. (2023) — closes the remaining gap: for such augmentation processes, the KL divergence between the data distribution and the model's marginal can be made arbitrarily small given enough levels, so small per-step errors need not compound into large generative errors."
+    }
+   ]
+  },
+  {
+   "heading": "Maximum likelihood on a corrupted dataset, no ELBO required",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Give each level its own parameter set $\\theta_{t-1}$ and the maximum-likelihood objective on the augmented dataset factorizes cleanly, because the joint model is $p(x_T)\\prod_t p(x_{t-1}\\mid x_t,\\theta_{t-1})$ and each parameter appears in exactly one term. Training reduces to $T$ independent regressions, each fitted by maximum likelihood on pairs drawn from adjacent levels. Nothing variational enters.\n\nThe ELBO appears only if you insist on the latent-variable reading. Chen (2025) places diffusion at the end of a ladder that runs from EM through variational inference to the VAE: a diffusion model is a VAE whose encoder is never learned but fixed, equal to the noising chain. Fix the approximate posterior to the noising distribution in the ELBO and every term that would have been optimized against the encoder becomes a constant; what remains is exactly the per-level likelihood above. Turner et al. (2024) argue this lens is worse than redundant: centring a device that does no work obscures why the method succeeds and suggests generalizations — learned approximate posteriors — that have not performed well in practice. For a model builder the lesson is concrete: the noising process is fixed and known, and that is the source of every closed form that follows.\n\nSharing parameters across levels comes next. $T$ separate networks are expensive and wasteful, since adjacent levels pose nearly the same regression, so one network is conditioned on the level $t$ — Turner et al. describe FiLM modulation of a UNet's filters by a time embedding as a typical realization. The likelihood no longer factorizes across parameters, and the objective becomes a weighted sum $\\sum_t w_t\\mathcal{L}_t(\\theta)$, which makes the weights a design axis: they decide which levels the training loss emphasizes. Stochastic optimization makes the sum cheap, because sampling $t$ uniformly and taking that level's gradient alone gives an unbiased estimate of the full gradient, exactly as subsampling data does. Tying can even train faster, since what level $t$ teaches transfers to its neighbours.\n\nA Gaussian reverse model buys one more thing. Because the forward process is Gaussian, the exact posterior $q(x_{t-1}\\mid x_0,x_t)$ is Gaussian with a mean linear in $(x_0,x_t)$, so the expectation over the intermediate level $x_{t-1}$ inside each $\\mathcal{L}_t$ can be done analytically instead of by sampling — a Rao–Blackwellisation that removes Monte Carlo noise from the gradient, as if the model trained on infinitely many augmentations. In practice each training step draws only a data point $x_0$, a level $t$, and a noise $\\epsilon$ to form $x_t$.\n\nThat same linear posterior mean dictates the parameterization. Ask the network to predict the clean data $\\hat{x}_0$ and combine it linearly, and its target is the same object at every level, with a residual connection to $x_t$ built in. Ask it to predict the noise, and the same structure appears with the noise as target. With noise prediction and a fixed reverse variance, one standard weight choice cancels every coefficient, leaving the simplified objective of Ho et al. (2020),\n\n$$\\mathcal{L}(\\theta)=\\mathbb{E}_{t,\\,x_0,\\,\\epsilon}\\Bigl[\\bigl\\|\\epsilon-\\epsilon_\\theta\\bigl(\\sqrt{\\bar{\\alpha}_t}\\,x_0+\\sqrt{1-\\bar{\\alpha}_t}\\,\\epsilon,\\;t\\bigr)\\bigr\\|^2\\Bigr],$$\n\nwhich says: corrupt a data point, show the network the corrupted version, and train it to name the corruption you added. A different corner of the design space — clean-data prediction with the unweighted objective — yields the variational-diffusion objective of Kingma et al. (2021), in which each level is weighted by the drop in signal-to-noise ratio across it."
+    },
+    {
+     "type": "diagram",
+     "template": "flow",
+     "data": {
+      "steps": [
+       {
+        "label": "Draw a cell",
+        "detail": "Sample a data point x_0 from the training set."
+       },
+       {
+        "label": "Corrupt it",
+        "detail": "Draw a level t and form the noisy version from x_0 and fresh Gaussian noise."
+       },
+       {
+        "label": "Predict the noise",
+        "detail": "Train the shared network by squared error against the exact noise that was added."
+       },
+       {
+        "label": "Generate",
+        "detail": "Start from the simple endpoint and apply the reverse step for t = T down to 1."
+       }
+      ]
+     },
+     "caption": "Training corrupts data and regresses on the corruption; generation walks the same ladder in reverse.",
+     "alt": "A four-step chain: draw a data point, corrupt it to a random noise level, train a network to predict the added noise, and at sampling time start from the Gaussian endpoint and step back down to data."
+    }
+   ]
+  },
+  {
+   "heading": "What the network learns is a score in disguise",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Least squares at a fixed level $t$ has a unique winner among all functions of $x_t$: the conditional mean. Yun (2025) states this for DDPMs and proves it by a direct variational argument,\n\n$$\\epsilon^{*}(x_t,t)=\\mathbb{E}\\bigl[\\epsilon_t\\mid x_t\\bigr].$$\n\nTwo things follow. First, the network cannot recover the actual noise: given $x_t$, that noise remains random. It learns the posterior average of the noise, and its irreducible error is pure uncertainty about which $x_0$ produced $x_t$. Second, that average is a score. Because $\\epsilon_t=(x_t-\\sqrt{\\bar{\\alpha}_t}\\,x_0)/\\sqrt{1-\\bar{\\alpha}_t}$, the gradient of the conditional log-density is exactly $-\\epsilon_t/\\sqrt{1-\\bar{\\alpha}_t}$. Yun (2025) averages this identity against the posterior $q(x_0\\mid x_t)$ and uses the result above to turn the noise predictor into the gradient of the marginal,\n\n$$\\nabla_{x_t}\\log q(x_t)=-\\frac{1}{\\sqrt{1-\\bar{\\alpha}_t}}\\,\\epsilon^{*}(x_t,t).$$\n\nTraining a diffusion model is therefore score estimation, carried out simultaneously at every noise level the forward process visits. This identity is the bridge to the next lessons — score matching and the SDE view — and it explains why diffusion and score-based methods converged to the same models.\n\nSampling walks the ladder down. The network's noise estimate is substituted into the exact posterior mean of the forward pair, giving the reverse step\n\n$$x_{t-1}=\\frac{1}{\\sqrt{\\alpha_t}}\\Bigl(x_t-\\frac{1-\\alpha_t}{\\sqrt{1-\\bar{\\alpha}_t}}\\,\\epsilon_\\theta(x_t,t)\\Bigr)+\\sigma_t\\,z,\\qquad z\\sim\\mathcal{N}(0,1),$$\n\nwith the fresh noise $z$ dropped at the final step. The mean is just the linear map that converts a noise prediction into its implied clean-data estimate and pulls $x_t$ toward it; the added noise controls diversity. Its variance is a genuine choice with two signposted answers (Turner et al. 2024): the forward variance $1-\\alpha_t$, which would be exact if the data were standard Gaussian and is generally too large, and the posterior variance of $q(x_{t-1}\\mid x_0,x_t)$, which would be exact if the data had no randomness at all and is generally too small. Learning this variance has proved difficult (Nichol and Dhariwal 2021, as cited by Turner et al.), so implementations fix or interpolate it. One sample costs $T$ network evaluations, one per level, which is why fast samplers became their own research area."
+    }
+   ]
+  },
+  {
+   "heading": "Prediction and loss choices are algebraically equal and practically different",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "A network can be asked to predict the clean data $x$, the noise $\\epsilon$, or the velocity $v=x-\\epsilon$, and the squared error can be measured in any of the same three spaces. Since the three targets are affine functions of one another given $(x_t,t)$, all nine combinations share the same optimum at infinite capacity, and the folklore treats them as interchangeable. Kim (2026) shows the folklore fails, by splitting the question in two.\n\nThe loss space is only a timestep weighting. For a fixed prediction target, the residual measured in space $s$ equals the residual in the network's own space times a deterministic factor depending on $t$, so the loss in space $s$ is the loss in the network's space reweighted by that factor squared. The Bayes-optimal predictor is untouched; what moves is where finite capacity and finite training time are spent. Measuring in noise space weights each level by its signal-to-noise ratio and concentrates effort on the low-noise levels where samples are decided; measuring in data space weights by the inverse and pushes effort toward the noisy levels."
+    },
+    {
+     "type": "check",
+     "kind": "concept",
+     "prompt": "Your model predicts clean data. You switch the training loss from x-space to ε-space and retrain, changing nothing else. What should you expect?",
+     "choices": [
+      "A different optimum — the network now chases a new function",
+      "The same optimum, but training pressure shifts across levels",
+      "Nothing changes at all, including sample quality",
+      "The forward process must be re-derived before retraining"
+     ],
+     "answer": 1,
+     "feedbackByChoice": [
+      "The affine relation fixes the implied target given the prediction, so the population optimum is the same.",
+      "Correct. Kim (2026) shows a loss-space change is exactly timestep reweighting; quality differences come from capacity allocation, not from a new target.",
+      "Right about the population optimum, wrong in practice — finite capacity makes the weighting matter, which is the paper's point.",
+      "The forward process is fixed and independent of where the loss is measured."
+     ],
+     "misconception": "Changing the loss changes what the network is trying to learn."
+    },
+    {
+     "type": "text",
+     "text": "Kim (2026) turns this into a heuristic with teeth. If the final sample's error is roughly the integral of velocity errors along the sampling trajectory, and capacity allocated to a level scales with its weight, then sample error behaves like an integral of sensitivity divided by weight. For natural images the sensitivity concentrates near the data end, and an ordering follows: noise-space loss and velocity-space loss behave similarly, and both beat data-space loss. The prediction is a property of the data — it failed on simple two-dimensional toy distributions, where no level dominates — which is a warning to test it before trusting it on a new modality.\n\nThe prediction space is a different story: it changes the target function itself, and under architectural compression the targets are not equally learnable. Clean natural data sit on a low-dimensional manifold; Gaussian noise fills every direction. Feed a $D$-dimensional noisy input through a rank-$m$ linear bottleneck — a patch embedding, say — and the bottleneck's null space destroys $D-m$ directions. The noise component in those directions never reaches the network, and its expected squared norm is exactly $D-m$: no noise-predictor can beat that floor. Clean-data prediction escapes it, because a rank-$m$ map can carry a $d$-dimensional data manifold through intact provided $m\\ge d$. Converting a noise prediction into a clean-data estimate then multiplies its squared error by $(1-t)^2/t^2$ in Kim's parametrization, where $t=0$ is the pure-noise end, so at the noisiest levels the floor is amplified; for equal clean-data error, the tolerable compression $D-m$ is about fifty times smaller for noise prediction than for velocity prediction."
+    },
+    {
+     "type": "experiment",
+     "title": "Nine ways to train the same denoiser (Kim, 2026)",
+     "source": "kim2026",
+     "question": "Do prediction-target and loss-space choices matter once algebraic equivalence is granted?",
+     "design": "All nine combinations of prediction space {x, ε, v} and loss space {x, ε, v} were trained on CIFAR-10, Imagenette and ImageNet-256, using two architectures: a U-Net whose skip connections give it full-rank access to the input, and a JiT transformer whose patch embedding is a rank-m linear bottleneck. Synthetic data with controlled dimensionality tested the scaling directly.",
+     "result": "Without a bottleneck, the loss space dominated: on a U-Net on CIFAR-10, switching the loss from x-space to ε-space cut FID from 11.79 to 2.20 with clean-data prediction, and from 12.51 to 1.12 with velocity prediction. With a bottleneck of ratio 0.67 on Imagenette, clean-data MSE in x-space was 0.048 for x-prediction, 0.152 for v-prediction and 5.85 for ε-prediction; at stronger compression (ratio 0.17) on ImageNet-256 the values were 0.023, 0.294 and 14.61. On synthetic data, the null-space error of ε-prediction tracked the theoretical floor D−m closely.",
+     "logic": "The design separates two mechanisms that the folklore conflates. Loss-space changes leave the population optimum fixed and move only optimization pressure, so their effects should appear as quality shifts without accuracy shifts — as observed without compression. The bottleneck bound, by contrast, is a population-level impossibility that no amount of training can beat, and the measured ε-prediction errors sit on it. Algebraic equivalence is real but misleading under finite capacity. Left open: without compression the bounds become trivial, and the FID differences that remain between prediction types are not fully explained."
+    },
+    {
+     "type": "text",
+     "text": "The last dial is the schedule $\\{\\alpha_t\\}$. Turner et al. (2024) report a useful invariance from Kingma et al. (2021): in the limit of many levels, the variational-diffusion objective stops depending on the path and depends only on the signal-to-noise ratios at the two ends. The population objective does not care how the noise budget is spent, so the schedule's real job is reducing the variance of the Monte Carlo estimate of the loss — which is why log-SNR spacing and learned, variance-minimizing schedules exist. Choose the endpoints by what the objective sees, and the path by what your gradient estimates suffer."
+    }
+   ]
+  }
+ ],
+ "models": {
+  "process": "Diffusion meets transcriptomics where the object to generate is a cell: a vector of expression values across thousands of genes, log-transformed and standardized so that the variance-preserving assumption means something. The uses are direct — sampling synthetic cells to balance rare populations, stress-test pipelines, or serve as a generative prior over cell states — and Turner et al. (2024) note the same family is already applied to protein and material synthesis. The machinery also powers denoising: a network that maps a corrupted profile back to a clean one is an imputation model whose corruption you designed yourself. Three properties of the data decide how far the defaults travel. Expression profiles concentrate near manifolds of much lower dimension than the gene count, which makes the bottleneck results of Kim (2026) directly relevant. Gene-gene covariance is strongly structured, while the forward noise is isotropic. And counts are discrete with technical zeros, which a Gaussian chain on transformed values only approximates.",
+  "biases": [
+   {
+    "name": "Gaussian continuous corruption",
+    "why": "The forward chain assumes real-valued, standardized data. Raw UMI counts and dropout violate it, and the noise the model learns to remove is yours, not the Poisson sampling and dropout that actually generated the zeros."
+   },
+   {
+    "name": "Isotropic corruption",
+    "why": "Isotropic noise ignores covariance structure and imposes no biologically meaningful directionality. Direction-specific signal-to-noise ratio still depends on the expression covariance, which is anisotropic, so a co-expression direction and a nuisance direction need not share an SNR and can be corrupted to very different effect."
+   },
+   {
+    "name": "A simple, exactly samplable endpoint",
+    "why": "Generation starts from the bottom level's closed-form distribution. If the fully noised marginal of your data is not simple in your chosen representation, the ladder breaks at its first rung."
+   },
+   {
+    "name": "Exchangeable, independent cells",
+    "why": "The likelihood treats every cell as an independent draw, discarding cross-cell, donor-level and temporal dependencies. Batch and donor effects are not invisible — the model can learn them as unlabelled marginal structure — but they confound sampling unless the model is conditioned on them or the data are deconfounded first."
+   }
+  ],
+  "tools": [
+   {
+    "name": "scDiffusion",
+    "how": "Generates single-cell expression profiles with a diffusion model and guidance modules that steer sampling toward chosen cell types or stimulated states.",
+    "breaks": "It works on continuous representations of expression, so it inherits the mismatch between Gaussian corruption and count data, and every synthetic cell costs a full reverse-chain of network evaluations."
+   },
+   {
+    "name": "scVI-family models (as contrast)",
+    "how": "The dominant generative baseline for scRNA-seq is a VAE: one latent jump with a learned, amortized encoder. In Chen's (2025) framing, a diffusion model is the same EM-to-VI ladder with the encoder fixed to a known noising chain, trading the amortization gap for a long sequence of exactly solvable regressions.",
+    "breaks": "The VAE's single-step decoder must accomplish in one map what diffusion spreads across many; where that one map is the binding constraint, the diffusion trade should win, and vice versa."
+   }
+  ],
+  "design": "Work in a space where the assumptions roughly hold: log1p-transformed, per-gene standardized counts, or a PCA or learned latent space whose dimension is small enough that a compressed encoder still exceeds the data manifold's dimension. Prefer clean-data prediction if your denoiser compresses its input, because Kim's (2026) floor is a population impossibility rather than a training shortfall, and audit it by measuring prediction error in the encoder's null space, which should track D−m if compression binds. Choose the loss space deliberately as a weighting of noise levels: ε- or v-space losses concentrate capacity at low noise, where final-sample fidelity is decided on image-like data — verify this on yours by plotting per-level clean-data error against the levels your downstream task cares about. Check the endpoint by sampling your bottom-level marginal and comparing it to the closed-form start. Finally, measure what the model is for: marker-gene means and co-expression in generated cells, zero rates and library-size distributions against held-out real cells, benchmarked against a VAE baseline — and budget for T network calls per sample."
+ },
+ "ideas": [
+  {
+   "title": "Covariance-matched corruption",
+   "idea": "Replace the isotropic forward noise with noise whose covariance is a shrunk estimate of the expression covariance, corrupting nuisance directions faster than biological ones. The chain stays linear-Gaussian, the endpoint stays a known (whitened) Gaussian, and Turner's augmentation conditions still apply.",
+   "test": "On a PBMC-scale dataset, compare per-level denoising error and the co-expression structure of generated cells against an isotropic-noise diffusion model with matched compute; a win shows if marker-gene covariance is preserved at equal sample fidelity.",
+   "risk": "In twenty thousand dimensions the covariance is estimated badly, and shrinkage may erase the asymmetry; the SNR-based loss weighting may dominate any benefit of the schedule."
+  },
+  {
+   "title": "A count-native noising chain",
+   "idea": "Build the forward process from binomial thinning or Poisson superposition so the endpoint is a simple count distribution rather than a Gaussian on transformed data, and derive the per-step objective from the augmentation conditions instead of the Gaussian identities.",
+   "test": "Compare zero rates, library sizes and marker means of generated cells against a Gaussian diffusion model on log1p data; if the count-native model reproduces discreteness without a post-hoc rounding step, the Gaussian misspecification was real and material.",
+   "risk": "The reverse conditionals of a thinning chain may not be simple regressions, breaking condition 3 — the Gaussian case's closed forms do a great deal of quiet work."
+  },
+  {
+   "title": "Audit the floor in omics denoisers",
+   "idea": "Apply Kim's (2026) null-space diagnostic to single-cell diffusion and denoising models to test whether their encoders impose the D−m floor in full gene space, and to locate where latent-space training sidesteps it.",
+   "test": "Measure null-space prediction error across published architectures and bottleneck widths; it should track D−m where compression binds and collapse when the model operates in a latent space above the data manifold's dimension.",
+   "risk": "Most omics models already work in small latent spaces, so the floor may be vacuous there and the audit may only confirm existing good practice."
+  }
+ ],
+ "recap": [
+  "Diffusion turns generation into a ladder of regressions: corrupt data until the endpoint is a simple Gaussian, then learn each small step back up; with enough levels, per-step errors need not compound.",
+  "With the approximate posterior fixed to the noising chain, the ELBO collapses into per-level maximum likelihood — the variational view explains the model but the fixed, known noising process does the work.",
+  "The optimal noise predictor is the posterior mean of the noise given the noisy input, and it equals the score of the noised data distribution up to a factor of $\\sqrt{1-\\bar{\\alpha}_t}$.",
+  "Changing the loss space only reweights timesteps, while changing the prediction space changes the target; under a rank-m linear bottleneck, noise and velocity prediction face an irreducible error floor of D−m that clean-data prediction avoids when m ≥ d.",
+  "In the many-level limit the population loss depends only on the endpoint signal-to-noise ratios, so schedule design is chiefly about the variance of the training-loss estimate."
+ ],
+ "quiz": [
+  {
+   "kind": "recall",
+   "prompt": "At a fixed noise level t, what does the noise-prediction network converge to as its regression target?",
+   "choices": [
+    "The particular noise vector that generated x_t",
+    "The posterior mean of the noise given x_t",
+    "The clean data point x_0",
+    "The gradient of the log density of the data distribution"
+   ],
+   "answer": 1,
+   "feedbackByChoice": [
+    "That noise remains random given x_t, so no function of x_t can recover it.",
+    "Correct: the least-squares minimizer is the conditional mean, as Yun (2025) proves directly.",
+    "x_0 is the target of the other parameterization and is only reachable through a linear transform of the prediction.",
+    "The predictor matches the score of the noised marginal after rescaling, not the score of the data."
+   ],
+   "explanation": "Least squares over all functions of the input is won by the conditional expectation, so the trained network learns E[ε_t | x_t], and its residual error reflects remaining uncertainty about x_0."
+  },
+  {
+   "kind": "apply",
+   "prompt": "A denoiser for 500-gene panels passes each input through a rank-50 linear embedding, and the data lie near a 10-dimensional manifold. What is the best possible expected squared error of a noise-predictor that sees only the embedding?",
+   "choices": [
+    "0, because the conditional mean is optimal",
+    "450, the dimensions the embedding never sees",
+    "490, the dimensions outside the data manifold",
+    "50, the embedding dimension"
+   ],
+   "answer": 1,
+   "feedbackByChoice": [
+    "Optimality holds only within the information the embedding carries; the unseen noise is invisible.",
+    "Correct: the floor is D − m = 500 − 50, the expected squared norm of the noise in the embedding's null space.",
+    "The floor counts the embedding's null space, not the complement of the data manifold.",
+    "This confuses the surviving dimension with the discarded one."
+   ],
+   "explanation": "Kim (2026) shows the null-space noise component has expected squared norm D − m and is independent of everything the model observes, making it an information-theoretic floor for ε- and v-prediction."
+  },
+  {
+   "kind": "transfer",
+   "prompt": "A diffusion model of single-cell profiles sets every reverse-step variance to the posterior variance of the exact Gaussian posterior q(x_{t-1} | x_0, x_t). Individual generated cells look plausible, but the generated population is too homogeneous. What is the most likely cause?",
+   "choices": [
+    "It is exact only for deterministic data, so it under-injects noise",
+    "Noise prediction cannot produce diverse samples from count data",
+    "The network is underfit and needs more capacity or training",
+    "The schedule's endpoint signal-to-noise ratio is too high"
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Correct: Turner et al. (2024) note this choice is optimal only for deterministic data and generally underestimates, so each step adds too little stochasticity and diversity shrinks.",
+    "The parameterization does not by itself cap diversity; the per-step variance does.",
+    "Underfitting would blur individual samples rather than selectively shrink population spread.",
+    "Endpoint SNR concerns where the corruption ends, not how much noise each reverse step injects."
+   ],
+   "explanation": "The posterior variance given both x_0 and x_t is the variance of a denoising step for data with a single possible value; for real stochastic data it is too small, and the sampler becomes nearly deterministic."
+  },
+  {
+   "kind": "recall",
+   "prompt": "In the limit of infinitely many noise levels, what does the variational-diffusion objective depend on, according to results Turner et al. (2024) attribute to Kingma et al. (2021)?",
+   "choices": [
+    "Every α_t along the path",
+    "Only the two endpoint SNRs",
+    "The reverse-process variances",
+    "The number of shared parameters"
+   ],
+   "answer": 1,
+   "feedbackByChoice": [
+    "The path through intermediate noise levels drops out of the population objective in this limit.",
+    "Correct: only the endpoint SNRs matter, so the path is free and schedule design is about estimator variance.",
+    "Reverse variances affect sampling behaviour, not this limit of the training objective.",
+    "Parameter sharing affects optimization, not the population objective."
+   ],
+   "explanation": "The discrete SNR differences become a derivative in time, the uniform level distribution becomes a density, and the integral runs only between the endpoint SNRs — which is why learned schedules are justified by loss-estimator variance, not by the objective itself."
+  }
+ ],
+ "reviewItems": [
+  {
+   "kind": "recall",
+   "difficulty": 1,
+   "prompt": "Name the three conditions the augmented, noised dataset must satisfy for the diffusion construction to work.",
+   "answer": "The top level is the original data; the bottom level has a simple distribution that can be sampled directly; and each reverse step, predicting the level above from the level below, is a simple regression problem.",
+   "id": "ml-039:r1",
+   "explanation": "The diffusion construction needs the data at the top, a directly samplable bottom, and simple regressions in between; drop any one and generation or training breaks."
+  },
+  {
+   "kind": "recall",
+   "difficulty": 2,
+   "prompt": "Why does the ELBO of a diffusion model reduce to per-level maximum likelihood?",
+   "answer": "Because the approximate posterior is fixed to the noising chain rather than learned, every term that would be optimized against the encoder is a constant, leaving the per-level conditional likelihood terms, which with untied parameters decompose into independent regressions.",
+   "id": "ml-039:r2",
+   "explanation": "Fixing the posterior to the noising chain turns every encoder-facing term in the ELBO into a constant, so only the per-level conditional likelihoods remain."
+  },
+  {
+   "kind": "critique",
+   "difficulty": 2,
+   "prompt": "A colleague says: since x-, ε- and v-prediction are related by affine maps given (x_t, t), the choice of parameterization is cosmetic. Critique this claim.",
+   "answer": "It holds only at the population optimum with unlimited capacity. Loss-space changes are pure timestep reweighting with the same optimum but different capacity allocation, and prediction-space changes alter the target itself: Kim (2026) shows that under a rank-m linear bottleneck, ε- and v-prediction carry an irreducible error floor of D−m, while clean-data prediction can exploit low-dimensional data structure.",
+   "id": "ml-039:r3",
+   "explanation": "Algebraic equivalence holds only at the population optimum with unlimited capacity; under a rank-m bottleneck Kim (2026) shows ε- and v-prediction face an irreducible D−m floor that clean-data prediction avoids."
+  },
+  {
+   "kind": "diagnose",
+   "difficulty": 3,
+   "prompt": "A colleague's image diffusion model, trained with clean-data prediction and an x-space loss, shows good training loss but blurry, low-quality samples. Diagnose the likely cause and suggest a fix.",
+   "answer": "The x-space loss weights each level by roughly the inverse of its SNR emphasis, spreading capacity toward noisy levels where final-sample error matters little. Kim's (2026) heuristic, supported on images, predicts that an ε- or v-space loss — which concentrates on low-noise levels — will improve sample quality, and the fix is a reweighting, not a new model.",
+   "id": "ml-039:r4",
+   "explanation": "An x-space loss is a timestep reweighting that pushes capacity toward noisy levels; on image-like data an ε- or v-space loss concentrates capacity where sample quality is decided."
+  },
+  {
+   "kind": "apply",
+   "difficulty": 2,
+   "prompt": "A protein-structure denoiser works on 300-dimensional coordinates lying near a 20-dimensional manifold of physical conformations, using a rank-60 linear encoder. Which statement is correct?",
+   "choices": [
+    "ε-prediction has a floor of 240; x-prediction can still succeed",
+    "Both ε- and x-prediction have an irreducible floor of 240",
+    "Neither has a floor, because the data are low-dimensional",
+    "x-prediction has a floor of 240 while ε-prediction does not"
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Correct: the floor D − m = 300 − 60 binds noise and velocity prediction, while a rank-60 map can carry a 20-dimensional data manifold through intact.",
+    "The clean-data target lies on the manifold, which the encoder can preserve, so x-prediction escapes this particular floor.",
+    "Low dimensionality helps only the clean-data target; the noise fills all 300 dimensions.",
+    "This reverses which target lives on the manifold."
+   ],
+   "explanation": "Kim (2026) separates the isotropic noise, which occupies all D dimensions and loses D − m of them through the encoder, from the data, which survive compression when m ≥ d.",
+   "id": "ml-039:r5"
+  },
+  {
+   "kind": "transfer",
+   "difficulty": 3,
+   "prompt": "You want a diffusion model for a discrete modality such as UMI counts. Using the six-step framework, what must any non-Gaussian forward chain still guarantee, and what do you give up?",
+   "answer": "It must still satisfy the three augmentation conditions — data at the top, a directly samplable endpoint, and simple per-step reverse regressions — but the Gaussian closed forms no longer come free: the analytic averaging over intermediate levels, the linear posterior mean that motivates the parameterizations, and the noise-to-score identity would each need to be re-derived or approximated.",
+   "id": "ml-039:r6",
+   "explanation": "The three augmentation conditions are the irreducible requirements; what a non-Gaussian chain loses are the Gaussian closed forms — analytic averaging, the linear posterior mean, and the noise-to-score identity."
+  }
+ ],
+ "glossary": [
+  {
+   "term": "forward (noising) process",
+   "definition": "The Gaussian chain that progressively corrupts data into noise. It is fixed once its schedule is chosen or optimized, rather than learned as an approximate posterior during reverse-model training; schedules may themselves be learned or optimized for low-variance training."
+  },
+  {
+   "term": "variance-preserving schedule",
+   "definition": "Choosing the noise added at each step so that every level keeps the data's total variance. The product $\\bar{\\alpha}_t$ is the fraction of the data's variance surviving to level $t$."
+  },
+  {
+   "term": "signal-to-noise ratio (SNR)",
+   "definition": "At a given level, the variance in the noisy variable inherited from the data divided by the variance inherited from the noise."
+  },
+  {
+   "term": "noise prediction (ε-parameterization)",
+   "definition": "Parameterizing the reverse step by a network that predicts the noise added to reach the current level; the reverse mean is then a fixed linear function of that prediction."
+  },
+  {
+   "term": "clean-data prediction (x0-parameterization)",
+   "definition": "Parameterizing by a network that predicts the original data point from the corrupted one, so the target is the same object at every noise level."
+  },
+  {
+   "term": "score",
+   "definition": "The gradient of a log-density. The optimal noise predictor equals the score of the noised data distribution, up to a known scale factor."
+  },
+  {
+   "term": "Rao–Blackwellisation",
+   "definition": "Replacing a sampled average with an analytic conditional expectation to cut Monte Carlo noise; here, averaging over the intermediate noise level in closed form because the forward chain is Gaussian."
+  },
+  {
+   "term": "parameter tying",
+   "definition": "Serving all noise levels with one network conditioned on the level index, which turns the training objective into a weighted sum over levels."
+  },
+  {
+   "term": "prediction space vs loss space",
+   "definition": "What the network outputs, versus where the squared error is measured. The two choices are independent; changing the loss space only reweights timesteps, while changing the prediction space changes the target function."
+  },
+  {
+   "term": "bottleneck error floor",
+   "definition": "Under a rank-m linear view of a D-dimensional input, noise and velocity prediction carry an irreducible expected squared error of D−m, because that much of the noise is invisible to the model."
+  }
+ ],
+ "sources": [
+  {
+   "id": "turner2024",
+   "title": "Turner et al. (2024) Denoising Diffusion Probabilistic Models in Six Simple Steps. arXiv:2402.04384",
+   "url": "https://arxiv.org/abs/2402.04384",
+   "locator": "Six-step construction: augmentation conditions, variance-preserving chain, per-level maximum likelihood, fixed-posterior view of the ELBO, parameterizations, variance options, endpoint-SNR invariance",
+   "role": "textbook"
+  },
+  {
+   "id": "chen2025",
+   "title": "Chen (2025) A Frequentist Statistical Introduction to Variational Inference, Autoencoders, and Diffusion Models. arXiv:2510.18777",
+   "url": "https://arxiv.org/abs/2510.18777",
+   "locator": "EM to VI to VAE to DDM ladder; diffusion as a latent-variable model with a fixed encoder",
+   "role": "review"
+  },
+  {
+   "id": "kihyun2025",
+   "title": "KiHyun (2025) An explicit formulation of the learned noise predictor $ε_θ({\\bf x}_t, t)$ via the forward-process noise $ε_{t}$ in denoising diffusion probabilistic models (DDPMs). arXiv:2507.04203",
+   "url": "https://arxiv.org/abs/2507.04203",
+   "locator": "Optimal noise predictor as the posterior mean of the noise, and the derived score identity",
+   "role": "frontier"
+  },
+  {
+   "id": "kim2026",
+   "title": "Kim (2026) Analyzing Learning-Dynamics Across Loss and Prediction Choices for Diffusion Models. arXiv:2611.17967",
+   "url": "https://arxiv.org/abs/2611.17967",
+   "locator": "Loss-space changes as timestep reweighting; bottleneck error floor D−m; nine-combination experiments with FID and MSE numbers",
+   "role": "frontier"
+  }
+ ],
+ "meta": {
+  "created": "2026-12-30",
+  "models": {
+   "sources": "opencode/glm-5.3-flash",
+   "draft": "opencode/glm-5.3",
+   "review": "opencode/deepseek-v4.1-flash",
+   "revise": "opencode/glm-5.3",
+   "format": "opencode/glm-5.3",
+   "settled": "opencode/qwen4-max"
+  },
+  "usage": {
+   "requests": 7,
+   "in": 118815,
+   "out": 68127,
+   "usd": 0,
+   "allowance": 0.1101
+  },
+  "evidence": [
+   {
+    "id": "turner2024",
+    "use": "full text",
+    "licence": "cc by"
+   },
+   {
+    "id": "chen2025",
+    "use": "full text",
+    "licence": "cc by"
+   },
+   {
+    "id": "kihyun2025",
+    "use": "full text",
+    "licence": "cc by"
+   },
+   {
+    "id": "kim2026",
+    "use": "full text",
+    "licence": "cc by"
+   }
+  ],
+  "review": {
+   "model": "opencode/deepseek-v4.1-flash",
+   "verdict": "revise",
+   "summary": "The core derivation is accurate, but three peripheral claims overstate the forward schedule, isotropic-noise SNR effects, and what independent-cell likelihood makes invisible.",
+   "comments": [
+    {
+     "where": [
+      "glossary[0]"
+     ],
+     "comment": "The glossary says the forward-process parameters are 'never learned,' which contradicts the lesson's own account (from Turner and Kingma) of learned schedules that minimize Monte Carlo variance. “Fixed” in the standard DDPM view means the noising chain is not a learned input-dependent encoder during reverse-model training, not that its schedule can never be optimized.",
+     "fix": "Say the Gaussian forward chain is fixed once its schedule is chosen or optimized, rather than learned as an approximate posterior; schedules may also be learned or optimized for low-variance training."
+    },
+    {
+     "where": [
+      "models.biases[1]"
+     ],
+     "comment": "Isotropic corruption adds the same noise variance in each coordinate, but it does not make all directions reach the same SNR: the surviving signal along a direction is proportional to that direction's data variance, which is anisotropic and is explicitly said elsewhere to be structured. Thus a co-expression direction and a nuisance direction need not share an SNR.",
+     "fix": "Say isotropic noise ignores covariance structure and imposes no biologically meaningful directionality; direction-specific SNR still depends on the expression covariance and can vary substantially."
+    },
+    {
+     "where": [
+      "models.biases[3]"
+     ],
+     "comment": "An unconditional single-cell diffusion model can learn and reproduce batch- or donor-associated expression signatures as modes or components of the marginal; what independent-cell likelihood cannot do is model relations between cells, temporal ordering, or condition on unavailable batch labels. Calling such structure 'invisible' misstates the risk, which is confounding and inability to control it rather than failure to learn it.",
+     "fix": "Say independent-cell likelihood discards cross-cell, donor-level and temporal dependencies, and that batch/donor effects appear as unlabelled marginal structure that can confound sampling unless conditioned on or deconfounded."
+    }
+   ]
+  },
+  "warnings": [
+   "the text says \"proves\": is it literally true?"
+  ]
+ }
+}
