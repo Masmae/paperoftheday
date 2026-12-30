@@ -8,7 +8,7 @@
 //   review     a model of another company reads all of it once, only for real errors (lib/review.mjs)
 //   revise     another model corrects them and any failed format checks, once
 //   format     only if the format still fails: a small repair of just those pieces, twice at most
-//   settled    only after an error: a quick model says whether the revision settled it
+//   settled    only after an error: one small request, whether the revision settled it
 //
 // Held, not published, when the review rejects it, an error isn't settled or the format is
 // invalid. A run stops before the provider's limits (lib/pace.mjs), a lesson's own limit

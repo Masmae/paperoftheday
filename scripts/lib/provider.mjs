@@ -2,7 +2,7 @@
 // variable) is "go" (OpenCode Go, the default) or "gemini" (Gemini's paid API, inside the cost
 // ledger's budget). writers write the lesson, reviewers look for errors (another company's model where
 // the provider has one, so it doesn't share the writer's blind spots), correctors fix them, confirmers
-// say whether that settled them (quick models), helpers find sources. perLesson: a first guess, in
+// say whether that settled them (a strong model with a small question), helpers find sources. perLesson: a first guess, in
 // percent of the month, until lessons are measured; maxPerLesson: a run starts no further step of a
 // lesson once it has used this much.
 import { goUsage } from "./papers.mjs";
@@ -12,7 +12,7 @@ const monthEnd = (now = new Date()) => new Date(Date.UTC(now.getUTCFullYear(), n
 export const PROVIDERS = {
   go: {
     label: "OpenCode Go", writers: ["opencode/glm-5.3-flash"], reviewers: ["opencode/gpt-6-luna", "opencode/deepseek-v4.1-flash"],
-    correctors: ["opencode/glm-5.3"], confirmers: ["opencode/claude-haiku-5-5", "opencode/glm-5.3-flash"], helpers: ["opencode/glm-5.3-flash"], perLesson: 0.5, maxPerLesson: 1,
+    correctors: ["opencode/glm-5.3"], confirmers: ["opencode/qwen4-max", "opencode/gpt-6-luna"], helpers: ["opencode/glm-5.3-flash"], perLesson: 0.5, maxPerLesson: 1,
     meters: goUsage,
     // Measured: "allowance" is in dollars of a $60 month (Kimi counts at list price, GLM at 30% of it).
     percent: (u) => (100 * (u?.allowance ?? 0)) / 60,
