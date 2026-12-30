@@ -472,20 +472,347 @@
      }
     ]
    }
+  },
+  "revise": {
+   "at": "2026-12-30T10:41:17.956Z",
+   "model": "opencode/glm-5.3",
+   "tokens": 17993,
+   "usage": {
+    "requests": 1,
+    "in": 11601,
+    "out": 6392,
+    "usd": 0,
+    "allowance": 0.0133
+   },
+   "out": {
+    "changes": [
+     {
+      "where": "hook",
+      "value": "Take an scVI-style model trained on hematopoiesis, pick the latent code of a progenitor and that of a mature neutrophil, and decode the midpoint of the straight segment between them. Too often the output matches no cell ever sequenced: genes co-expressed that never co-occur, counts in ranges no real cell shows. Nothing in training forbids this. The loss pinned the decoder near the codes of real cells; the segment between them can cross code space the decoder never saw. The latent space is not Euclidean by right, and Euclidean straight lines are a habit, not a method. This lesson is about replacing that habit with geometry the model itself supplies: the metric pulled back through the decoder, the geodesics and curvature it defines, and the negative curvature that hierarchies demand."
+     },
+     {
+      "where": "sections[0].blocks[1]",
+      "value": {
+       "type": "check",
+       "kind": "predict",
+       "prompt": "An autoencoder trained on the Swiss roll reconstructs two data points at opposite ends of the roll with low error. You decode points spaced evenly along the straight segment between their two latent codes, a segment that crosses latent codes the encoder never produced during training. What can go wrong?",
+       "choices": [
+        "The midpoint decodes can fall off the roll, where the decoder was never trained.",
+        "The decoded points trace the roll's surface, since interpolation is learned too.",
+        "The whole path decodes to noise, since the loss never covered any segment.",
+        "The path reverses direction, since latent codes order opposite to the data."
+       ],
+       "answer": 0,
+       "feedbackByChoice": [
+        "Correct as a risk: the chord leaves the region where training codes concentrated, so midpoints are unconstrained extrapolation and can decode off the manifold. Whether it happens depends on the decoder's extrapolation behavior.",
+        "This holds only if the decoder happens to preserve the roll's intrinsic coordinates along the segment. The reconstruction loss never asks for that, so it is a hope, not a guarantee.",
+        "The endpoints sit near codes the encoder produced and the loss holds the decoder accurate there; when the failure comes, it is in the middle, not everywhere.",
+        "Traversal direction is not at issue; the danger is that the chord cuts through code space where no data ever lived."
+       ],
+       "misconception": "Latent proximity transfers to data proximity everywhere, not just where training codes concentrated."
+      }
+     },
+     {
+      "where": "sections[1].blocks[0]",
+      "value": {
+       "type": "text",
+       "text": "You can repair the metric after training, or make the decoder honest during training. Couéraud et al. lay out the menu. A global isometry penalty asks all pairwise distances to match; it is too strong, because it forbids legitimate local variation everywhere at once. A local isometry penalty asks $\\|J^{\\top}J-I\\|_F$ to vanish, preserving distances only within neighborhoods. But that expression is not coordinate-invariant: relabel the latent coordinates and the penalty changes value while the geometry stays the same. The invariant objects are the eigenvalues $\\lambda_i(z)$ of the ratio matrix $R(z)=J^{\\top}J\\,G^{-1}$, which compare the decoder's stretch against a reference metric $G$ on the latent space, because eigenvalues survive a change of basis. Local isometry is the demand that every $\\lambda_i(z)=1$.\n\nThe conformal relaxation drops the \"1\" and keeps the equality. A map is *conformal* if it rescales all directions equally at each point, $\\Dec^{\\star}h=c\\,g$: it preserves angles, and distances only up to a local factor. The nonlinear conformal regularizer of Couéraud et al. forces the eigenvalues to be equal to each other at each $z$ while letting their common value roam freely. With a quadratic penalty and the mean as the symmetric function, it becomes\n\n$$\\widetilde{\\mathcal{L}}_{\\mathsf{conf}}(\\Dec)=\\frac{m}{2}\\,\\Exp_{z\\sim\\nu}\\!\\left[\\frac{\\Tr R^{2}(z)}{(\\Tr R(z))^{2}}\\right]-\\frac12,$$\n\nwhich is nonnegative and zero exactly when all eigenvalues coincide at every point, i.e. when the decoder is conformal with factor $c(z)=\\tfrac1m\\Tr R(z)$. Two decoders that differ only by their conformal factor receive the same loss, which shrinks the search space instead of picking a favored scale. Be careful reading the factor: $c(z)$ multiplies squared lengths, since it is the common eigenvalue of $J^{\\top}J$ and a common eigenvalue is the *square* of the stretch. Lengths and local geodesic distances in data space therefore scale by $\\sqrt{c(z)}$ — a unit latent step moves the decoded point $\\sqrt{c(z)}$ far, consistent with the $\\sqrt{\\lambda}$ rule from the last section — and volumes scale by $c(z)^{m/2}$, which equals $c(z)$ itself only in two dimensions."
+      }
+     },
+     {
+      "where": "sections[1].blocks[1]",
+      "value": {
+       "type": "check",
+       "kind": "concept",
+       "prompt": "Compared with the local-isometry regularizer (every eigenvalue of $J^{\\top}JG^{-1}$ pinned to 1), what does the nonlinear conformal regularizer forbid, and what does it allow?",
+       "choices": [
+        "It forbids direction-dependent stretch at a point and lets the overall scale vary with $z$.",
+        "It forbids all stretching, and allows only rotations of the latent coordinates.",
+        "It forbids the stretch from varying across the latent space, and allows anisotropy at each point.",
+        "It forbids curvature of the learned manifold, and allows stretching."
+       ],
+       "answer": 0,
+       "feedbackByChoice": [
+        "Correct. Equal eigenvalues mean isotropic stretch; their common value is free to depend on $z$. That is exactly $\\Dec^{\\star}h=c\\,g$ with $c$ a field.",
+        "That is local isometry, the stronger demand the conformal regularizer deliberately relaxes.",
+        "This inverts the construction: the space-varying scale is what is allowed, and anisotropy is what is forbidden.",
+        "Curvature is not penalized directly. Once the metric is $c$ times flat, curvature is $-\\frac1c\\Delta\\log c$, produced by variation of $c$, not excluded by the regularizer."
+       ],
+       "misconception": "Conformal means the same thing as isometry up to one global constant."
+      }
+     },
+     {
+      "where": "sections[1].blocks[3]",
+      "value": {
+       "type": "code",
+       "language": "python",
+       "source": "import torch\nfrom torch.func import jvp, vjp\n\ndef metric_terms(dec, z, n_probe=8):\n    \"\"\"Estimate Tr R and Tr R^2 at code z, with R = J(z)^T J(z).\"\"\"\n    tr_R, tr_R2 = 0.0, 0.0\n    for _ in range(n_probe):\n        v = torch.randint(0, 2, z.shape, device=z.device,\n                          dtype=z.dtype) * 2 - 1          # Rademacher\n        _, Jv = jvp(dec, (z,), (v,))        # J v    (forward product)\n        _, vjp_fn = vjp(dec, z)             # backward product ready\n        (JtJv,) = vjp_fn(Jv)                # J^T (J v)\n        tr_R = tr_R + torch.dot(v, JtJv)\n        tr_R2 = tr_R2 + torch.dot(JtJv, JtJv)\n    return tr_R / n_probe, tr_R2 / n_probe  # feed into the conformal loss",
+       "explain": [
+        "Only Jacobian–vector products are ever formed; the matrix $J^{\\top}J$ is never materialized.",
+        "`torch.func.vjp(dec, z)` returns the output and a function; the cotangent $Jv$ is passed to that function to get $J^{\\top}(Jv)$.",
+        "$\\Exp[v^{\\top}J^{\\top}Jv]$ is unbiased for $\\Tr R$; $\\Exp[\\|J^{\\top}Jv\\|^{2}]$ estimates $\\Tr R^{2}$.",
+        "The two traces plug directly into the conformal regularizer and give the conformal factor $c=\\Tr R/m$."
+       ],
+       "note": "Mirrors the implementation of Couéraud et al. (2025); assumes a deterministic, differentiable decoder and enough probes to tame Monte-Carlo variance."
+      }
+     },
+     {
+      "where": "sections[2].blocks[0]",
+      "value": {
+       "type": "text",
+       "text": "A VAE decoder is not a map but a conditional distribution $p_\\theta(\\hat{x}\\mid z)$; in scVI it emits the parameters of a per-gene count distribution. When decoding is stochastic there is no single Jacobian, and the natural move is to average the pullback metric over the decoder's randomness — but only where that average is well defined. If the decoder can be written as a differentiable random sample map $f(z,\\epsilon)$, with the seed $\\epsilon$ drawn independently of $z$ (a reparameterization), then\n\n$$G(z)=\\Exp_{\\epsilon}\\Big[J_{f}(z,\\epsilon)^{\\top}J_{f}(z,\\epsilon)\\Big]$$\n\nis a genuine expected pullback metric: each seed gives its own Jacobian, and the average weights them by the seed distribution. The interpretation carries over: $G$ is the expected local stretch, and a geodesic under it avoids latent regions where decoding moves the output a lot on average. What the expectation quietly assumes is that the mean controls the geometry. It does not control the spread. A latent direction can have zero mean stretch and enormous seed-to-seed variance; under the expected metric it looks free, yet decoded cells stepping along it would be irreproducible. If you use the expected metric, report the variance too, or regularize the decoder so the mean is an honest summary.\n\nscVI-style count decoders break the formula at its root: the sampled counts are discrete, so a sampled count is not differentiable with respect to $z$, and there is no sample Jacobian to average. The differentiable object is the map from $z$ to the distribution's parameters. So either pull the metric back through that parameter map — choosing an explicit metric on parameter space, since the pullback needs one — or treat the decoder as a map into a space of distributions and use the machinery of distribution geometry; the Fisher metric, the subject of the next lesson in this unit, is exactly that tool.\n\nA third tension is specific to VAEs. The prior $\\mathcal{N}(0,I)$ and the KL term shape where codes live and at what local scale, so the latent space carries a geometry of its own that has nothing to do with the decoder's stretch. The pullback metric and the prior's geometry can disagree, and nothing in the ELBO reconciles them. Couéraud et al. close by naming exactly this interplay, between pullback geometry and the information geometry of the latent distribution, as the open question."
+      }
+     },
+     {
+      "where": "models.process",
+      "value": "This matters at three points in a single-cell pipeline. First, distances: an scVI-style model's decoder maps each code differentiably to the parameters of a per-gene count distribution. For that parameter map the pullback metric applies directly — provided you choose an explicit metric on parameter space to pull back through — and the result reweights the latent everyone already uses for kNN search, clustering, and differential expression. Averaging the metric over a stochastic readout requires a reparameterized sample map $f(z,\\epsilon)$; discrete count likelihoods admit none, and there the Fisher metric on the distribution parameters is the well-founded substitute. Second, trajectories: interpolating between two cell states should mean a geodesic under the chosen metric, decoded point by point, rather than a straight segment; decoded geodesic points should land in regions of high data density, which you can check with the model's own likelihood or a nearest-neighbor distance to real cells. Third, hierarchy: cell-type taxonomies and differentiation trees are natural Poincaré-disk objects, either by embedding cells directly, as Poincaré maps do from a kNN graph, or by embedding an annotated taxonomy. Curvature fields from conformally regularized decoders offer a fourth, more speculative use: candidate branch-point detectors, since the source notes curvature has drawn interest for RNA-seq data."
+     },
+     {
+      "where": "ideas[0]",
+      "value": {
+       "title": "Conformal scVI",
+       "idea": "Add the nonlinear conformal regularizer to the scVI ELBO, so the decoder's stretch is isotropic but free to vary, and use the learned conformal factor to reweight latent distances for pseudotime and kNN, in the spirit of the local relation $d^{X}_{\\mathsf{geo}}\\approx\\sqrt{c(z)}\\,d^{Z}_{\\mathsf{geo}}$ (the factor multiplies squared lengths, so distances scale by its square root).",
+       "test": "On the Paul et al. hematopoiesis data, compare conformal-factor-weighted and geodesic distances in the scVI latent against raw Euclidean latent distance, by correlation with the known stage ordering and by local/global embedding quality scores. The baseline is the unregularized scVI latent.",
+       "risk": "Hutchinson variance at scRNA batch sizes, and the ELBO-to-regularizer weight balance, could leave either reconstruction or geometry under-trained; the weight may need per-dataset tuning."
+      }
+     },
+     {
+      "where": "glossary[3]",
+      "value": {
+       "term": "Conformal factor",
+       "definition": "The point-dependent scale $c(z)$ of a conformal decoder: the common eigenvalue of $J^{\\top}J$ at $z$. It multiplies squared lengths, so local distances scale by $\\sqrt{c(z)}$ and volumes by $c(z)^{m/2}$ in latent dimension $m$."
+      }
+     },
+     {
+      "where": "quiz[0]",
+      "value": {
+       "kind": "recall",
+       "prompt": "In a model with latent decoder $\\Dec$, why can two latent codes be close in Euclidean distance while their decoded cells lie far apart in data space?",
+       "choices": [
+        "Euclidean latent distance matches data distance only if the decoder is a local isometry, which nothing in training enforces.",
+        "The KL term compresses all codes toward the origin, collapsing distant cells onto nearby codes.",
+        "The decoder's Jacobian is orthogonal at every code by construction of the reconstruction loss.",
+        "Euclidean distance in data space is the wrong metric for high-dimensional count data, so the disagreement is an artifact."
+       ],
+       "answer": 0,
+       "feedbackByChoice": [
+        "Correct. The pullback metric $J^{\\top}J$ can stretch one direction and shrink another, so coordinate proximity and data proximity come apart wherever it departs from the identity.",
+        "The KL term shapes where codes sit, but the mismatch asked about holds even for plain autoencoders with no KL; the cause is unregulated decoder stretch.",
+        "Nothing makes the Jacobian orthogonal; if it were, the decoder would be a local isometry and the phenomenon would vanish.",
+        "The question is about the latent side, and it persists regardless of which data-space metric you prefer."
+       ],
+       "explanation": "The decoder induces the pullback metric; Euclidean latent geometry equals data geometry only under the unenforced assumption $J^{\\top}J\\approx I$."
+      }
+     },
+     {
+      "where": "quiz[3]",
+      "value": {
+       "kind": "recall",
+       "prompt": "After training with the nonlinear conformal regularizer, what does the learned conformal factor field $c(z)$ tell you about the decoder?",
+       "choices": [
+        "At each code the stretch is isotropic; local distances scale by $\\sqrt{c(z)}$, which varies across the space.",
+        "The scalar curvature of the learned manifold at each code.",
+        "The variance of the decoder's output distribution at each code.",
+        "The angular distortion the decoder introduces at each code."
+       ],
+       "answer": 0,
+       "feedbackByChoice": [
+        "Correct. The regularizer zeroes out only eigenvalue dispersion, so the common eigenvalue is free to vary; it multiplies squared lengths, so distances scale by its square root.",
+        "Curvature is a derivative of $c$ ($-\\frac1c\\Delta\\log c$ in 2-D), not $c$ itself.",
+        "The conformal factor is defined for deterministic decoders and says nothing about output variance.",
+        "A conformal map preserves angles by construction, so angular distortion is exactly what it excludes."
+       ],
+       "explanation": "The conformal factor is the point-dependent common eigenvalue of $J^{\\top}J$: an isotropic stretch whose square root scales local distances and whose variation, in two dimensions, sets the scalar curvature."
+      }
+     },
+     {
+      "where": "reviewItems[0]",
+      "value": {
+       "kind": "recall",
+       "difficulty": 2,
+       "prompt": "Why did Arvanitidis et al. (2018) replace the deep decoder when computing the pullback metric, and what property did the replacement need?",
+       "explanation": "Deep-network Jacobians vary wildly at codes between training points, so the estimated metric field is noise and geodesics computed from it chase that noise; the replacement needed an analytically smooth Jacobian (an RBF decoder) so the metric field varies smoothly across the whole latent space.",
+       "answer": "The Jacobian of a deep network varies wildly at codes between the training points, so the estimated metric field is noise and geodesics computed from it chase that noise. The replacement needed an analytically smooth Jacobian (they used an RBF decoder) so that the metric field varies smoothly across the whole latent space.",
+       "id": "ml-117:r1"
+      }
+     },
+     {
+      "where": "reviewItems[1]",
+      "value": {
+       "kind": "apply",
+       "difficulty": 2,
+       "prompt": "A stochastic decoder has a latent direction along which the mean stretch is nearly zero but the variance of the decoded output is very large. How does the expected pullback metric see this direction, and what could go wrong if you plan a geodesic through it?",
+       "explanation": "The expected metric averages the pullback over the decoder's seed, so the direction looks short; a geodesic may route through it even though individual decodings there are irreproducible. The mean hides the spread, so the variance must be checked alongside the expected metric.",
+       "answer": "The expected metric averages $J^{\\top}J$ over the decoder's randomness, so the direction looks short: its expected stretch is near zero. A geodesic may therefore route through it even though individual decodings there are irreproducible, so decoded cells along the path would vary wildly from sample to sample. The mean hides the spread; the variance should be checked alongside the expected metric.",
+       "id": "ml-117:r2"
+      }
+     },
+     {
+      "where": "reviewItems[2]",
+      "value": {
+       "kind": "critique",
+       "difficulty": 3,
+       "prompt": "A colleague claims: \"scVI's latent space is learned from the data, so Euclidean distances between codes are a meaningful measure of cell similarity.\" Critique the claim.",
+       "explanation": "Learning the latent does not make its coordinates metric-preserving: Euclidean distance equals data distance only if the decoder is a local isometry, which neither the ELBO nor reconstruction enforces, and the pullback metric can be strongly anisotropic. Similarity should be computed under the decoder-induced metric, or the decoder regularized so Euclidean distance approximates it.",
+       "answer": "Being learned does not make the latent coordinates metric-preserving. Euclidean distance there equals data-space distance only if the decoder is a local isometry, and neither the ELBO nor the reconstruction loss enforces that; the pullback metric $J^{\\top}J$ can be strongly anisotropic, as condition-number measurements on vanilla autoencoders show. The right statement is that similarity should be computed under the decoder-induced metric, or that the decoder should be regularized so Euclidean latent distance approximates it.",
+       "id": "ml-117:r3"
+      }
+     },
+     {
+      "where": "reviewItems[3]",
+      "value": {
+       "kind": "diagnose",
+       "difficulty": 2,
+       "prompt": "An autoencoder on Swiss roll data reconstructs training points well, but decoded points halfway along straight segments between distant codes fall off the manifold. Which fix addresses the cause, and why?",
+       "choices": [
+        "Compute geodesics under the pullback metric, staying near trained codes.",
+        "Increase the latent dimension, so the straight segment gets shorter.",
+        "Train longer with the same loss, so reconstruction improves everywhere.",
+        "Switch to cosine distance between codes, which fixes decoder stretch."
+       ],
+       "answer": 0,
+       "feedbackByChoice": [
+        "Correct. The failure is that the chord leaves the region where codes live; a geodesic under $J^{\\top}J$ bends toward the data cloud, where the decoder's stretch is honest.",
+        "A higher-dimensional latent can make the chord longer in data space, not shorter; the geometry problem is untouched.",
+        "More training improves the decoder only where the loss can see, which is near training codes; the midpoints stay in unseen territory.",
+        "Changing the coordinate distance does not change what the decoder does along the segment."
+       ],
+       "explanation": "Interpolation should follow the decoder-induced metric, not the coordinate chart's straight lines.",
+       "id": "ml-117:r4"
+      }
+     },
+     {
+      "where": "reviewItems[4]",
+      "value": {
+       "kind": "recall",
+       "difficulty": 1,
+       "prompt": "What scalar curvature does the Swiss roll have, and why?",
+       "choices": [
+        "Zero: the roll is an intrinsically flat plane that is rolled up in 3-D.",
+        "Positive, because the roll curves around in the embedding space.",
+        "Negative, because a rolled surface is tree-like and hyperbolic.",
+        "Undefined, because the manifold is not smooth."
+       ],
+       "answer": 0,
+       "feedbackByChoice": [
+        "Correct. Curvature is intrinsic and coordinate-free; rolling a plane changes its embedding, not its internal geometry, and the conformal-regularized pipeline of Couéraud et al. recovers this zero.",
+        "This confuses extrinsic bending in the embedding space with intrinsic curvature, which the scalar curvature deliberately ignores.",
+        "Nothing about the roll's structure is tree-like, and hyperbolic geometry is irrelevant here.",
+        "The Swiss roll parametrization is smooth, so curvature is well defined."
+       ],
+       "explanation": "Scalar curvature is intrinsic: the rolled plane has the flat metric of the plane it was made from.",
+       "id": "ml-117:r5"
+      }
+     }
+    ]
+   }
+  },
+  "format": {
+   "at": "2026-12-30T10:41:30.541Z",
+   "model": "opencode/glm-5.3",
+   "tokens": 14519,
+   "usage": {
+    "requests": 1,
+    "in": 11283,
+    "out": 3236,
+    "usd": 0,
+    "allowance": 0.0089
+   },
+   "out": {
+    "changes": [
+     {
+      "where": "sections[0].blocks[1]",
+      "value": "To see what a latent step really does, make it small. A nudge $\\delta z$ at code $z$ moves the decoded point by approximately $J_{\\Dec}(z)\\,\\delta z$, where $J_{\\Dec}$ is the $n\\times m$ Jacobian. The squared size of that move defines a quadratic form on latent steps:\n\n$$\\|\\Dec(z+\\delta z)-\\Dec(z)\\|^{2}\\;\\approx\\;\\delta z^{\\top}\\,G(z)\\,\\delta z,\\qquad G(z)=J_{\\Dec}(z)^{\\top}J_{\\Dec}(z).$$\n\n$G(z)$ is the *pullback metric*: the decoder drags the Euclidean metric of data space back onto the latent space. Read it direction by direction: a unit step along an eigenvector of $G$ with eigenvalue $\\lambda$ moves the decoded point a distance $\\sqrt{\\lambda}$. Directions the decoder amplifies are long; directions it collapses are short. Treating the latent space as Euclidean silently assumes $G(z)\\equiv I$, that the decoder is a local isometry. Couéraud et al. track the violation with the condition number of $G$ ($\\kappa_{\\mathsf{pbm}}$, largest over smallest eigenvalue): across their Swiss roll and CelebA experiments, vanilla autoencoders had the most anisotropic pullback metrics, and geometrically regularized decoders the least.\n\nOnce $G$ is on the table, distance stops being a coordinate artifact. The distance between two cell states is the infimum of path length $\\int\\sqrt{\\dot{z}^{\\top}G(z)\\dot{z}}\\,dt$ over curves joining their codes, and the minimizing curve is a *geodesic*. On the Swiss roll, the geodesic between the two endpoints wraps along the spiral while the straight chord cuts through the hole. Arvanitidis et al. (2018) built exactly this for VAE latents: pullback metric, geodesic interpolation, and the observation that geodesics route around the \"holes\" where the posterior puts no mass. Their diagnosis is worth internalizing as a design constraint: the Jacobian of a deep decoder varies wildly between training codes, so the metric field itself is noisy. They replaced the decoder with one whose Jacobian is analytically smooth (an RBF network). The assumption doing the work throughout is decoder smoothness; when it fails, geodesics stop following data geometry and start chasing noise."
+     },
+     {
+      "where": "sections[3].blocks[0]",
+      "value": "There is a case where no pullback metric can save a flat latent space: hierarchy. Differentiation is close to a tree, and the number of cell types within graph distance $r$ of a progenitor grows roughly exponentially in $r$. The volume of a radius-$r$ ball in $d$-dimensional Euclidean space grows only polynomially, so a two-dimensional Euclidean embedding of a complex tree must distort it badly; hyperbolic space has exponentially growing volume and holds trees with low distortion in as few as two dimensions. This is the argument with which Klimovskaia et al. (2020) motivate Poincaré maps, building on Nickel and Kiela's hyperbolic embedding work.\n\nTheir embedding space is the Poincaré disk, the unit disk with the hyperbolic distance\n\n$$d(u,v)=\\operatorname{arcosh}\\!\\left(1+\\frac{2\\|u-v\\|^{2}}{(1-\\|u\\|^{2})(1-\\|v\\|^{2})}\\right).$$\n\nThe denominator does the work: points near the boundary are exponentially far apart, while the origin is moderately close to everything. Cells that are near many other cells land near the origin, which suits a root or an early progenitor; leaves land near the boundary. Klimovskaia et al. caution that centrality means small distance to many nodes, which usually, but not always, coincides with the biological root, so the root is chosen and translated to the center when knowledge exists.\n\nThe pipeline needs no labels, and the single embedding then serves every downstream task."
+     },
+     {
+      "where": "quiz[3].choices",
+      "value": [
+       "The isotropic stretch at each code, scaling distances by $\\sqrt{c(z)}$.",
+       "The scalar curvature of the learned manifold at each code.",
+       "The variance of the decoder's output distribution at each code.",
+       "The angular distortion the decoder introduces at each code."
+      ]
+     },
+     {
+      "where": "sources",
+      "value": [
+       {
+        "id": "coueraud2025",
+        "locator": "Pullback metric and decoder parametrization; regularizer taxonomy; nonlinear conformal regularizer, conformal factor, scalar curvature formula and Swiss roll recovery; Hutchinson implementation; condition-number experiments; open questions on VAEs and information geometry",
+        "role": "frontier"
+       },
+       {
+        "id": "arvanitidis2018",
+        "locator": "Pullback metric and geodesic interpolation in VAE latents; noisy deep-decoder Jacobians and the smooth RBF replacement; geodesics routing around posterior holes",
+        "role": "landmark"
+       },
+       {
+        "id": "klimovskaia2020",
+        "locator": "Hyperbolic geometry rationale and volume argument; Poincaré maps pipeline; quality metrics; C. elegans atlas embedding; mouse hematopoiesis case study and root reassignment; sensitivity analysis",
+        "role": "landmark"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  "settled": {
+   "at": "2026-12-30T10:41:37.066Z",
+   "model": "opencode/qwen4-max",
+   "tokens": 6376,
+   "usage": {
+    "requests": 1,
+    "in": 5824,
+    "out": 552,
+    "usd": 0,
+    "allowance": 0.0449
+   },
+   "out": {
+    "comments": [
+     {
+      "n": 0,
+      "settled": true,
+      "why": "Text, quiz[3], idea[0], glossary all now say lengths/distances scale by sqrt(c), volumes c^(m/2); c kept as metric multiplier."
+     },
+     {
+      "n": 1,
+      "settled": true,
+      "why": "Expectation now over seed epsilon of differentiable f(z,epsilon); discrete counts explicitly excluded, parameter-map metric or Fisher offered; models.process matches."
+     },
+     {
+      "n": 2,
+      "settled": true,
+      "why": "Prompt now stipulates unseen codes and asks what can go wrong; choice 0 hedged as risk, choice 1 feedback conditional."
+     },
+     {
+      "n": 3,
+      "settled": true,
+      "why": "Uses _, vjp_fn = vjp(dec, z) then (JtJv,) = vjp_fn(Jv); probes built with z.device and z.dtype."
+     }
+    ]
+   }
   }
  },
  "attempts": {
   "sources": 1,
   "draft": 1,
   "review": 1,
-  "revise": 1
+  "revise": 1,
+  "format": 1,
+  "settled": 1
  },
- "status": "new",
+ "status": "published",
  "usage": {
-  "requests": 6,
-  "in": 52479,
-  "out": 48500,
+  "requests": 9,
+  "in": 81187,
+  "out": 58680,
   "usd": 0,
-  "allowance": 0.0504
- }
+  "allowance": 0.1175
+ },
+ "problems": [],
+ "published": "2026-12-30"
 }
