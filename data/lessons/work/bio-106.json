@@ -22,18 +22,393 @@
     ],
     "gaps": "Integrated analysis of VDJ and lineage barcodes with RNA at a conceptual/tutorial level is only partially covered; multimodal computational integration methods (e.g., weighted nearest neighbors) are only touched on in the chosen works."
    }
+  },
+  "draft": {
+   "at": "2026-12-30T10:22:56.160Z",
+   "model": "opencode/glm-5.3",
+   "tokens": 39114,
+   "usage": {
+    "requests": 2,
+    "in": 55614,
+    "out": 27569,
+    "usd": 0,
+    "allowance": 0.05
+   },
+   "out": {
+    "question": "How does CITE-seq turn protein abundance into sequence counts, and where do background, isotype effects, and extra modalities change what a model must assume?",
+    "hook": "In droplet-based single-cell RNA-seq, droplets with almost no RNA are thrown away as empty. When Yin et al. (2024) examined the antibody-derived tag counts in those discarded droplets from blood samples, many were not empty at all: they carried strong CD16 and other myeloid surface proteins and looked like neutrophils, cells too poor in RNA to pass the RNA-based cell-calling filter. Worse, a second class of droplets, which they named 'spongelets', carried medium levels of many antibodies in patterns matching the background noise inside real cells. The protein channel of a CITE-seq run sees cells and noise that the RNA channel does not, and vice versa. Building models for this data means understanding exactly what each channel measures and where each one lies.",
+    "sections": [
+     {
+      "heading": "Protein made countable by DNA",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "An antibody is a protein that binds one small surface shape, an epitope, with high specificity. Immunologists have spent decades raising antibodies against cell-surface proteins, so a large catalogue exists. Flow cytometry reads such antibodies by attaching a fluorescent dye, but spectral overlap limits how many colors, and therefore how many proteins, can be measured at once. CITE-seq replaces the dye with a single-stranded DNA oligonucleotide: the antibody-oligo conjugate, or antibody-derived tag (ADT).\n\nThe oligo has three parts. A capture tail, typically a polyA stretch, lets the tag be grabbed by the same poly-dT oligos on the bead or in the droplet that capture mRNA. An antibody barcode, unique to each antibody, says which protein was bound. A PCR handle lets the tag be amplified into its own library, separated from the mRNA library by size. After partitioning, the tag inherits the cell barcode and a unique molecular index (UMI) exactly as an RNA molecule would, so protein abundance becomes UMI-counted sequence. The plex limit is no longer optical: it is the number of qualified antibodies and the sequencing read budget.\n\nTo see what the count means, model binding. An antibody with free concentration $c$ and dissociation constant $K_d$ occupies a fraction $\\theta = c/(c + K_d)$ of its epitopes. At saturation ($c \\gg K_d$), essentially every copy of the protein carries one tag, and the UMI count is proportional to the number of protein copies on that cell. Below saturation, the count becomes proportional to $c$ times the protein abundance, so the measured value mixes biology with reagent concentration. Since concentration drifts between batches, unsaturated staining leaks technical noise directly into the signal. This is why every ADT must be titrated: the working concentration is the lowest one that still saturates, keeping counts interpretable while limiting background."
+       },
+       {
+        "type": "check",
+        "kind": "predict",
+        "prompt": "A panel includes a protein expressed at very high copy number that is eating a large share of the ADT reads. Why not simply stain that target with a lower antibody concentration to save reads?",
+        "choices": [
+         "Because lower concentration shifts the measurement into the unsaturated regime, so counts reflect reagent concentration as well as abundance",
+         "Because lower concentration raises the dissociation constant and changes which epitope is recognized",
+         "Because low-concentration antibodies lose their oligo barcodes during PCR",
+         "Because high-expressing cells would then appear negative for that protein"
+        ],
+        "answer": 0,
+        "feedbackByChoice": [
+         "Correct. Below saturation the occupied fraction is roughly $c/K_d$, so titration error and batch drift contaminate the signal; accuracy requires the saturated regime.",
+         "The antibody's affinity for its epitope is fixed by its sequence; changing concentration changes occupancy, not affinity or specificity.",
+         "The barcode is part of the covalently attached oligo; concentration does not affect it.",
+         "Even well below saturation, high-expressing cells still bind more antibody than low-expressing ones; the counts become noisy and concentration-dependent, not zero."
+        ],
+        "misconception": "Treating ADT counts as if they were linear in antibody concentration, when interpretability depends on saturation."
+       },
+       {
+        "type": "text",
+        "text": "Reads are a shared resource. All ADTs in an experiment draw from one allocated read budget, and proteins differ enormously in copy number, so a few high-density antigens consume a disproportionate share, starving low expressers of reads. Song et al. (2025) describe a fix that keeps saturation: mix the labeled antibody for a high expressor with unlabeled antibody of the same specificity at a 1:2 ratio, so the epitopes stay saturated but each carries fewer oligos. In their data this doubled the resolution of low-expression targets and reached the same sequencing depth with 40% of the reads. The lesson for modeling is that ADT counts are compositional: reads allocated to one antibody's background are reads taken from another antibody's signal, and the total is budget-limited rather than open-ended.\n\nZhang et al. (2024) give a number for how far protein abundance and specificity can stray from naive expectations: the classical hematopoietic stem cell marker `CD90` was about 100-fold higher on stromal cells than on stem cells in their bone marrow data. A marker's reputation in one tissue can be exactly wrong in another."
+       }
+      ]
+     },
+     {
+      "heading": "Where the protein signal gets contaminated",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Not every ADT count reports a protein sitting on the measured cell. The dominant contamination route is ambient oligo: antibodies that failed to wash off, or whose oligos sheared free, float in the suspension, ride into droplets and microwells, and are captured and barcoded like any other polyA molecule. This is the ADT analogue of ambient RNA, with one twist worth internalizing: the ambient object is the naked oligo, not the antibody-protein pair, so its level tracks reagent excess and wash quality rather than anything about the cells in the sample.\n\nA second route runs through the antibodies themselves. Dead cells bind antibodies nonspecifically, so viability gates matter before staining even begins. Myeloid and B cells carry Fc receptors, which grab the constant region of any antibody regardless of its intended target; staining protocols add an Fc-block reagent first to occupy those receptors. And each antibody brings its own level of nonspecific binding, estimated by an isotype control: an antibody of the same class engineered to have no known target, run as an extra channel. Zhang et al. (2024) included nine clone-matched isotypes in their panel precisely to carry this information.\n\nA third route is chemical, and it produces a distinctive artifact: cross-barcode contamination. If antibody A's reagent contains a few percent of antibody B's oligo, then every cell rich in protein A shows spurious counts for protein B. Song et al. (2025) note that because protein dynamic ranges are large, even 5% contamination can produce a large false signal, and recommend sequencing the oligo pools before conjugation to verify purity. In a count matrix this looks like correlated false expression across a whole cell population, which is easy to mistake for biology.\n\nThe distribution of a contaminated ADT across cells is usually bimodal or multimodal: a low background peak plus one or more signal peaks. Several decontamination tools identify the background peak statistically. Spike-in cells from another species offer a direct measurement of contamination, but they add experimental complexity and assume the contamination rate in the spike-in matches the cells of interest, which Song et al. flag as an assumption rather than a fact."
+       },
+       {
+        "type": "check",
+        "kind": "concept",
+        "prompt": "A CITE-seq run is processed with a standard pipeline that calls cells using RNA counts only. Which cells are most at risk of being discarded?",
+        "choices": [
+         "Cells that are RNA-poor but carry many surface proteins, such as neutrophils",
+         "Cells that are RNA-rich but have no matched antibody in the panel",
+         "Cells whose surface proteins are all low copy number",
+         "Cells that were hashed for sample multiplexing"
+        ],
+        "answer": 0,
+        "feedbackByChoice": [
+         "Correct. Yin et al. (2024) found droplets called empty by RNA that carried high ADT levels matching neutrophil markers, so RNA-based calling drops protein-visible cells.",
+         "RNA-rich cells pass the RNA-based call regardless of what the panel covers; the ADT channels for them will simply be low or uninformative.",
+         "Low copy number makes the ADT signal weak, but the cell is still called by its RNA content.",
+         "Hashing antibodies add one more oligo channel; they do not change how RNA-based cell calling treats the cell."
+        ],
+        "misconception": "Assuming the RNA channel is a valid gate for all modalities measured in the same run."
+       },
+       {
+        "type": "text",
+        "text": "Yin et al. (2024) went further and dissected the 'empty' droplets themselves in four PBMC datasets. They distinguished four droplet types: true cells with high RNA and high ADT; droplets with low RNA and high ADT that matched neutrophil markers and were probably real cells mislabeled as empty; droplets with low ADT matching the ambient distribution; and droplets with medium ADT levels in nonspecific patterns, which they named spongelets. Crucially, the ADT profiles of spongelets correlated with the background peak inside true cells, so spongelets appear to contribute contamination over and above ambient oligos. The practical consequences are twofold: cell calling should be done separately for RNA and ADT data, and a decontamination model needs at least two contamination sources, ambient and spongelet-like, not one."
+       }
+      ]
+     },
+     {
+      "heading": "Titration at the scale of a whole tissue",
+      "blocks": [
+       {
+        "type": "experiment",
+        "title": "Zhang et al. (2024): a titrated 132-antibody panel for human bone marrow",
+        "source": "zhang2024",
+        "question": "Do antibody concentrations optimized on peripheral blood blood cells transfer to bone marrow progenitors, and can an ADT panel be optimized systematically?",
+        "design": "They stained fresh bone marrow from four donors of African and European ancestry, across three cell fractions (unfractionated nucleated cells, CD34-enriched progenitors, and a stroma-enriched fraction), with 266 antibodies at five serial concentrations from 0.25x to 4x, plus the vendor's PBMC-titrated mix, using hashtag antibodies to encode donor and concentration per cell. Over 315,000 cells were profiled. Transcriptome-only clusters were derived first by reconciling four published bone marrow atlases with unsupervised clustering, then machine learning (decision trees and gradient boosting) ranked each antibody at each concentration by how well it separated the transcriptome-defined clusters after totalVI normalization.",
+        "result": "The PBMC-titrated vendor mix performed poorly on bone marrow; several standard lineage antibodies could not resolve known populations. The optimized 132-antibody panel, each at its own concentration, resolved over 80 cell states, split 16 transcriptome-only clusters into finer protein-defined states, and nominated novel markers: C5L2 and TSPAN33 tracked granulocyte commitment, validated by Infinity Flow, cell morphology and colony assays, and CD133 separated bipotent megakaryocyte-erythroid progenitors from contaminating granulocyte-monocyte progenitors.",
+        "logic": "The design separates two questions that are usually confounded. Clusters are defined by RNA alone, so antibody performance is scored against an independent modality, not against the antibodies' own reputation. The concentration series shows performance is concentration-dependent per antibody and per tissue, which rules out the assumption that titrations transfer across sample types, and the functional validations (colony assays, sorted-cell morphology) show the protein-defined states have biological consequences rather than being staining artifacts."
+       }
+      ]
+     },
+     {
+      "heading": "The other measurements riding along",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Cell hashing exploits the same chemistry for bookkeeping. Each sample is stained with a distinctive oligo-tagged reagent before samples are pooled and loaded together, so each cell carries a sample label that can be read out in sequencing. Song et al. (2025) describe variants that target a universal surface marker, label nuclear membranes for nuclei, or insert into the plasma membrane. Hashing cuts batch effects by putting all samples in one run, and it exposes multiplets: a droplet holding two cells shows two hashtags. The hashing reagents differ in labelling efficiency, so the choice is itself a modeling parameter.\n\nStaining can also reach inside the cell. Intracellular CITE-seq requires fixation and permeabilization, which degrade RNA, so protocols use very low formaldehyde with mild detergent, or reversible cross-linkers, and add blockers such as dextran sulfate or single-stranded-binding protein to stop the oligos from sticking nonspecifically to the nucleotide-rich interior. The payoff is access to transcription factors, whose mRNAs turn over fast and are hard to catch by scRNA-seq alone, and to phosphorylated proteins, which report signaling state and have no RNA counterpart at all.\n\nTwo further modalities often ride along without extra chemistry. T and B lymphocytes assemble their receptor genes by somatic recombination, so each cell's mature receptor mRNA carries a unique assembled sequence; a 5'-biased RNA capture reads it, and the reconstructed receptor defines the cell's clonotype. This is lineage information extracted from ordinary RNA, and it behaves differently from abundance data: it is a near-discrete label with dropout governed by RNA capture, not a count to be denoised. Lineage barcodes go one step further back, recording ancestry rather than state: heritable marks such as viral integration sites or CRISPR-induced edits shared by descendants, typically read through guide-RNA capture. Hashing, VDJ and barcodes all give identity or relatedness rather than quantity, which changes the generative model you should write down for them: a categorical assignment problem with asymmetric errors, not a Poisson or negative-binomial counting problem."
+       }
+      ]
+     }
+    ],
+    "models": {
+     "process": "Per cell, a CITE-seq run yields several coupled count matrices generated by different mechanisms. mRNA counts come from polyA capture with UMI counting, exactly as in scRNA-seq. ADT counts come from antibodies bound to epitopes, each carrying one oligo; under saturated staining the count is proportional to the antigen copy number, but the pipeline barcodes whatever polyA-carrying oligo lands in the partition, so ambient free oligos, nonspecifically bound antibodies, and cross-contaminating oligos from other reagents all contribute. Within the ADT library the read budget is shared, making the channel compositional: high-density antigens and background both consume reads that low expressers then lack. The ADT and RNA channels have different dynamic ranges, so comparable-looking count matrices are not on comparable scales. Cell calling in most pipelines is RNA-driven, which silently drops RNA-poor, protein-rich cells such as neutrophils. Invisible to the assay: intracellular and post-translationally modified proteins unless the sample is fixed, any protein without a qualified antibody, antibody affinities (so raw ADT counts are not comparable across proteins without calibration), and conformational or occupancy state of the proteins that are measured.",
+     "biases": [
+      {
+       "name": "Saturation or nothing",
+       "why": "Counts are proportional to antigen copy number only when the antibody is at saturating concentration. A model should carry a per-antibody uncertainty or saturation indicator, because under-titrated markers mix reagent concentration into biology and drift across batches."
+      },
+      {
+       "name": "Background is cell-type-dependent",
+       "why": "Nonspecific binding depends on the cell: Fc-bearing myeloid and B cells and dead cells bind more. A single global background scalar per antibody is wrong; contamination should be modeled as a function of cell type, with isotype channels as measured priors."
+      },
+      {
+       "name": "Compositional read allocation",
+       "why": "All ADTs compete for one read budget, so a very high expresser inflates its own share and deflates everyone else's. Joint models should treat the ADT channel as a constrained allocation rather than independent count vectors."
+      },
+      {
+       "name": "RNA and protein report different timescales",
+       "why": "Protein persists after its mRNA decays, transcription-factor mRNAs turn over fast, and splice isoforms like CD45RA versus CD45RO are invisible to a single gene-level RNA count. Protein and RNA are complementary observations of a latent state, not noisy copies of one another."
+      },
+      {
+       "name": "Identity modalities are categorical",
+       "why": "Hashing, VDJ clonotypes and lineage barcodes generate discrete labels with asymmetric error (doublets, dropouts), not abundance counts; they belong in the model as assignment variables, not as additional count channels on the same footing."
+      }
+     ],
+     "tools": [
+      {
+       "name": "totalVI",
+       "how": "A Bayesian model with negative-binomial likelihoods for RNA and ADT that learns a background component per protein, exploiting the multimodal count distribution to separate the background peak from signal in a joint latent space.",
+       "breaks": "It treats background largely as a per-protein property of the count distribution, not as ambient oligos plus cell-type-dependent nonspecific binding plus cross-barcode contamination; it inherits the compositional read-sharing structure only implicitly, and its background estimate can absorb genuinely bimodal biology."
+      },
+      {
+       "name": "dsb and scAR",
+       "how": "They estimate background from empty droplets (dsb uses a per-cell correction anchored on empty-droplet profiles; scAR is an autoencoder trained on counts including empties) and subtract or denoise accordingly.",
+       "breaks": "They treat empty droplets as a single noise source, so they miss the spongelet component Yin et al. (2024) identified, and they fail or become inapplicable when the empty-droplet matrix was not retained. Droplets mislabeled empty because they hold RNA-poor cells corrupt the estimate."
+      },
+      {
+       "name": "DecontPro",
+       "how": "A Bayesian hierarchical model that decomposes ADT contamination into an ambient component and a second source covering spongelets and nonspecific binding, removing the background peak while preserving native markers, and it improved clustering specificity over other tools in the authors' benchmarks.",
+       "breaks": "It addresses the two dominant contamination sources but not oligo cross-barcode contamination from reagent impurity, and it operates on the count matrix after cell calling, so cells lost to RNA-based calling are gone before it runs."
+      },
+      {
+       "name": "Weighted nearest neighbors (WNN / MUON) and CiteFuse",
+       "how": "Integration frameworks that give each cell data-dependent weights across RNA and ADT neighborhoods before clustering and joint embedding, handling the scale mismatch between modalities.",
+       "breaks": "They assume the input matrices are already clean and comparably normalized; dynamic-range mismatch and unremoved background directly distort the neighborhood weights, and they do not model the generative difference between counting and identity modalities."
+      }
+     ],
+     "design": "Write the generative story in the order it happens: reagent concentrations and affinities produce occupancy on each cell; washing leaves an ambient pool; partitioning barcodes whatever oligo arrives, including ambient and cross-contaminating oligos; reads are then allocated from a fixed budget. Concretely: (1) make cell calling bimodal, using ADT totals alongside RNA totals so neutrophil-like cells survive; (2) put a hierarchical prior on nonspecific binding that depends on a latent cell type, informed by isotype channels when present; (3) include two contamination components per antibody, ambient and cell-type-dependent, in the DecontPro spirit rather than one; (4) treat ADT counts as a read-budget-constrained allocation across antibodies, so a denoiser that removes background also returns reads to the compositional budget; (5) carry per-antibody saturation and purity flags as covariates; (6) model hashing, clonotype and barcode channels as categorical variables with explicit doublet and dropout processes, coupled to the same latent cell state as RNA and protein."
+    },
+    "ideas": [
+     {
+      "title": "Bimodal cell calling for CITE-seq",
+      "idea": "A cell-calling model that scores each barcode on RNA and ADT jointly, estimating the droplet occupancy process for each modality so that RNA-poor, protein-rich cells are retained and ambient-only droplets are rejected.",
+      "test": "Re-run calling on PBMC or bone marrow CITE-seq datasets, including the Zhang et al. (2024) bone marrow compendium where granulocytes are under-captured, and compare recovered cells against Infinity Flow or flow-sorted fractions; baseline is standard RNA-based calling plus manual rescue of high-ADT 'empty' droplets.",
+      "risk": "High-ADT empty droplets and spongelets may be hard to separate from genuine cells without additional features such as hashtag multiplicity or RNA-wide profile, so the model may trade false recoveries for false retentions."
+     },
+     {
+      "title": "Isotype-informed hierarchical decontamination",
+      "idea": "Use isotype control channels as direct measurements of cell-type-dependent nonspecific binding, building a decontamination model whose background prior varies with latent cell type and antibody class rather than being a single per-antibody scalar.",
+      "test": "Fit on the Zhang et al. (2024) atlas, which co-measured nine clone-matched isotypes with 132 targeting antibodies, and evaluate on held-out donors by retention of native markers and removal of non-native markers, benchmarked against DecontPro, dsb and totalVI.",
+      "risk": "Isotype binding may not transfer to targeting antibodies of the same class, because nonspecific binding depends on the individual clone's paratope and conjugation, so the prior could be too weak to change the estimates."
+     },
+     {
+      "title": "Cross-technology calibration of ADT counts",
+      "idea": "Learn a per-antibody calibration function mapping CITE-seq ADT count distributions to flow-cytometry intensity, using anchor antibodies measured in both technologies, so that absolute protein abundance and cross-donor comparability can be recovered from sequence counts.",
+      "test": "Train on the co-normalized CITE-seq and Infinity Flow data from matched donors in Zhang et al. (2024), who found only 79 of 132 markers consistent across technologies and donors, and test whether calibrated markers predict held-out donors' flow distributions better than raw or batch-corrected ADT counts.",
+      "risk": "The inconsistency may reflect biology (donor variation in marker distribution) rather than technology bias, in which case calibration would erase real variation instead of removing noise."
+     }
+    ],
+    "glossary": [
+     {
+      "term": "antibody-derived tag (ADT)",
+      "definition": "An antibody conjugated to a DNA oligonucleotide carrying an antibody barcode, a PCR handle and a capture tail, so bound protein is reported as a sequenced, UMI-counted molecule."
+     },
+     {
+      "term": "epitope",
+      "definition": "The small surface shape on a protein that a specific antibody recognizes."
+     },
+     {
+      "term": "isotype control",
+      "definition": "An antibody of the same class as the targeting antibodies but with no known target, used to estimate how much of a signal comes from nonspecific binding."
+     },
+     {
+      "term": "Fc receptor and Fc block",
+      "definition": "A receptor on myeloid and B cells that binds the constant region of any antibody; an Fc-block reagent occupies these receptors before staining to prevent nonspecific antibody capture."
+     },
+     {
+      "term": "ambient contamination",
+      "definition": "Signal in a partition from free reagent molecules floating in the suspension, here mainly unbound or sheared ADT oligos, rather than from the cell's own contents."
+     },
+     {
+      "term": "spongelet",
+      "definition": "A droplet with medium ADT levels in nonspecific patterns, distinct from ambient noise, whose ADT profile correlates with the background peak of real cells (named by Yin et al. 2024)."
+     },
+     {
+      "term": "cell hashing",
+      "definition": "Labelling each sample with a distinctive oligo-tagged reagent before pooling, so that sample identity and multiplets can be read out by sequencing."
+     },
+     {
+      "term": "titration and saturation",
+      "definition": "Choosing the lowest antibody concentration at which essentially all epitopes are occupied; below saturation, counts depend on reagent concentration as well as protein abundance."
+     },
+     {
+      "term": "clonotype",
+      "definition": "The identity of a T or B cell defined by its assembled antigen-receptor sequence, recoverable from 5'-biased single-cell RNA capture."
+     },
+     {
+      "term": "unique molecular index (UMI)",
+      "definition": "A short random sequence attached before amplification that lets multiple reads arising from one original molecule be counted once."
+     }
+    ],
+    "sources": [
+     {
+      "id": "song2025",
+      "locator": "ADT structure and workflow, titration, signal attenuation, panel design, intracellular CITE-seq, hashing, oligo purity, sequencing considerations",
+      "role": "review"
+     },
+     {
+      "id": "han2026",
+      "locator": "Antibody-oligo conjugation chemistry, co-staining, wash protocols, droplet GEM workflow, library construction",
+      "role": "review"
+     },
+     {
+      "id": "yin2024",
+      "locator": "Droplet typology, spongelets, RNA-based cell calling missing ADT-rich cells, DecontPro",
+      "role": "frontier"
+     },
+     {
+      "id": "zhang2024",
+      "locator": "Titration atlas, 132-antibody optimized panel, isotypes, CD90 stromal finding, marker validation via Infinity Flow and colony assays, cross-technology consistency",
+      "role": "frontier"
+     }
+    ],
+    "recap": [
+     "An ADT reports a protein only if the antibody is at saturating concentration; below saturation the count mixes protein abundance with reagent concentration, so titration is a prerequisite for interpretability, not a wet-lab nicety.",
+     "ADT background has at least three distinct mechanisms, ambient free oligos, cell-type-dependent nonspecific binding (including Fc uptake and dead cells), and reagent cross-barcode contamination, plus a droplet-level source, the spongelets; each leaves a different signature in the count matrix.",
+     "RNA-based cell calling drops RNA-poor, protein-rich cells such as neutrophils, so cell identity should be decided jointly across modalities.",
+     "Hashing, VDJ clonotypes and lineage barcodes measure identity or ancestry rather than abundance, and should be modeled as categorical assignments with dropout and doublet processes, not as count channels.",
+     "Antibody performance is tissue- and concentration-dependent: a panel titrated on peripheral blood failed on bone marrow, and a classical stem-cell marker (`CD90`) was about 100-fold higher on stromal cells than on stem cells."
+    ],
+    "quiz": [
+     {
+      "kind": "recall",
+      "prompt": "Why must an ADT be titrated to the lowest saturating concentration rather than used at a convenient fixed concentration?",
+      "choices": [
+       "Only at saturation are counts proportional to antigen copy number, while higher concentrations add background",
+       "Titration changes the dissociation constant until the antibody binds irreversibly",
+       "Saturation is required for the oligo to survive the reverse transcription step",
+       "Fixed concentrations cause the antibody barcodes to be misassigned during sequencing"
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct: below saturation counts scale with reagent concentration, and above the minimum saturating level extra antibody mainly raises ambient background.",
+       "Affinity is a fixed property of the antibody-epitope pair; concentration changes occupancy, not the dissociation constant.",
+       "The oligo is captured and reverse-transcribed regardless of whether the antibody concentration is saturated.",
+       "Barcode assignment depends on the oligo sequence, not on the antibody concentration used in staining."
+      ],
+      "explanation": "Saturation makes the occupied fraction approximately one, so UMI counts track protein copy number; the lowest such concentration minimizes the ambient pool."
+     },
+     {
+      "kind": "recall",
+      "prompt": "What did Yin et al. (2024) find about droplets called empty by RNA-based cell calling in PBMC CITE-seq data?",
+      "choices": [
+       "Some held high ADT levels matching neutrophil markers, and a distinct 'spongelet' class correlated with the background peak of real cells",
+       "They were almost all truly empty, confirming RNA-based calling is safe for CITE-seq",
+       "They contained only ambient oligos with no additional structure worth modeling",
+       "They carried only isotype control signals and no targeting antibody counts"
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct: this showed RNA-based calling loses real cells and that contamination has a droplet-level source beyond ambient oligos.",
+       "The finding was precisely the opposite: droplets with low RNA but high ADT looked like neutrophils.",
+       "The spongelets had medium ADT levels in nonspecific patterns that tracked the background peak inside true cells.",
+       "The analysis concerned the targeting ADTs and their distribution across droplet types."
+      ],
+      "explanation": "The study distinguished four droplet types and concluded that cell calling and decontamination should treat RNA and ADT separately."
+     },
+     {
+      "kind": "apply",
+      "prompt": "A panel stains protein X, abundant at roughly 100,000 copies per positive cell, and protein Y, present at a few hundred copies. Sequencing depth is fixed. What is the most direct consequence for the ADT channel?",
+      "choices": [
+       "Protein X consumes a disproportionate share of the read budget, leaving poor resolution for protein Y",
+       "Protein Y's antibody will automatically bind nonspecifically because protein X is abundant",
+       "Protein X's counts will fall below saturation because the budget is shared",
+       "Protein Y will appear falsely positive in cells expressing protein X"
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct: all ADTs share one read allocation, so high expressers crowd out low expressers; attenuation with unlabeled antibody is one remedy.",
+       "Nonspecific binding depends on the antibody and the cell, not on another protein's abundance.",
+       "Saturation is a property of antibody concentration versus affinity, not of the sequencing read budget.",
+       "False co-expression across proteins characterizes oligo cross-barcode contamination, not read competition."
+      ],
+      "explanation": "Reads are shared across the ADT library, so dynamic range in protein abundance translates into unequal resolution across markers."
+     },
+     {
+      "kind": "transfer",
+      "prompt": "You build a model for a dataset with RNA, surface ADTs and reconstructed T-cell receptor sequences from the same run. How should the clonotype channel enter the model?",
+      "choices": [
+       "As a categorical assignment variable with dropout, coupled to the latent cell state shared with RNA and protein",
+       "As another negative-binomial count channel alongside RNA and ADT counts",
+       "As a batch covariate to be regressed out before integration",
+       "As a continuous abundance feature normalized together with the ADT totals"
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct: clonotypes are discrete identity labels recovered from RNA capture, with dropout governed by capture probability, not abundance to be denoised.",
+       "A clonotype is not a molecule count; its value is an assembled sequence identity shared by related cells.",
+       "Clonotype structure is biology, sharing ancestry across cells; removing it would delete the signal of interest.",
+       "There is no meaningful continuous intensity for a receptor identity, and it is not generated by antibody staining."
+      ],
+      "explanation": "Identity modalities have a categorical generative process and belong in the model as assignment variables, distinct from the counting processes of RNA and protein."
+     }
+    ],
+    "reviewItems": [
+     {
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "Name the three parts of an ADT oligo and say what each does.",
+      "answer": "A capture tail (typically polyA) so the bead or droplet grabs it alongside mRNA; an antibody barcode identifying which antibody, and therefore which protein, was bound; and a PCR handle allowing amplification into a separate, size-selected library.",
+      "explanation": "The design is what makes protein abundance flow through the same cell-barcode and UMI machinery as RNA."
+     },
+     {
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "Why is an Fc-block reagent added before ADT staining of blood samples containing myeloid or B cells?",
+      "choices": [
+       "To occupy Fc receptors so they cannot bind the constant region of the staining antibodies",
+       "To saturate the target epitopes so antibody binding becomes concentration-independent",
+       "To digest ambient oligos left over from the wash steps",
+       "To label each sample with a hashing barcode before pooling"
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct: Fc receptors on myeloid and B cells capture any antibody regardless of specificity, creating cell-type-dependent background.",
+       "Saturation of target epitopes is achieved by antibody concentration, not by an Fc-block.",
+       "Fc-block binds receptors on cells; it does not destroy free oligos.",
+       "Hashing is a separate reagent with its own barcode."
+      ],
+      "explanation": "This is one mechanism making nonspecific binding depend on cell type rather than being a global scalar."
+     },
+     {
+      "kind": "apply",
+      "difficulty": 2,
+      "prompt": "In a count matrix, protein B shows moderate counts in every cell population that is high for protein A, across all donors, even populations where B is not expected. What mechanism best explains this, and what would you check?",
+      "answer": "Cross-barcode contamination: antibody A's reagent contains a few percent of antibody B's oligo, so cells rich in A report spurious B counts. Check the oligo purity of antibody A's reagent by sequencing the oligo pool before conjugation, and check whether the spurious B counts scale with A's counts.",
+      "explanation": "Because protein dynamic ranges are large, even a few percent contamination can produce a substantial false signal, as Song et al. (2025) note."
+     },
+     {
+      "kind": "apply",
+      "difficulty": 2,
+      "prompt": "A collaborator wants to compare absolute surface protein levels across donors using raw ADT counts. Give two reasons this is unsafe.",
+      "answer": "First, ADT counts are antibody-specific: affinity, conjugation efficiency and saturation behavior differ per antibody, so counts are not comparable across proteins or runs without calibration. Second, Zhang et al. (2024) found most markers' distributions varied substantially across donors even after batch correction, with only a subset consistent, so donor-level variation and technical batch are entangled.",
+      "explanation": "Cross-technology and cross-donor calibration of antibody signals is an open problem."
+     },
+     {
+      "kind": "critique",
+      "difficulty": 3,
+      "prompt": "A preprint claims its new denoiser 'removes all background' from ADT data by subtracting the average counts found in empty droplets from every cell. What does this claim overlook?",
+      "answer": "It treats empty droplets as a single noise source, ignoring the spongelet component that correlates with the background peak in real cells, cell-type-dependent nonspecific binding (Fc receptors, dead cells), and oligo cross-barcode contamination. It also relies on the empty-droplet matrix being available and correctly called, which fails when RNA-poor cells such as neutrophils are mislabeled as empty.",
+      "explanation": "Yin et al. (2024) showed at least two contamination sources and mislabeled droplets; a single-source subtraction cannot capture either."
+     },
+     {
+      "kind": "diagnose",
+      "difficulty": 3,
+      "prompt": "A team profiling bone marrow progenitors reuses a 200-antibody cocktail titrated by the vendor on peripheral blood mononuclear cells. Their stem-cell populations cluster poorly by protein. What is the likely cause and the systematic fix?",
+      "answer": "Antibody performance is concentration- and tissue-dependent: Zhang et al. (2024) found a PBMC-titrated mix failed on bone marrow, and even a classical HSC marker (CD90) was about 100-fold higher on stromal cells than on HSCs. The fix is a titration series per antibody in the target tissue, scoring each antibody at each concentration by how well it separates transcriptome-defined clusters, then rebuilding the panel with per-antibody optimal concentrations.",
+      "explanation": "The decisive design is scoring antibodies against RNA-defined clusters, an independent modality, rather than against staining reputation."
+     }
+    ]
+   }
   }
  },
  "attempts": {
   "sources": 1,
-  "draft": 1
+  "draft": 1,
+  "review": 1
  },
  "status": "new",
  "usage": {
-  "requests": 4,
-  "in": 7650,
-  "out": 619,
+  "requests": 6,
+  "in": 63264,
+  "out": 28188,
   "usd": 0,
-  "allowance": 0.0015
+  "allowance": 0.0515
  }
 }
