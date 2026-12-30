@@ -22,18 +22,449 @@
     ],
     "gaps": "No work here covers the amortization gap vs. approximation gap distinction, diagnosing which gap limits a model, expectation propagation, or the bio/single-cell VAE recipe for choosing likelihood, prior, posterior or encoder."
    }
+  },
+  "draft": {
+   "at": "2026-12-30T10:03:20.580Z",
+   "model": "opencode/glm-5.3",
+   "tokens": 56416,
+   "usage": {
+    "requests": 2,
+    "in": 78834,
+    "out": 34802,
+    "usd": 0,
+    "allowance": 0.0656
+   },
+   "out": {
+    "question": "What does variational inference's reverse-KL objective give up, and which of the many possible fixes (richer posteriors, tighter bounds, different divergences, better initialization) actually buys it back?",
+    "hook": "Give a variational posterior a family rich enough to contain the exact answer, and it can still walk away from that answer. Soletskyi, Gabrié and Loureiro reduced this to its cleanest form: approximate a mixture of two Gaussians using a variational family that is itself two-component Gaussian mixtures, with the weights fixed at the true values. The target is inside the family. Gradient descent on the KL still drives both components onto the same mode. In a single-cell model this is not a toy concern: a differentiating cell may sit genuinely between two fates, and the posterior your VAE reports will quietly pick one fate and understate its own uncertainty. This lesson is about why that happens and about which of the standard remedies actually work.",
+    "sections": [
+     {
+      "heading": "The direction of the KL decides which errors cost nothing",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Every mean-field or amortized variational method minimizes one specific divergence. Writing $\\ell(\\theta;x)=\\log p_\\theta(x)$ for the log evidence and $q_\\phi(z|x)$ for the posterior approximation, the ELBO identity is $\\ell(\\theta;x) = \\mathrm{ELBO}(\\theta,\\phi;x) + D_{\\mathrm{KL}}(q_\\phi(z|x)\\,\\|\\,p_\\theta(z|x))$. Maximizing the ELBO minimizes the *exclusive* KL, the one whose expectation runs under $q$.\n\nThat direction is a modeling statement. Split the objective the way Soletskyi et al. (2025) split it: $D_{\\mathrm{KL}}(q\\|p) = \\mathbb{E}_q[\\log q] - \\mathbb{E}_q[\\log p]$. The first term is negative entropy and rewards concentration. The second term is an average of $\\log p$ over where $q$ already puts mass, so wherever $q$ vanishes, the mismatch with $p$ costs nothing. Together they make the objective zero-forcing: an approximation that ignores a whole mode of $p$, or cuts off the tails of $p$, can be optimal. The forward KL $D_{\\mathrm{KL}}(p\\|q)$ inverts the accounting, penalizing $q$ wherever $p$ has mass, and is therefore mass-covering, but it requires samples from the posterior, which is exactly what we cannot draw.\n\nSo the two symptoms you see in practice, missed modes and underestimated variance, are not bugs of your optimizer. They are the optimum of the objective you chose. A mean-field factorization compounds the effect: each factor treats the others' truncations as truth, and the product posterior reports covariances of zero with confidence. When you read uncertainty off a variational posterior, you are reading a property of the divergence direction, not of the biology."
+       }
+      ]
+     },
+     {
+      "heading": "Mode collapse survives a statistically perfect family",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "The usual excuse for mode collapse is that the variational family was too weak. Soletskyi et al. (2025) removed the excuse. Their target is a mixture of two isotropic Gaussians at $\\pm\\mu_\\star$ in $\\mathbb{R}^d$, with separation $R = \\|\\mu_\\star\\|$. Their variational family is a two-component Gaussian mixture with identity covariances, weights fixed at the target's true $w_\\star$, and only the two means trainable. The family contains the target exactly."
+       },
+       {
+        "type": "check",
+        "kind": "predict",
+        "prompt": "The family contains the target, the weights are correct, and the KL is convex in the distribution q. You initialize the two means randomly on the sphere of radius R and run gradient descent. What happens?",
+        "choices": [
+         "Both means find the two target modes: the family contains the answer and the objective is convex.",
+         "For well-separated modes, both means can flow to the same target mode: the objective has stable collapsed fixed points.",
+         "The outcome depends only on whether the weights equal the target's.",
+         "Collapse is impossible once the covariances are also trainable."
+        ],
+        "answer": 1,
+        "feedbackByChoice": [
+         "Convexity is in the distribution q, not in the parameters, and gradient descent follows the parameterized flow, which has other attractors.",
+         "Correct: above a critical separation the flow has a stable fixed point with both means positively correlated, and random initialization can land in its basin.",
+         "The weights are fixed at the correct values in this experiment, and collapse still occurs, so this cannot be the deciding factor.",
+         "Training covariances changes the geometry but Soletskyi et al. found the same phenomenology with richer parameterizations, including flows."
+        ],
+        "misconception": "That statistical well-specification implies optimization finds the truth."
+       },
+       {
+        "type": "text",
+        "text": "Their analysis tracks three correlations, $m_1$ and $m_2$ (each mean's overlap with $\\mu_\\star$) and $s$ (the overlap between the two variational means). The gradient flow in $\\mathbb{R}^{2d}$ reduces exactly to a closed three-dimensional dynamical system, so mode collapse becomes a fixed-point question: collapse has happened if the flow settles at $s^\\star > 0$. Three findings matter for modeling.\n\nFirst, the flow has a stable collapsed fixed point only above a critical separation $R_c$. Below $R_c$, the collapsed points exist but are unstable, so well-mixed targets are safe. Above $R_c$, a new stable fixed point with $s^\\star \\in (0,1)$ appears, and whether you fall into its basin depends on initialization, even at large $d$. Second, when the weights are trained too, a softer failure appears: both means first align with the same target mode, one weight starts shrinking, and the recovery to the true solution takes a time the authors estimate as $O(e^{R^2})$. They call this quasi-mode collapse: not wrong in the limit, but trapped for a duration that is astronomically long at realistic separations. Third, how you enforce the weight constraint is itself a modeling choice: a softmax-style reparameterization of the weights collapses less readily than projecting onto the constraint at each step, an algorithmic bias with no statistical origin.\n\nThe practical reading: mode separation, not expressiveness, decides collapse. And in moderate dimensions ($d \\lesssim R^4$ by their estimate), the cheapest mitigation is honest, restarting from a different random seed, which is exactly what their fixed-weight analysis predicts.",
+        "note": ""
+       },
+       {
+        "type": "experiment",
+        "title": "Critical separation for normalizing-flow posteriors (Soletskyi et al. 2025)",
+        "source": "soletskyi2025",
+        "question": "Does the Gaussian-mixture theory of mode collapse describe real flow-based variational inference?",
+        "design": "The authors fit RealNVP normalizing flows to the same bimodal Gaussian target, in dimensions up to 128, with three base distributions: centered, shifted, and a bimodal base matching the target's shape. For each setting they ran a binary search (tolerance 0.01, ten random seeds) on the mode separation R to find the critical radius R_c below which collapse does not occur.",
+        "result": "Flows collapse above a finite R_c that shrinks as dimension grows, qualitatively matching the mixture model. With the bimodal base distribution, up to d = 128 there were always some seeds that found all modes at every separation tried, at the cost of occasionally needing a restart.",
+        "logic": "The theory's prediction, a critical separation with initialization-dependent outcomes, transfers from the analytically tractable mixture family to flows. This rules out the explanation that collapse comes from the flow's inability to represent the target, and it supports a concrete fix: initialize the base distribution with the multimodal structure you expect, and budget for restarts."
+       }
+      ]
+     },
+     {
+      "heading": "Importance weights buy coverage and spend your encoder's signal",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "A second route to better posteriors keeps the reverse KL but multiplies the samples. Define the weight $w(z) = p_\\theta(x,z)/q_\\phi(z|x)$, so that $\\ell(\\theta;x) = \\log \\mathbb{E}_q[w]$. Estimate the expectation with N samples and apply Jensen:\n\n$$\\ell^{\\mathrm{IWAE}}_N(\\theta,\\phi;x) = \\mathbb{E}_{z_{1:N}}\\left[\\log \\frac{1}{N}\\sum_{j=1}^{N} w(z_j)\\right] \\;\\le\\; \\ell(\\theta;x).$$\n\nThe ELBO is the case N = 1. The bound tightens monotonically in N, and, as Daudel et al. (2022) recount from the analyses of Maddison et al. (2017) and Domke and Sheldon (2018), the gap shrinks at rate $-\\gamma_0^2/(2N)$, where $\\gamma_0^2$ is the variance of the weights normalized by their mean. Since N samples in the log act like a soft maximum, the bound prefers a q that covers all high-weight regions, which pushes against mode seeking. Coverage bought with samples rather than with the divergence direction.\n\nBut the samples are drawn from $q_\\phi$, and the gradient with respect to $\\phi$ is a self-normalized importance-weighted score: $\\sum_j \\tilde w_j\\, \\partial_\\phi \\log w(z_j)$ with $\\tilde w_j = w_j / \\sum_k w_k$. As N grows, these normalized weights concentrate on the single largest w, and Rainforth et al. (2018), as reported in Daudel et al., showed the consequence: the signal-to-noise ratio of the encoder gradient decays like $\\Theta(\\sqrt{M/N})$ in the number of weight draws N, while the generative-parameter gradient improves like $\\Theta(\\sqrt{MN})$. A tighter bound trains the model better and the encoder worse. The bound and the gradient estimator are different objects, and only the first is improved by N."
+       },
+       {
+        "type": "check",
+        "kind": "concept",
+        "prompt": "You raise N from 1 to 50 in an importance-weighted single-cell VAE. The held-out likelihood estimate improves, but the encoder's latent representations degrade. Which mechanism explains both observations at once?",
+        "choices": [
+         "The Monte Carlo estimate of the bound gained precision, while the encoder gradient's signal-to-noise ratio fell like $1/\\sqrt{N}$ because the normalized weights concentrated.",
+         "The bound became biased at large N, so both estimates are unreliable and the comparison is meaningless.",
+         "The encoder overfits because each datum now contributes 50 gradient terms.",
+         "The posterior family became multimodal and the Gaussian encoder cannot track it."
+        ],
+        "answer": 0,
+        "feedbackByChoice": [
+         "Correct: the evaluation of the bound benefits from N, but the phi-gradient is a self-normalized weighted score whose SNR shrinks as the weights concentrate on one dominant sample.",
+         "The IWAE bound is a valid bound for every N, and an unbiased Monte Carlo estimate of it exists; the problem is the gradient, not the bound's validity.",
+         "The estimator still averages to one gradient of the same objective; it is the variance of that gradient, not its scale, that changes.",
+         "The posterior family is unchanged by N; the degradation comes from how the encoder is trained, not from what it could represent."
+        ],
+        "misconception": "That a tighter objective automatically gives better gradients for every parameter."
+       },
+       {
+        "type": "text",
+        "text": "Daudel et al. (2022) then built a bound that trades some tightness back for encoder signal. Their VR-IWAE bound raises each weight to the power $1-\\alpha$ before averaging:\n\n$$\\ell^{(\\alpha)}_N = \\frac{1}{1-\\alpha}\\, \\mathbb{E}_{z_{1:N}} \\log\\left(\\frac{1}{N}\\sum_{j=1}^{N} w(z_j)^{1-\\alpha}\\right), \\qquad \\alpha \\in [0,1).$$\n\nIt interpolates: $\\alpha = 0$ is IWAE, and $\\alpha \\to 1$ recovers the ELBO. The gradient weights become $w_j^{1-\\alpha}/\\sum_k w_k^{1-\\alpha}$, which are strictly less concentrated than the raw weights, and Daudel et al.'s Theorem 1 shows the SNR of both the $\\theta$- and $\\phi$-gradients now grows like $\\Theta(\\sqrt{MN})$: more samples help the encoder too. Their deeper contribution is that the classical Variational Rényi bound of Li and Turner (2016) was optimized with biased gradient estimators for $\\alpha \\notin \\{0,1\\}$, while the VR-IWAE bound yields the same reparameterized updates unbiased, repairing the missing convergence guarantee. A doubly-reparameterized variant (extending Tucker et al. 2019) removes further variance.\n\nThe price is permanent. Their Theorem 3 gives the gap as $\\ell^{(\\alpha)}_N - \\ell = (\\mathcal{L}^{(\\alpha)} - \\ell) - \\gamma_\\alpha^2/(2N) + o(1/N)$. The second term still vanishes at rate $1/N$, but the first, the gap of the exact Rényi bound, does not vanish with N at all and grows as $\\alpha$ increases. So $\\alpha$ is a dial between encoder training signal (large $\\alpha$) and bound tightness (small $\\alpha$), and it must be tuned, not maximized. One structural caveat: summing per-datum VR bounds over a dataset, as one does in amortized inference, is exactly a single global VR bound under a mean-field assumption on the joint posterior, so the independence you impose per cell is inherited by the theory.\n\nThere is also a dimension wall. Daudel et al.'s high-dimensional analyses (their Theorems 4–6) show that when N does not grow at least exponentially with the latent dimension d, the N weights collapse onto one dominant term, an effect they and earlier authors call weight degeneracy, and the IWAE-family bounds become, in their words, of limited interest. For a single-cell model with a 100-dimensional latent, ten importance samples buy almost nothing: the effective sample size of the weights is close to one."
+       },
+       {
+        "type": "table",
+        "illustrative": true,
+        "columns": [
+         "Objective",
+         "Bound vs evidence",
+         "Encoder-gradient SNR",
+         "What it assumes"
+        ],
+        "rows": [
+         [
+          "ELBO (reverse KL)",
+          "Loosest; gap is the exclusive KL",
+          "Theta(sqrt(M)) in batch, independent of N",
+          "Single-sample expectation under q suffices; mode seeking accepted"
+         ],
+         [
+          "IWAE (N weights)",
+          "Gap shrinks like -gamma0^2/(2N)",
+          "Theta(sqrt(M/N)): worsens with N",
+          "Weights have finite variance; N can grow with compute"
+         ],
+         [
+          "VR-IWAE (alpha in (0,1))",
+          "Tighter than ELBO, looser than IWAE; residual gap grows with alpha",
+          "Theta(sqrt(MN)): improves with N",
+          "Weights to a fractional power stay integrable; alpha tuned per problem"
+         ],
+         [
+          "Forward-KL variants (wake-sleep, EP)",
+          "Not a bound on the evidence; different objective",
+          "Mode-covering for the encoder",
+          "Access to samples from the model or to local cavity computations"
+         ]
+        ],
+        "caption": "The four ways out of mean-field reverse KL, and what each one costs. Rates from Daudel et al. (2022); the last row is qualitative."
+       }
+      ]
+     },
+     {
+      "heading": "Warm starts, tempering, and telling the gaps apart",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Before the fixes, the diagnosis. Two distinct quantities limit an amortized model. The *approximation gap* is what your variational family cannot express: even the best $q$ in the family falls short of the posterior. The *amortization gap* is what the shared encoder gives up: the per-datum optimum within the family beats $q_\\phi(\\cdot|x_i)$ for individual inputs. They need opposite repairs, and a single measurement separates them: freeze the generative model, refit the posterior for individual data points by direct optimization, then refit again within a richer family. If per-datum refitting inside the current family gains a lot, the encoder is the bottleneck. If refitting gains little but a mixture or flow family gains a lot, the family is. If neither gains, your likelihood or prior is wrong, and no posterior surgery will help. Evaluation is free of the SNR trap because it needs no $\\phi$-gradient: importance weights with large N at test time tighten your estimate without degrading anything.\n\nChanging the divergence direction is a third option with its own costs. Wake-sleep replaces the encoder's reverse-KL term with a forward KL evaluated on samples from the current model, which is mode-covering for the encoder but computed against a moving, possibly wrong generative model. Expectation propagation instead refits local factors by matching moments against cavity distributions, a sequence of local forward-KL problems; it covers modes well but inherits the local-update pathologies that made the original VR-style objectives hard to trust. Both buy coverage by paying with bias toward the current model rather than toward the data.",
+        "note": ""
+       },
+       {
+        "type": "text",
+        "text": "The two remaining sources attack the optimization, not the objective. Siahkoohi et al. (2021) studied Bayesian inverse problems with expensive forward operators, where the standard per-observation variational objective needs many forward solves, and a fully amortized alternative, a block-triangular conditional normalizing flow trained on (data, model) pairs, needs training pairs that are scarce or slightly wrong. Their move is to use the amortized flow as a warm start rather than an answer: pretrain it on the available low-fidelity pairs, invert it to obtain a low-fidelity posterior, and use that both as the prior and as the weight initialization for per-observation variational inference on the real data. In their two-dimensional Rosenbrock toy, the preconditioned objective reached the same KL divergence in about five epochs where training from scratch took twenty-five, and the gains grew as the pretraining distribution became more mismatched. The lesson generalizes: the amortization gap is closed by fine-tuning on the datum, and the cost of fine-tuning is what a good warm start removes.\n\nQin et al. (2025) attacked mode collapse at its root, the optimization landscape, by tempering. Their insight is that if you raise both the target and the flow's base distribution to the power $1/T$, then the affine part of the optimal transport is unchanged by T: a standard Gaussian base pushed through an affine map can match a Gaussian posterior at any temperature. By conditioning one flow on T and sampling T uniformly during training, they get the mode discovery of annealing without a schedule, because a heavily overparameterized network generalizes across temperatures. In a 20-dimensional five-mode Gaussian-mixture target where standard flow VI and annealing schedules fail, FlowVAT captured the most modes and the best ELBO, and the modes it found at high temperature survived when sampling at T = 1. A second payoff: the temperature-conditioned posterior at T slightly above 1 is a wider, still-normalized proposal, and importance sampling with it gave unbiased evidence estimates where the T = 1 proposal's heavy-tailed weight ratios produced biased ones."
+       },
+       {
+        "type": "check",
+        "kind": "concept",
+        "prompt": "A single-cell VAE looks bad. You refit the posterior per cell by direct optimization within the current Gaussian family: the bound improves substantially for many cells. Adding a flow posterior instead, with the same amortized encoder, improves nothing. What is the bottleneck?",
+        "choices": [
+         "The approximation gap: the family cannot express the posterior, so invest in richer posteriors.",
+         "The amortization gap: the shared encoder is the bottleneck, so invest in the encoder, per-cell fine-tuning, or warm starts.",
+         "The likelihood: since neither intervention helped, the zero-inflated likelihood must be wrong.",
+         "Mode collapse: the posterior is multimodal, so restart with different seeds."
+        ],
+        "answer": 1,
+        "feedbackByChoice": [
+         "If the family were the limit, refitting inside it could not improve the bound; the per-datum optimum in a too-poor family is still the same poor family.",
+         "Correct: the per-datum optimum within the existing family beats the amortized encoder, so the encoder's fit, not its expressiveness, is what fails.",
+         "The likelihood diagnosis is reserved for the case where neither refitting nor a richer family helps; here refitting already helped.",
+         "Seed restarts are worth trying when per-datum refits themselves collapse, but the measurement points at the encoder first."
+        ],
+        "misconception": "Reading a bad posterior as evidence for a richer posterior family when the encoder is the limiting piece."
+       }
+      ]
+     }
+    ],
+    "models": {
+     "process": "Single-cell RNA-seq VAEs of the scVI family meet this lesson at three joints. First, the per-cell posterior over latent state can be genuinely multimodal: a cell in transit between two discrete types has a posterior with mass near both fates, and the reverse-KL encoder is licensed to keep only one, underreporting the uncertainty that is precisely the biology of interest in differentiation and cancer-state transitions. Second, the count likelihoods (zero-inflated negative binomial style) produce importance weights with heavy right tails, so the moment conditions behind the $1/N$ gap rates and the SNR results are the first thing to check, not the last. Third, the encoder is amortized across all cells, and rare or transitional populations are effectively out of distribution for an encoder averaged over the atlas; the amortization gap is likely largest exactly where the model is most needed. The diagnosis protocol applies directly: freeze the generative model, refit posteriors per cell, then refit within a richer family, stratifying the comparison by cell type.",
+     "biases": [
+      {
+       "name": "Unimodality tolerance",
+       "why": "Reverse KL accepts a q that drops entire modes, so any latent quantity with discrete structure (cell fate, cycle phase) risks silent mode dropping. The failure is invisible in the ELBO, which can only go up."
+      },
+      {
+       "name": "Support matching",
+       "why": "Bounds like VR-IWAE assume q and the true posterior share support. A Gaussian encoder with collapsed variance against a posterior concentrated near a boundary violates this quietly, and gradient estimators inherit the mismatch."
+      },
+      {
+       "name": "Finite weight moments",
+       "why": "The $1/N$ gap rate and the SNR analyses need finite moments of the (normalized) importance weights. Zero-inflated count likelihoods make weight tails heavier, so the theorems' conditions, not just their conclusions, need checking on real data."
+      },
+      {
+       "name": "Amortization adequacy",
+       "why": "One encoder for all cells assumes per-datum optima are reachable by a shared map. If rare cell types have systematically different optimal posteriors, the amortization gap is structured, not noise, and global likelihood metrics will average it away."
+      }
+     ],
+     "tools": [
+      {
+       "name": "IWAE-style training and evaluation",
+       "how": "Reuse the same generative model and encoder but average N weights in the log; often used at large N for evaluation only, where no encoder gradient is needed and the bound tightens freely.",
+       "breaks": "In high-dimensional latents the N weights collapse to one dominant term (Daudel et al. 2022), so the effective sample size stays near one and training the encoder with N samples degrades its gradient."
+      },
+      {
+       "name": "Preconditioned / fine-tuned flow posteriors (Siahkoohi et al. 2021)",
+       "how": "Pretrain an amortized conditional flow on related (data, model) pairs, then fine-tune it per observation with the low-fidelity posterior as prior and initialization.",
+       "breaks": "It presumes the pretraining distribution is close enough to warm-start; badly mismatched pretraining transfers initialization, not structure, and per-observation fine-tuning needs likelihood evaluations that expensive forward models make costly."
+      },
+      {
+       "name": "Temperature-conditioned flow posteriors (FlowVAT, Qin et al. 2025)",
+       "how": "Temper base and target together, condition one flow on T, and sample T during training; modes found at high temperature persist at T = 1.",
+       "breaks": "Validated on Gaussian-mixture targets up to 20 dimensions and the Eight Schools model; heavier-tailed or very high-dimensional scientific posteriors are untested, and the tempering makes the T = 1 fit slightly looser by construction."
+      },
+      {
+       "name": "Single-cell VAEs (scVI-family)",
+       "how": "Amortized Gaussian encoder, per-dataset decoder with zero-inflated count likelihoods; uncertainty is read off the per-cell posterior.",
+       "breaks": "All three pathologies can hide here: mode seeking on transitional cells, weight collapse under count likelihoods, and a large amortization gap on rare populations. The per-cell posterior variance reflects the divergence direction as much as the biology."
+      }
+     ],
+     "design": "Design the model around the diagnosis, in this order. (1) Evaluate, do not train, with many importance weights, and record the effective sample size of those weights; ESS near one at your latent dimension means no N-based fix will work and the theory says so. (2) Run per-datum posterior refits on a stratified sample of cells and compare the refit bound to the amortized bound, per cell type; a large gap concentrated on rare types indicts the encoder. (3) Run several seeds and measure the dispersion of embeddings for known transitional cells; dispersion across seeds is the cheap signature of a multimodal posterior landscape, and per Soletskyi et al. it is expected once modes are well separated relative to dimension. (4) Only then change the family (mixture or flow posterior) or the objective (small alpha in a VR-IWAE-style bound, tuned against the encoder's gradient SNR); each of these has a measured cost in bias or signal. (5) If none of the posterior-side changes moves the held-out likelihood, the likelihood or prior is the wrong piece, and that is a different lesson."
+    },
+    "ideas": [
+     {
+      "title": "A stratified atlas of the amortization gap",
+      "idea": "Measure, per cell type and per dataset, how much the amortization gap costs: refit per-cell posteriors inside a trained single-cell VAE's family, warm-started from the amortized encoder, and report the bound gain by cluster frequency. The output is a map telling tool builders where amortization fails, which is a prerequisite for deciding between per-cell fine-tuning and conditional architectures.",
+      "test": "On a mixed-cell atlas with annotated rare populations, compare amortized versus refit bounds, stratified by cluster. If rare clusters show systematically larger gains than common ones, the encoder, not the family, is the bottleneck. Baseline: the same refit procedure on a shuffled-label control to check the gains are not an artifact of refitting itself.",
+      "risk": "Warm-started refits may sit in the amortized solution's basin and understate the gap; running refits from several random inits per cell and taking the best mitigates this but multiplies cost."
+     },
+     {
+      "title": "Temperature-conditioned posteriors for branching trajectories",
+      "idea": "Apply affine-invariant tempering (Qin et al. 2025) to the latent posterior of a single-cell VAE, conditioning the posterior flow on temperature, so that transitional cells whose latents sit between two fates keep mass on both branches instead of collapsing to one.",
+      "test": "On a dataset with an annotated branching event where both fates are labeled, measure the fraction of transitional cells whose posterior mass spans both branches under the tempered flow versus a Gaussian-encoder baseline, plus held-out likelihood. The tempering helps only if the branching posterior behaves like a separated multimodal target rather than a smooth continuum.",
+      "risk": "Distinct biological subpopulations are not modes of one smooth distribution; tempering may smear genuinely discrete states into a spurious continuum. Also, the evidence-stabilization results of Qin et al. were shown only up to 20-dimensional targets, far below typical single-cell latent sizes."
+     },
+     {
+      "title": "ESS-aware alpha tuning for zero-inflated likelihoods",
+      "idea": "Because alpha in the VR-IWAE bound controls how concentrated the N gradient weights are, tune alpha per dataset against two measured quantities: the effective sample size of the weights and the empirical SNR of the encoder gradient, with the theory of Daudel et al. (2022) predicting the shape of both curves.",
+      "test": "Train the same generative model across a grid of alpha and N on a count-likelihood single-cell dataset, measuring encoder-SNR proxies (gradient norm variance across minibatches) and weight ESS. The theory predicts SNR rising with N only for alpha above zero, and a residual bound gap growing with alpha; both curves should be visible or the theory's moment assumptions are failing.",
+      "risk": "The high-dimensional analyses of Daudel et al. say the whole family of bounds is of limited interest when N cannot grow with the latent dimension, so at typical latent sizes the alpha dial may simply move noise around rather than buy signal."
+     }
+    ],
+    "glossary": [
+     {
+      "term": "Exclusive (reverse) KL",
+      "definition": "The divergence $D_{\\mathrm{KL}}(q\\|p)$ whose expectation runs under the approximation q. It ignores mismatch wherever q has no mass, so minimizing it is mode seeking and underestimates posterior variance."
+     },
+     {
+      "term": "Mode collapse",
+      "definition": "When a variational approximation concentrates on a subset of the target's modes during training even though the family could represent them all. It is a property of the optimization, not of expressiveness."
+     },
+     {
+      "term": "Mean alignment",
+      "definition": "A mode-collapse mechanism in mixture posteriors where two components' means both flow to the same target mode. It produces stable collapsed fixed points once target modes are separated beyond a critical radius."
+     },
+     {
+      "term": "Vanishing weights",
+      "definition": "A mode-collapse mechanism where one mixture component's weight shrinks toward zero after another component aligns with a mode. Its transient form, quasi-mode collapse, can last a time of order $e^{R^2}$ in the mode separation R."
+     },
+     {
+      "term": "Importance-weighted bound",
+      "definition": "A lower bound on the log evidence formed by averaging N importance weights $w(z)=p_\\theta(x,z)/q_\\phi(z|x)$ inside a log. It includes the ELBO as the N = 1 case and tightens like $1/N$."
+     },
+     {
+      "term": "Signal-to-noise ratio (SNR) of a gradient estimator",
+      "definition": "The ratio of an estimator's mean to its standard deviation. For the IWAE encoder gradient it decays like $\\sqrt{M/N}$, so drawing more weights tightens the bound but starves the encoder's update."
+     },
+     {
+      "term": "Weight collapse",
+      "definition": "In high-dimensional latent spaces, the N importance weights concentrate on one dominant term unless N grows at least exponentially with dimension, making IWAE-family bounds nearly as loose as the ELBO in practice."
+     },
+     {
+      "term": "Amortization gap",
+      "definition": "The loss incurred by using one encoder shared across all data instead of the per-datum optimum within the same variational family. It is measured by refitting the posterior on individual data points."
+     },
+     {
+      "term": "Approximation gap",
+      "definition": "The loss the variational family itself imposes: the shortfall between the best in-family posterior and the true posterior. It is reduced by richer families, not by better optimization of the encoder."
+     },
+     {
+      "term": "Affine-invariant tempering",
+      "definition": "Raising both a flow's base distribution and the target to the power $1/T$, so that the affine part of the optimal transport is the same at every temperature. It lets one temperature-conditioned flow discover modes at high T and keep them at T = 1."
+     }
+    ],
+    "sources": [
+     {
+      "id": "daudel2022",
+      "locator": "VR-IWAE bound, SNR theorem, 1/N gap analysis, high-dimensional weight collapse",
+      "role": "frontier"
+     },
+     {
+      "id": "soletskyi2025",
+      "locator": "Mode-collapse mechanisms, critical separation, flow experiments on R_c",
+      "role": "frontier"
+     },
+     {
+      "id": "qin2025",
+      "locator": "FlowVAT affine-invariant tempering, temperature-conditioned flows, evidence by importance sampling",
+      "role": "frontier"
+     },
+     {
+      "id": "siahkoohi2021",
+      "locator": "Preconditioned flow posteriors, amortization versus per-observation fine-tuning",
+      "role": "landmark"
+     }
+    ],
+    "recap": [
+     "Minimizing the exclusive KL is a modeling commitment: mismatch costs nothing wherever q has no mass, so mode seeking and variance underestimation are the objective's optimum, not optimizer failures.",
+     "Mode collapse persists in statistically perfect families once target modes are separated beyond a critical radius, and in moderate dimensions a fresh random seed is a principled, theory-backed mitigation.",
+     "Importance-weighted bounds tighten like $1/N$ but their encoder gradients carry self-normalized weights whose SNR decays like $\\sqrt{M/N}$, so a tighter bound can train a worse encoder.",
+     "The VR-IWAE bound with $\\alpha \\in (0,1)$ restores encoder SNR growth in N at the cost of a permanent residual gap that grows with $\\alpha$, and in high-dimensional latents weight collapse limits the whole bound family.",
+     "Diagnose before repairing: per-datum refits inside the current family measure the amortization gap, refits in a richer family measure the approximation gap, and if neither helps the likelihood or prior is the wrong piece."
+    ],
+    "quiz": [
+     {
+      "kind": "recall",
+      "prompt": "Why does minimizing $D_{\\mathrm{KL}}(q\\|p)$ systematically underestimate posterior variance?",
+      "choices": [
+       "The entropy term rewards concentration and the cross-entropy term is blind wherever q has no mass, so truncated, over-concentrated q are not penalized.",
+       "Monte Carlo estimates of the ELBO have a downward bias that shrinks the reported variance.",
+       "The KL is symmetric, so variance errors cancel only in expectation over many local optima.",
+       "Variational families cannot represent covariance, so variance is forced to zero by construction."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct: both terms of $\\mathbb{E}_q[\\log q] - \\mathbb{E}_q[\\log p]$ push toward mass that q already has.",
+       "The ELBO's Monte Carlo estimate is unbiased for the bound; the truncation is a property of the bound's optimum itself.",
+       "The KL is not symmetric, and symmetry would not explain variance underestimation in any case.",
+       "Full-covariance Gaussians and flows are valid variational families and still show the same truncation."
+      ],
+      "explanation": "The reverse KL averages only over q's support, so dropping tails and modes of p is free, and the entropy term actively rewards it."
+     },
+     {
+      "kind": "apply",
+      "prompt": "A model's held-out bound is poor. Refitting the posterior per datum within the current family improves it substantially; swapping in a richer flow posterior with the same amortized encoder improves nothing. What should you change first?",
+      "choices": [
+       "The variational family, since the flow is clearly underparameterized.",
+       "The encoder or the amortization scheme, since the per-datum optimum within the existing family already beats the shared encoder.",
+       "The likelihood, since neither intervention produced a full recovery.",
+       "The number of importance samples N, since tightness is the limiting factor."
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "If the family were the limit, per-datum refitting inside it could not have improved the bound.",
+       "Correct: the measured amortization gap, not the approximation gap, is the bottleneck.",
+       "The likelihood diagnosis applies when neither refitting nor a richer family helps; here refitting helped.",
+       "More samples tighten the bound's evaluation but, by the SNR result, can degrade the very encoder you need to fix."
+      ],
+      "explanation": "A large gain from per-datum refit within the same family is the operational definition of a large amortization gap."
+     },
+     {
+      "kind": "transfer",
+      "prompt": "A colleague proposes fixing mode collapse in a single-cell VAE with a 50-dimensional latent by computing the IWAE bound with N = 1000 weight samples per cell. What does the theory of Daudel et al. (2022) say?",
+      "choices": [
+       "It should work: the gap shrinks like 1/N, so N = 1000 removes the collapse entirely.",
+       "It will likely disappoint: unless N grows at least exponentially with latent dimension, the weights collapse onto one dominant term, so the bound stays nearly as loose as the ELBO, and the encoder gradient's SNR also worsens with N.",
+       "It cannot work because IWAE is a biased estimator of the evidence at any N.",
+       "It works only if the posterior is Gaussian, which the central limit theorem guarantees at d = 50."
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "The 1/N rate holds for fixed dimension with strong moment conditions; it does not survive N growing too slowly relative to d.",
+       "Correct: weight collapse makes the effective sample size near one at high dimension, and the encoder's training signal degrades with N in any case.",
+       "The IWAE bound is a valid lower bound with an unbiased Monte Carlo estimate; bias is not the issue.",
+       "No such guarantee exists, and the theory's failure mode for this proposal is weight collapse, not non-Gaussianity."
+      ],
+      "explanation": "The high-dimensional analyses show IWAE-family bounds need N exponential in d, and the SNR result independently penalizes large N for the encoder."
+     },
+     {
+      "kind": "recall",
+      "prompt": "What does setting $\\alpha \\in (0,1)$ in the VR-IWAE bound buy, and what does it cost?",
+      "choices": [
+       "It buys a bound tighter than IWAE and costs nothing, since the gradient estimator is unbiased.",
+       "It buys encoder-gradient SNR that grows like $\\sqrt{MN}$ with the number of weights, at the cost of a permanent residual gap that grows with alpha and does not vanish with N.",
+       "It buys unbiasedness that IWAE lacks, at the cost of a biased bound for alpha above zero.",
+       "It buys mode covering in the encoder and costs a factor of N in computation per gradient step."
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "The VR-IWAE bound is looser than IWAE for alpha above zero; it is the ELBO that it tightens.",
+       "Correct: fractional powers de-concentrate the gradient weights, and the price is the residual term from the exact Renyi bound.",
+       "IWAE already gives unbiased reparameterized gradients; unbiasedness is not the trade here.",
+       "Computation is comparable to IWAE at the same N, and the mode-covering claim belongs to forward-KL methods."
+      ],
+      "explanation": "Alpha interpolates between IWAE (alpha = 0, tightest) and ELBO (alpha near 1), trading bound tightness for encoder training signal."
+     }
+    ],
+    "reviewItems": [
+     {
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "Name the two mechanisms Soletskyi et al. (2025) identified as driving mode collapse in Gaussian-mixture variational inference, and the regime in which each becomes dangerous.",
+      "answer": "Mean alignment, where two components' means flow to the same target mode, which gains a stable fixed point only above a critical mode separation; and vanishing weights, where one component's weight shrinks after another aligns, producing transient (quasi) collapse whose recovery time grows like $e^{R^2}$ in the separation."
+     },
+     {
+      "kind": "apply",
+      "difficulty": 2,
+      "prompt": "You suspect your flow posterior is collapsing to one mode. What is the cheapest principled diagnostic before changing any architecture, and what result would point you to it?",
+      "choices": [
+       "Compare train and test ELBO; overfitting indicates collapse.",
+       "Retrain from several random seeds and check whether the resulting posteriors or embeddings differ substantially; mode-dependent basins make seed dispersion the signature of a multimodal landscape.",
+       "Increase the flow depth; if collapse persists, it was not expressiveness.",
+       "Compute the exact posterior by MCMC and compare."
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "Overfitting is about generalization across data, not about which posterior basin the optimizer fell into.",
+       "Correct: the theory predicts initialization-dependent basins above a critical separation, so seed-to-seed dispersion is the expected tell.",
+       "A capacity increase changes the experiment; the point of the diagnostic is to test optimization, not expressiveness.",
+       "Exact posteriors are unavailable for the real models where this question arises; the seed test needs nothing intractable."
+      ]
+     },
+     {
+      "kind": "transfer",
+      "difficulty": 2,
+      "prompt": "In one or two sentences each: how do wake-sleep and expectation propagation change the direction of the KL that mean-field variational inference minimizes, and what does each pay for that change?",
+      "answer": "Wake-sleep trains the encoder against samples from the current generative model, replacing the encoder's reverse KL with a mode-covering forward KL, and pays with staleness and bias toward the current, possibly wrong model rather than the data. Expectation propagation refits local factors by moment matching against cavity distributions, a sequence of local forward-KL problems, and pays with the cost and pathologies of iterative local updates, since each site's fit depends on all the others."
+     },
+     {
+      "kind": "critique",
+      "difficulty": 3,
+      "prompt": "A paper claims: 'Our 20-layer normalizing-flow posterior eliminates mode collapse, because the flow can exactly represent the multimodal true posterior.' What is wrong with this argument?",
+      "answer": "Representational capacity is not the causal factor: Soletskyi et al. showed collapse occurs even when the family contains the target exactly, driven by stable collapsed fixed points of the gradient flow above a critical mode separation, and their flow experiments reproduced the same phenomenology. The claim would need evidence about the optimization, for example seed-replication counts or found-mode counts at varying separations, not a statement about what the family could represent."
+     },
+     {
+      "kind": "diagnose",
+      "difficulty": 3,
+      "prompt": "A single-cell VAE's per-cell posterior variances shrink as you add decoder capacity, and transitional cells cluster tightly on one of two fates in the latent space. Neither per-datum refits nor a richer posterior family changes the held-out likelihood much. What is your leading diagnosis and next step?",
+      "answer": "The posterior-side interventions are exhausted: refitting and richer families point away from the encoder and the variational family, so the likelihood or prior is the wrong piece. The variance shrinkage is then a symptom of a misspecified generative model (for example a zero-inflation or dispersion structure that lets the decoder explain transitional cells with tighter latents), and the next step is a likelihood-level check, such as held-out count diagnostics per gene and posterior-predictive checks stratified by cell type, before touching the posterior again."
+     },
+     {
+      "kind": "apply",
+      "difficulty": 2,
+      "prompt": "Why can you safely use N = 500 importance weights to evaluate a trained model's evidence, while using the same N = 500 to train the encoder is a bad idea?",
+      "answer": "Evaluation only averages the weights inside a log, where larger N monotonically tightens the bound with no gradient consequences. Training differentiates through the self-normalized weights, and the encoder gradient's signal-to-noise ratio decays like $\\sqrt{M/N}$ because the weights concentrate on one dominant sample, so the same N that helps evaluation starves the encoder's update."
+     }
+    ]
+   }
   }
  },
  "attempts": {
   "sources": 1,
-  "draft": 1
+  "draft": 1,
+  "review": 1
  },
  "status": "new",
  "usage": {
-  "requests": 4,
-  "in": 9252,
-  "out": 788,
+  "requests": 6,
+  "in": 88086,
+  "out": 35590,
   "usd": 0,
-  "allowance": 0.0018
+  "allowance": 0.0674
  }
 }
