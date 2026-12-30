@@ -1,0 +1,878 @@
+{
+ "id": "bio-099",
+ "spec": "c40a94b65c41",
+ "stages": {
+  "sources": {
+   "at": "2026-12-30T07:45:12.294Z",
+   "model": "opencode/glm-5.3-flash",
+   "tokens": null,
+   "usage": {
+    "requests": 4,
+    "in": 10505,
+    "out": 474,
+    "usd": 0,
+    "allowance": 0.0018
+   },
+   "out": {
+    "ids": [
+     "chen2019",
+     "jovic2022",
+     "wang2021",
+     "bakken2018"
+    ],
+    "gaps": "Combinatorial indexing is only lightly touched (none is dedicated to it); detailed cell-barcode/UMI chemistry mechanics are best left to the computational neighbours."
+   }
+  },
+  "draft": {
+   "at": "2026-12-30T07:53:29.394Z",
+   "model": "opencode/glm-5.3-flash",
+   "tokens": 57413,
+   "usage": {
+    "requests": 1,
+    "in": 32747,
+    "out": 24666,
+    "usd": 0,
+    "allowance": 0.0172
+   },
+   "out": {
+    "question": "What does each single-cell RNA-seq technology actually measure, and what does it lose on the way to the count matrix?",
+    "hook": "Two laboratories profile the same tumor. The first sorts 135 cells into plates and gives each cell about 1.7 million sequencing reads. The second loads 5,282 cells into droplets and gives each about 20,000 reads, a hundred times fewer. The plate experiment sees roughly 4,000 to 5,700 genes per cell; the droplet experiment sees 1,100 to 2,700. Yet only the droplet experiment can reach enough cells to find the rare malignant subclone. This is the central trade-off of single-cell transcriptomics: depth per cell versus number of cells. Everything about a technology, from its chemistry to its barcodes to its cost, follows from where it sits on that line. This lesson follows the measurement itself: what each method counts, what it loses, and why the losses are not the same.",
+    "sections": [
+     {
+      "heading": "The pipeline every protocol shares",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "A single-cell RNA-seq experiment turns a tissue into a count matrix through the same five steps, whichever technology runs them: isolate single cells, lyse them, reverse-transcribe their RNA into cDNA, amplify the cDNA, and sequence it (Jovic et al. 2022). The difficulty concentrates in the middle steps. A cell holds only a small amount of mRNA, so every molecule that escapes capture is gone for good, and every amplification step multiplies whatever was caught, along with its biases.\n\nThe idea that makes single-cell scale possible is barcoding. Each cell enters its own reaction volume, and every cDNA made in that volume carries the same cell barcode, so once all cells are pooled for sequencing the reads can be sorted back to their cells of origin (Jovic et al. 2022). Technologies differ in how they create these private reaction volumes. Plates and droplets separate cells physically. Combinatorial indexing skips separation and labels cells in place, through successive split-and-pool rounds, so each cell's identity is the combination of barcodes it happens to receive.\n\nBefore any molecule is counted, dissociation already shapes the data. Protease treatment at 37 °C induces stress-response genes in the cells being freed, which distorts their expression profiles and can mislead cell-type identification; dissociating at 4 °C suppresses much of this artifact (Jovic et al. 2022, describing experiments by van den Brink and by Adam and colleagues). Dissociation also kills some cell types preferentially, so the suspension can be a biased sample of the tissue even before a single read is sequenced."
+       },
+       {
+        "type": "diagram",
+        "template": "flow",
+        "data": {
+         "steps": [
+          {
+           "label": "Dissociate tissue",
+           "detail": "Protease frees cells; at 37 °C it induces stress genes, at 4 °C much less, and fragile cell types are lost."
+          },
+          {
+           "label": "Capture and barcode",
+           "detail": "Each cell is isolated in a well or droplet, or barcoded in place; all its molecules get one cell barcode."
+          },
+          {
+           "label": "Reverse transcribe",
+           "detail": "RNA becomes cDNA; a UMI is attached to each individual molecule."
+          },
+          {
+           "label": "Amplify",
+           "detail": "PCR amplifies exponentially, IVT linearly; amplification bias is what UMIs correct for."
+          },
+          {
+           "label": "Sequence",
+           "detail": "Plate cells get millions of reads each, droplet cells tens of thousands."
+          },
+          {
+           "label": "Count UMIs",
+           "detail": "Reads sharing a cell barcode and UMI collapse to one molecule; the count matrix contains sampling zeros."
+          }
+         ]
+        },
+        "caption": "The shared measurement chain. Losses at every stage are what a model of the data must represent.",
+        "alt": "A six-step flow from tissue dissociation through capture, barcoding, reverse transcription, amplification, and sequencing, ending at the UMI count matrix, with the main loss at each step noted."
+       }
+      ]
+     },
+     {
+      "heading": "UMIs and the arithmetic of lost molecules",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Amplification comes in two families, and the difference matters for what the data can mean. PCR-based protocols, including Smart-seq2, Drop-seq, and 10X Chromium, amplify cDNA exponentially. In vitro transcription (IVT) protocols such as CEL-seq, MARS-seq, and inDrop amplify linearly but need an extra reverse-transcription step and add a stronger 3′ coverage bias (Jovic et al. 2022). Exponential amplification rewards timing: a molecule copied in the first PCR cycle contributes far more reads than an identical molecule copied later. Full-length PCR protocols tame this with template switching, in which the reverse transcriptase jumps to an added oligo at the 5′ end of the cDNA, so every molecule carries the same primer at both ends (Jovic et al. 2022).\n\nThe cleaner fix is the unique molecular identifier, or UMI. At reverse transcription, each mRNA molecule receives a short random sequence alongside the cell barcode. All reads that share a cell barcode and a UMI descend from one original molecule, so collapsing them removes amplification bias and, in principle, recovers absolute molecular counts (Chen et al. 2019; Jovic et al. 2022). UMIs are standard in 3′-counting protocols. External RNA spike-ins, the other calibration device, do not work in droplets and are used instead with plate methods such as Smart-seq2 (Chen et al. 2019).\n\nWhatever the calibration, a UMI count measures molecules that were captured, and capture is sampling. Before the equation, make a prediction."
+       },
+       {
+        "type": "check",
+        "kind": "predict",
+        "prompt": "A gene has 10 mRNA molecules in a cell. The protocol captures and sequences each molecule with about 10% success. What UMI count do you expect for this cell, and how often will this gene read zero across cells?",
+        "choices": [
+         "About 10 counts, and it will almost never read zero.",
+         "About 1 count, and it reads zero in roughly a third of cells.",
+         "About 1 count, and it reads zero almost never, because 10 molecules were present.",
+         "About 0.1 counts, and it reads zero in nearly every cell."
+        ],
+        "answer": 1,
+        "feedbackByChoice": [
+         "This treats capture as sure. With 10% per-molecule success the cell cannot see 10 molecules; expected success is 10 times 0.1.",
+         "Correct: the expected count is 10 times 0.1, about 1, and the chance that all 10 molecules miss capture is 0.9 to the 10th power, about 35%.",
+         "The count expectation is right, but a zero needs every molecule to fail, and 0.9 to the 10th power is far from negligible.",
+         "0.1 would be the expected count if each molecule succeeded with probability 0.01. With probability 0.1 per molecule, the expectation is 1."
+        ],
+        "misconception": "That a gene present in a cell must appear in the data, or that expected count equals true molecule count."
+       },
+       {
+        "type": "text",
+        "text": "Suppose a gene has $m$ mRNA molecules in a cell and each molecule independently survives capture, reverse transcription, and sequencing with probability $p$. The observed UMI count is a binomial draw with expected value $mp$, and the probability of seeing nothing at all is\n\n$$P(0) = (1-p)^m \\approx e^{-mp}$$\n\nEach molecule has to win a lottery it does not know it entered. With $p \\approx 0.1$ and $m = 10$, the expected count is about 1, and the gene reads zero in roughly 35% of cells. That zero is sampling, not biology. It is why low-abundance genes show dropouts in proportion to their low expression, the pattern that the M3Drop method fits with a Michaelis–Menten-like curve (Wang et al. 2021).\n\nSequencing depth adds a second thinning stage, and here the platforms part ways. In the direct comparison on the same samples, plate-based Smart-seq2 cells received 1.7 to 6.3 million reads while droplet-based 10X cells received 20,000 to 92,000 (Wang et al. 2021). Reads must saturate the captured molecules before UMI collapse becomes exact. When Wang et al. down-sampled their Smart-seq2 libraries to the 10X read depth, the dropout rates of the two platforms became comparable (Wang et al. 2021). Dropout was mostly a depth effect, not a chemistry effect. What remained different: despite having far more cells, 10X still missed about 20% of genes across a whole sample, showed extra noise for low-expression genes, and produced a bimodal count distribution with a mass of near-zero genes (Wang et al. 2021)."
+       },
+       {
+        "type": "check",
+        "kind": "concept",
+        "prompt": "Down-sampling Smart-seq2 libraries to droplet read depth made the two platforms' dropout rates comparable for the same genes. What does this result support?",
+        "choices": [
+         "Dropout is driven mainly by sequencing depth, so reads per cell matter more than capture chemistry.",
+         "Dropout is driven by capture chemistry, since droplets lose molecules that plates keep.",
+         "UMIs inflate apparent dropout in droplet data.",
+         "Smart-seq2 libraries were over-sequenced and contained PCR artifacts."
+        ],
+        "answer": 0,
+        "feedbackByChoice": [
+         "Correct: equalizing depth equalized dropout, which locates most of the difference in reads per cell rather than in the chemistry.",
+         "If chemistry alone drove dropout, shrinking Smart-seq2's depth would not have closed the gap.",
+         "UMI collapse reduces rather than inflates zero counts, and the comparison held dropout rates constant across platforms.",
+         "Over-amplification would distort read proportions, not create or remove gene-level dropout in this controlled comparison."
+        ],
+        "misconception": "That droplet protocols are intrinsically lossier than plate protocols at equal depth."
+       }
+      ]
+     },
+     {
+      "heading": "One end or the whole transcript",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Whether a protocol reads the whole transcript or one end follows from how it primes reverse transcription. 3′-counting protocols anchor on the poly(A) tail, so their reads pile up near the 3′ end of each gene; Smart-seq2 reads spread across the gene body (Wang et al. 2021). For plain gene counting this matters less than one might fear: gene-level quantification agreed between the platforms almost perfectly regardless of gene length, with correlations of at least 0.99 (Wang et al. 2021). What the 3′ focus removes is everything that depends on where a read lands along the molecule. Isoform usage, allelic expression, and RNA editing all require coverage along the transcript, so they need full-length protocols (Chen et al. 2019). In the direct comparison, Smart-seq2 detected splice junctions to saturation while 10X, pinned to the 3′ ends, was not equipped for alternative-splicing analysis, though its sparser junction reads still suffice for methods like RNA velocity that need only spliced-versus-unspliced status (Wang et al. 2021).\n\nFull-length coverage also bought sensitivity at the bottom of the expression range. Smart-seq2 detected more genes per cell even after down-sampling to 10X depth, and its expression distribution stayed unimodal where 10X showed the mass of near-zero noise genes (Wang et al. 2021). The platforms even saw different RNA classes: 10X assigned a higher proportion of its detected transcripts to long non-coding RNAs, while Smart-seq2's composition resembled bulk RNA-seq more closely (Wang et al. 2021)."
+       }
+      ]
+     },
+     {
+      "heading": "Plate, droplet, or barcodes in place",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Plate-based protocols like Smart-seq2 sort cells into wells, usually by FACS, and process each one individually. The reward is depth and sensitivity; the cost is hands-on labor and a cell count in the tens to hundreds. Wang et al. obtained 94 to 189 cells per sample and note that Smart-seq2 libraries need roughly 70 cells per cluster for adequate statistical power (Wang et al. 2021).\n\nDroplet protocols invert the bargain. Cells are encapsulated together with beads carrying barcoded primers, so thousands to tens of thousands of cells are processed per run at a low cost per cell, which makes them the tool for surveying the composition of complex tissues and tumors (Chen et al. 2019). In Wang et al.'s study, 10X produced 746 to 5,282 cells per sample, and yields fluctuate widely between runs, from 60 to 4,930 cells across 68 samples in one report the authors cite (Wang et al. 2021). The price is per-cell depth: fewer genes per cell, higher dropout, and ambient RNA, meaning transcripts released by lysed cells that drift into droplets and get falsely attributed to the cell they land with (Wang et al. 2021). For composition questions the numbers win: 10X resolved 11 cell clusters, including rare fibroblast subtypes, where Smart-seq2, with far fewer cells, resolved 5 (Wang et al. 2021)."
+       },
+       {
+        "type": "bars",
+        "unit": "genes detected per cell",
+        "categories": [
+         "liver tumor",
+         "metastatic tumor",
+         "adjacent normal",
+         "primary tumor"
+        ],
+        "series": [
+         {
+          "label": "Smart-seq2 (plate)",
+          "values": [
+           5713,
+           4761,
+           4079,
+           3860
+          ]
+         },
+         {
+          "label": "10X (droplet)",
+          "values": [
+           2682,
+           1853,
+           2123,
+           1104
+          ]
+         }
+        ],
+        "illustrative": true,
+        "sourceId": "wang2021",
+        "caption": "Same samples, two platforms: plate chemistry detects two to four times more genes per cell, from Wang et al. 2021.",
+        "alt": "Bar chart comparing genes detected per cell for Smart-seq2 and 10X across four tissue samples, with Smart-seq2 consistently higher."
+       },
+       {
+        "type": "text",
+        "text": "Combinatorial indexing removes physical isolation altogether. Cells are barcoded in place across successive split-and-pool rounds, so each cell acquires a barcode combination, and uniqueness comes from the product of the pool sizes; the cost is occasional collisions between cells that draw the same combination. SPLiT-seq works this way and is listed by Chen et al. 2019 among 3′-end methods, and Jovic et al. 2022 describe the approach as in situ barcoding. Because no encapsulation step can fail, the method sidesteps the throughput ceiling of droplets, while still delivering 3′-end UMI counts rather than full transcripts.\n\nThe choice among these designs is therefore a choice of question. Composition, rare cell types, and large cell counts point to droplets or indexing. Isoforms, alleles, low-abundance genes, and cell–cell interaction inference point to plates: in the matched data, Smart-seq2 predicted at least twice as many ligand–receptor interactions because its per-cell expression information was richer (Wang et al. 2021)."
+       }
+      ]
+     },
+     {
+      "heading": "When the nucleus is enough",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Whole-cell profiling needs intact cells in suspension, which rules out archived frozen tissue and tissues that resist dissociation, such as brain. Single-nucleus RNA-seq profiles the transcripts inside nuclei instead. Nuclei survive mechanical assault, can be isolated from frozen specimens, and avoid the dissociation-induced stress genes that distort whole-cell data (Jovic et al. 2022). The gain is also statistical: fragile cell types survive nuclear isolation proportionally better, so coverage is less biased. Bakken et al. contrast single-cell profiling of adult human cortex, which yielded 75% interneurons, with single-nucleus profiling of the same tissue, which yielded 30%, close to the true proportion (Bakken et al. 2018, citing the underlying studies).\n\nA nucleus, however, holds only part of a cell's mRNA. In matched mouse visual cortex data, whole cells showed about 11,000 detected genes and nuclei about 7,000 once intronic reads were counted (Bakken et al. 2018). More than half the reads from a nucleus landed inside gene bodies but outside exons: intronic reads from unspliced, nascent transcripts that linger in the nucleus near the gene that made them. Counting them lifted detection of 1,334 genes, 83% of them protein-coding and enriched for neuronal functions such as synaptic transmission and axon projection, and including them was necessary for nuclei to resolve the same cortical cell types that whole cells resolved (Bakken et al. 2018)."
+       },
+       {
+        "type": "experiment",
+        "title": "Matched nuclei and cells from the same cortical neurons (Bakken et al. 2018)",
+        "source": "bakken2018",
+        "question": "Do nuclei contain enough informative RNA to distinguish closely related neuronal cell types, at what resolution compared with whole cells?",
+        "design": "They isolated 463 NeuN-positive nuclei and 463 matched whole cells from layer 5 of adult mouse primary visual cortex, processed both with the same chemistry (Smart-seq v4, about 2.5 million reads per sample), matched each nucleus to its most similar nucleus and cell by transcriptome correlation, and clustered both datasets with the same procedure, testing whether intronic reads were needed.",
+        "result": "With intronic plus exonic reads, both datasets resolved 11 cell types that matched previously reported types by marker expression (correlation above 0.85). Exonic reads alone detected about 5,000 genes per nucleus versus about 9,500 per cell; adding introns raised these to about 7,000 and 11,000.",
+        "logic": "Matching cells and nuclei, then running identical chemistry and analysis, isolated the effect of profiling the nucleus rather than the whole cell. The gain from intronic reads ruled out the alternative that nuclei simply lack informative RNA: the missing information sat there as unspliced transcript near long neuronal genes. What it left open is whether the lower marker scores in nuclei, 15% lower on average because of more dropouts, limit resolution for even more similar types; the authors suggest sampling more nuclei may compensate."
+       },
+       {
+        "type": "text",
+        "text": "The nuclear share of a cell's mRNA is not a constant. Bakken et al. estimated it at about 20% for large layer-5 pyramidal neurons and over 50% for smaller ones, consistent with their in-situ measurements of nuclear volume fraction (Bakken et al. 2018). This has a concrete interpretive consequence. Pvalb transcripts are mostly excluded from the nucleus, so 2 of 35 Pvalb-positive nuclei showed no Pvalb reads while every whole cell of that type showed robust expression, a pattern their FISH measurements confirmed (Bakken et al. 2018). And some biology is invisible to nuclei entirely: cytoplasmic RNA processing, stability, and metabolism (Jovic et al. 2022)."
+       },
+       {
+        "type": "check",
+        "kind": "concept",
+        "prompt": "In snRNA-seq data, a marker gene that is robustly expressed in whole cells of a type shows zero reads in some nuclei of that same type. What is the most likely explanation within this lesson?",
+        "choices": [
+         "The nuclei were damaged and lost their RNA during isolation.",
+         "The transcript is largely excluded from the nucleus, and nuclei hold only a fraction of cellular mRNA, so capture can miss it.",
+         "The cells were mislabeled and were not really of that type.",
+         "Intronic reads masked the marker's exonic signal in those nuclei."
+        ],
+        "answer": 1,
+        "feedbackByChoice": [
+         "Damaged nuclei drop out broadly, not selectively at one marker while the rest of the transcriptome looks right.",
+         "Correct: nuclear exclusion plus the small nuclear RNA pool makes individual transcripts missable even in intact nuclei, as the Pvalb example showed.",
+         "Whole cells of the same type express the marker robustly, so the label is supported; the failure is in the nucleus, not the identity.",
+         "Intronic reads add signal rather than mask it, and the absent reads here included the marker's own signal."
+        ],
+        "misconception": "That a zero in snRNA-seq means the gene is off, the way a zero can be interpreted more freely in whole-cell data."
+       }
+      ]
+     }
+    ],
+    "models": {
+     "process": "The data-generating chain has six lossy stages. Dissociation selects which cells survive and induces stress genes at 37 °C, so observed cell-type proportions are a biased sample of the tissue. Capture samples molecules: droplets also admit ambient RNA from lysed cells. Reverse transcription attaches UMIs with per-molecule efficiency, which is where binomial thinning enters. Amplification distorts read proportions unless UMIs collapse them. Sequencing samples reads per cell, tens of thousands in droplets versus millions on plates. UMI collapse yields counts, and the matrix contains sampling zeros that are indistinguishable from true silencing. Invisible to the assay throughout: spatial position, protein abundance, nascent-versus-mature RNA unless intronic reads are modeled, and, for nuclei, everything cytoplasmic.",
+     "biases": [
+      {
+       "name": "Sampling zeros are not biology zeros",
+       "why": "Detection probability is 1 minus (1-p)^m, so a zero carries almost no information about a low-count gene. A count model should include an explicit detection or thinning term rather than treating zero as expression of zero."
+      },
+      {
+       "name": "Platform is a confounder",
+       "why": "On the same samples, fewer than half of differentially expressed genes overlapped between Smart-seq2 and 10X (Wang et al. 2021). A classifier or DEG list trained on one platform transfers poorly to the other unless the platform is part of the observation model."
+      },
+      {
+       "name": "Dissociation survival and stress bias",
+       "why": "Cell proportions after dissociation deviate from tissue proportions (75% versus 30% interneurons in human cortex, cell versus nucleus), and stress genes induced at 37 °C are technical signal. Both belong in the likelihood as capture and covariate terms, not in the biology."
+      },
+      {
+       "name": "Nuclear retention varies by cell type",
+       "why": "The nuclear mRNA fraction runs from about 20% to over 50% across pyramidal types, so snRNA counts confound expression level with nuclear retention. Model a per-cell-type nuclear-fraction parameter and use the intronic channel explicitly."
+      },
+      {
+       "name": "UMI counts bound true counts",
+       "why": "Expected count is mp, not m, and counts saturate at the barcode pool size when two molecules draw the same UMI. A generative model of counts is a thinned, saturating observation of the molecule number, which is why negative-binomial-style likelihoods fit UMI data better than read-based ones."
+      }
+     ],
+     "tools": [
+      {
+       "name": "Cell Ranger (STAR alignment plus UMI counting)",
+       "how": "Splice-aware alignment of reads to the genome, categorization of reads as exonic, intronic, or intergenic against a GTF annotation, then UMI collapse into a count matrix (Jovic et al. 2022).",
+       "breaks": "Its counting is annotation-bound, so genes or exons absent from the GTF are invisible, and its default treatment of intronic and ambient reads is tuned for whole-cell 3′ data; snRNA-seq needs intronic reads included deliberately to reach cell-type resolution."
+      },
+      {
+       "name": "M3Drop (dropout-expression curve fitting)",
+       "how": "Fits a Michaelis–Menten-like relationship between mean expression and dropout frequency, and uses deviations from that curve for feature selection (Wang et al. 2021).",
+       "breaks": "It assumes one global dropout-expression relationship shared by all genes, but dropout depends on depth and platform; the fitted curve is protocol-specific, so a model fit on droplet data mispredicts plate data and vice versa."
+      },
+      {
+       "name": "Imputation methods (SAVER, MAGIC, scImpute)",
+       "how": "Replace sampling zeros with estimates borrowed from similar cells or genes, either Bayesian, graph-based, or by using only genes unlikely to be dropped out (Chen et al. 2019).",
+       "breaks": "Imputation can alter expression of genes that were never dropped out, as the scImpute developers showed for SAVER and MAGIC, and it risks erasing genuine low-expression variability because the model cannot fully distinguish a sampling zero from a true zero."
+      },
+      {
+       "name": "Batch correction (MNN, kBET)",
+       "how": "MNN aligns batches through their mutual nearest neighbors; kBET quantifies residual batch mixing with a chi-squared test on neighbor labels (Chen et al. 2019).",
+       "breaks": "MNN assumes the batches share cell states; when a population exists in one batch only, alignment can merge genuinely distinct states, and platform differences of the kind Wang et al. measured will look like batch effects."
+      }
+     ],
+     "design": "Build the observation model before the biological one: a latent molecule count per gene and cell, thinned by a capture probability, amplified, and re-sampled by sequencing depth. Calibrate the thinning per platform; Wang et al.'s down-sampling result shows depth and capture effects are separable, so a two-parameter thinning model is testable. Carry detection probability through the inference instead of imputing zeros. When combining platforms, model each as a different observation channel of one latent state and validate against the less-than-50% DEG overlap problem. For snRNA-seq, add an intronic channel and a per-cell-type nuclear-fraction parameter. Choose cells versus depth by goal: composition and rare types need droplet-scale cell counts, isoform and low-abundance questions need plate-scale depth.",
+     "key_biology_note": ""
+    },
+    "ideas": [
+     {
+      "title": "A shared-latent cross-platform count model",
+      "idea": "Model each cell's true molecule count per gene as latent, with 10X as thinning by capture probability and depth and Smart-seq2 as read sampling over the full transcript, then fit both platforms jointly as two observation channels of the same latent state.",
+      "test": "On a matched same-sample dataset of the kind Wang et al. 2021 generated, predict held-out per-gene dropout curves and the shared fraction of DEGs; compare against fitting each platform separately and against current integration pipelines.",
+      "risk": "Matched same-sample paired datasets are rare, and tissue and batch effects are entangled with platform effects, so a good fit may reflect the covariates rather than the thinning structure."
+     },
+     {
+      "title": "Intronic reads as a transcription-rate channel",
+      "idea": "Treat intronic UMI counts in snRNA-seq as nascent transcripts in a simple steady-state balance between transcription and export-plus-splicing, and estimate per-gene transcription dynamics from the intronic-to-exonic ratio.",
+      "test": "On Bakken-style matched cell-and-nucleus data, predicted nuclear fractions should agree with the FISH estimates they produced for Calb1, Grik1, and Pvalb; compare against exonic-only and pooled-read baselines.",
+      "risk": "Intron retention and read mapping into long introns confound the signal, and the steady-state assumption may fail in neurons responding to activity, where Bakken et al. note retained introns can store transcripts for rapid use."
+     },
+     {
+      "title": "Dissociation-stress covariate recovery",
+      "idea": "Learn a low-rank stress-response factor from paired 37 °C versus 4 °C dissociations of the same tissue and project it out per cell, rather than deleting a fixed immediate-early gene list.",
+      "test": "Use paired-temperature datasets of the kind Jovic et al. 2022 describe; check whether estimated cell-type proportions and trajectory positions shift after correction relative to removing a fixed gene list, and whether the learned factor separates stress genes from activity-dependent ones.",
+      "risk": "In neurons the learned factor may absorb genuinely activity-dependent transcription, including genes like Fos and Arc that rise up to 10-fold in whole cells versus nuclei, so correction could erase real biology."
+     }
+    ],
+    "glossary": [
+     {
+      "term": "cell barcode",
+      "definition": "A short sequence shared by all cDNA from one cell, added during capture or in-place labeling, that lets pooled reads be assigned back to their cell of origin."
+     },
+     {
+      "term": "UMI (unique molecular identifier)",
+      "definition": "A short random sequence attached to each individual mRNA molecule at reverse transcription; collapsing reads by UMI removes PCR amplification bias and approximates an absolute molecule count."
+     },
+     {
+      "term": "dropout",
+      "definition": "A gene that reads zero in a cell despite being expressed there, caused by molecules failing capture or sequencing rather than by the gene being silent."
+     },
+     {
+      "term": "template switching",
+      "definition": "A reverse-transcriptase behavior used in SMART-based full-length protocols, where the enzyme jumps to an added oligo at the 5′ end of the cDNA so every molecule gains the same PCR primer at both ends."
+     },
+     {
+      "term": "in vitro transcription (IVT)",
+      "definition": "A linear amplification strategy used by CEL-seq, MARS-seq, and inDrop that adds an extra reverse-transcription step and strengthens the 3′ coverage bias."
+     },
+     {
+      "term": "combinatorial indexing",
+      "definition": "A barcoding scheme that labels cells in place through successive split-and-pool rounds, so each cell's identity is a combination of barcodes and no physical single-cell isolation is needed."
+     },
+     {
+      "term": "intronic reads",
+      "definition": "Reads mapping inside gene bodies but outside exons, largely from unspliced nascent transcripts retained in the nucleus; counting them is essential for cell-type resolution in snRNA-seq."
+     },
+     {
+      "term": "ambient RNA",
+      "definition": "Transcripts released by lysed or dying cells that drift into droplets and become falsely attributed to the cell sharing that droplet."
+     },
+     {
+      "term": "spike-ins (ERCC)",
+      "definition": "RNAs of known sequence and quantity added to calibrate measurements; compatible with plate protocols but not with droplet-based ones."
+     },
+     {
+      "term": "nuclear fraction",
+      "definition": "The share of a cell's mRNA located in its nucleus, estimated at 20% to over 50% depending on cortical neuron type, which confounds snRNA-seq expression levels with nuclear retention."
+     }
+    ],
+    "sources": [
+     {
+      "id": "chen2019",
+      "locator": "Protocol taxonomy, UMI versus spike-in compatibility, full-length advantages for isoforms, alleles, and editing",
+      "role": "review"
+     },
+     {
+      "id": "jovic2022",
+      "locator": "Shared workflow steps, PCR versus IVT amplification, template switching, dissociation stress at 37 °C, snRNA-seq rationale and limits",
+      "role": "review"
+     },
+     {
+      "id": "wang2021",
+      "locator": "Direct Smart-seq2 versus 10X comparison: reads per cell, genes per cell, dropout and down-sampling result, DEG overlap, 3′ bias",
+      "role": "landmark"
+     },
+     {
+      "id": "bakken2018",
+      "locator": "Matched nuclei-versus-cells experiment, intronic reads, nuclear mRNA fraction, Pvalb exclusion, cell-type proportion bias",
+      "role": "landmark"
+     }
+    ],
+    "recap": [
+     "A UMI count is a binomially thinned sample of a cell's true molecule count: expected value mp, with dropout probability rising as e^-mp, so zeros in low-expression genes are sampling, not biology.",
+     "The plate-versus-droplet trade-off is depth per cell versus cell number, and equalizing depth largely equalizes dropout, so most of the dropout difference is sequencing depth rather than capture chemistry.",
+     "3′-end counting loses everything that depends on position along the transcript, so isoform usage, allelic expression, and RNA editing require full-length protocols.",
+     "snRNA-seq trades the cytoplasmic RNA pool for robustness against dissociation stress and biased cell-type survival, and intronic reads from nascent transcripts are the price of entry for cell-type resolution.",
+     "Platform choice changes which differentially expressed genes you find, with less than half shared between Smart-seq2 and 10X on the same samples, so the platform belongs inside the observation model, not outside it."
+    ],
+    "quiz": [
+     {
+      "kind": "recall",
+      "prompt": "Why do UMI-based protocols collapse reads sharing a cell barcode and UMI into a single count before any analysis?",
+      "choices": [
+       "To remove PCR amplification bias and approximate the number of original mRNA molecules.",
+       "To increase the number of genes detected per cell beyond what the reads support.",
+       "To correct the 3′ end bias introduced by poly(A)-primed reverse transcription.",
+       "To distinguish real cells from empty droplets before counting."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct: reads sharing a UMI descend from one original molecule, so collapsing removes the timing bias of exponential amplification and estimates absolute counts.",
+       "Collapsing reduces apparent counts rather than adding genes, and gene detection is bounded by capture, not by read collapsing.",
+       "The 3′ bias comes from where reverse transcription primes, and IVT adds it further; UMI collapse does not touch read position.",
+       "Empty-droplet identification is a separate quality-control step based on counts per barcode, not on UMI collapsing."
+      ],
+      "explanation": "UMIs exist because exponential PCR amplifies early-captured molecules disproportionately; the UMI labels identity, and collapsing recovers the molecular count."
+     },
+     {
+      "kind": "apply",
+      "prompt": "You want to compare which isoforms of a gene different neuron types use. Which dataset fits, and why?",
+      "choices": [
+       "A 10X droplet dataset, because its many cells give the statistical power to compare neuron types.",
+       "A Smart-seq2 dataset, because full-length coverage places reads along the transcript so isoforms can be distinguished.",
+       "Either platform, because gene-level quantification correlates at 0.99 or higher between them.",
+       "Neither platform, because single-cell depth is too low to quantify isoforms in any protocol."
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "Cell number helps compare types, but 10X reads pile at the 3′ end and the platform is not equipped for alternative-splicing analysis.",
+       "Correct: isoform usage needs coverage along the transcript, which full-length Smart-seq2 provides and 3′-end protocols cannot.",
+       "That high correlation is for gene-level counts summed over isoforms; it says nothing about resolving isoforms within a gene.",
+       "Full-length protocols at plate depth do detect splice junctions to saturation, as the matched comparison showed."
+      ],
+      "explanation": "Isoform and allele-level questions require positional coverage, which is exactly what the 3′ focus removes."
+     },
+     {
+      "kind": "transfer",
+      "prompt": "You receive archived frozen human hippocampus tissue and must estimate the true proportions of excitatory and inhibitory neurons. Which approach fits best?",
+      "choices": [
+       "Single-nucleus RNA-seq with intronic reads included, since nuclei survive freezing and avoid dissociation-induced proportion bias.",
+       "Droplet single-cell RNA-seq after thawing and dissociating, since droplets process the most cells.",
+       "Bulk RNA-seq of the tissue with computational deconvolution against a cell-type reference.",
+       "FACS sorting into neuronal and non-neuronal fractions before any sequencing."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct: nuclei can be isolated from frozen tissue, and nuclear profiling avoided the severe interneuron over-representation seen with whole cells in human cortex.",
+       "Frozen tissue resists whole-cell dissociation, and the resulting suspension would over-represent the cell types that survive, as the 75%-interneuron artifact showed.",
+       "Bulk deconvolution cannot fix reference-free proportion error and discards the single-cell resolution the question needs.",
+       "FACS needs a viable single-cell suspension, which is precisely what frozen tissue does not provide."
+      ],
+      "explanation": "Frozen tissue and cell-type proportion bias are the two problems snRNA-seq was adopted for, with intronic reads supplying the sensitivity."
+     },
+     {
+      "kind": "recall",
+      "prompt": "In the matched mouse cortex study, which read class had to be included for single nuclei to resolve the same cell types as whole cells?",
+      "choices": [
+       "Intronic reads, from unspliced nascent transcripts retained in the nucleus.",
+       "Mitochondrial reads, used to filter out damaged nuclei.",
+       "Spike-in reads, used to calibrate between the two sample types.",
+       "3′ UTR reads, which carry most of the poly(A)-selected signal."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct: including intronic reads lifted detection of 1,334 genes, mostly protein-coding neuronal genes, and was necessary for nuclei to match whole-cell type resolution.",
+       "Mitochondrial reads serve quality control, not cell-type resolution, and the study did not rely on them for clustering.",
+       "Spike-ins are incompatible with droplet protocols and played no role in this Smart-seq-based matched comparison.",
+       "3′ UTR reads are part of the exonic signal already counted; the missing information was intronic."
+      ],
+      "explanation": "More than half of nuclear reads are intronic because nascent transcripts linger near their genes, and those reads carry the cell-type information the exons miss."
+     },
+     {
+      "kind": "apply",
+      "prompt": "A droplet dataset calls a cell type at 40% of cells, but histology of the same tissue shows it at about 10%. Which measurement explanation does this lesson support most directly?",
+      "choices": [
+       "UMI collisions inflated the counts of that type's marker genes.",
+       "Dissociation spared that cell type while killing others, biasing the suspension toward it.",
+       "Dropout removed the marker genes of the other cell types.",
+       "Ambient RNA from lysed cells was misattributed to that type."
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "UMI collisions cause modest count underestimation, not fourfold shifts in which cells exist.",
+       "Correct: dissociation survival is cell-type dependent, and nuclear profiling of human cortex recovered proportions far closer to reality, exactly because fragile types were no longer lost.",
+       "Dropout loses signal within cells, not whole populations; the other types were presumably detected but undercounted.",
+       "Ambient RNA adds background to all droplets and can inflate counts, but a fourfold proportion error matches a survival bias far better."
+      ],
+      "explanation": "Cell proportions measured after dissociation are a survival-weighted sample of the tissue, which is a core reason snRNA-seq was adopted."
+     }
+    ],
+    "reviewItems": [
+     {
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "At which step is a UMI attached, and to what object?",
+      "choices": [
+       "At sequencing, to each read.",
+       "At reverse transcription, to each individual mRNA molecule.",
+       "At PCR, to each amplified cDNA copy.",
+       "At cell capture, to each cell's membrane."
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "By sequencing the UMI can only be read, not attached; attaching it there would label reads, not molecules.",
+       "Correct: the UMI joins the molecule at reverse transcription so every descendant read of that molecule carries it.",
+       "Labeling after amplification would tag copies, not original molecules, and could not collapse amplification bias.",
+       "The cell barcode attaches at capture; the UMI must label molecules individually."
+      ],
+      "explanation": "The UMI's job is to mark molecular identity before any amplification happens, which is why it enters at reverse transcription."
+     },
+     {
+      "kind": "apply",
+      "difficulty": 2,
+      "prompt": "A gene has about 100 mRNA molecules per cell and the protocol captures and sequences each molecule with probability about 0.05. Roughly what UMI count do you expect per cell, and is dropout of this gene likely?",
+      "answer": "Expected count is mp, about 5, and dropout probability is about e^-5, roughly 0.7%, so dropouts of this gene should be rare. The gene sits comfortably above the detection threshold where thinning produces zeros."
+     },
+     {
+      "kind": "critique",
+      "difficulty": 2,
+      "prompt": "A colleague says a zero in the count matrix means the gene is off in that cell. Critique this using the thinning model.",
+      "answer": "A zero occurs whenever all m molecules fail capture and sequencing, with probability (1-p)^m, so for low-abundance genes most zeros are sampling losses rather than silencing. The zero distribution depends on expression level and depth, which is exactly the pattern dropout-expression curves fit; only zeros above the expected detection probability for a given expression level carry evidence of true silence."
+     },
+     {
+      "kind": "diagnose",
+      "difficulty": 2,
+      "prompt": "In an snRNA-seq dataset, a well-established neuronal marker shows reads in whole-cell data of that type but zero reads in many nuclei of the same type, while the rest of each nucleus's transcriptome looks normal. Diagnose the most likely cause.",
+      "choices": [
+       "Nuclear exclusion of that transcript plus the small nuclear RNA pool.",
+       "A broken annotation missing that gene in the nucleus reference.",
+       "Ambient RNA inflating the whole-cell measurements.",
+       "Excessive intronic reads displacing the marker's exonic reads."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct: some transcripts, like Pvalb, are mostly excluded from the nucleus, and with nuclei holding only a fraction of cellular mRNA, capture misses them even in intact, otherwise-normal nuclei.",
+       "A broken annotation would remove the gene from every nucleus systematically, not variably, and would not explain robust whole-cell detection.",
+       "Ambient RNA would affect droplet data, and here the anomalous samples are nuclei processed separately.",
+       "Intronic reads add signal; nothing in the measurement displaces exonic reads at a specific gene."
+      ],
+      "explanation": "A selective zero at one marker with an otherwise normal nuclear profile points to transcript localization, not damage or annotation."
+     },
+     {
+      "kind": "critique",
+      "difficulty": 3,
+      "prompt": "A paper claims droplet protocols are biologically lossier than plate protocols because they miss more genes. Evaluate that claim using the matched-comparison evidence.",
+      "answer": "The claim conflates depth with biology. When Smart-seq2 libraries were down-sampled to droplet read depth, dropout rates of the two platforms became comparable, so most of the gap is reads per cell, an experimental budget choice. Residual platform differences do exist, including 10X's extra noise at low expression and its failure to reach the last 20% of a sample's genes despite more cells, but calling these biological losses misattributes an experimental parameter to the cells."
+     },
+     {
+      "kind": "apply",
+      "difficulty": 3,
+      "prompt": "You must profile a hard-to-dissociate tissue and also measure RNA editing at the same loci. Sketch an experiment that can deliver both, and say what each part costs you.",
+      "answer": "Run single-nucleus RNA-seq to get unbiased cell coverage from the difficult tissue, accepting that you see only nuclear RNA and miss cytoplasmic processing biology, and add plate-based full-length sequencing on a parallel sample, since RNA editing needs coverage along the transcript that 3′-end protocols cannot give. The full-length arm costs throughput and fresh, dissociable material, so it can serve as the editing-aware subset while the nuclear arm carries the composition question."
+     }
+    ]
+   }
+  },
+  "review": {
+   "at": "2026-12-30T07:54:29.850Z",
+   "model": "opencode/gpt-6-luna",
+   "tokens": 46767,
+   "usage": {
+    "requests": 1,
+    "in": 38223,
+    "out": 8544,
+    "usd": 0,
+    "allowance": 0.0362
+   },
+   "out": {
+    "verdict": "revise",
+    "summary": "The lesson has errors in its universal barcode/UMI description, its classification of kBET, one review answer, and one question with a plausible second answer.",
+    "comments": [
+     {
+      "where": [
+       "sections[0].blocks[0]",
+       "sections[0].blocks[1] (flow diagram)",
+       "models.process"
+      ],
+      "comment": "The shared pipeline incorrectly presents a cell-barcode/UMI workflow as universal. Smart-seq2 typically identifies cells by their plate wells and does not use UMIs, so its counts are not obtained by collapsing reads by cell barcode and UMI.",
+      "fix": "Distinguish UMI-based barcoded protocols from plate protocols such as Smart-seq2, where cell identity is retained by well and counts are derived without UMI collapsing."
+     },
+     {
+      "where": [
+       "models.tools[3]"
+      ],
+      "comment": "The title groups kBET with batch-correction methods, but kBET measures residual batch mixing; it does not correct batch effects. The description beneath the title correctly calls it a quantification method, making the label misleading.",
+      "fix": "Rename this to distinguish MNN batch correction from kBET batch-effect assessment."
+     },
+     {
+      "where": [
+       "reviewItems[5]"
+      ],
+      "comment": "The answer says full-length sequencing requires fresh, dissociable material. That is not generally true: Chen et al. describe LCM-seq, which combines laser-capture microdissection with Smart-seq2 to profile cells without tissue dissociation.",
+      "fix": "Qualify this as a constraint of a dissociated plate-based workflow, or suggest an LCM-based full-length approach for hard-to-dissociate tissue."
+     },
+     {
+      "where": [
+       "quiz[2]"
+      ],
+      "comment": "Bulk RNA-seq with reference-based deconvolution can also estimate broad excitatory/inhibitory proportions from frozen tissue. Since the question asks only for proportions, not single-cell profiles or cell-state discovery, the keyed answer is not uniquely best as written.",
+      "fix": "Specify that direct single-cell resolution is required, or exclude reference-based deconvolution by stating that no suitable reference is available."
+     }
+    ]
+   }
+  },
+  "revise": {
+   "at": "2026-12-30T07:54:59.364Z",
+   "model": "opencode/glm-5.3",
+   "tokens": 19731,
+   "usage": {
+    "requests": 1,
+    "in": 11468,
+    "out": 8263,
+    "usd": 0,
+    "allowance": 0.0157
+   },
+   "out": {
+    "changes": [
+     {
+      "where": "sections[0].blocks[0]",
+      "value": {
+       "type": "text",
+       "text": "A single-cell RNA-seq experiment turns a tissue into a count matrix through the same five steps, whichever technology runs them: isolate single cells, lyse them, reverse-transcribe their RNA into cDNA, amplify the cDNA, and sequence it (Jovic et al. 2022). The difficulty concentrates in the middle steps. A cell holds only a small amount of mRNA, so every molecule that escapes capture is gone for good, and every amplification step multiplies whatever was caught, along with its biases.\n\nHow a cell's identity is kept separates the protocol families. In droplet protocols, each cell shares an emulsion droplet with a bead carrying barcoded primers; in combinatorial indexing, cells are barcoded in place through successive split-and-pool rounds, so each cell's identity is the combination of barcodes it happens to receive. In both, every cDNA from one cell carries the same cell barcode, so once all cells are pooled the reads can be sorted back to their cells of origin (Jovic et al. 2022). Plate protocols such as Smart-seq2 take the other route: each well holds one known cell, processed on its own, so cell identity is retained by well position and no cell barcode is needed. This difference runs all the way through to the count matrix, because plate protocols also do without UMIs and their counts are derived differently, as the next section shows.\n\nBefore any molecule is counted, dissociation already shapes the data. Protease treatment at 37 °C induces stress-response genes in the cells being freed, which distorts their expression profiles and can mislead cell-type identification; dissociating at 4 °C suppresses much of this artifact (Jovic et al. 2022, describing experiments by van den Brink and by Adam and colleagues). Dissociation also kills some cell types preferentially, so the suspension can be a biased sample of the tissue even before a single read is sequenced."
+      }
+     },
+     {
+      "where": "sections[0].blocks[1]",
+      "value": {
+       "type": "diagram",
+       "template": "flow",
+       "data": {
+        "steps": [
+         {
+          "label": "Dissociate tissue",
+          "detail": "Protease frees cells; at 37 °C it induces stress genes, at 4 °C much less, and fragile cell types are lost."
+         },
+         {
+          "label": "Capture cells",
+          "detail": "Each cell sits alone in a well or droplet, or is barcoded in place; droplet and indexing protocols attach one cell barcode per cell."
+         },
+         {
+          "label": "Reverse transcribe",
+          "detail": "RNA becomes cDNA; UMI-based protocols attach a random UMI to each molecule at this step."
+         },
+         {
+          "label": "Amplify",
+          "detail": "PCR amplifies exponentially, IVT linearly; UMIs correct PCR bias in barcoded protocols, spike-ins calibrate plate data."
+         },
+         {
+          "label": "Sequence",
+          "detail": "Plate cells get millions of reads each, droplet cells tens of thousands."
+         },
+         {
+          "label": "Build counts",
+          "detail": "Barcoded protocols collapse reads by cell barcode and UMI; plate protocols such as Smart-seq2 count reads per well, where the well keeps cell identity."
+         }
+        ]
+       },
+       "caption": "The shared measurement chain, with its two counting variants. Losses at every stage are what a model of the data must represent.",
+       "alt": "A six-step flow from tissue dissociation through capture, reverse transcription, amplification, and sequencing, ending at the count matrix, built either by UMI collapse in barcoded protocols or by reads per well in plate protocols."
+      }
+     },
+     {
+      "where": "models.process",
+      "value": "The data-generating chain has six lossy stages, and it comes in two variants. Dissociation selects which cells survive and induces stress genes at 37 °C, so observed cell-type proportions are a biased sample of the tissue. Capture samples molecules: droplets also admit ambient RNA from lysed cells, while plates hold one known cell per well. Reverse transcription attaches cell barcodes and UMIs with per-molecule efficiency in droplet and indexing protocols; plate protocols such as Smart-seq2 attach neither and keep cell identity by well. Amplification distorts read proportions in plate data unless spike-ins calibrate it; in UMI protocols, collapsing reads by barcode and UMI removes it. Sequencing samples reads per cell, tens of thousands in droplets versus millions on plates. The count matrix then comes from UMI collapse in barcoded protocols or from reads per well in plate protocols, and either way it contains sampling zeros indistinguishable from true silencing. Invisible to the assay throughout: spatial position, protein abundance, nascent-versus-mature RNA unless intronic reads are modeled, and, for nuclei, everything cytoplasmic."
+     },
+     {
+      "where": "models.tools[3]",
+      "value": {
+       "name": "MNN batch correction, assessed by kBET",
+       "how": "MNN corrects batch effects by aligning batches through their mutual nearest neighbors; kBET is a separate diagnostic that quantifies residual batch mixing with a chi-squared test on neighbor labels, judging how well any correction worked (Chen et al. 2019).",
+       "breaks": "MNN assumes the batches share cell states; when a population exists in one batch only, alignment can merge genuinely distinct states, and platform differences of the kind Wang et al. measured will look like batch effects. kBET measures mixing without correcting anything, so a good kBET score says neighbors are mixed, not that the correction preserved biology."
+      }
+     },
+     {
+      "where": "quiz[1]",
+      "value": {
+       "kind": "apply",
+       "prompt": "You want to compare which isoforms of a gene different neuron types use. Which dataset fits, and why?",
+       "choices": [
+        "A 10X droplet dataset, because its many cells give the statistical power to compare neuron types.",
+        "A Smart-seq2 dataset, because full-length coverage spreads reads along the transcript.",
+        "Either platform, because gene-level quantification correlates at 0.99 or higher between them.",
+        "Neither platform, because single-cell depth is too low to quantify isoforms in any protocol."
+       ],
+       "answer": 1,
+       "feedbackByChoice": [
+        "Cell number helps compare types, but 10X reads pile at the 3′ end and the platform is not equipped for alternative-splicing analysis.",
+        "Correct: isoform usage needs coverage along the transcript, which full-length Smart-seq2 provides and 3′-end protocols cannot.",
+        "That high correlation is for gene-level counts summed over isoforms; it says nothing about resolving isoforms within a gene.",
+        "Full-length protocols at plate depth do detect splice junctions to saturation, as the matched comparison showed."
+       ],
+       "explanation": "Isoform and allele-level questions require positional coverage, which is exactly what the 3′ focus removes."
+      }
+     },
+     {
+      "where": "quiz[2]",
+      "value": {
+       "kind": "transfer",
+       "prompt": "You receive archived frozen human hippocampus tissue and must estimate, at single-cell resolution, the true proportions of excitatory and inhibitory neurons; no suitable reference for computational deconvolution is available. Which approach fits best?",
+       "choices": [
+        "Single-nucleus RNA-seq with intronic reads, since nuclei survive freezing and dissociation.",
+        "Droplet single-cell RNA-seq after thawing and dissociating, since droplets process the most cells.",
+        "Bulk RNA-seq with computational deconvolution against a cell-type reference.",
+        "FACS sorting into neuronal and non-neuronal fractions before sequencing anything."
+       ],
+       "answer": 0,
+       "feedbackByChoice": [
+        "Correct: nuclei can be isolated from frozen tissue, and nuclear profiling avoided the severe interneuron over-representation seen with whole cells in human cortex.",
+        "Frozen tissue resists whole-cell dissociation, and the resulting suspension would over-represent the cell types that survive, as the 75%-interneuron artifact showed.",
+        "Deconvolution needs a suitable reference, which the question rules out, and it gives bulk proportions rather than the single-cell resolution asked for.",
+        "FACS needs a viable single-cell suspension, which is precisely what frozen tissue does not provide."
+       ],
+       "explanation": "Frozen tissue and cell-type proportion bias are the two problems snRNA-seq was adopted for, with intronic reads supplying the sensitivity."
+      }
+     },
+     {
+      "where": "quiz[3]",
+      "value": {
+       "kind": "recall",
+       "prompt": "In the matched mouse cortex study, which read class had to be included for single nuclei to resolve the same cell types as whole cells?",
+       "choices": [
+        "Intronic reads from unspliced transcripts retained in the nucleus.",
+        "Mitochondrial reads, used to filter out damaged nuclei.",
+        "Spike-in reads, used to calibrate between the two sample types.",
+        "3′ UTR reads, which carry most of the poly(A)-selected signal."
+       ],
+       "answer": 0,
+       "feedbackByChoice": [
+        "Correct: including intronic reads lifted detection of 1,334 genes, mostly protein-coding neuronal genes, and was necessary for nuclei to match whole-cell type resolution.",
+        "Mitochondrial reads serve quality control, not cell-type resolution, and the study did not rely on them for clustering.",
+        "Spike-ins are incompatible with droplet protocols and played no role in this Smart-seq-based matched comparison.",
+        "3′ UTR reads are part of the exonic signal already counted; the missing information was intronic."
+       ],
+       "explanation": "More than half of nuclear reads are intronic because nascent transcripts linger near their genes, and those reads carry the cell-type information the exons miss."
+      }
+     },
+     {
+      "where": "quiz[4]",
+      "value": {
+       "kind": "apply",
+       "prompt": "A droplet dataset calls a cell type at 40% of cells, but histology of the same tissue shows it at about 10%. Which measurement explanation does this lesson support most directly?",
+       "choices": [
+        "UMI collisions inflated the counts of that type's marker genes.",
+        "Dissociation spared that type and killed others, biasing the suspension.",
+        "Dropout removed the marker genes of the other cell types.",
+        "Ambient RNA from lysed cells was misattributed to that type."
+       ],
+       "answer": 1,
+       "feedbackByChoice": [
+        "UMI collisions cause modest count underestimation, not fourfold shifts in which cells exist.",
+        "Correct: dissociation survival is cell-type dependent, and nuclear profiling of human cortex recovered proportions far closer to reality, exactly because fragile types were no longer lost.",
+        "Dropout loses signal within cells, not whole populations; the other types were presumably detected but undercounted.",
+        "Ambient RNA adds background to all droplets and can inflate counts, but a fourfold proportion error matches a survival bias far better."
+       ],
+       "explanation": "Cell proportions measured after dissociation are a survival-weighted sample of the tissue, which is a core reason snRNA-seq was adopted."
+      }
+     },
+     {
+      "where": "sections[4].blocks[3]",
+      "value": {
+       "type": "check",
+       "kind": "concept",
+       "prompt": "In snRNA-seq data, a marker gene that is robustly expressed in whole cells of a type shows zero reads in some nuclei of that same type. What is the most likely explanation within this lesson?",
+       "choices": [
+        "The nuclei were damaged and lost their RNA during isolation.",
+        "The transcript is mostly excluded from nuclei, so capture can miss it.",
+        "The cells were mislabeled and were not really of that type.",
+        "Intronic reads masked the marker's exonic signal in those nuclei."
+       ],
+       "answer": 1,
+       "feedbackByChoice": [
+        "Damaged nuclei drop out broadly, not selectively at one marker while the rest of the transcriptome looks right.",
+        "Correct: nuclear exclusion plus the small nuclear RNA pool makes individual transcripts missable even in intact nuclei, as the Pvalb example showed.",
+        "Whole cells of the same type express the marker robustly, so the label is supported; the failure is in the nucleus, not the identity.",
+        "Intronic reads add signal rather than mask it, and the absent reads here included the marker's own signal."
+       ],
+       "misconception": "That a zero in snRNA-seq means the gene is off, the way a zero can be interpreted more freely in whole-cell data."
+      }
+     },
+     {
+      "where": "reviewItems[0]",
+      "value": {
+       "kind": "recall",
+       "difficulty": 1,
+       "prompt": "At which step is a UMI attached, and to what object?",
+       "choices": [
+        "At sequencing, to each read the instrument produces.",
+        "At reverse transcription, to each mRNA molecule.",
+        "During PCR, to each amplified cDNA copy.",
+        "At cell capture, to each cell's membrane."
+       ],
+       "answer": 1,
+       "feedbackByChoice": [
+        "By sequencing the UMI can only be read, not attached; attaching it there would label reads, not molecules.",
+        "Correct: the UMI joins the molecule at reverse transcription so every descendant read of that molecule carries it.",
+        "Labeling after amplification would tag copies, not original molecules, and could not collapse amplification bias.",
+        "The cell barcode attaches at capture; the UMI must label molecules individually."
+       ],
+       "explanation": "The UMI's job is to mark molecular identity before any amplification happens, which is why it enters at reverse transcription.",
+       "id": "bio-099:r1"
+      }
+     },
+     {
+      "where": "reviewItems[1]",
+      "value": {
+       "kind": "apply",
+       "difficulty": 2,
+       "prompt": "A gene has about 100 mRNA molecules per cell and the protocol captures and sequences each molecule with probability about 0.05. Roughly what UMI count do you expect per cell, and is dropout of this gene likely?",
+       "answer": "Expected count is mp, about 5, and dropout probability is about e^-5, roughly 0.7%, so dropouts of this gene should be rare. The gene sits comfortably above the detection threshold where thinning produces zeros.",
+       "explanation": "This is the thinning model applied: expectation mp and zero probability (1-p)^m. At these values the expected count is high enough that all molecules failing capture is a rare event.",
+       "id": "bio-099:r2"
+      }
+     },
+     {
+      "where": "reviewItems[2]",
+      "value": {
+       "kind": "critique",
+       "difficulty": 2,
+       "prompt": "A colleague says a zero in the count matrix means the gene is off in that cell. Critique this using the thinning model.",
+       "answer": "A zero occurs whenever all m molecules fail capture and sequencing, with probability (1-p)^m, so for low-abundance genes most zeros are sampling losses rather than silencing. The zero distribution depends on expression level and depth, which is exactly the pattern dropout-expression curves fit; only zeros above the expected detection probability for a given expression level carry evidence of true silence.",
+       "explanation": "The critique rests on detection probability 1-(1-p)^m: zeros are expected even for expressed genes when m is small, so a single zero carries almost no evidence about expression state.",
+       "id": "bio-099:r3"
+      }
+     },
+     {
+      "where": "reviewItems[4]",
+      "value": {
+       "kind": "critique",
+       "difficulty": 3,
+       "prompt": "A paper claims droplet protocols are biologically lossier than plate protocols because they miss more genes. Evaluate that claim using the matched-comparison evidence.",
+       "answer": "The claim conflates depth with biology. When Smart-seq2 libraries were down-sampled to droplet read depth, dropout rates of the two platforms became comparable, so most of the gap is reads per cell, an experimental budget choice. Residual platform differences do exist, including 10X's extra noise at low expression and its failure to reach the last 20% of a sample's genes despite more cells, but calling these biological losses misattributes an experimental parameter to the cells.",
+       "explanation": "The down-sampling experiment is the decisive evidence: equalizing depth equalized dropout, so the headline gene-detection gap is a budget parameter, not an intrinsic property of the droplet chemistry.",
+       "id": "bio-099:r5"
+      }
+     },
+     {
+      "where": "reviewItems[5]",
+      "value": {
+       "kind": "apply",
+       "difficulty": 3,
+       "prompt": "You must profile a hard-to-dissociate tissue and also measure RNA editing at the same loci. Sketch an experiment that can deliver both, and say what each part costs you.",
+       "answer": "Run single-nucleus RNA-seq to get unbiased cell coverage from the difficult tissue, accepting that you see only nuclear RNA and miss cytoplasmic processing biology. For the editing measurement, use a full-length approach: either plate-based Smart-seq2 if any dissociable material exists, or LCM-seq, which Chen et al. 2019 describe as combining laser-capture microdissection with Smart-seq2 to profile dissected cells directly from tissue without dissociation. The full-length arm costs throughput; the nuclear arm costs the cytoplasmic transcriptome.",
+       "explanation": "RNA editing needs positional coverage along the transcript, which only full-length chemistries give, and tissue dissociation is not a hard requirement for them: LCM-seq delivers full-length profiles from tissue sections of hard-to-dissociate material.",
+       "id": "bio-099:r6"
+      }
+     }
+    ]
+   }
+  },
+  "settled": {
+   "at": "2026-12-30T07:55:04.041Z",
+   "model": "opencode/qwen4-max",
+   "tokens": 4251,
+   "usage": {
+    "requests": 1,
+    "in": 3933,
+    "out": 318,
+    "usd": 0,
+    "allowance": 0.0293
+   },
+   "out": {
+    "comments": [
+     {
+      "n": 0,
+      "settled": true,
+      "why": "Text, diagram, and model now split barcoded UMI-collapse counting from Smart-seq2 well-based counting without UMIs."
+     },
+     {
+      "n": 1,
+      "settled": true,
+      "why": "Title now names MNN correction with kBET as separate assessment; description states kBET corrects nothing."
+     },
+     {
+      "n": 2,
+      "settled": true,
+      "why": "Answer now offers LCM-seq full-length profiling without dissociation, removing the fresh-dissociable-material requirement."
+     },
+     {
+      "n": 3,
+      "settled": true,
+      "why": "Prompt now demands single-cell resolution and rules out a suitable deconvolution reference, making snRNA-seq uniquely best."
+     }
+    ]
+   }
+  }
+ },
+ "attempts": {
+  "sources": 1,
+  "draft": 1,
+  "review": 1,
+  "revise": 1,
+  "settled": 1
+ },
+ "status": "published",
+ "usage": {
+  "requests": 8,
+  "in": 96876,
+  "out": 42265,
+  "usd": 0,
+  "allowance": 0.1002
+ },
+ "problems": [],
+ "published": "2026-12-30"
+}
