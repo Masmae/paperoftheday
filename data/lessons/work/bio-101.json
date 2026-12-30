@@ -22,18 +22,421 @@
     ],
     "gaps": ""
    }
+  },
+  "draft": {
+   "at": "2026-12-30T10:17:40.214Z",
+   "model": "opencode/glm-5.3",
+   "tokens": 49449,
+   "usage": {
+    "requests": 1,
+    "in": 33316,
+    "out": 16133,
+    "usd": 0,
+    "allowance": 0.0353
+   },
+   "out": {
+    "question": "How do you turn a matrix of noisy, sparse UMI counts into something comparable across cells, and which assumptions of each step would change your model if they failed?",
+    "hook": "Take two cells from the same culture, genetically identical, sitting side by side. You measure one gene. The first cell gives 4 UMIs, the second gives 0, a third gives 11. Before you write a paper about heterogeneity, you need to know that the assay itself throws dice. A mammalian cell carries each transcript species in only 1 to 30 copies, and the pipeline from lysis to sequencing recovers perhaps 10 to 40 percent of them, around 10 percent in droplet protocols. The count you observe is a draw from a small pool of molecules, not a census. Everything in this lesson follows from that fact: how to make cells comparable, how to tell biological variability from lottery noise, and how much to trust the two-dimensional pictures everyone shows.",
+    "sections": [
+     {
+      "heading": "A count is a sample, not a census",
+      "blocks": [
+       {
+        "type": "check",
+        "text": "A single cell holds between 50,000 and 300,000 different transcript species, and each species is present in only 1 to 30 copies. The assay never sees all of them. After the cell is lysed, its mRNA is caught on poly(T) oligonucleotides that carry a cell barcode and a unique molecular identifier (UMI), copied into cDNA, amplified more than a million-fold, fragmented, and sequenced. The UMI lets the analysis collapse PCR duplicates back to single molecules, so the final matrix counts captured molecules rather than amplification products. Even so, the whole chain from lysis to sequencing recovers only about 10 to 40 percent of the molecules, and droplet methods sit near the bottom of that range at roughly 10 percent.\n\nModel the loss as thinning. If a cell truly holds $m$ molecules of a gene, and each one is recovered independently with probability $p$, the count you observe follows a Poisson distribution with mean $pm$. One number does the work here: a gene present in 2 true copies at 10 percent capture reads as zero in about 81 percent of cells, even with a flawless protocol downstream. That is why zeros dominate. Datasets sequenced deeply still show up to 50 percent zeros, and droplet matrices can exceed 90 percent.\n\nZeros have three distinct causes, and your model has to know which is which. A true zero means the gene is off in that cell. A dropout means the molecule was present but reverse transcription failed, a failure mode named by Kharchenko and colleagues. A sampling zero means the molecule was present but never captured or never sequenced. Sampling zeros are the dominant kind, and they are not missing data in the usual sense: they are informative draws from a thinning process whose rate you can estimate.\n\nThe part that decides your model class is this: for UMI counts, the sampling distribution is not zero-inflated. Reviews of the evidence, summarized by Cuevas-Diaz Duran and colleagues, report that the sampling distribution of UMI counts, in both plate-based and droplet-based data, shows no extra zero component beyond what a negative binomial predicts. Zero-inflated models earned their place on read counts from protocols without UMIs, where amplification and mapping add their own zeros. For modern UMI data the workhorse is the negative binomial,\n\n$$\\mathrm{Var}(y) = \\mu + \\frac{\\mu^2}{\\theta},$$\n\nwhere the Poisson term $\\mu$ is the thinning noise and $\\theta$ is the overdispersion that real biology adds.\n\nOverdispersion is not a nuisance to apologize for. Suter and colleagues, using gene-trap and transgenic reporter cell lines, watched individual genes over time and found that most of them are not smoothly on: they fire in bursts separated by silent intervals. This is transcriptional bursting. Two genetically identical cells in identical conditions hold genuinely different mRNA counts because their genes are caught in different moments of that pulsing. So when your cells disagree, the disagreement mixes two lotteries, the measurement's and the gene's own.",
+        "kind": "concept",
+        "prompt": "Your droplet dataset is 92 percent zeros. A colleague says that obviously calls for a zero-inflated model like ZINB. What is the flaw in that reasoning?",
+        "choices": [
+         "At these capture depths the negative binomial alone predicts that many zeros, and UMI count distributions have been shown to need no extra zero parameter.",
+         "The zeros prove the sample contains two distinct cell types, so the dataset must be clustered first.",
+         "Zeros mean the libraries are corrupted and the affected cells should be discarded.",
+         "ZINB cannot be fitted without spike-in controls."
+        ],
+        "answer": 0,
+        "feedbackByChoice": [
+         "Correct: with 10 percent capture and copies in single digits, zeros are the expected Poisson draw, not an anomaly needing a second generating process.",
+         "Zeros this frequent occur even within one cell type; composition does not explain them.",
+         "The zeros are largely the assay's design working as intended, not corruption.",
+         "Zero-inflation is a distributional assumption, not tied to spike-ins; spike-ins are one way to anchor scale, and they have their own problems."
+        ],
+        "misconception": "Treating sparsity itself as evidence for an extra zero-generating process, rather than asking what the thinning model already predicts."
+       },
+       {
+        "type": "diagram",
+        "template": "flow",
+        "data": {
+         "steps": [
+          {
+           "label": "Cell lysis",
+           "detail": "The cell breaks open and its mRNA pool, roughly 50,000 to 300,000 species at 1 to 30 copies each, is exposed."
+          },
+          {
+           "label": "Capture and tagging",
+           "detail": "Poly(T) oligos grab poly(A) tails and attach a cell barcode and a UMI; only 10 to 40 percent of molecules survive."
+          },
+          {
+           "label": "Reverse transcription",
+           "detail": "Captured mRNA is copied to cDNA; a failed copy becomes a dropout."
+          },
+          {
+           "label": "Amplification",
+           "detail": "PCR copies the cDNA a million-fold or more; UMIs let later steps collapse duplicates back to one count."
+          },
+          {
+           "label": "Counting",
+           "detail": "Sequenced reads are assigned to cells by barcode and deduplicated by UMI, producing a sparse cell-by-gene matrix of integer counts."
+          }
+         ]
+        },
+        "caption": "From molecules in a cell to entries in a count matrix: each step discards molecules independently, which is what makes the count a Poisson-thinned sample.",
+        "alt": "A five-step flow: cell lysis exposes the mRNA pool; capture tags 10 to 40 percent of molecules with cell barcode and UMI; reverse transcription copies survivors and loses some as dropouts; PCR amplifies the rest; sequencing and UMI deduplication produce the integer count matrix."
+       }
+      ]
+     },
+     {
+      "heading": "Dividing by the total hides as much as it fixes",
+      "blocks": [
+       {
+        "type": "check",
+        "kind": "predict",
+        "prompt": "Two cells hold exactly the same 100 true molecules of gene A. Cell 2 additionally induces gene C to about 900 copies; cell 1 makes none. You normalize by dividing every gene's count by that cell's total count. Relative to cell 1, gene A in cell 2 now appears to be about:",
+        "choices": [
+         "unchanged, because gene A's molecules did not change",
+         "10 times lower",
+         "10 times higher",
+         "zero, because the normalization removes gene C"
+        ],
+        "answer": 1,
+        "feedbackByChoice": [
+         "Dividing by a total that gene C inflated shrinks every other gene in that cell; gene A's molecules did not change, but its share of the total did.",
+         "Correct: cell 2's total is about 10 times larger, so gene A's share of it shrinks about 10-fold despite identical molecule counts.",
+         "The arithmetic goes the other way: a bigger denominator makes the ratio smaller.",
+         "Normalization rescales gene C along with everything else; it does not zero it out."
+        ],
+        "misconception": "Believing per-cell total-count division preserves relative abundances when a few genes dominate the total."
+       },
+       {
+        "type": "code",
+        "text": "Cells differ enormously in how many UMIs they yield, mostly because capture efficiency varies from cell to cell. The obvious fix is a per-cell size factor: divide each cell's counts by its total, the logic behind CPM and TPM. The prediction you just made is the standard method's characteristic failure. Cuevas-Diaz Duran and colleagues call it out directly: these methods are swayed by a small proportion of highly expressed genes, over-correcting genes with low to moderate expression and under-normalizing the highly expressed ones. In a single cell, where one induced gene can multiply the total, this composition bias is much harsher than in a bulk sample averaged over thousands of cells.\n\nThe methods imported from bulk RNA-seq break for a blunter reason. DESeq's median-of-ratios builds a pseudo-reference from the geometric mean of each gene across cells, and in single-cell data a gene zero in even one cell makes that geometric mean zero, yielding nonsense factors. TMM trims genes with extreme log fold changes, but many of those M values are undefined when zeros are this frequent. Both methods also lean on an assumption that most genes do not change, which is fragile when cell types differ sharply.\n\nThe scran approach was built for this sparsity. It groups cells with similar library sizes, sums counts within each pool, and then deconvolves the pool-level factors into per-cell size factors. Pooling works because a sum over many cells is dense even when each cell is sparse. In the comparisons gathered by Cuevas-Diaz Duran and colleagues, scran outperformed six other global-scaling methods in a batch-correction benchmark, and scran and Linnorm gave the most consistent results in a mixology experiment that mixed cells or RNA in known proportions and scored methods by cluster separation.\n\nEvery one of these methods quietly assumes that total RNA content is constant across cells. That assumption can be wrong in a way that matters: cell size, cell cycle stage, and cell type all shift how much mRNA a cell holds, and these are biological variables you may want to keep. When they hold, dividing by the total removes nuisance. When they fail, dividing by the total deletes signal. Spike-ins could anchor an absolute scale, but they cannot be delivered uniformly in droplets, and they have been reported to behave differently from endogenous transcripts, so this failure mode mostly has no clean fix.",
+        "language": "python",
+        "source": "import numpy as np\nrng = np.random.default_rng(0)\n# gene A: 100 true copies in both cells; gene C: induced only in cell 2\ntruth = np.array([[100, 100],   # gene A\n                  [0,   900]])  # gene C\ncapture = np.array([0.10, 0.10])          # same capture efficiency per cell\nobserved = rng.poisson(truth * capture).astype(float)\n\nsize_factor = observed.sum(axis=0)          # per-cell total, CPM-style\nnormalized = observed / size_factor\nprint(normalized[0])   # gene A: same molecules, ~10x 'lower' in cell 2\nprint(normalized[1])   # gene C: absorbed into its own size factor",
+        "explain": [
+         "Gene A's molecules are identical across cells, so only the size factor differs.",
+         "Gene C inflates cell 2's total, dragging every other gene in that cell down with it.",
+         "Run it a few times: the ratio fluctuates around 10, which is exactly the composition bias."
+        ],
+        "note": "Shows the composition-bias failure of total-count scaling on a two-gene, two-cell toy example with equal capture efficiency."
+       },
+       {
+        "type": "text",
+        "text": "Once cells are scaled, the counts still have a problem for anything Euclidean: their variance grows with their mean, as the negative binomial equation above says. PCA, k-means, and anything else built on squared distances would then mostly measure the genes with the biggest counts. Variance stabilization fixes this by transforming counts so that noise is roughly the same size at every expression level. The simplest version is $\\log(y + 1)$ after size-factor scaling, and it is harder to beat than it should be. A more explicit version is sctransform, which fits one negative binomial regression per gene with the cell's sequencing depth as a covariate, shrinks each gene's fitted parameters toward the shared trend across all genes to avoid overfitting, and outputs Pearson residuals,\n\n$$z_{gc} = \\frac{y_{gc} - \\hat{\\mu}_{gc}}{\\sqrt{\\hat{\\mu}_{gc} + \\hat{\\mu}_{gc}^2/\\hat{\\theta}_g}},$$\n\nwhich are the normalized data: roughly mean-zero, roughly unit-variance, comparable across genes. Read the formula back and it says that a residual counts the surprise in each observation, measured in units of the noise that gene should have at that depth."
+       },
+       {
+        "type": "experiment",
+        "title": "Ahlmann-Eltze and Huber benchmark 22 variance-stabilizing transformations",
+        "source": "cuevas2024",
+        "question": "Which way of stabilizing the variance of UMI counts best preserves the structure that downstream analysis cares about?",
+        "design": "The authors applied 22 transformations built for UMI count data, including delta-method approximations, model residuals, latent-expression transformations, and count-based factor analysis, to scRNA-seq datasets, and scored each by how well the transformed data supported a k-nearest-neighbor structure compared against PCA as the reference embedding.",
+        "result": "The best performer was the plainest candidate: the logarithm with a pseudo-count, followed by PCA, beat the more elaborate model-based transformations on the kNN-based metrics.",
+        "logic": "The comparison rules out the intuition that a richer statistical model of the counts automatically yields a better embedding substrate; for UMI data, a monotone transform that flattens the mean-variance trend does most of the work. It leaves open whether kNN metrics capture every downstream use, such as differential expression, where sctransform's residuals have separately been reported to perform better."
+       }
+      ]
+     },
+     {
+      "heading": "Which variance is biology",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "A count matrix has about 20,000 genes, and in most samples most of them barely vary. Feature selection picks the subset worth modeling. The standard family is highly variable genes (HVGs): rank genes by variance beyond what their expression level predicts, and keep the top few thousand. The assumption, stated plainly in the review by Chen and colleagues, is that genes varying more across cells than their noise floor does are varying for biological reasons.\n\nThat assumption needs help from the mean-variance trend, because technical noise also grows with the mean. A gene at high average expression has a high variance floor from thinning alone, so raw variance would select loud genes, not interesting ones. All usable HVG methods therefore compare each gene's dispersion to the expectation at its mean, which is exactly the overdispersion parameter $\\theta$ from the negative binomial. Chen and colleagues sort the alternatives into three families: variance-based methods like the Brennecke approach and Seurat's FindVariableGenes; spike-in-based methods like scLVM and BASiCS, which compare each gene's variance against spike-ins at a similar expression level, inheriting a technical reference that is literally invariant; and dropout-based methods like M3Drop, which exploit the relation between mean expression and the frequency of zeros and flag genes whose zeros are too rare for their mean.\n\nBursting supplies both the justification and the warning. Because genes genuinely pulse, excess variance is usually real regulation, so the HVG assumption is sound more often than not. But bursting also means low-copy genes are intrinsically noisy even when nothing regulates them, so a handful of selected genes will be pure stochastic noise, and genes pulsing with the cell cycle will dominate any list unless you deliberately treat them as covariates."
+       }
+      ]
+     },
+     {
+      "heading": "Graphs are the substrate, pictures are the poster",
+      "blocks": [
+       {
+        "type": "check",
+        "text": "With stabilized, selected genes in hand, PCA compresses the matrix. It merges correlated genes into metagenes, the principal components, each a weighted sum over the HVGs; the first component absorbs as much of the cells' variance as one linear direction can, the second takes the largest share of what remains, and so on. The alJanahi review describes the practical cut: plot each component's standard deviation and stop at the elbow where the curve flattens, because later components add computation without adding biology. Chen and colleagues state the caveat that earns its place in the pipeline order: PCA assumes the data are approximately Gaussian, which is why the variance-stabilizing step has to come first. Without it, the first components simply track each cell's total count.\n\nThe components that survive the elbow feed a k-nearest-neighbor graph: every cell gets edges to its $k$ closest cells in component space. That graph is the real object downstream. Clustering, annotation, integration, and trajectory inference in the coming lessons all operate on neighborhoods in this graph, not on any two-dimensional picture.\n\nThe pictures are t-SNE and UMAP, and both are projections with rules. t-SNE converts distances into neighbor probabilities in the high-dimensional space and rearranges points in two dimensions to match those probabilities; it preserves local neighborhoods and is nearly silent about everything else. Chen and colleagues list its costs: slow runtimes and different embeddings on re-running the same dataset, because the optimization is stochastic and does not converge to a unique layout. UMAP builds a weighted graph of nearest neighbors and optimizes a low-dimensional layout to preserve it. Adil and colleagues summarize the comparison: UMAP is faster, more reproducible, preserves topological structure such as the continuity of cell subsets, and assumes a manifold structure is present in the noisy data. In Becht and colleagues' evaluation, reported in both reviews, UMAP gave the fastest runtimes, the highest reproducibility, and the most meaningful cluster organization.\n\nWhat neither method preserves is distance between distant things. Adil and colleagues say it directly: interpretation of distances in the reduced space is difficult. A t-SNE or UMAP plot tells you which cells are neighbors; it does not tell you how much two clusters differ, and it does not even reliably tell you which clusters are farthest apart.",
+        "kind": "concept",
+        "prompt": "Two clusters sit at opposite corners of a UMAP plot. Your colleague concludes they must be the most distantly related pair of cell types in the dataset. What can you actually conclude?",
+        "choices": [
+         "That the two clusters share essentially no near neighbors in the underlying component space; the magnitude of their separation carries little meaning.",
+         "That they are the most distant pair, since UMAP preserves global distances.",
+         "Nothing at all, because UMAP layouts are random.",
+         "That one of the clusters is a technical artifact."
+        ],
+        "answer": 0,
+        "feedbackByChoice": [
+         "Correct: UMAP's objective preserves local neighborhoods and topological continuity, not inter-cluster magnitudes, so corner positions are not a distance ranking.",
+         "UMAP optimizes local structure; global distances are its weakest guarantee, not its strongest.",
+         "The layouts are reproducible and seeded; only within-run stochasticity exists, and neighborhood structure is stable.",
+         "Nothing about the projection identifies artifacts; artifact detection happens at QC and in the component space, not on the poster."
+        ],
+        "misconception": "Reading a visualization's geometry as a metric on the data, when the embedding only preserves neighborhoods."
+       }
+      ]
+     }
+    ],
+    "models": {
+     "process": "The measured object is the poly(A)+ mRNA pool of one cell at one moment, a pool of roughly 50,000 to 300,000 species present in 1 to 30 copies each. The assay thins it: capture with probability around 0.1 to 0.4 per molecule, reverse transcription with its own failures, a million-fold amplification that UMIs later collapse, then sequencing to a per-cell depth that varies by orders of magnitude. So the count for gene $g$ in cell $c$ is a draw from a distribution whose mean is the true molecule count times an unknown per-cell efficiency, and whose variance carries both thinning noise and real overdispersion from transcriptional bursting. What the measurement cannot see: protein levels, splicing isoforms (for 3'-tag protocols), spatial position, and the cell's future. Batch enters nonlinearly through handling, reagents, and time, and cell composition shifts between conditions for reasons that have nothing to do with any single gene.",
+     "biases": [
+      {
+       "name": "Counts are integers with mean-coupled variance",
+       "why": "Any model in this space should either carry an explicit count likelihood (negative binomial) or consume a variance-stabilized transform; applying Gaussian Euclidean machinery to raw counts makes expression level masquerade as structure."
+      },
+      {
+       "name": "Zeros are mostly sampling, not a second process",
+       "why": "UMI count distributions have been reported not to be zero-inflated, so a zero-inflation parameter mostly fits capture depth rather than biology and will fabricate 'structural zeros' where none exist."
+      },
+      {
+       "name": "Size factors assume a stable composition",
+       "why": "Global scaling assumes total RNA content and the majority of genes are unchanged across cells; a few dominant differentially expressed genes or genuine differences in total mRNA turn the correction into an artifact generator."
+      },
+      {
+       "name": "Local geometry over global geometry",
+       "why": "kNN structure in stabilized component space is the reproducible object; embeddings preserve neighborhoods, so any model or conclusion built on embedding distances inherits a guarantee that was never made."
+      }
+     ],
+     "tools": [
+      {
+       "name": "scran",
+       "how": "Pools cells with similar library size, sums their counts, and deconvolves pool-level factors into per-cell size factors, sidestepping the sparsity that breaks geometric-mean and trimmed-mean methods.",
+       "breaks": "Pooling still assumes most genes are not differentially expressed between the pooled cells; a strongly skewed composition, such as one induced gene dominating the total, can bias the deconvolved factors."
+      },
+      {
+       "name": "sctransform",
+       "how": "Fits a regularized negative binomial regression per gene with sequencing depth as a covariate and outputs Pearson residuals with roughly constant variance across expression levels.",
+       "breaks": "It regresses depth out of the data, so if depth is confounded with the biological variable of interest, because one condition's cells were captured more efficiently, the correction removes the signal along with the nuisance."
+      },
+      {
+       "name": "log1p plus PCA",
+       "how": "Divide by size factors, take $\\log(y+1)$, run PCA on the components' elbow range; this simple pipeline beat 21 more elaborate transformations on kNN-based metrics in the Ahlmann-Eltze and Huber benchmark.",
+       "breaks": "The logarithm only approximately flattens the mean-variance trend across a wide depth range, and PCA then still assumes approximate normality that heavy zero mass at low means violates."
+      },
+      {
+       "name": "t-SNE and UMAP",
+       "how": "Both optimize a two-dimensional layout to preserve high-dimensional neighbor relationships; UMAP does so on a weighted kNN graph, faster and more reproducibly than t-SNE.",
+       "breaks": "Neither preserves distances between distant clusters, both have hyperparameters that reshape the picture, and UMAP's manifold assumption is an assumption, not a finding about the data."
+      }
+     ],
+     "design": "Work in count space with an explicit observation model: a thinning layer (Poisson or binomial with a per-cell efficiency) in front of a biological latent, rather than treating the count matrix as a noisy Gaussian embedding input. Treat library size as a covariate to model, not a divisor to trust, and test its confounding with condition before regressing it out. Carry uncertainty instead of filling it: an observed zero at low depth should widen the posterior over that gene's expression, not get imputed to a neighbor's value, because true zeros are biologically meaningful for marker-based identity. Validate any pipeline against data with known composition, the mixology style of experiment, and never let an embedding be the model's loss surface: train and evaluate on the kNN graph or the count likelihood."
+    },
+    "ideas": [
+     {
+      "title": "Uncertainty-aware graph construction",
+      "idea": "Replace point-estimate normalized values with per-gene posterior distributions over true expression, and build the kNN graph on expected similarities that account for capture uncertainty, so that two shallow cells are connected with appropriately less confidence.",
+      "test": "On a mixture dataset with known cell-type proportions and the mixology scoring scheme, compare graph quality, silhouette width and kBET, against graphs built from sctransform residuals; the method should especially help at low, uneven depths.",
+      "risk": "If sampling noise is nearly independent across cells, the posteriors may be too tight to change any neighbor assignments, and the gain collapses to a runtime cost."
+     },
+     {
+      "title": "Composition-robust size factors",
+      "idea": "Estimate size factors with a robust regression that downweights the small set of genes driving each cell's total, or model per-cell total RNA as a latent that can depend on cell type, so that genuine global shifts in RNA content survive normalization.",
+      "test": "Use datasets where total RNA is known to vary, such as across cell cycle or cell size, with spike-in-anchored ground truth where available, and check whether known global shifts are recovered where CPM and scran erase them.",
+      "risk": "Without spike-ins, total RNA and capture efficiency are not separately identifiable, so the model may attribute biology to efficiency and drift into worse estimates than the blunt divisor."
+     },
+     {
+      "title": "Thinning-based generative models",
+      "idea": "Build encoders and VAEs whose likelihood is explicit capture thinning of a biological rate, instead of zero-inflated likelihoods, so that depth dependence is removed by construction rather than by a zero-inflation parameter that shallow data can spuriously support.",
+      "test": "Simulate from a known thinning process at varying depths, then verify the model recovers the biological rates; on real data, check that inferred clusters do not stratify by library size, a failure mode observable in current pipelines.",
+      "risk": "Per-cell capture efficiency is a latent confounded with total expression, so identifiability may require clever priors or auxiliary measurements that a single dataset does not provide."
+     }
+    ],
+    "glossary": [
+     {
+      "term": "UMI (unique molecular identifier)",
+      "definition": "A random sequence attached to a captured mRNA molecule before amplification, letting later analysis count original molecules instead of PCR copies."
+     },
+     {
+      "term": "Library size",
+      "definition": "The total number of counts (reads or UMIs) assigned to one cell; it varies by orders of magnitude across cells, mostly for technical reasons."
+     },
+     {
+      "term": "Size factor",
+      "definition": "A per-cell scaling factor dividing counts so that expression values become comparable across cells; estimating it without composition bias is the core problem of scRNA-seq normalization."
+     },
+     {
+      "term": "Composition bias",
+      "definition": "The distortion that appears when normalization divides by a total dominated by a few highly expressed genes, making unchanged genes appear downregulated."
+     },
+     {
+      "term": "Dropout",
+      "definition": "A zero caused by measurement failure, such as reverse transcription not copying a molecule that was present, rather than by the gene being off."
+     },
+     {
+      "term": "Variance stabilization",
+      "definition": "A transformation making noise roughly constant across expression levels, so that high-expression genes stop dominating variance-based methods; log-with-pseudocount is the simple version."
+     },
+     {
+      "term": "Pearson residuals",
+      "definition": "Observed count minus model-predicted mean, divided by the model's predicted standard deviation; sctransform uses them as variance-stabilized, normalized values."
+     },
+     {
+      "term": "Highly variable genes (HVGs)",
+      "definition": "Genes whose dispersion exceeds the expectation at their mean expression, selected as features on the assumption that excess variance is biological."
+     },
+     {
+      "term": "Overdispersion",
+      "definition": "Variance beyond Poisson expectation, captured in the negative binomial by the parameter $\\theta$; in single cells it comes from real cell-to-cell differences such as transcriptional bursting."
+     },
+     {
+      "term": "kNN graph",
+      "definition": "A graph connecting each cell to its $k$ nearest neighbors in reduced component space; it is the object that clustering, integration, and trajectory methods actually operate on."
+     }
+    ],
+    "sources": [
+     {
+      "id": "cuevas2024",
+      "locator": "Capture efficiencies, transcript copy numbers, zero rates, normalization taxonomy and benchmarks, sctransform, scran, UMI zero-inflation findings, bursting",
+      "role": "review"
+     },
+     {
+      "id": "chen2019",
+      "locator": "Feature selection families, HVG assumption, spike-in and dropout-based selection, PCA/t-SNE limitations, UMAP comparison",
+      "role": "review"
+     },
+     {
+      "id": "aljanahi2018",
+      "locator": "Droplet capture rate near 10 percent, PCA metagenes and elbow plots, t-SNE behavior, QC context",
+      "role": "review"
+     },
+     {
+      "id": "adil2021",
+      "locator": "t-SNE complexity and UMAP manifold assumption, unreliability of reduced-space distances",
+      "role": "review"
+     }
+    ],
+    "recap": [
+     "A UMI count is a Poisson-thinned sample of a molecule pool present in only 1 to 30 copies per species, captured at roughly 10 to 40 percent efficiency, so zeros are the expected draw and UMI count distributions need no separate zero-generating process.",
+     "Dividing each cell by its total makes cells comparable only under the assumptions that most genes are unchanged and total RNA content is constant; a few dominant differentially expressed genes or genuine RNA-content differences turn the correction into a composition artifact.",
+     "Variance stabilization, by $\\log(y+1)$ or by negative-binomial Pearson residuals from sctransform, is required before any Euclidean method, because count variance otherwise grows with the mean and PCA measures expression level rather than structure.",
+     "Highly variable gene selection compares each gene's dispersion to the expectation at its mean, betting that excess variance is biological; transcriptional bursting makes that bet mostly sound but guarantees some selected genes are pure noise.",
+     "t-SNE and UMAP preserve local neighborhoods and little else, so the kNN graph in stabilized component space is the reliable substrate while the two-dimensional picture carries no trustworthy distance information."
+    ],
+    "quiz": [
+     {
+      "kind": "recall",
+      "prompt": "Why does DESeq's median-of-ratios method, imported from bulk RNA-seq, fail on many single-cell datasets?",
+      "choices": [
+       "The geometric mean it relies on becomes zero whenever a gene is undetected in even one cell, which happens constantly in sparse data.",
+       "It requires UMIs, which bulk data lack.",
+       "It assumes a negative binomial distribution, which is invalid for read counts.",
+       "It cannot handle more than a few thousand cells computationally."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct: the pseudo-reference sample is built per gene as a geometric mean across cells, and zeros annihilate it, producing nonsense factors.",
+       "DESeq's method predates UMIs and was designed for read counts without them.",
+       "DESeq models do use the negative binomial, but the failure here is in the size-factor construction, not the distribution.",
+       "Scale is not the reported failure; the sparse-zero problem is."
+      ],
+      "explanation": "The median-of-ratios size factor needs a nonzero geometric mean per gene across all cells, and single-cell sparsity violates that almost everywhere."
+     },
+     {
+      "kind": "apply",
+      "prompt": "A branch of cells in your dataset induces a small set of genes so strongly that those genes make up most of the branch's total UMIs. If you normalize with per-cell totals, what artifact should you expect in the rest of the genes?",
+      "choices": [
+       "The induced genes appear correctly scaled while the unchanged genes appear uniformly downregulated in that branch.",
+       "All genes in that branch become approximately equal after scaling.",
+       "The unchanged genes appear upregulated in that branch.",
+       "No artifact appears, because scaling by the total removes library-size differences exactly."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct: the inflated denominator drags every other gene in those cells down, the over-correction that reviews flag for total-count scaling.",
+       "Scaling by a total changes each gene's share, it does not equalize genes within a cell.",
+       "The sign of the error is downward for non-dominant genes in the affected cells.",
+       "The divisor does remove library-size differences, but at the cost of distorting relative abundances when a few genes dominate the total."
+      ],
+      "explanation": "When a small set of genes drives a cell's total, dividing by that total suppresses all other genes in the same cell, an effect the sources describe as over-correction of low and moderate expression."
+     },
+     {
+      "kind": "apply",
+      "prompt": "You double the sequencing depth of an experiment. What happens to the zero fraction, and what does the change tell you about model choice?",
+      "choices": [
+       "The zero fraction falls, because more depth recovers more of the thinning sample; the remaining zeros still need no zero-inflation parameter for UMI data.",
+       "The zero fraction is unchanged, because zeros are generated by reverse transcription alone.",
+       "The zero fraction rises, because deeper sequencing adds more dropout events.",
+       "The zero fraction falls, proving the removed zeros were true biological zeros."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct: sampling zeros shrink with depth, and the residual zeros remain consistent with the negative binomial, which is why depth, not a second process, explains most sparsity.",
+       "Reverse-transcription dropouts contribute, but the dominant zeros are sampling zeros that respond to depth.",
+       "Depth adds counts, it does not add losses.",
+       "Recovered zeros were sampling zeros by definition; true zeros would persist at any depth."
+      ],
+      "explanation": "Depth moves the zero fraction because most zeros are the Poisson tail of the thinning process, which is exactly why depth should be modeled as a covariate rather than triggering a zero-inflation component."
+     },
+     {
+      "kind": "transfer",
+      "prompt": "A lab profiles cells with a full-length, plate-based protocol that has no UMIs, while another uses droplet 3'-tag sequencing with UMIs. Which data should get gene-length correction, and which might genuinely show extra zeros beyond the negative binomial?",
+      "choices": [
+       "The full-length data needs gene-length correction such as TPM because longer transcripts yield more reads, while the non-UMI read counts are where extra zeros beyond Poisson sampling can arise.",
+       "Both need gene-length correction equally, since reads map along the whole transcript in every protocol.",
+       "The droplet UMI data needs gene-length correction because it counts molecule ends.",
+       "Neither dataset needs correction, because normalization removes all protocol differences."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct: 3'-tag UMI counting is length-independent, while full-length reads scale with transcript length, and it is the read-count regime, without UMIs, where zero-inflated models earned their role.",
+       "Only the full-length protocol spreads reads across the transcript, so gene length biases only that data.",
+       "Counting one tagged end per molecule is exactly what makes UMI counts length-independent.",
+       "Normalization corrects specified biases; it does not retroactively change what the protocol measured."
+      ],
+      "explanation": "Gene length affects read counts from full-length protocols, not UMI end-counts, and the evidence for genuine zero inflation comes from read-count data rather than UMI count data."
+     }
+    ],
+    "reviewItems": [
+     {
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "A gene is present in about 2 true copies per cell and capture efficiency is 10 percent. Roughly what fraction of cells will show a zero for it, and why is that not evidence of a silent gene?",
+      "answer": "About 81 percent, because the Poisson mean is about 0.2 and $e^{-0.2} \\approx 0.81$. The zero is the expected thinning draw for a gene that is on, which is why zero fraction alone cannot distinguish off genes from shallowly sampled ones."
+     },
+     {
+      "kind": "apply",
+      "difficulty": 2,
+      "prompt": "In one experiment, the cells of condition B happen to be captured at higher efficiency, so their libraries are systematically deeper. You run sctransform, which regresses sequencing depth out of every gene. What should you check before trusting the condition A versus B comparison?",
+      "answer": "Check whether depth is confounded with condition. Because the method removes depth-dependent signal by construction, any true biological difference that correlates with depth, such as condition B's cells genuinely making more total mRNA, is removed together with the nuisance. Spike-ins or an external absolute scale would be needed to separate the two."
+     },
+     {
+      "kind": "diagnose",
+      "difficulty": 2,
+      "prompt": "After total-count normalization and a log transform, your first principal component correlates almost perfectly with each cell's library size, and every top loadings gene is highly expressed. What went wrong, and where in the pipeline?",
+      "answer": "The transform failed to stabilize variance, so PCA's first component absorbed expression magnitude rather than structure. Either the size factors were wrong, so residuals still carry depth, or the log-with-pseudocount flattened the mean-variance trend poorly over a very wide depth range. Diagnose by refitting size factors (for example with scran) or using negative-binomial Pearson residuals, then confirm that PC1 no longer tracks library size."
+     },
+     {
+      "kind": "critique",
+      "difficulty": 3,
+      "prompt": "A paper argues that because two clusters sit at opposite ends of their UMAP, the cell types they represent are the most distantly related in the tissue. What is wrong with this inference, and what evidence would actually support it?",
+      "answer": "UMAP optimizes preservation of local neighborhoods and topological continuity, not distances between distant clusters, so corner positions do not rank pairwise dissimilarity. Actual support would come from the underlying component space or the kNN graph: quantified separations in the retained components, differential expression magnitudes, or marker-gene distances, none of which the embedding's geometry guarantees."
+     },
+     {
+      "kind": "recall",
+      "difficulty": 2,
+      "prompt": "What two quantities does the negative binomial variance formula join, and what does each represent biologically?",
+      "answer": "The formula $\\mathrm{Var}(y) = \\mu + \\mu^2/\\theta$ joins the Poisson thinning term $\\mu$, which is measurement noise from capturing a small molecule pool, and the overdispersion term $\\mu^2/\\theta$, which is real cell-to-cell biological variability, including transcriptional bursting and differing cell states."
+     },
+     {
+      "kind": "transfer",
+      "difficulty": 3,
+      "prompt": "Suppose you help design a study of cells whose total mRNA content is known to double as they differentiate. Which standard normalization assumption fails here, and what would you do instead of trusting per-cell size factors?",
+      "answer": "Global scaling assumes constant RNA content across cells, so dividing by totals would erase exactly the global program under study. Instead, anchor absolute scale with spike-ins if the protocol allows them, model per-cell total RNA as a latent that may depend on cell state, or use the normalized data only for shape comparisons while reporting depth alongside it so the global change stays measurable."
+     }
+    ]
+   }
   }
  },
  "attempts": {
-  "sources": 1,
-  "draft": 1
+  "draft": 1,
+  "review": 1
  },
  "status": "new",
  "usage": {
-  "requests": 4,
-  "in": 68860,
-  "out": 29780,
+  "requests": 5,
+  "in": 102176,
+  "out": 45913,
   "usd": 0,
-  "allowance": 0.0561
+  "allowance": 0.0914
  }
 }
