@@ -22,18 +22,487 @@
     ],
     "gaps": "Explicit peak-to-gene linkage methods (e.g., co-accessibility, ArchR/Cicero-style approaches) are only partially covered by [1]"
    }
+  },
+  "draft": {
+   "at": "2026-12-30T10:26:16.925Z",
+   "model": "opencode/glm-5.3",
+   "tokens": 60748,
+   "usage": {
+    "requests": 1,
+    "in": 35357,
+    "out": 25391,
+    "usd": 0,
+    "allowance": 0.0484
+   },
+   "out": {
+    "question": "When chromatin, RNA and protein measurements disagree, what does each layer actually measure, and which assumptions survive integration?",
+    "hook": "In a multimodal atlas of 211,000 human blood cells, Hao and colleagues counted RNA and surface protein in the same cells. States that scRNA-seq alone had blurred for years fell apart cleanly once protein entered the picture. In mouse skin the same approach found the opposite: a population of basal cells whose chromatin was distinct while their transcripts matched their neighbours, as if the cells had changed their regulatory state before saying anything about it. When two measurements of one cell can disagree this much, integration is not bookkeeping. It forces you to decide what each layer measures, which layer causes which, and how much to trust each one — per cell.",
+    "sections": [
+     {
+      "heading": "The layers are ordered, and their clocks differ",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Each human cell keeps its DNA wrapped around protein spools called nucleosomes, and a gene's control sequences sit mostly outside the gene itself, in short stretches where regulatory proteins called transcription factors bind. A transcription factor can only find its site if the site is not buried. Regions that matter are kept free of nucleosomes, a state called chromatin accessibility, and ATAC-seq reads out exactly this openness.\n\nOpenness is permission, not command. An open regulatory region can sit unbound for hours; what starts transcription is occupied activators recruiting the polymerase. So accessibility constrains which genes a cell can express without dictating which of them it expresses now, and it changes on the slow clock of cell identity.\n\nThe transcriptome runs on a fast clock. Messenger RNAs are made and destroyed within minutes to hours, and the assay captures only a fraction of the molecules present, so an RNA count is a noisy snapshot of current production.\n\nProtein abundance runs on a third clock with its own controllers. Translation rate and protein degradation, not message level alone, set how much protein a cell carries, and proteins outlive their transcripts. That longevity is also why protein measurements are robust: antibody tags read molecules sitting in many copies per cell.\n\nBecause every arrow in this chain adds a controller, the statistical tie between layers weakens step by step, and each layer can carry information the others lack."
+       },
+       {
+        "type": "diagram",
+        "template": "flow",
+        "data": {
+         "steps": [
+          {
+           "label": "Accessible chromatin",
+           "detail": "A regulatory region kept free of nucleosomes; ATAC-seq reads this openness, not who binds it."
+          },
+          {
+           "label": "Transcription-factor binding",
+           "detail": "Activators occupy open sites and recruit the transcription machinery; standard single-cell assays do not measure this."
+          },
+          {
+           "label": "mRNA counts",
+           "detail": "scRNA-seq samples the transcripts present; minutes-to-hours turnover makes it a snapshot."
+          },
+          {
+           "label": "Protein abundance",
+           "detail": "Translation and degradation set protein level; antibody tags read it robustly because copies are many."
+          }
+         ]
+        },
+        "caption": "The generative chain that each omics layer partially observes. Each arrow adds a controller, so correlation between layers weakens step by step.",
+        "alt": "A flow of four steps: accessible chromatin, transcription-factor binding, mRNA counts, protein abundance; annotations describe timescales and what each assay misses."
+       },
+       {
+        "type": "check",
+        "kind": "predict",
+        "prompt": "You measure RNA and ten surface proteins in the same cord-blood cells. CD4 and CD8 T cells differ mainly in which co-receptor protein they carry on the surface. Which modality do you expect to separate the two types better?",
+        "choices": [
+         "Protein, because the co-receptor sits in many copies per cell and is read robustly.",
+         "RNA, because transcripts sit upstream of protein, so differences appear there first.",
+         "Both equally, because the two modalities measure the same underlying state.",
+         "Neither, because a single gene's difference is too small to detect."
+        ],
+        "answer": 0,
+        "feedbackByChoice": [
+         "Right, and Hao et al. saw exactly this: RNA neighbourhoods blended the two types while protein neighbourhoods kept them apart.",
+         "Plausible, but capture noise intervenes: those T cells hold little RNA and degrade it quickly, so the signal degrades before it separates the types.",
+         "They measure overlapping but distinct things with different noise regimes, which is the whole point of the example.",
+         "One robust feature can separate populations cleanly; the obstacle is measurement noise, not the size of the difference."
+        ],
+        "misconception": "Upstream molecular layers are more informative than downstream ones, regardless of measurement noise."
+       },
+       {
+        "type": "text",
+        "text": "When Hao et al. (2021) profiled 8,617 cord-blood cells with RNA sequencing and ten antibodies, the two modalities split the cells differently. CD4 and CD8 T cells blended together in the transcriptome and separated cleanly by protein, because T cells hold little RNA and degrade it quickly while the co-receptor proteins sit in thousands of copies. Conventional dendritic cells showed the reverse: distinct by RNA, intermixed by protein, because the panel contained no markers for them. Which modality won where was predictable from the biology — the panel's contents and each type's RNA content — and that predictability is exactly what an integrative model has to reproduce."
+       }
+      ]
+     },
+     {
+      "heading": "Pairing changes the inference problem",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Every bulk multi-omics dataset is paired at the sample level: one tumor contributes its mutations, its methylation and its expression to a single row, and the tools built for that world, from iCluster to similarity network fusion, assume at least partially overlapping samples. Single-cell biology splits into two genuinely different problems.\n\nThe first is the paired problem. CITE-seq measures RNA and surface protein in one cell; the 10x Multiome kit and SHARE-seq measure RNA and chromatin accessibility in one nucleus. Cell identity is solved, and what remains is relating signals across feature spaces: summarizing one modality over the genomic entities of the other before testing for association. One study of paired methylation and expression did exactly this, averaging binarized methylation over each gene's promoters, bodies and nearby regions before correlating it with transcription.\n\nThe unpaired problem adds an unknown the paired one does not have: which cells in dataset A correspond to which cells in dataset B. Nearly all methods solve it with one assumption — cells of the same type or state share correlated features — and embed everything in a common low-dimensional space where same-state cells land close together. Mutual-nearest-neighbor anchors estimate the batch effect from pairs of cells that are each other's closest neighbours across datasets; canonical correlation analysis finds a space maximizing correlation between the two views; integrative matrix factorization splits its factors into shared and dataset-specific parts.\n\nThe assumption fails in two ways that matter for design. Single-cell experiments capture unbalanced or only partially shared populations, so the uniform-batch-effect model behind bulk correction is wrong here. And when a population exists in one dataset but not the other, the aligner's drive to merge datasets becomes a force that erases the very signal you wanted. Even where alignment succeeds, corrected expression values can carry artificial differences, so differential testing on batch-corrected data deserves care, as Forcato et al. (2021) warn."
+       }
+      ]
+     },
+     {
+      "heading": "Most of the biology hides in the peak-to-gene map",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Accessibility and expression live in different feature spaces. An ATAC dataset reports reads at genomic intervals — peaks — while an RNA dataset reports counts per gene. Before any cross-layer analysis, someone must answer: which peak goes with which gene?\n\nThe true answer is mechanistic. A regulatory region influences the transcription of its target gene, and the target need not be the nearest one or even a close one: enhancers often act from many kilobases away, sometimes past other genes. The peak-to-gene assignment is therefore a biological claim, and most pipelines make it crudely.",
+        "text-continued": "A gene activity score sums accessibility over the gene body plus a short upstream window, such as 2 kb. Nearest-gene assignment does what its name says. Co-accessibility groups peaks that open in the same cells. Bulk-trained models estimate expression from accessibility using paired bulk data and carry that coupling into the single-cell problem. The harder route treats the map itself as something to learn.",
+        "table-intro": ""
+       },
+       {
+        "type": "diagram",
+        "template": "table",
+        "data": {
+         "columns": [
+          "Strategy",
+          "What it assumes",
+          "Where it fails"
+         ],
+         "rows": [
+          [
+           "Gene activity score (body + 2 kb upstream)",
+           "Regulation is local to the gene",
+           "Distal enhancers never enter the score"
+          ],
+          [
+           "Nearest-gene assignment",
+           "The closest gene is the target",
+           "In gene-dense regions the true target is often elsewhere"
+          ],
+          [
+           "Co-accessibility (as in Cicero)",
+           "Peaks that vary together share a target",
+           "Co-variation can reflect a shared transcription factor instead"
+          ],
+          [
+           "Bulk-trained coupling (as used by CoupledNPF)",
+           "Bulk peak-expression relationships transfer to single cells",
+           "Cell-type composition and context differ between bulk tissue and profiled cells"
+          ],
+          [
+           "Learned gene-activity module (scDART) and distance-decay regulatory potential (MIRA)",
+           "The map can be learned from the data",
+           "Needs paired measurements and enough cells to be identifiable"
+          ]
+         ],
+         "illustrative": true
+        },
+        "caption": "Ways to place ATAC peaks onto genes, what each one quietly assumes, and where that assumption fails.",
+        "alt": "A three-column table listing five peak-to-gene strategies, their assumptions, and failure modes."
+       },
+       {
+        "type": "text",
+        "text": "Each failure is silent. Assign a peak to the wrong gene and you manufacture a spurious ATAC-RNA correlation that looks exactly like a real one, while the true link vanishes. Nothing downstream flags the error: enhancer annotation, gene-regulatory networks and any causal reading of the data inherit it. The tools that learn the map instead of fixing it accept that it is unknown — scDART trains a neural gene-activity module jointly with the embedding, and MIRA models regulatory potential as decaying with genomic distance, learning the decay rate per gene."
+       },
+       {
+        "type": "check",
+        "kind": "concept",
+        "prompt": "An ATAC peak sits 2 kb from gene B but regulates gene A, 180 kb away. Your pipeline assigns each peak to its nearest gene. What does this peak's accessibility do to your analysis?",
+        "choices": [
+         "It inflates the ATAC-RNA correlation for gene B and hides the real link to gene A.",
+         "Nothing changes, because the peak still enters the joint embedding.",
+         "It weakens all ATAC-RNA correlations equally, so the loss is spread out.",
+         "Co-accessibility recovers the true target and cancels the error."
+        ],
+        "answer": 0,
+        "feedbackByChoice": [
+         "Correct: a wrong assignment creates a spurious peak-gene pair and drops a true one, both without any warning.",
+         "The peak enters the embedding attached to the wrong gene; the error is silent, not absent.",
+         "The damage concentrates on the misassigned pair; a wrong link looks as credible as a right one.",
+         "Co-accessibility groups peaks that vary together; it does not know which gene a peak targets, and may itself reflect shared transcription-factor binding."
+        ],
+        "misconception": "Nearest-gene assignment is a harmless simplification."
+       }
+      ]
+     },
+     {
+      "heading": "Weighing the layers per cell",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "With paired data the question stops being whether the layers agree and becomes how much each should count, cell by cell. Hao et al.'s weighted-nearest-neighbor analysis makes that weighting unsupervised and per-cell."
+       },
+       {
+        "type": "experiment",
+        "title": "Weighted-nearest-neighbor analysis (Hao et al., 2021)",
+        "source": "hao2021",
+        "question": "Can an unsupervised method combine paired RNA and protein measurements into one definition of cell state, deciding for each cell which modality deserves more weight?",
+        "design": "The authors profiled 8,617 cord-blood mononuclear cells with CITE-seq and ten antibodies. For each cell they computed the 20 nearest neighbours in RNA space and, separately, in protein space, then predicted the cell's profile from its RNA neighbours and from its protein neighbours and compared both predictions with the measured values. Prediction errors were converted to affinities with a cell-specific kernel bandwidth, then to non-negative weights summing to 1 with a softmax, and a single neighbour graph was built from the weighted combination.",
+        "result": "The RNA graph contained 944 edges wrongly linking CD8 and CD4 T cells; the protein graph, 12; the weighted graph, 20. CD8 T cells received high protein weights and dendritic cells high RNA weights, matching the antibody panel's design even though no labels were used. Adding Gaussian noise to the protein counts pushed protein weights down in a dose-dependent way, to zero at high noise. On 34,774 SHARE-seq mouse skin cells, the weighted graph revealed a basal-cell cluster (Basal_4) with distinct chromatin but no unique transcripts, marked by increased accessibility at CTCF and p53 motifs.",
+        "logic": "The weights were computed without any cell-type annotation, so their agreement with known biology shows they track information content in the data rather than the labels. The noise test shows the framework fails gracefully instead of clinging to a corrupted modality. Basal_4 shows that accessibility can encode a state the transcriptome has not yet expressed, so the layers are related but not redundant. What remains open is whether neighbour-based weights capture the same notion of informativeness a full generative model would."
+       },
+       {
+        "type": "text",
+        "text": "A deep generative model poses the same question in posterior form. Encode each modality into a shared latent space $z$, decode each back to its own feature space, and then decide how the encoders' opinions combine. The two standard rules encode opposite attitudes to disagreement.\n\nMultiplying the posteriors,\n\n$$q_\\phi(z|x_{1:M})=\\prod_{m}q_\\phi^{m}(z|x^{m}),$$\n\ntakes the intersection: a single expert assigning near-zero density to a region vetoes it for the pair, so a sharply peaked encoder dominates — the overconfident-expert problem that Shi et al. flagged. Averaging them, $\\sum_m \\alpha_m q_\\phi^m(z|x^m)$, takes the union: every expert contributes in proportion to a weight that can encode prior importance or be learned, but a uniform average dilutes states that only one layer can see."
+       },
+       {
+        "type": "check",
+        "kind": "concept",
+        "prompt": "Two modality encoders produce Gaussian posteriors over the shared latent. Encoder 1 is sharply peaked; encoder 2 is broad. Under a product-of-experts fusion, what does the joint posterior look like?",
+        "choices": [
+         "It is dominated by encoder 1: multiplying a tight density by a broad one leaves roughly the tight one.",
+         "It is the average of the two densities, wider than either.",
+         "It is broader than both, because uncertainty compounds.",
+         "It cannot be computed unless the two encoders agree."
+        ],
+        "answer": 0,
+        "feedbackByChoice": [
+         "Right: the sharp expert vetoes everything outside its narrow band, which is the known failure mode of product fusion.",
+         "That describes a mixture of experts, not a product.",
+         "Multiplying by a broad density adds little mass anywhere; the product stays close to the sharp expert.",
+         "The product is always defined; disagreement shows up as dominance by the confident expert, not as failure."
+        ],
+        "misconception": "Multiplying distributions averages their opinions."
+       },
+       {
+        "type": "text",
+        "text": "Many of these models add cross-modality translation as a training signal: reconstruct one modality from the other's embedding and compare it with the paired truth. This pushes the latent space toward states that generate both layers, and after training it supports imputing a missing modality and answering counterfactual questions. The cost is data. Brombacher et al. (2022) show that the quality of these joint embeddings depends on cell numbers, and paired protocols deliver fewer cells per run — joint profiling runs at one-tenth to one-fifth the throughput of a single-modality assay, as the scMVP authors report — so the experiment must be sized for the model.\n\nWhere the biology is understood, the layers agree on cue. In paired PBMC RNA and ATAC data, naive CD4 and CD8 cells separate better by accessibility than by RNA, and peaks open in MAIT cells are enriched for the motif of RORγt, the transcription factor whose transcript is also up in those cells. Where they disagree — Basal_4, chromatin changed before any transcript moved — the disagreement is the finding."
+       }
+      ]
+     }
+    ],
+    "models": {
+     "process": "A paired assay observes one cell through channels with different physics. ATAC-seq reports where a transposase inserted adapters in accessible chromatin, usually in a dissociated nucleus: a sparse, nearly binary readout per peak. RNA-seq samples the transcripts present, on the order of thousands of molecules per cell (in Hao et al.'s PBMC atlas, about 8,003 unique RNA molecules per cell), so counts are dominated by sampling noise and dropout. CITE-seq antibodies carry oligonucleotide tags; because proteins sit in many copies per cell, these tags are far more robust (the same atlas recovered about 5,251 unique tags per cell from a 228-antibody panel). Batch enters through library preparation and sequencing depth, and joint assays yield far fewer cells per run than single-modality ones. Invisible at every layer: transcription-factor occupancy (ATAC sees openness, not binding), post-translational modification and protein turnover, the time lag between layers, which peak regulates which gene, and — after dissociation — where in the tissue the cell sat.",
+     "biases": [
+      {
+       "name": "Causal order with lags",
+       "why": "Accessibility is permissive and slow, mRNA is fast, protein integrates history. A model should encode an ordered generative chain with different clocks; symmetric fusion has no place for a priming state like Basal_4."
+      },
+      {
+       "name": "Per-cell informativeness",
+       "why": "Which modality best defines a cell depends on the antibody panel and the cell type; WNN shows weights vary across cells and recover known structure. One global weight per modality discards this."
+      },
+      {
+       "name": "Peak-gene links are latent",
+       "why": "Every ATAC-RNA correlation passes through a peak-to-gene assignment. Treat the assignment as learned and uncertain, or wrong links become silent spurious correlations."
+      },
+      {
+       "name": "Modality-specific likelihoods",
+       "why": "RNA and antibody-tag counts are usually modeled as negative binomial; ATAC needs extra sparsity handling, zero-inflated or binarized. Forcing one likelihood on all layers misstates the noise."
+      },
+      {
+       "name": "Pairing is information",
+       "why": "Paired data supervises the coupling between layers; unpaired data only aligns their marginals. A cross-layer claim from unpaired data is far weaker than the same claim from paired data."
+      }
+     ],
+     "tools": [
+      {
+       "name": "Seurat weighted-nearest-neighbor (WNN)",
+       "how": "Learns cell-specific modality weights from how well each modality's neighbours predict the cell's profile, then builds one weighted graph; supports mapping RNA-only query datasets onto a multimodal reference.",
+       "breaks": "Needs paired measurements. Its anchor-based unpaired alignment assumes shared cell populations, can over-correct where populations differ, and corrected values may carry artificial differences."
+      },
+      {
+       "name": "MOFA+ and totalVI",
+       "how": "Latent-factor and Bayesian models that decompose variation into joint and modality-specific parts across groups or batches.",
+       "breaks": "Factor interpretability is not guaranteed, and performance depends on sample size and on the distributional assumptions actually fitting each assay."
+      },
+      {
+       "name": "PoE versus MoE multimodal VAEs (Cobolt, Multigrate versus scMM, MultiVI)",
+       "how": "Combine per-modality posteriors over a shared latent: products take the intersection, mixtures a weighted average; cross-modality translation can be added as a training objective.",
+       "breaks": "In a product, an overconfident or miscalibrated expert dominates and can veto the others; in a uniform mixture, modality-specific signal is diluted, and penalties that force latents together risk over-alignment."
+      },
+      {
+       "name": "Peak-to-gene linkers (Cicero, bulk-trained couplings as in CoupledNPF, scDART, MIRA)",
+       "how": "Map ATAC peaks onto genes via co-accessibility, bulk-trained linear models, learned gene-activity modules, or regulatory potential decaying with distance at a learned rate.",
+       "breaks": "Co-accessibility can reflect shared transcription-factor binding rather than a shared target; bulk models may not transfer to the profiled cells; learned maps need paired data and enough cells to be identifiable."
+      }
+     ],
+     "design": "Write the generative direction into the model: latent cell state feeds an accessibility map, then transcription, then protein, each with its own likelihood and clock, so a chromatin-only state has somewhere to live. Make the peak-to-gene coupling a latent variable with a distance-decay prior learned per gene, and report its uncertainty instead of committing to nearest-gene. Let modality reliability be inferred per cell and exposed as a diagnostic, since it reveals both panel gaps and assay failures. Validate with cross-modality translation on held-out features: a model that reconstructs one layer from the other's embedding has learned coupling, not just co-clustering. And plan for sample size — deep generative integrations degrade with too few cells, and paired protocols deliver fewer cells per run."
+    },
+    "ideas": [
+     {
+      "title": "A latent peak-gene map learned with the embedding",
+      "idea": "A joint model over paired RNA+ATAC data in which a sparse, distance-decaying coupling matrix assigns peaks to genes as a latent variable, learned together with the cell embedding rather than fixed beforehand.",
+      "test": "Train on paired Multiome data and predict held-out genes' expression from accessibility alone; compare against gene-activity scores, Cicero co-accessibility, and a bulk-trained linear model. A better map should also recover enhancer-target pairs reported in independent datasets.",
+      "risk": "Co-accessibility can arise from shared transcription-factor binding rather than a shared target, so the coupling may be unidentifiable without perturbation evidence."
+     },
+     {
+      "title": "Priming as an explicit lead time",
+      "idea": "A generative model in which chromatin state at one point of a trajectory predicts transcription later: accessibility leads RNA by a learned lag, rather than the two being simultaneous views of one state.",
+      "test": "On differentiation data with paired RNA+ATAC (SHARE-seq), test whether current accessibility predicts future RNA changes better than a symmetric joint embedding does; Basal_4-like cells should appear as high-lag, low-RNA-change cells.",
+      "risk": "Pseudotime estimation error can masquerade as lag, so the test needs a trajectory good enough to separate timing from noise."
+     },
+     {
+      "title": "Alignment that abstains",
+      "idea": "Unpaired integration that explicitly detects populations unique to one dataset and declines to align them, instead of forcing every cell into the common space — extending the discriminator-threshold idea behind Portal.",
+      "test": "Mix two datasets that share most cell types but not all, with one population present in only one batch; measure whether the method preserves that population rather than merging it, against MNN-anchor and adversarial baselines known to over-correct.",
+      "risk": "A batch artifact can look like a biologically unique population, so the method must distinguish technical shift from genuine absence."
+     }
+    ],
+    "glossary": [
+     {
+      "term": "chromatin accessibility",
+      "definition": "The state of a DNA region kept free of nucleosomes so regulatory proteins can reach it. ATAC-seq measures openness, not which proteins are bound."
+     },
+     {
+      "term": "enhancer",
+      "definition": "A regulatory DNA sequence that boosts transcription of a target gene, often far away, and often not the nearest gene."
+     },
+     {
+      "term": "antibody-derived tag (ADT)",
+      "definition": "An oligonucleotide attached to an antibody; sequencing the tags counts surface proteins alongside RNA in CITE-seq, robustly because proteins sit in many copies per cell."
+     },
+     {
+      "term": "paired data",
+      "definition": "Measurements of two or more molecular layers taken from the same individual cell, so cell identity is known."
+     },
+     {
+      "term": "unpaired data",
+      "definition": "Layers measured on different cells in separate experiments; integration must align cells as well as features."
+     },
+     {
+      "term": "anchor",
+      "definition": "A pair of cells, one per dataset, that are mutual nearest neighbours in a shared space; their difference estimates the batch effect, so anchor accuracy bounds alignment quality."
+     },
+     {
+      "term": "gene activity score",
+      "definition": "An accessibility summary assigned to a gene, for example by summing ATAC signal over the gene body plus a short upstream window such as 2 kb. It misses distal enhancers."
+     },
+     {
+      "term": "co-accessibility",
+      "definition": "The tendency of two ATAC peaks to be open in the same cells, used to group peaks; shared transcription-factor binding can produce it without a shared target gene."
+     },
+     {
+      "term": "weighted-nearest neighbor (WNN)",
+      "definition": "An unsupervised analysis that learns, per cell, how much each modality should count, based on how well each modality's neighbours predict the cell's profile."
+     },
+     {
+      "term": "expert fusion",
+      "definition": "How a multimodal model combines per-modality posteriors: a product takes the intersection, where one expert can veto; a mixture takes a weighted average, the union."
+     }
+    ],
+    "sources": [
+     {
+      "id": "forcato2021",
+      "locator": "Paired versus unpaired integration, anchors, CCA and iNMF, gene activity scores, bulk-trained RNA-ATAC couplings, warning on corrected expression values",
+      "role": "review"
+     },
+     {
+      "id": "hao2021",
+      "locator": "WNN method and cord-blood results, noise robustness, PBMC atlas numbers, SHARE-seq Basal_4, Multiome naive CD4/CD8 edges and MAIT RORγt motif",
+      "role": "landmark"
+     },
+     {
+      "id": "brombacher2022",
+      "locator": "PoE versus MoE mathematics, overconfident-expert problem, cross-modality translation, sample-size dependence, joint-assay throughput",
+      "role": "frontier"
+     },
+     {
+      "id": "subramanian2020",
+      "locator": "Bulk multi-omics tools assume overlapping samples; paired-by-construction nature of bulk data",
+      "role": "review"
+     }
+    ],
+    "recap": [
+     "Accessibility is permission: an open region can be bound or unbound, so ATAC constrains expression without determining it, and a cell state can exist in chromatin before it appears in RNA.",
+     "Each step from chromatin to RNA to protein adds its own controller, so layer-layer correlation weakens along the chain and each layer can carry information the others lack.",
+     "Paired measurements solve cell identity and supervise the coupling between layers; unpaired integration must also align cells, which assumes shared populations and can erase those that are not shared.",
+     "Every ATAC-RNA analysis passes through a peak-to-gene assignment; local-window or nearest-gene summaries miss distal regulation and manufacture silent spurious links.",
+     "How much each modality should count varies per cell; WNN learns these weights without labels, and product versus mixture fusion encodes opposite attitudes to disagreement between layers."
+    ],
+    "quiz": [
+     {
+      "kind": "recall",
+      "prompt": "In Hao et al. 2021, Gaussian noise was added to the antibody-derived tag counts of a CITE-seq dataset. What happened to the learned protein modality weights?",
+      "choices": [
+       "They decreased for all cell types in proportion to the noise, reaching zero once the protein data was sufficiently corrupted.",
+       "They stayed fixed, because the softmax locks the weights after training.",
+       "They rose for T cells, which compensated by clustering on RNA instead.",
+       "They became uniform across cell types, redistributing trust evenly."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct: the framework degraded gracefully, instructing downstream analyses to rely on RNA alone once protein carried too much noise.",
+       "The weights are recomputed from the data, so corrupting a modality changes them; the softmax does not freeze anything.",
+       "The weights moved in the opposite direction, away from the corrupted modality, for every cell type.",
+       "The weights did not redistribute evenly; each cell's weights tracked how informative its protein measurements remained."
+      ],
+      "explanation": "The dose-dependent decline to zero showed that WNN's per-cell weights track actual information content, so a sufficiently corrupted modality is dropped rather than averaged in."
+     },
+     {
+      "kind": "apply",
+      "prompt": "You have paired RNA+ATAC data from a tissue where one cell type is defined by genes that distal enhancers regulate from 50 to 300 kb away. Your pipeline summarizes ATAC as gene-body plus 2 kb activity scores. What should you expect?",
+      "choices": [
+       "ATAC looks uninformative for that cell type, and a WNN-style analysis would down-weight it there, discarding real signal.",
+       "ATAC separates that cell type cleanly, because the distal peaks are present in the data matrix.",
+       "RNA gets down-weighted, since those genes are enhancer-driven.",
+       "The analysis is unaffected, because the peaks still contribute to the joint embedding."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct: the linking window never captures the distal enhancers, so the modality's real signal is invisible at the linking step and gets zero trust downstream.",
+       "The peaks are measured, but they are attached to the wrong genes; the signal exists in the matrix and vanishes in the summary.",
+       "The RNA for those genes is measured directly and is not the bottleneck; the lost link is on the ATAC side.",
+       "A peak that never reaches its target gene cannot contribute to any cross-layer analysis, no matter what the embedding does."
+      ],
+      "explanation": "Linking failures destroy modality signal before any weighting or embedding can recover it, which is why the peak-to-gene map deserves to be learned rather than fixed."
+     },
+     {
+      "kind": "transfer",
+      "prompt": "You are building an unpaired scRNA + scATAC integration for an organism whose genome was assembled recently and has little functional annotation. What is the most principled adjustment?",
+      "choices": [
+       "Collect a smaller paired RNA+ATAC dataset to learn and validate a peak-to-gene map there, and carry its uncertainty into the unpaired integration.",
+       "Use nearest-gene assignment; annotation quality does not affect it.",
+       "Drop the ATAC data and integrate RNA across batches only.",
+       "Link each peak to every gene within a fixed 10 kb window to be safe."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct: the map is a biological claim, and in a poorly annotated genome it is exactly the quantity you cannot assume; learning it from paired data, with uncertainty, is the honest route.",
+       "Nearest-gene assignment depends entirely on gene model quality, which is what a new assembly lacks.",
+       "This abandons the modality rather than fixing the link that failed.",
+       "A wider fixed window adds many wrong links; spreading the error does not remove it."
+      ],
+      "explanation": "Unpaired integration imports whatever peak-to-gene map it is given; in a new genome that map is the dominant unknown, so it should be estimated from paired data and reported with uncertainty."
+     },
+     {
+      "kind": "recall",
+      "prompt": "Fusing two modality posteriors with a product of experts corresponds to taking which combination of their opinions?",
+      "choices": [
+       "The intersection: one expert assigning near-zero density can veto a region of latent space for the pair.",
+       "The union: the joint posterior is broad wherever either expert is broad.",
+       "A weighted average, with weights learned from the data.",
+       "The posterior of whichever expert was trained on more cells."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct: multiplication lets a single confident expert dominate, the failure Shi et al. flagged for PoE models.",
+       "That describes a mixture of experts, not a product.",
+       "Weighted averaging is mixture fusion; products have no such weights.",
+       "Training set size does not enter the fusion rule; calibration of the encoder does."
+      ],
+      "explanation": "Product fusion encodes the belief that every modality must agree; this makes it fragile to overconfident or miscalibrated encoders."
+     }
+    ],
+    "reviewItems": [
+     {
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "Why doesn't an open ATAC peak at a gene's enhancer guarantee that the gene is transcribed?",
+      "answer": "Openness permits binding but transcription requires occupied activators recruiting the polymerase. ATAC measures accessibility, not occupancy, so an open region can sit unbound."
+     },
+     {
+      "kind": "apply",
+      "difficulty": 2,
+      "prompt": "A WNN analysis assigns one cluster of your cells a high RNA weight and a near-zero protein weight. What should you check first, and why?",
+      "answer": "Check whether the antibody panel contains any markers for that population. In Hao et al.'s cord-blood data, dendritic cells got high RNA weight precisely because the panel lacked markers for them; the weight reflects informativeness given the panel, not a property of the cell type alone."
+     },
+     {
+      "kind": "critique",
+      "difficulty": 3,
+      "prompt": "A study aligns unpaired scRNA and scATAC datasets with anchors and reports that a peak 'drives' a gene because the two correlate in the aligned latent space. Give two reasons this claim is weak.",
+      "answer": "First, anchor alignment assumes shared cell populations and can manufacture or erase correlations, so a correlation in the aligned space is not evidence about the molecules. Second, the peak-gene link itself rests on an assignment (nearest gene or an activity window) that was never validated; without pairing or independent evidence the claim is doubly borrowed."
+     },
+     {
+      "kind": "diagnose",
+      "difficulty": 3,
+      "prompt": "Paired RNA+ATAC data: clusters look sensible, but no gene's expression correlates with any peak beyond noise. The ATAC was summarized as gene-body plus 2 kb activity scores. What is the most likely diagnosis?",
+      "choices": [
+       "The linking window misses the distal enhancers that actually regulate these genes, so the coupling is invisible.",
+       "The ATAC library is empty or failed entirely.",
+       "The RNA modality is being down-weighted by the analysis.",
+       "All the cells belong to one type."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct: sensible clusters can form on each modality alone while the cross-layer coupling vanishes, because the peaks that matter never reach their target genes in the summary.",
+       "An empty library would degrade the ATAC clustering itself, which was reported as sensible.",
+       "Down-weighting affects joint analyses, not the raw per-gene correlations at issue here.",
+       "One cell type would still show within-type peak-gene coupling if the links were captured."
+      ]
+     },
+     {
+      "kind": "transfer",
+      "difficulty": 2,
+      "prompt": "You train a product-of-experts multimodal VAE on two assays whose encoders have very different calibration. What failure should you anticipate, and what would you switch to?",
+      "answer": "The sharply calibrated expert will dominate the product and effectively veto the other modality's opinion. A mixture (weighted average) fusion, or learned per-modality weights as in WNN, treats disagreement more even-handedly."
+     },
+     {
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "What did Hao et al. find in the SHARE-seq mouse skin data that a transcriptome-only analysis could not?",
+      "answer": "A basal-cell population (Basal_4) with distinct chromatin accessibility but no unique transcriptomic signature, marked by increased accessibility at CTCF and p53 motifs."
+     }
+    ]
+   }
   }
  },
  "attempts": {
   "sources": 1,
-  "draft": 1
+  "draft": 1,
+  "review": 1
  },
  "status": "new",
  "usage": {
-  "requests": 4,
-  "in": 12620,
-  "out": 735,
+  "requests": 5,
+  "in": 47977,
+  "out": 26126,
   "usd": 0,
-  "allowance": 0.0023
+  "allowance": 0.0507
  }
 }
