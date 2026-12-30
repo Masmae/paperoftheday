@@ -6,24 +6,25 @@
 import { getJSON } from "./dom.js";
 import { validateChapter, validateLesson, validateReference, validateClub } from "./schema.js";
 import { withExtras, lessonMap } from "./curriculum.js";
+import { buildTree } from "./tree.js";
 import { VOCAB } from "./topics.js";
 
 let base = null;
 /**
- * { curriculum (with extras), links, books (the reading list, learn/books.json), index, specs: Map id → lesson (track, unit, n),
+ * { curriculum (with extras), tree (js/tree.js), links, books (the reading list, learn/books.json), index, specs: Map id → lesson (track, unit, n),
  *   written: { lessons, methods, references }: Sets of published ids, archived: Set of first-syllabus lessons with an archived text }
  */
 export function loadCourse() {
   return (base ??= (async () => {
-    const [cur, extras, links, index, archive, books] = await Promise.all([
-      getJSON("learn/curriculum.json"), getJSON("data/learn/extras.json").catch(() => null), getJSON("learn/links.json").catch(() => ({ methods: {} })),
+    const [cur, tree, extras, links, index, archive, books] = await Promise.all([
+      getJSON("learn/curriculum.json"), getJSON("learn/tree.json"), getJSON("data/learn/extras.json").catch(() => null), getJSON("learn/links.json").catch(() => ({ methods: {} })),
       getJSON("data/lessons/index.json").catch(() => ({})), getJSON("data/learn/index.json").catch(() => ({ lessons: {} })),
       getJSON("learn/books.json").catch(() => ({ tracks: {} })),
     ]);
     const curriculum = withExtras(cur, extras);
     const ix = { lessons: {}, methods: {}, references: {}, clubs: {}, ...index };
     return {
-      curriculum, links, books, index: ix, specs: lessonMap(curriculum),
+      curriculum, tree: buildTree(tree, curriculum), links, books, index: ix, specs: lessonMap(curriculum),
       written: { lessons: new Set(Object.keys(ix.lessons)), methods: new Set(Object.keys(ix.methods)), references: new Set(Object.keys(ix.references)) },
       archived: new Set(Object.keys(archive.lessons ?? {})),
     };

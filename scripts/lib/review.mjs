@@ -50,9 +50,10 @@ export function applyPatches(C, patches) {
 export const reviewPrompt = (C, evidence, report = "") => `Check the lesson "${C.title}" for correctness. It was written from the sources below for researchers. Read it once and report only real errors:
 - a statement that is false, or contradicts the sources, so that a reader would learn something wrong;
 - a study credited with something it didn't do or find;
-- a question whose keyed answer is wrong, or that has a second right answer.
+- a question whose keyed answer is wrong, or that has a second right answer;
+- something used before it is explained: a symbol or function in a formula that the text before it never says in words what it stands for, a method, model or technical term named in passing that the lesson hasn't introduced, or an example's values given as if they were part of the method. Start these comments with "Unexplained:". Ordinary words and basic mathematics (a mean, a derivative, a Gaussian) need no explanation.
 
-Don't comment on style, order, emphasis, missing topics, or wording that is merely imprecise; simplifications normal in a textbook are fine. Most lessons have none to three errors: an empty list is a good answer. At most 5, most important first; report an error once, naming every place it appears.
+Don't comment on style, order, emphasis, missing topics, or wording that is merely imprecise; simplifications normal in a textbook are fine. Most lessons have few errors: an empty list is a good answer. At most 8, false statements first; report an error once, naming every place it appears.
 "reject" is true only when the lesson is wrong at its core, so that correcting pieces of it can't help.
 
 LESSON (each piece under its label; in questions, "answer" is the index of the keyed choice, from 0):
@@ -69,7 +70,7 @@ Reply with JSON only:
 /** The reviewer's answer in a known shape; one without a list of errors is a failure, never an approval. */
 export function readReview(out) {
   if (!Array.isArray(out?.errors)) throw new Error("the review has no list of errors");
-  const comments = out.errors.filter((c) => c?.comment).slice(0, 5).map((c) => ({ where: [c.where ?? []].flat().map(String), comment: String(c.comment), fix: String(c.fix ?? "") }));
+  const comments = out.errors.filter((c) => c?.comment).slice(0, 8).map((c) => ({ where: [c.where ?? []].flat().map(String), comment: String(c.comment), fix: String(c.fix ?? "") }));
   return { verdict: out.reject === true ? "reject" : comments.length ? "revise" : "publish", summary: String(out.summary ?? ""), comments };
 }
 
@@ -77,7 +78,7 @@ export const settledPrompt = (before, after, comments) => {
   const old = new Map(pieces(before));
   const changed = pieces(after).filter(([p, t]) => old.get(p) !== t);
   const named = comments.flatMap((c) => c.where), same = pieces(after).filter(([p, t]) => old.get(p) === t && named.includes(p));
-  return `A reviewer found errors in the lesson "${after.title}", and its writer revised it. For each comment, decide whether the text as it now stands still teaches the false thing. Judge only that.
+  return `A reviewer found errors in the lesson "${after.title}", and its writer revised it. For each comment, decide whether the text as it now stands still teaches the false thing or, for a comment that starts with "Unexplained:", still uses the thing without saying what it is. Judge only that.
 
 COMMENTS:
 ${comments.map((c, i) => `[${i}] (${c.where.join(", ")}) ${c.comment} FIX: ${c.fix}`).join("\n")}

@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, existsSync } from "node:fs";
-import { withExtras, lessonsOf, writingOrder, nextLesson, redirect, migrate, MIGRATION } from "../js/curriculum.js";
+import { withExtras, lessonsOf, writingOrder, redirect, migrate, MIGRATION } from "../js/curriculum.js";
+import { buildTree, buildsOn, nextLesson } from "../js/tree.js";
 
 const read = (p) => JSON.parse(readFileSync(new URL(`../${p}`, import.meta.url), "utf8"));
 const cur = read("learn/curriculum.json");
@@ -70,12 +71,32 @@ test("Methods notes exist and link to lessons of the syllabus", () => {
   }
 });
 
-test("next lesson: the first written, unread lesson of the track", () => {
-  const written = new Set(["bio-002", "bio-012", "ml-034"]);
-  assert.equal(nextLesson(cur, "bio", written, new Set())?.id, "bio-002");
-  assert.equal(nextLesson(cur, "bio", written, new Set(["bio-002"]))?.id, "bio-012");
-  assert.equal(nextLesson(cur, "bio", written, new Set(["bio-002", "bio-012"])), null);
-  assert.equal(nextLesson(cur, "ml", written, new Set())?.id, "ml-034");
+test("the tree has every lesson once, in its own track, each one level at most below the line before it, and no circles", () => {
+  const file = read("learn/tree.json"), tree = buildTree(file, withExtras(cur, extras));
+  const lines = file.areas.flatMap((a) => a.lessons.map((x) => x.trim().split(" ")[0]));
+  assert.deepEqual([...lines].sort(), lessonsOf(cur).map((l) => l.id).sort());
+  assert.equal(tree.nodes.size, all.length, "the learner's own additions are in it too");
+  for (const a of tree.areas) a.nodes.forEach((n, i) => {
+    assert.ok(n.id.startsWith(a.track), n.id);
+    assert.ok(n.depth <= (a.nodes[i - 1]?.depth ?? -1) + 1 && n.depth % 1 === 0, `${n.id} is indented wrongly`);
+  });
+  const done = new Set(), visit = (id, path) => {
+    assert.ok(!path.includes(id), `circle: ${[...path, id].join(" → ")}`);
+    if (!done.has(id)) for (const x of buildsOn(tree, id)) { assert.ok(tree.nodes.has(x), `${id} needs ${x}`); visit(x, [...path, id]); }
+    done.add(id);
+  };
+  for (const id of tree.nodes.keys()) visit(id, []);
+});
+
+test("next lesson: deeper from where you are, then on through the branches, then from the top; only written, unread ones", () => {
+  const tree = buildTree({ areas: [{ track: "ml", lessons: ["ml-032", "  ml-033", "    ml-034", "  ml-137", "ml-134"] }] }, cur);
+  const written = new Set(["ml-032", "ml-034", "ml-137", "ml-134"]);
+  assert.equal(nextLesson(tree, "ml", written, new Set()), "ml-032");
+  assert.equal(nextLesson(tree, "ml", written, new Set(["ml-032"]), "ml-032"), "ml-034");
+  assert.equal(nextLesson(tree, "ml", written, new Set(["ml-034"]), "ml-034"), "ml-137");
+  assert.equal(nextLesson(tree, "ml", written, new Set(["ml-134"]), "ml-134"), "ml-032");
+  assert.equal(nextLesson(tree, "ml", written, written, "ml-032"), null);
+  assert.equal(nextLesson(tree, "bio", written, new Set()), null);
 });
 
 test("old addresses redirect to where their content lives now", () => {

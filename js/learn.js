@@ -1,10 +1,12 @@
 // Learn (Stain world): your syllabus in two tracks, Biology and AI. The first screen continues where
-// you are in the track you last read; units list their lessons; a lesson is a short chapter. Review
+// you are in the track you last read, then shows its branches: each starts from one idea and goes
+// deeper, lesson under lesson (js/tree.js). Units list lessons by subject; a lesson is a short chapter. Review
 // is a quiet link, never a gate. Optional material: Methods notes (the December 2026 course), the
 // first syllabus's archived lessons, archived reference topics, the glossary and paper topics.
 // Old addresses are redirected in app.js (js/curriculum.js redirect).
 import { h, kids, masthead, loading, localToday, fmtShort, icon, announce, getJSON, toast } from "./dom.js";
-import { TRACKS, nextLesson, unitNumber } from "./curriculum.js";
+import { TRACKS, unitNumber } from "./curriculum.js";
+import { nextLesson, buildsOn } from "./tree.js";
 import { loadCourse, reloadCourse, loadChapter, loadMethod, loadReference, loadItems, loadGlossary, loadArchive, termLookup } from "./coursedata.js";
 import { reviewQueue, nextDue, pickItem, PRACTICE } from "./retrieval.js";
 import * as P from "./progress.js";
@@ -37,10 +39,26 @@ export async function showLearn(ctx, arg, sub) {
 
 const reviewKeyArea = (data) => (k) => data.specs.get(k)?.track ?? "methods";
 
-/** Learn's first screen: the track, one Continue, a quiet review link, then the units. */
+/** Which branches are open, kept while the app is open, so Back finds the tree as you left it. */
+const openBranches = {
+  get: () => { try { return new Set(JSON.parse(sessionStorage.getItem("potd.branches") ?? "[]")); } catch { return new Set(); } },
+  set: (title, on) => { const s = openBranches.get(); s[on ? "add" : "delete"](title); try { sessionStorage.setItem("potd.branches", JSON.stringify([...s])); } catch { /* private mode */ } },
+};
+
+/** A lesson in a tree, or in a list of what builds on it: read, ready or planned, indented by depth. */
+function treeRow(data, id, depth, read) {
+  const l = data.specs.get(id), w = data.written.lessons.has(id), state = read.has(id) ? "read" : w ? "ready" : "planned";
+  const a = h("a", { class: `node ${state}`, href: `#/learn/lesson/${id}` },
+    h("span", { class: "node-dot", "aria-hidden": "true" }, state === "read" ? icon("check") : null),
+    h("span", { class: "t" }, m(l.title), h("span", { class: "sr-only" }, `, ${state}, level ${depth + 1}`)));
+  a.style.setProperty("--d", depth);
+  return h("li", {}, a);
+}
+
+/** Learn's first screen: the track, one Continue, a quiet review link, then the track's branches. */
 async function overview(ctx, data) {
   const { view } = ctx;
-  const { curriculum, written } = data;
+  const { tree, written } = data;
   let track = P.lastTrack();
   const seg = h("div", { class: "segmented wide", role: "group", "aria-label": "Track" });
   const body = h("div", {});
@@ -54,27 +72,28 @@ async function overview(ctx, data) {
 
   const draw = () => {
     seg.replaceChildren(...Object.entries(TRACKS).map(([k, label]) => h("button", { class: "seg", "aria-pressed": String(track === k), onclick: () => { track = k; P.setLastTrack(k); draw(); } }, label)));
-    const t = curriculum.tracks.find((x) => x.id === track);
     const read = P.readSet();
-    const next = nextLesson(curriculum, track, written.lessons, read);
-    const all = t.units.flatMap((u) => u.lessons.filter((l) => !l.extra));
+    const next = data.specs.get(nextLesson(tree, track, written.lessons, read, P.lastLesson(track)));
+    const areas = tree.areas.filter((a) => a.track === track), all = areas.flatMap((a) => a.nodes);
     const nWritten = all.filter((l) => written.lessons.has(l.id)).length, nRead = all.filter((l) => read.has(l.id)).length;
+    const open = openBranches.get(), here = next && tree.nodes.get(next.id).area;
     const cont = next ? h("a", { class: "continue", href: `#/learn/lesson/${next.id}` },
       h("span", { class: "k" }, read.size ? `Continue ${TRACKS[track]}` : `Start ${TRACKS[track]}`),
       h("span", { class: "t" }, m(next.title)),
-      h("span", { class: "m" }, `Unit ${unitNumber(curriculum, next.unit.id)} · ${m(next.unit.title)} · ${data.index.lessons[next.id]?.minutes ?? 10} min`), icon("next"))
-      : h("p", { class: "note" }, nWritten ? "You've read every lesson written so far in this track. New ones arrive every day." : "The first lessons of this track are being written. They arrive every day, in syllabus order.");
+      h("span", { class: "m" }, `${here.title} · ${data.index.lessons[next.id]?.minutes ?? 10} min`), icon("next"))
+      : h("p", { class: "note" }, nWritten ? "You've read every lesson written so far in this track." : "No lesson of this track is written yet.");
     body.replaceChildren(...kids(cont, reviewLink,
-      h("p", { class: "track-blurb" }, t.blurb),
-      h("p", { class: "note track-count" }, `${t.units.length} units · ${all.length} lessons · ${nWritten} written · ${nRead} read`),
-      h("ol", { class: "units" }, t.units.map((u, i) => {
-        const core = u.lessons.filter((l) => !l.extra);
-        const w = u.lessons.filter((l) => written.lessons.has(l.id)).length, r = u.lessons.filter((l) => read.has(l.id)).length;
-        return h("li", {}, h("a", { class: "unit-row", href: `#/learn/unit/${u.id}` },
-          h("span", { class: "n", "aria-hidden": "true" }, String(i + 1)),
-          h("span", { class: "t" }, m(u.title)),
-          h("span", { class: "m" }, [`${core.length} lessons`, u.lessons.length > core.length ? `${u.lessons.length - core.length} advanced` : null, w ? `${w} written` : null, r ? `${r} read` : null].filter(Boolean).join(" · ")),
-          w ? progressBar(r, u.lessons.length) : null));
+      h("p", { class: "track-blurb" }, "Each branch starts from one idea and goes deeper. A lesson builds on the one it sits under."),
+      h("p", { class: "note track-count" }, `${all.length} lessons · ${nWritten} ready · ${nRead} read`),
+      h("div", { class: "branches" }, areas.map((a) => {
+        const w = a.nodes.filter((n) => written.lessons.has(n.id)).length, r = a.nodes.filter((n) => read.has(n.id)).length;
+        const el = h("details", { class: "branch", open: open.has(a.title) || (!open.size && a === here) },
+          h("summary", {}, h("span", { class: "t" }, a.title), h("span", { class: "about" }, a.about),
+            h("span", { class: "m" }, [w === a.nodes.length ? `${w} lessons` : `${w} of ${a.nodes.length} ready`, r ? `${r} read` : null].filter(Boolean).join(" · ")),
+            r ? progressBar(r, a.nodes.length) : null),
+          h("ol", { class: "tree" }, a.nodes.map((n) => treeRow(data, n.id, n.depth, read))));
+        el.addEventListener("toggle", () => openBranches.set(a.title, el.open));
+        return el;
       }))));
   };
   draw();
@@ -172,30 +191,32 @@ async function lessonPage(ctx, data, id, head) {
   const spec = data.specs.get(id);
   if (!spec) { view.append(h("p", { class: "empty" }, "There's no such lesson.")); return; }
   P.setLastTrack(spec.track);
-  const top = () => { const el = masthead(spec.title, "", sync.getStatus(), { href: `#/learn/unit/${spec.unit.id}` }); el.classList.add("lesson-head"); el.querySelector("h1").replaceChildren(m(spec.title)); return el; };
+  const top = () => { const el = masthead(spec.title, "", sync.getStatus(), { href: "#/learn" }); el.classList.add("lesson-head"); el.querySelector("h1").replaceChildren(m(spec.title)); return el; };
   head.replaceWith(top());
   const C = await loadChapter(id);
   if (!ctx.alive()) return;
   const n = unitNumber(data.curriculum, spec.unit.id);
   const kicker = h("p", { class: "chips kicker" }, h("a", { class: "chip venue", href: `#/learn/unit/${spec.unit.id}` }, `Unit ${n} · ${spec.unit.title}`),
     C ? h("span", { class: "chip" }, `${C.minutes} min`) : h("span", { class: "chip" }, "planned"), spec.extra ? h("span", { class: "chip" }, "advanced") : null);
+  const base = buildsOn(data.tree, id).map((x) => data.specs.get(x));
+  const builds = base.length ? h("p", { class: "note builds-on" }, "Builds on ", base.map((l, i) => [i ? " and " : "", h("a", { href: `#/learn/lesson/${l.id}` }, m(l.title))]), ".") : null;
   const extras = optional(data, id);
   if (!C) {
     const box = h("div", { class: "write-box" });
-    view.append(...kids(kicker,
+    view.append(...kids(kicker, builds,
       h("p", { class: "label" }, "What this lesson covers"), h("p", { class: "lede" }, m(spec.focus)),
-      h("p", { class: "note" }, "Not written yet. Lessons are written every day in syllabus order, each checked by a second, stronger model before it appears."), box,
+      h("p", { class: "note" }, "Not written yet. Every lesson is checked by a second AI before it appears."), box,
       extras.length ? [h("h3", { class: "section-title" }, "Meanwhile"), extras] : null, bookRefs(data, spec),
       spec.unit.resources?.length ? [h("h3", { class: "section-title" }, "Reading for this unit"), sourceList(spec.unit.resources)] : null));
     if (sync.getToken()) {
       box.append(writeControl(sync, { kind: "lesson", id, path: `data/lessons/${id}.json`, label: "Write this lesson now",
         done: (f) => !!f && f.id === id,
         onReady: (f) => { if (ctx.alive() && !validateChapter(f, { curriculum: data.curriculum }).errors.length) { view.replaceChildren(top()); showLesson(ctx, data, spec, f); } } }));
-      box.append(h("p", { class: "note" }, "Writing and checking take about an hour on GitHub. A lesson whose last check still finds a serious problem isn't published."));
+      box.append(h("p", { class: "note" }, "Writing and checking take about ten minutes on GitHub. A lesson whose errors can't be settled isn't published."));
     }
     return;
   }
-  showLesson(ctx, data, spec, C, kicker);
+  showLesson(ctx, data, spec, C, kids(kicker, builds));
 }
 
 /** The textbook chapters a lesson follows ("MBoC7 ch. 5"), with the books' full titles. */
@@ -235,7 +256,7 @@ function optional(data, id) {
   return out;
 }
 
-async function showLesson(ctx, data, spec, C, kicker = null) {
+async function showLesson(ctx, data, spec, C, intro = null) {
   const { view } = ctx;
   const id = C.id;
   P.opened(id);
@@ -260,21 +281,26 @@ async function showLesson(ctx, data, spec, C, kicker = null) {
       b.setAttribute("aria-pressed", String(now));
       b.className = "btn" + (now ? "" : " primary");
       b.replaceChildren(...(now ? [icon("check"), "Read"] : ["Mark as read"]));
-      if (now) { announce("Marked read. Its review prompts start tomorrow."); drawNext(); }
+      if (now) announce("Marked read. Its review prompts start tomorrow.");
+      drawNext();
     } }, on ? [icon("check"), "Read"] : "Mark as read");
     return b;
   };
   const nextBox = h("div", {});
+  // Where to go from here: the lessons that build on this one, or the next branch when it's a leaf.
   const drawNext = () => {
-    const next = nextLesson(data.curriculum, spec.track, data.written.lessons, P.readSet());
-    nextBox.replaceChildren(...kids(next && next.id !== id ? h("a", { class: "continue small", href: `#/learn/lesson/${next.id}` }, h("span", { class: "k" }, "Next"), h("span", { class: "t" }, m(next.title)), icon("next")) : null));
+    const deeper = data.tree.nodes.get(id)?.children ?? [], read = P.readSet();
+    const next = data.specs.get(nextLesson(data.tree, spec.track, data.written.lessons, read, id));
+    nextBox.replaceChildren(...kids(
+      deeper.length ? h("section", { "aria-labelledby": "from-h" }, h("h3", { class: "section-title", id: "from-h" }, "From here, go deeper"), h("ol", { class: "tree" }, deeper.map((x) => treeRow(data, x, 0, read)))) : null,
+      next && !deeper.includes(next.id) ? h("a", { class: "continue small", href: `#/learn/lesson/${next.id}` }, h("span", { class: "k" }, "Next"), h("span", { class: "t" }, m(next.title)), icon("next")) : null));
   };
   drawNext();
   const extras = optional(data, id);
   const lesson = h("article", { class: "lesson-body chapter" },
     h("p", { class: "lede hook", "data-hl": "" }, inline(C.hook)),
     body.sections, body.models, body.ideas, body.recap, body.quiz);
-  view.append(...kids(kicker, h("p", { class: "tldr question" }, m(C.question)),
+  view.append(...kids(intro, h("p", { class: "tldr question" }, m(C.question)),
     lesson,
     h("div", { class: "done-row" }, h("p", { class: "note" }, "Finished?"), readBtn()), nextBox,
     goDeeper(C, [bookRefs(data, spec), extras.length ? [h("p", { class: "models-k" }, "In this app"), extras] : null]),

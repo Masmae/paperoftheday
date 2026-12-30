@@ -93,11 +93,11 @@ export function chapterBody(C, o) {
   return { sections, models, ideas, recap, quiz };
 }
 
-/** "Go deeper": the lesson's sources by kind, each with what it supports; then extra reading links. */
+/** "Sources and reading": the lesson's sources by kind, each with what it supports; then extra reading links. */
 export function goDeeper(C, extra = []) {
   const groups = ROLE_ORDER.map((r) => [r, C.sources.filter((s) => s.role === r)]).filter(([, list]) => list.length);
   return h("section", { class: "chap-deeper", "aria-labelledby": "deeper-h" },
-    h("h3", { class: "sec-h", id: "deeper-h" }, "Go deeper"),
+    h("h3", { class: "sec-h", id: "deeper-h" }, "Sources and reading"),
     groups.map(([r, list]) => [h("p", { class: "models-k" }, ROLE[r]),
       h("ul", { class: "sources" }, list.map((s) => h("li", {}, h("a", { href: s.url, target: "_blank", rel: "noopener noreferrer" }, s.title, icon("out")), s.locator ? h("span", { class: "note" }, ` · ${s.locator}`) : null)))]),
     extra,

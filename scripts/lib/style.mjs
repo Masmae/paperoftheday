@@ -4,7 +4,13 @@
 // scaffolds" (MIT). The example pairs were written for this project.
 
 export const GUIDE = `HOW IT MUST READ
-The reader is clever, new to this topic, and reading on a phone because they want to understand it. Explain it to them the way a good teacher talks: plainly, in order, with a reason for every step. Being easy to follow never means saying less or saying it loosely.
+As easy to read as possible: this comes before everything else about style. The reader is clever, new to this topic, and reading on a phone because they want to understand it. Explain it to them the way a patient teacher talks: plainly, in order, with a reason for every step. When a passage could be simpler, make it simpler; when it covers too much, cover less and explain that well. What is said must still be correct.
+
+Nothing appears before it is explained
+- Say in words what every symbol and function stands for before the first formula that uses it, even the familiar ones: "Call the density of the output $q(x)$: how much probability the model puts near the point $x$." Then the formula. A reader must never meet a letter and wonder what it is.
+- Every method, model or idea is introduced before it is used or compared with. Don't drop a name the reader hasn't met here ("no discriminator, no Markov chain"): either explain in a plain sentence what it is and why it matters now, or leave it out. This goes for the opening too, which uses only everyday words and things it explains itself.
+- Say that example values are an example: "Suppose, for example, that the two random numbers come out as $U_1 = 0.5$ and $U_2 = 0.25$", never "Draw $U_1 = 0.5$" as if the value were part of the method.
+- When a step rests on something from another lesson or course, remind the reader of it in one plain sentence.
 
 Order of ideas
 - Begin with something that happens: an experiment, a measurement, a small case, a puzzle. The general rule comes after the case that needs it.

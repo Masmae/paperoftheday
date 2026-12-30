@@ -9,14 +9,14 @@
 // - A new version installs at once and takes over open pages, which then reload into it (js/update.js).
 //   Bump SHELL with every change to the app's files: that changes this file, which is how the app
 //   (checking on launch and on every return to the screen) learns there's a new version.
-const SHELL = "potd-shell-v24";
+const SHELL = "potd-shell-v25";
 const DATA = "potd-data";
 const KATEX_FONTS = ["AMS-Regular", "Caligraphic-Bold", "Caligraphic-Regular", "Fraktur-Bold", "Fraktur-Regular", "Main-Bold", "Main-BoldItalic", "Main-Italic",
   "Main-Regular", "Math-BoldItalic", "Math-Italic", "SansSerif-Bold", "SansSerif-Italic", "SansSerif-Regular", "Script-Regular", "Size1-Regular", "Size2-Regular",
   "Size3-Regular", "Size4-Regular", "Typewriter-Regular"].map((f) => `vendor/katex/fonts/KaTeX_${f}.woff2`);
 const FILES = ["./", "index.html", "style.css", "app.js", "js/theme-boot.js", "js/dom.js", "js/look.js", "js/art.js", "js/text.js", "js/sync.js", "js/speech.js",
   "js/watch.js", "js/learn.js", "js/settings.js", "js/library.js", "js/reader.js", "js/topics.js", "js/cite.js", "js/backup.js", "js/ondemand.js",
-  "js/math.js", "js/update.js", "js/blocks.js", "js/diagram.js", "js/coursedata.js", "js/progress.js", "js/curriculum.js", "js/chapter.js",
+  "js/math.js", "js/update.js", "js/blocks.js", "js/diagram.js", "js/coursedata.js", "js/progress.js", "js/curriculum.js", "js/tree.js", "js/chapter.js",
   "js/notebook.js", "js/bakeoff.js", "js/feedback.js", "js/feedback-data.js", "js/redact.js", "js/retrieval.js", "js/schema.js", "js/numeric.js", "manifest.webmanifest", "icons/icon.svg", "icons/icon-180.png", "icons/icon-192.png",
   "fonts/bricolage.woff2", "fonts/literata.woff2", "fonts/literata-italic.woff2", "fonts/atkinson-mono.woff2",
   "vendor/katex/katex.min.js", "vendor/katex/katex.min.css", ...KATEX_FONTS];

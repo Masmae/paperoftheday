@@ -24,6 +24,12 @@ export function setRead(id, on) {
 }
 export const lastTrack = () => store.get("lastTrack", "bio");
 export const setLastTrack = (t) => store.set("lastTrack", t);
+/** The lesson of a track you marked read last (the latest day; the later entry within a day), or null: "next" carries on from it. */
+export function lastLesson(track) {
+  let last = null;
+  for (const [id, c] of Object.entries(chapters())) if (c.read && id.startsWith(track) && c.read >= (last?.read ?? "")) last = { id, read: c.read };
+  return last?.id ?? null;
+}
 
 /** Answers to a lesson's questions, so a revisit shows what you chose: { lessonId → { key → { choice } } }. */
 export const answersFor = (id) => store.get("answers", {})[id] ?? {};

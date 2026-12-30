@@ -1,6 +1,6 @@
 // The syllabus with no DOM: learn/curriculum.json (two tracks of units and lessons, the user's own
-// syllabus, expanded), the advanced lessons added per unit (data/learn/extras.json), what to read
-// next, the writing order, old links, and the one-time migration of this device's progress.
+// syllabus, expanded), the advanced lessons added per unit (data/learn/extras.json), the writing
+// order, old links, and the one-time migration of this device's progress. What builds on what: tree.js.
 // Shared by the app, the writer (scripts/lessons.mjs) and the tests.
 
 export const TRACKS = { bio: "Biology", ml: "AI" };
@@ -23,21 +23,6 @@ export const unitNumber = (curriculum, unitId) => {
   for (const t of curriculum.tracks) { const i = t.units.findIndex((u) => u.id === unitId); if (i >= 0) return i + 1; }
   return null;
 };
-
-/**
- * What to read next in a track: the first written lesson you haven't read, in syllabus order
- * (advanced extras only after the unit's core). `written` and `read` are Sets of ids. Null when
- * every written lesson in the track is read.
- */
-export function nextLesson(curriculum, track, written, read) {
-  const t = curriculum.tracks.find((x) => x.id === track);
-  if (!t) return null;
-  for (const u of t.units) {
-    const order = [...u.lessons.filter((l) => !l.extra), ...u.lessons.filter((l) => l.extra)];
-    for (const l of order) if (written.has(l.id) && !read.has(l.id)) return { ...l, track, unit: u };
-  }
-  return null;
-}
 
 /**
  * The writing order: two biology lessons, then one AI lesson, each track in its own syllabus order

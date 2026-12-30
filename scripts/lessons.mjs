@@ -37,6 +37,7 @@ import { readFeedback, preferences, reported } from "./lib/feedback.mjs";
 import { evidenceFor } from "./lib/evidence.mjs";
 import { validateChapter, validateLesson, validateReference, validateClub, chapterMinutes, setSourceIds, KINDS, CHAPTER_TEMPLATES } from "../js/schema.js";
 import { lessonMap, writingOrder, unitOf, withExtras } from "../js/curriculum.js";
+import { buildTree, buildsOn } from "../js/tree.js";
 
 const ROOT = new URL("../", import.meta.url);
 const P = (p) => new URL(p, ROOT);
@@ -60,6 +61,7 @@ const MAX_ATTEMPTS = 3;
 
 const cur = withExtras(readJSON("learn/curriculum.json"), readJSON("data/learn/extras.json", null));
 const specs = lessonMap(cur);
+const tree = buildTree(readJSON("learn/tree.json"), cur);
 const catalog = () => new Map(readJSON("learn/sources.json").sources.map((s) => [s.id, s]));
 let CATALOG = catalog();
 setSourceIds(CATALOG.keys());
@@ -121,13 +123,13 @@ if (args.includes("--reindex")) { reindex(); process.exit(0); }
 
 const specText = (spec) => {
   const u = spec.unit, t = spec.track;
-  const i = u.lessons.findIndex((l) => l.id === spec.id);
-  const before = u.lessons.slice(Math.max(0, i - 2), i).map((l) => l.title), after = u.lessons.slice(i + 1, i + 3).map((l) => l.title);
+  const titles = (ids) => ids.map((id) => specs.get(id).title).join("; ") || "none";
   return `TRACK: ${t === "bio" ? "Biology" : "AI"} · UNIT: ${u.title}
 LESSON ${spec.id}: ${spec.title}${spec.extra ? " (an advanced lesson the learner added to this unit)" : ""}
 FOCUS (from the learner's own syllabus; this is the lesson's core): ${spec.focus}
 ${(spec.books ?? u.books)?.length ? `TEXTBOOK CHAPTERS ON THE SAME TOPICS (for scope only; the app points the reader to them; never quote, paraphrase or cite them): ${bookLine(spec.books ?? u.books)}` : ""}
-NEIGHBOURS IN THE UNIT (don't re-teach them; refer to them in a phrase if needed): before: ${before.join("; ") || "none"}; after: ${after.join("; ") || "none"}`;
+BUILDS ON (the reader comes from these lessons; when you use something from them, recall it in one plain sentence): ${titles(buildsOn(tree, spec.id))}
+GOES DEEPER IN (lessons of their own that come after this one; leave their subjects to them, at most a sentence that points there): ${titles(tree.nodes.get(spec.id).children)}`;
 };
 
 const RULES = `FORMAT AND ACCURACY RULES

@@ -11,9 +11,10 @@ import { showWatching } from "./js/watch.js";
 import { showLearn } from "./js/learn.js";
 import { showNotebook } from "./js/notebook.js";
 import { showBakeoff } from "./js/bakeoff.js";
-import { migrate, redirect, nextLesson, TRACKS } from "./js/curriculum.js";
+import { migrate, redirect, TRACKS } from "./js/curriculum.js";
+import { nextLesson } from "./js/tree.js";
 import { loadCourse } from "./js/coursedata.js";
-import { readSet, lastTrack } from "./js/progress.js";
+import { readSet, lastTrack, lastLesson } from "./js/progress.js";
 import { readingEstimate } from "./js/text.js";
 import { showSettings } from "./js/settings.js";
 import { showLibrary } from "./js/library.js";
@@ -162,14 +163,14 @@ async function showToday(ctx) {
     h("div", { class: "m" }, [q.venue, q.preprint ? "preprint" : null, q.summary ? "AI summary" : null].filter(Boolean).join(" · "))));
   wait.replaceWith(...[paperCard, cont, also.length ? [h("h2", { class: "section-title" }, "Also worth reading"), ...also] : null].flat().filter(Boolean));
   // One line to continue the syllabus: the track you read last, or the other if it has nothing new.
-  loadCourse().then(({ curriculum, written, index: lx }) => {
+  loadCourse().then(({ curriculum, tree, specs, written, index: lx }) => {
     if (!ctx.alive()) return;
     const read = readSet(), first = lastTrack();
     const line = (l, t, label) => cont.replaceChildren(h("a", { class: "continue", href: `#/learn/lesson/${l.id}` },
       h("span", { class: "k" }, label), h("span", { class: "t" }, mathText(l.title)),
       h("span", { class: "m" }, `${l.unit.title}${written.lessons.has(l.id) ? ` · ${lx.lessons[l.id]?.minutes ?? 10} min` : " · being written"}`), icon("next")));
     for (const t of [first, first === "bio" ? "ml" : "bio"]) {
-      const l = nextLesson(curriculum, t, written.lessons, read);
+      const l = specs.get(nextLesson(tree, t, written.lessons, read, lastLesson(t)));
       if (l) return line(l, t, `Continue ${TRACKS[t]}`);
     }
     // Nothing written yet that you haven't read: where the track goes next.
