@@ -344,7 +344,7 @@ async function writeLesson(spec) {
   const evidence = await evidenceFor(src.out.ids, CATALOG);
   console.log(`  sources: ${src.out.ids.map((id) => CATALOG.get(id)?.title).join(" | ")}${src.out.gaps ? `\n  not covered: ${src.out.gaps}` : ""}`);
   if (evidence.used.filter((x) => x.use === "full text").length < 2) throw new Error("the sources' full texts can't be fetched right now");
-  const draft = await stage(w, "draft", () => ask(`${spec.id} draft`, draftPrompt(spec, evidence.text), WRITERS, { maxTokens: 60000, effort: "high", session: session(spec.id) }));
+  const draft = await stage(w, "draft", () => ask(`${spec.id} draft`, draftPrompt(spec, evidence.text), WRITERS, { maxTokens: 60000, effort: "high", session: session(spec.id), needs: ["question", "hook", "sections", "models", "ideas", "glossary", "sources", "recap", "quiz", "reviewItems"] }));
   const r = await reviewAndRevise(spec, w, draft.out, evidence, null);
   return r.why ? hold(w, r.why) : finish(w, r, evidence.used);
 }

@@ -3,6 +3,7 @@
 // ledger.mjs): a model the month's budget can't afford is skipped, and when none is left the run
 // stops (Budget). A model out of its daily quota (429 per day) is dropped for the run; "high demand"
 // (503) is retried (in chat()) and, if every model is busy, the whole list is tried once more after a pause.
+import { mkdirSync, writeFileSync } from "node:fs";
 import { chat, parseJSON, redact, clearBusy } from "./papers.mjs";
 import { Budget } from "./ledger.mjs";
 import { tidyAll } from "../../js/math.js";
@@ -17,28 +18,48 @@ export function lenientJSON(text) {
   try { return parseJSON(fixEscapes(text)); } catch { /* repair below */ }
   return JSON.parse(repaired(fixEscapes(text)));
 }
-/** The first complete object in `s`, with the quotes and line breaks inside its texts escaped and trailing commas dropped. */
+const STRING_ENDS = /^\s*([}\]:]|,\s*["{[\d\-}\]tfn]|$)/;     // what follows a quote that really ends a text
+/**
+ * The object in `s`, written out again as valid JSON: quotes and line breaks inside texts escaped,
+ * commas put where they belong, brackets that were forgotten closed, and stray ones dropped.
+ * Throws (via JSON.parse) on what it can't make sense of.
+ */
 function repaired(s) {
-  let out = "", depth = 0, inText = false;
+  let out = "", prev = "open";                 // prev: open | value | key | colon
+  const stack = [], match = { "}": "{", "]": "[" }, closer = { "{": "}", "[": "]" };
+  const top = () => stack.at(-1);
+  const item = () => { if (prev === "value") out += ","; };
   for (let i = s.indexOf("{"); i >= 0 && i < s.length; i++) {
     const c = s[i];
-    if (inText) {
-      if (c === "\\") { out += c + (s[++i] ?? ""); continue; }
-      if (c === "\n") { out += "\\n"; continue; }
-      if (c === "\r" || c === "\t") { out += " "; continue; }
-      if (c === "\"") {
-        // A quote ends the text only where JSON can go on: before } ] : or a comma that a new item follows.
-        if (/^\s*([}\]:]|,\s*["{[\d\-}\]tfn]|$)/.test(s.slice(i + 1, i + 60))) inText = false;
-        else { out += "\\\""; continue; }
-      }
-      out += c;
+    if (/[\s,]/.test(c)) continue;
+    if (c === ":") { out += c; prev = "colon"; continue; }
+    if (c === "{" || c === "[") { item(); out += c; stack.push(c); prev = "open"; continue; }
+    if (c === "}" || c === "]") {
+      // The outermost object closed while more keys follow: one bracket too many.
+      if (stack.length === 1 && /^\s*,?\s*"[A-Za-z]\w*"\s*:/.test(s.slice(i + 1, i + 80))) continue;
+      if (!stack.includes(match[c])) continue;
+      while (top() !== match[c]) out += closer[stack.pop()];
+      out += c; stack.pop(); prev = "value";
+      if (!stack.length) break;
       continue;
     }
-    if (c === "\"") inText = true;
-    if (c === "," && /^\s*[}\]]/.test(s.slice(i + 1, i + 60))) continue;
-    out += c;
-    if (c === "{" || c === "[") depth++;
-    if ((c === "}" || c === "]") && --depth === 0) break;
+    if (c === "\"") {
+      let text = "";
+      for (i++; i < s.length; i++) {
+        const t = s[i];
+        if (t === "\\") { text += t + (s[++i] ?? ""); continue; }
+        if (t === "\"") { if (STRING_ENDS.test(s.slice(i + 1, i + 60))) break; text += "\\\""; continue; }
+        text += t === "\n" ? "\\n" : t < " " ? " " : t;
+      }
+      const isKey = prev !== "colon" && /^\s*:/.test(s.slice(i + 1, i + 20));
+      // A key can't stand in a list: the list was never closed.
+      if (isKey) while (top() === "[" && stack.length > 1) { out += closer[stack.pop()]; prev = "value"; }
+      item(); out += `"${text}"`; prev = isKey ? "key" : "value";
+      continue;
+    }
+    const literal = s.slice(i).match(/^(-?\d+(\.\d+)?([eE][+-]?\d+)?|true|false|null)/)?.[0];
+    if (!literal) { out += c; break; }         // not JSON: let JSON.parse say so
+    item(); out += literal; prev = "value"; i += literal.length - 1;
   }
   return out;
 }
@@ -67,8 +88,17 @@ export function fixEscapes(text) {
 export const dollars = (v) => (typeof v === "string" ? v.replace(/\\\((.+?)\\\)/g, (_, x) => `$${x.trim()}$`).replace(/\\\[([\s\S]+?)\\\]/g, (_, x) => `$$${x.trim()}$$`)
   : Array.isArray(v) ? v.map(dollars) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, dollars(x)])) : v);
 
-/** Asks `models` in order; returns { out, model, tokens }. Throws Budget when the budget affords none of them. */
-export async function ask(label, prompt, models, { maxTokens = 32000, effort = "medium", session } = {}) {
+/** Keeps an answer that couldn't be read, for a look at what went wrong (an artifact of the Lessons workflow). */
+function keep(label, model, text) {
+  if (!process.env.UNREADABLE_DIR) return;
+  try { mkdirSync(process.env.UNREADABLE_DIR, { recursive: true }); writeFileSync(`${process.env.UNREADABLE_DIR}/${`${label}-${model}-${Date.now()}`.replace(/[^\w.-]+/g, "_")}.txt`, text); } catch { /* only a diagnostic */ }
+}
+
+/**
+ * Asks `models` in order; returns { out, model, tokens }. An answer without one of the `needs` keys
+ * is incomplete and counts as unreadable. Throws Budget when the budget affords none of the models.
+ */
+export async function ask(label, prompt, models, { maxTokens = 32000, effort = "medium", session, needs = [] } = {}) {
   const errors = [];
   let budget = null;
   for (let round = 1; round <= 2; round++) {
@@ -90,9 +120,11 @@ export async function ask(label, prompt, models, { maxTokens = 32000, effort = "
         }
         try {
           const out = tidyAll(dollars(lenientJSON(text)));
+          const lost = needs.filter((k) => out[k] == null);
+          if (lost.length) throw new Error(`incomplete: no ${lost.join(", ")}`);
           console.log(`  ${label}: ${model}${free ? " (free key)" : ""}, ${usage?.total_tokens ?? "?"} tokens, $${cost.toFixed(4)}, ${Math.round((Date.now() - t0) / 1000)}s`);
           return { out, model: free ? `free:${model.replace(/^free:/, "")}` : model, tokens: usage?.total_tokens ?? null };
-        } catch (e) { errors.push(`${model}: ${e.message}`); console.warn(`  ${label}: ${model}: unreadable JSON (${e.message})${tryN === 1 ? ", trying again" : ""}`); }
+        } catch (e) { keep(label, model, text); errors.push(`${model}: ${e.message}`); console.warn(`  ${label}: ${model}: unreadable JSON (${e.message})${tryN === 1 ? ", trying again" : ""}`); }
       }
     }
   }
