@@ -79,7 +79,7 @@ export const currentLedger = () => (active ??= openLedger("other"));
  */
 export function openLedger(task, { dir = DIR, now = new Date(), budget = budgetUSD(), reserve = paperReserveUSD() } = {}) {
   const month = monthOf(now), day = now.toISOString().slice(0, 10), pool = poolOf(task);
-  const run = process.env.GITHUB_RUN_ID ? `${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT ?? 1}` : `local-${now.getTime()}`;
+  const run = process.env.GITHUB_RUN_ID ? `${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT ?? 1}-${process.pid}` : `local-${now.getTime()}`;
   const file = new URL(`${day}-${task}-${run}.json`, dir);
   const prior = spentIn(month, dir);
   const mine = { day, month, task, pool, run, usd: 0, calls: 0, go: 0, in: 0, out: 0, allowance: 0, models: {} };

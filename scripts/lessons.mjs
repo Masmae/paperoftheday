@@ -329,14 +329,16 @@ async function writeLesson(spec) {
   const w = loadWork(spec.id, spec.id, digest({ id: spec.id, title: spec.title, focus: spec.focus, v: 6 }));
   const src = await stage(w, "sources", async () => {
     const found = await findSources(specText(spec), spec.track, small(spec));
-    const ids = found.picks.map((x) => addToCatalog(CATALOG, x));
-    const e = await evidenceFor(ids, CATALOG);
+    const candidates = new Map(found.picks.map((x, i) => [String(i), x]));
+    const e = await evidenceFor([...candidates.keys()], candidates);
     // At most four, full texts only: a lesson is a summary of works that were really read.
-    const read = e.used.filter((x) => x.use === "full text").slice(0, 4).map((x) => x.id);
+    const read = e.used.filter((x) => x.use === "full text").slice(0, 4).map((x) => candidates.get(x.id));
     if (read.length < 2) throw new Error(`only ${read.length} open full texts were found (${found.gaps || "too little open literature"})`);
-    const file = readJSON("learn/sources.json"), known = new Set(file.sources.map((s) => s.id));
-    writeJSON("learn/sources.json", { ...file, sources: [...file.sources, ...read.filter((id) => !known.has(id)).map((id) => CATALOG.get(id))] });
-    return { model: found.model, tokens: null, out: { ids: read, gaps: found.gaps } };
+    // Several lessons may be written at once, each by its own process: read, add and write the catalogue in one go.
+    const file = readJSON("learn/sources.json"), all = new Map(file.sources.map((s) => [s.id, s]));
+    const ids = read.map((x) => addToCatalog(all, x));
+    writeJSON("learn/sources.json", { ...file, sources: [...all.values()] });
+    return { model: found.model, tokens: null, out: { ids, gaps: found.gaps } };
   });
   CATALOG = catalog(); setSourceIds(CATALOG.keys());
   const evidence = await evidenceFor(src.out.ids, CATALOG);

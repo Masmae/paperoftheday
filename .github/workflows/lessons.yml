@@ -1,7 +1,8 @@
 # Writes and checks the syllabus's lessons (scripts/lessons.mjs), in resumable steps. STARTED BY HAND
 # ONLY: there is no schedule and no other workflow starts it. One run at a time (group "lessons",
-# shared with lessons written on demand). A run stops before the provider's limits or after about
-# five hours, commits its work after every lesson, and the next run carries on from there.
+# shared with lessons written on demand), writing `parallel` lessons at once. A run stops before the
+# provider's limits or after about five hours, commits its work after every lesson, and the next run
+# carries on from there.
 #
 #   task=lessons  the next `count` lessons in the writing order (learn/order.json), or `only`
 #   task=revise   review and revise published lessons (`only`)
@@ -29,6 +30,10 @@ on:
         description: "Only these ids, comma-separated (e.g. bio-012,ml-034)"
         type: string
         default: ""
+      parallel:
+        description: "Lessons written at the same time (1–4)"
+        type: string
+        default: "3"
       redo:
         description: "Redo from a stage (sources, draft, review)"
         type: string
@@ -51,6 +56,7 @@ jobs:
       COUNT: ${{ inputs.count }}
       ONLY: ${{ inputs.only }}
       REDO: ${{ inputs.redo }}
+      PARALLEL: ${{ inputs.parallel }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -73,6 +79,7 @@ jobs:
           # The month's AI budget in USD (repository variable; default 8). The cost ledger refuses any paid call that could exceed it.
           AI_MONTHLY_BUDGET_USD: ${{ vars.AI_MONTHLY_BUDGET_USD }}
         run: |
+          touch "$RUNNER_TEMP/started"     # commit-lessons.sh publishes what changed after this
           case "$TASK" in
             reindex) node scripts/lessons.mjs --reindex ;;
             revise) node scripts/lessons.mjs --revise "$ONLY" ;;
@@ -86,12 +93,17 @@ jobs:
             *)
               args=()
               if [ -n "$REDO" ]; then args+=(--redo "$REDO"); fi
-              if [ -z "$ONLY" ]; then node scripts/lessons.mjs --count "${COUNT:-1}" "${args[@]}"; exit; fi
-              # Named lessons are committed one by one, so each is in the app as soon as it's written.
+              if [ -z "$ONLY" ]; then ONLY=$(node scripts/lessons.mjs --dry-run --count "${COUNT:-1}" | sed -n 's/^lessons: .*: //p' | tr -d ' '); fi
+              case "$PARALLEL" in [1-4]) ;; *) PARALLEL=1 ;; esac
+              # One process per lesson, at most $PARALLEL at once; each lesson is in the app as soon as it's written.
+              running=0
               for id in ${ONLY//,/ }; do
-                node scripts/lessons.mjs --only "$id" "${args[@]}"
-                bash .github/commit-lessons.sh "Lessons: $id"
-              done ;;
+                if [ "$running" -ge "$PARALLEL" ]; then wait -n || true; running=$((running - 1)); bash .github/commit-lessons.sh "Lessons: written"; fi
+                node scripts/lessons.mjs --only "$id" "${args[@]}" 2>&1 | sed -u "s/^/[$id] /" &
+                running=$((running + 1))
+              done
+              while [ "$running" -gt 0 ]; do wait -n || true; running=$((running - 1)); bash .github/commit-lessons.sh "Lessons: written"; done
+              node scripts/lessons.mjs --reindex ;;
           esac
       - name: Commit
         if: ${{ always() }}         # a cancelled run still commits its work and its ledger (what it spent)
