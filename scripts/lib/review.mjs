@@ -37,7 +37,7 @@ export function applyPatches(C, patches) {
     }
     const old = parent[last];
     if (old?.type === "text" && typeof value === "string") old.text = value;
-    else if (typeof old === typeof value && Array.isArray(old) === Array.isArray(value)) parent[last] = old?.type ? { ...value, type: old.type } : value;
+    else if (typeof old === typeof value && Array.isArray(old) === Array.isArray(value)) parent[last] = old?.type ? { ...value, type: value.type ?? old.type } : value;
     else missing.push(where);
   }
   return { C: out, missing };

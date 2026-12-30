@@ -34,7 +34,7 @@ import { planDay, SPARE } from "./lib/pace.mjs";
 import { GUIDE } from "./lib/style.mjs";
 import { readFeedback, preferences, reported } from "./lib/feedback.mjs";
 import { evidenceFor } from "./lib/evidence.mjs";
-import { validateChapter, validateLesson, validateReference, validateClub, chapterMinutes, setSourceIds, KINDS } from "../js/schema.js";
+import { validateChapter, validateLesson, validateReference, validateClub, chapterMinutes, setSourceIds, KINDS, CHAPTER_TEMPLATES } from "../js/schema.js";
 import { lessonMap, writingOrder, unitOf, withExtras } from "../js/curriculum.js";
 
 const ROOT = new URL("../", import.meta.url);
@@ -207,12 +207,14 @@ Pieces you don't list stay exactly as they are.`;
 
 // ---------------------------------------------------------------- assembling and checking
 
+/** A diagram the model wrote as a block of its own ("table", "flow", "bars") becomes a diagram block. */
+const asDiagram = ({ type, template: _t, caption, alt, data, ...rest }) => ({ type: "diagram", template: type, data: data ?? rest, ...(caption ? { caption } : {}), ...(alt ? { alt } : {}) });
 /** The published chapter from the model's content (identity from the syllabus; minutes from the text). */
 function assemble(spec, c, prev) {
   const C = {
     schema: 2, kind: "chapter", id: spec.id, version: (prev?.version ?? 0) + 1, track: spec.track, unit: spec.unit.id, title: spec.title,
     minutes: 10, question: c.question, hook: c.hook,
-    sections: (c.sections ?? []).map((s) => ({ heading: s.heading, blocks: (s.blocks ?? []).map((b) => (b.type === "diagram" && b.data && b.template !== "flow" && b.data.sourceId == null && b.data.illustrative == null ? { ...b, data: { ...b.data, illustrative: true } } : b)) })),
+    sections: (c.sections ?? []).map((s) => ({ heading: s.heading, blocks: (s.blocks ?? []).map((b) => (CHAPTER_TEMPLATES.includes(b.type) ? asDiagram(b) : b)).map((b) => (b.type === "diagram" && b.data && b.template !== "flow" && b.data.sourceId == null && b.data.illustrative == null ? { ...b, data: { ...b.data, illustrative: true } } : b)) })),
     models: c.models, ideas: c.ideas, recap: c.recap, quiz: c.quiz,
     reviewItems: (c.reviewItems ?? []).map((it, i) => ({ ...it, id: `${spec.id}:r${i + 1}` })),
     glossary: c.glossary,
