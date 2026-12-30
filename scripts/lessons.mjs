@@ -8,7 +8,8 @@
 //   review     a model of another company reads all of it once, only for real errors (lib/review.mjs)
 //   revise     another model corrects them and any failed format checks, once
 //   format     only if the format still fails: a small repair of just those pieces, twice at most
-//   settled    only after an error: one small request, whether the revision settled it
+//   settled    only after an error: one small request, whether the revision settled it; what it didn't
+//              settle is corrected and asked about once more (revise2, settled2)
 //
 // Held, not published, when the review rejects it, an error isn't settled or the format is
 // invalid. A run stops before the provider's limits (lib/pace.mjs), a lesson's own limit
@@ -252,7 +253,7 @@ function loadWork(id, lessonId, specDigest) {
   let w = readJSON(workPath(id), null);
   if (!w || w.spec !== specDigest) w = { id, spec: specDigest, stages: {}, attempts: {}, status: "new" };
   if (REDO && (ONLY.includes(lessonId) || !ONLY.length)) {
-    const order = ["sources", "draft", "review", "revise", "format", "format2", "settled"];
+    const order = ["sources", "draft", "review", "revise", "format", "format2", "settled", "revise2", "format3", "settled2"];
     for (const s of order.slice(Math.max(0, order.indexOf(REDO)))) delete w.stages[s];
     w.attempts = {};
   }
@@ -301,20 +302,26 @@ async function reviewAndRevise(spec, w, content, evidence, prev, note = "") {
   console.log(`    review: ${verdict}, ${comments.length} errors`);
   if (verdict === "reject") return { C, p, review, why: `the review rejected it: ${review.out.summary}` };
   const reviewed = C;
-  for (const [name, list] of [["revise", comments], ["format", []], ["format2", []]]) {
-    if (!list.length && !p.errors.length) continue;
+  const correct = async (name, list) => {
+    if (!list.length && !p.errors.length) return;
     const r = await stage(w, name, () => small(spec, CORRECTORS)(name, revisePrompt(spec, contentOf(C), list, p.errors)));
     const patched = applyPatches(contentOf(C), r.out.changes);
     if (patched.missing.length) console.warn(`    ${name}: no such piece: ${patched.missing.join(", ")}`);
     ({ C, p } = build(patched.C));
+  };
+  let open = comments;
+  for (const [revise, format, settled] of [["revise", ["format", "format2"], "settled"], ["revise2", ["format3"], "settled2"]]) {
+    await correct(revise, open);
+    for (const name of format) await correct(name, []);
+    if (p.errors.length) return { C, p, review, why: `${p.errors.length} format problems: ${p.errors.slice(0, 6).join("; ")}` };
+    if (!open.length) break;
+    const asked = open, s = await stage(w, settled, () => small(spec, CONFIRMERS)(settled, settledPrompt(reviewed, C, asked)));
+    // What it still finds wrong goes to the corrector with its reason.
+    open = unsettled(s.out, asked).map((c) => ({ ...c, comment: `${c.comment}${c.why ? ` STILL WRONG AFTER A FIRST CORRECTION: ${c.why}` : ""}` }));
+    if (!open.length) break;
+    console.log(`    ${settled}: ${open.length} of ${asked.length} not settled`);
   }
-  if (p.errors.length) return { C, p, review, why: `${p.errors.length} format problems: ${p.errors.slice(0, 6).join("; ")}` };
-  if (comments.length) {
-    const s = await stage(w, "settled", () => small(spec, CONFIRMERS)("settled", settledPrompt(reviewed, C, comments)));
-    const open = unsettled(s.out, comments);
-    if (open.length) return { C, p, review, why: `an error isn't settled: ${open.map((c) => c.comment).join("; ").slice(0, 400)}` };
-  }
-  return { C, p, review, why: null };
+  return { C, p, review, why: open.length ? `an error isn't settled: ${open.map((c) => c.comment).join("; ").slice(0, 400)}` : null };
 }
 
 /** One new lesson through the pipeline: the published chapter, or null when it is held. */

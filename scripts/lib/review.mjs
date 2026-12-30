@@ -93,5 +93,8 @@ ${show(same) || "none"}
 Reply with JSON only, one entry per comment: {"comments": [{"n": <number>, "settled": true|false, "why": "<under 25 words>"}, …]}`;
 };
 
-/** The comments the answer doesn't call settled; one it leaves out counts as not settled. */
-export const unsettled = (out, comments) => comments.filter((_, i) => !(out?.comments ?? []).some((c) => c?.n === i && c.settled === true));
+/** The comments the answer doesn't call settled, each with its reason (`why`); one it leaves out counts as not settled. */
+export const unsettled = (out, comments) => comments.flatMap((c, i) => {
+  const a = (out?.comments ?? []).find((x) => x?.n === i);
+  return a?.settled === true ? [] : [{ ...c, why: String(a?.why ?? "") }];
+});
