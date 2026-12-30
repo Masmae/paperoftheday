@@ -1,0 +1,553 @@
+{
+ "schema": 2,
+ "kind": "chapter",
+ "id": "bio-044",
+ "version": 1,
+ "track": "bio",
+ "unit": "bio-u10",
+ "title": "GWAS and Fine-Mapping",
+ "minutes": 15,
+ "question": "Why does a GWAS hit almost never name the causal variant, and how do statistics turn a cloud of correlated bystanders into a short, calibrated list of suspects?",
+ "hook": "The first genome-wide association studies began scanning in 2005, and they found what family pedigrees could not: the places where common diseases leave their trace. Almost every hit raises risk by only 1.2- to 2-fold, and almost none changes a protein. The statistical bar is a p-value below 5×10⁻⁸. And the strangest part: a hit is almost never the causal variant. It is a bystander, correlated with the culprit through the shared ancestry of human chromosomes. This lesson is about that ambiguity — where it comes from, how to correct for a million correlated tests, and how Bayesian regression on summary statistics turns a crowd of correlated witnesses into a short list of suspects.",
+ "sections": [
+  {
+   "heading": "Why family pedigrees could not find common disease",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "A variant that causes a rare disease announces itself in a pedigree. Cystic fibrosis runs through families in a visible pattern, and the mutations in `CFTR` that cause it damage the protein so badly that one or two copies decide the phenotype. Linkage analysis exploits exactly this: genotype markers across the genome in affected families and watch which markers co-inherit with the disease. The same approach found the Huntington disease locus. For rare, high-penetrance variants, a few informative families are enough.\n\nApply the same design to type 2 diabetes or heart disease and it fails. The reason is arithmetic, not technique. Suppose a SNP carried by 40% of the population caused a strongly damaging amino-acid substitution that directly produced a disease. Then roughly 40% of people would have that disease, and prevalence would track allele frequency almost perfectly. Common diseases are common, so their common susceptibility alleles cannot act that way. The corollary shows up in every GWAS catalog entry: associations for common disease typically raise risk by only 1.2- to 2-fold.\n\nSmall per-allele effects force many loci. If twin studies attribute, say, 40% of disease-risk variance to genetics, and each common allele explains only a sliver, the genetic risk must be spread across many factors. No single family carries enough signal to see an allele that small, so the design shifted from families to populations: genotype hundreds of thousands of SNPs in very large samples and test each one. This is the common disease/common variant hypothesis, and it has held broadly — common diseases do carry multiple common alleles of small effect — but it never promised that all heritability is common-variant."
+    }
+   ]
+  },
+  {
+   "heading": "Recombination builds the correlation structure the test must correct for",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "To see where the bystander correlation comes from, imagine a population founded by a handful of chromosomes. At meiosis, recombination swaps segments between the chromosome pair a person passes on. Every generation shuffles a little more, and each co-inherited block shrinks until, after enough random mating and recombination, alleles at different sites become independent — linkage equilibrium. Linkage disequilibrium (LD) is the correlation left over before that process finishes. Its decay depends on how many founding chromosomes a population began with, its size, and its age in generations: African-descent populations are the most ancestral and have accumulated the most recombination, so their LD blocks are shortest; European- and Asian-descent populations grew out of founder events and carry longer blocks.\n\nLD is measured as a correlation. When the squared correlation $r^2$ between the alleles at two SNPs is high, one allele predicts the other, so genotyping one SNP of the pair captures both — a tag SNP. The HapMap project catalogued this structure across populations, and chip designers learned from it that 500,000 to one million tag SNPs capture over 80% of common variation in European-descent genomes. African genomes need denser tagging because their LD blocks are shorter.\n\nTag SNPs create the central ambiguity of GWAS. The variant that changes biology need not be on your chip. A tag SNP in high LD with it will associate with the phenotype by proxy — an indirect association. A significant p-value therefore names a locus, not a variant: the typed SNP is a witness standing near the culprit, not the culprit itself.\n\nEach SNP is tested one at a time: regression of a quantitative trait on genotype counts (0, 1, 2), or logistic regression of case/control status. The additive encoding is standard because it has reasonable power against both additive and dominant effects, though little against recessive ones. Covariates absorb known influences — age, sex, study site — and the most dangerous influence is ancestry. Allele frequencies differ across subpopulations, and so does disease prevalence; when a sample mixes ancestries, SNPs common in one group associate with any disease that group has more of. EIGENSTRAT handles this by running PCA on the genotypes and entering the leading components as ancestry covariates."
+    },
+    {
+     "type": "check",
+     "kind": "predict",
+     "prompt": "A genome scan is 500,000 tests, and Bonferroni at α = 0.05 sets the bar at 1×10⁻⁷. Your collaborator argues: \"There are far fewer independent LD blocks than typed SNPs, so let's Bonferroni-correct for the number of blocks Haploview finds.\" Predict the realized family-wise error rate at nominal α = 0.05.",
+     "choices": [
+      "Close to 0.05 — block counting measures the right effective number of tests",
+      "Slightly below 0.05 — still conservative, just less so than SNP-wise Bonferroni",
+      "Well above 0.05, perhaps 0.15 to 0.20 — blocks collapse correlated SNPs too neatly",
+      "Unpredictable — it depends on the phenotype being tested"
+     ],
+     "answer": 2,
+     "feedbackByChoice": [
+      "This assumes Haploview's block boundaries capture all correlation, including the partial LD that stretches between and across blocks. The empirical answer says otherwise.",
+      "Direction is right — Bonferroni over SNP counts is too strict — but the block count swings far past strictness into error rates several times the nominal level.",
+      "This is what Johnson and colleagues measured: three Haploview block-counting algorithms left realized family-wise error at 0.15–0.20, roughly a 15–20% chance of at least one false hit, several times the nominal 5% level.",
+      "The error rate of a threshold correction depends on the correlation structure of the genotypes, which is the same whatever trait you test."
+     ],
+     "misconception": "The number of algorithmically defined LD blocks is a safe proxy for the number of independent tests."
+    },
+    {
+     "type": "text",
+     "text": "Johnson and colleagues (2010) measured the alternatives directly: they genotyped 1,514 European Americans at 700,078 SNPs and compared correction methods. Correcting for the number of LD blocks was anti-conservative, leaving realized family-wise error at 0.15 to 0.20. Methods that estimate the effective number of tests from the data's correlation structure — the eigenvalue-spectrum count in SimpleM, or the sliding-window approach in SLIDE — landed thresholds between 1×10⁻⁷ and 7×10⁻⁸ with a modest power gain over SNP-wise Bonferroni. Permutation is the gold standard when it is affordable: randomly reassign each person's phenotype to another genotype, which breaks the genotype–phenotype link, and recompute the whole scan; N permutations give empirical p-values with resolution 1/N. The Benjamini–Hochberg false discovery rate controls a different, often more tolerable error: the fraction of called hits that are false."
+    },
+    {
+     "type": "diagram",
+     "template": "table",
+     "data": {
+      "illustrative": true,
+      "columns": [
+       "Correction method",
+       "Threshold or result at α = 0.05",
+       "Behavior"
+      ],
+      "rows": [
+       [
+        "SNP-wise Bonferroni (500,000 SNPs)",
+        "1 × 10⁻⁷",
+        "Conservative: LD makes tests correlated"
+       ],
+       [
+        "Genome-wide standard",
+        "≈5 × 10⁻⁸",
+        "Bonferroni for roughly a million independent variants"
+       ],
+       [
+        "Haploview LD-block count",
+        "realized α = 0.15–0.20",
+        "Anti-conservative: block count understates the effective number of tests"
+       ],
+       [
+        "Permutation",
+        "empirical, resolution 1/N",
+        "Data-faithful null, computationally heavy"
+       ]
+      ]
+     },
+     "caption": "Multiple-testing corrections for a genome-wide scan; the block-count row quotes Johnson et al. (2010).",
+     "alt": "A table of four multiple-testing corrections: SNP-wise Bonferroni is conservative, the 5e-8 genome-wide standard assumes a million independent tests, LD-block counting leaves family-wise error near 0.2, and permutation gives an empirical null."
+    },
+    {
+     "type": "text",
+     "text": "The whole scan is displayed as a Manhattan plot: one dot per SNP, height −log₁₀ of the p-value, horizontal position along the genome. A genuine signal appears as a tower — dozens of SNPs in one LD block crossing the line together because they travel with the causal variant. That tower is the visual signature of one culprit and its correlated witnesses, and it is why the last step of any scan is replication in an independent sample drawn from the same population with the same phenotype criteria. Replication must be powered for an effect smaller than the discovery estimate, because the winner's curse means the first sample overstates every effect it finds."
+    }
+   ]
+  },
+  {
+   "heading": "Fine-mapping is sparse regression on a nearly collinear design matrix",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Take one associated region — a few hundred kilobases, on the order of a thousand SNPs after imputation — and ask which of them actually changes the trait. In matrix form the question is a variable selection problem with two hostile features: columns of X are highly correlated, and the coefficient vector is very sparse. In the UK Biobank regions Zou and colleagues simulated, a typical region contained 30 SNPs with a correlation above 0.9 to some neighbor, and 14 above 0.99.\n\n$$y = Xb + \\varepsilon, \\qquad b = \\sum_{l=1}^{L} b_l, \\qquad \\text{each } b_l \\text{ has exactly one nonzero entry}$$\n\nThe dominant Bayesian answer assumes the sparsity explicitly. A single-effect regression — exactly one nonzero coefficient — has a closed-form posterior. SuSiE, introduced by Wang and colleagues, generalizes it: b is a sum of L single-effect vectors, fitted by Iterative Bayesian Stepwise Selection, which fits one single effect at a time against the residual and cycles until the evidence lower bound stops improving. Two outputs matter. The posterior inclusion probability (PIP) scores each SNP. And each signal yields a credible set: SNPs ranked by posterior probability and accumulated until the sum passes, say, 95%.\n\nThe individual-level data X and y, however, are rarely shared; z-scores and a reference LD matrix are. The bridge is a sufficient-statistics identity. The Gaussian likelihood depends on the data only through XᵀX, Xᵀy, yᵀy and N, and when X and y are standardized, those quantities can be rebuilt from the single-SNP z-scores, the LD matrix, and the sample size (up to a small PVE adjustment to the z-scores). So any likelihood-based regression method extends to summary data: run the same algorithm on the sufficient statistics, or on approximations of them when the LD matrix comes from a reference panel. Zou and colleagues (2022) use this viewpoint to unify SuSiE-RSS, FINEMAP and CAVIAR, which differ in their priors and in how they approximate the likelihood.\n\nThe approximation is exactly as good as the LD matrix. Panels that are too small, or of the wrong ancestry, degrade results: in Zou and colleagues' simulations, credible-set coverage fell below its 95% target with out-of-sample LD, and enlarging the panel from 500 to 1,000 helped more than any regularization. When the estimated LD matrix R̂ is singular — a panel smaller than the SNP count, or two SNPs in complete LD — methods that posit a model for the z-scores must add fudge constants to the diagonal or project to a lower dimension; SuSiE-RSS instead writes the likelihood in a form that never inverts R̂. And one mis-encoded SNP, an allele flip, corrupts the LD of an entire neighborhood and can manufacture a false credible set. The diagnostics compare each z-score with its conditional expectation given all the others; the outliers are your suspects."
+    },
+    {
+     "type": "check",
+     "kind": "predict",
+     "prompt": "Two SNPs sit in complete LD in your reference panel, but the study z-scores are 6 and 7, and you assume exactly one of them is causal. Before hearing what the methods do: which SNP should carry the higher PIP?",
+     "choices": [
+      "Both equally — complete LD means nothing distinguishes them",
+      "The second one — its z-score is higher in the actual study",
+      "The first one — the smaller z-score is less confounded",
+      "Neither — the model is undefined when R̂ is singular"
+     ],
+     "answer": 1,
+     "feedbackByChoice": [
+      "This is what some methods compute, and it throws away the only information that separates the two SNPs: the study's own z-scores.",
+      "Correct: under a one-causal-variant model the study data, not the reference panel, carries the discriminating evidence, and SuSiE-RSS gives PIPs of about 0.998 versus 0.002.",
+      "There is no mechanism by which a smaller z-score indicates a more trustworthy SNP; the direction is backwards.",
+      "The z-score model is undefined for a singular R̂, but the likelihood-based formulation needs no inversion, so inference proceeds fine."
+     ],
+     "misconception": "The reference LD panel, rather than the study's z-scores, determines which SNP looks causal."
+    },
+    {
+     "type": "text",
+     "text": "In Zou and colleagues' two-SNP example, SuSiE-RSS keeps the study's own information and puts nearly all the posterior on the second SNP (PIP 0.9983 versus 0.0017), yielding one credible set containing it alone. The transformation and pseudoinverse approaches do something worse than fail: they first force the data to agree with the reference — averaging the z-scores to (6.5, 6.5) — destroying the only information that distinguished the two SNPs, then report them as equally plausible. When the fitted model fights the data, the data should win."
+    }
+   ]
+  },
+  {
+   "heading": "Discovery censors effect sizes, so credible sets are miscalibrated",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "A credible set carries a promise: the sum of the posterior probabilities inside it, say 0.95, is read as the probability that the causal variant is in the set. Hutchinson and colleagues (2020) tested that promise by simulating thousands of single-causal-variant association studies on real haplotypes and counting how often the credible set contained the simulated causal variant. The promise fails systematically, and the cause is one you can name: selection.\n\nPosterior probabilities are calibrated when you average over the prior on effect sizes — conventionally a $N(0, 0.2^2)$ prior on a log odds ratio. But nobody fine-maps a random region. Fine-mapping runs where discovery succeeded, and regions with the most extreme p-values are regions whose causal effects behave as if drawn from the upper tail of the prior. Conditioning on that censoring breaks the calibration. In the power regime where fine-mapping usually happens — region p-values between 1e-12 and 1e-4 — claimed coverage runs conservative, so the sets are larger than they need to be. In poorly powered studies the bias reverses and the sets overclaim."
+    },
+    {
+     "type": "check",
+     "kind": "concept",
+     "prompt": "A region enters fine-mapping with a lead p-value of 1e-6 — typical power, not a blockbuster locus. Its 95% credible set has claimed coverage 0.95. According to Hutchinson and colleagues' simulations, what do you expect the empirical conditional coverage to be?",
+     "choices": [
+      "About 0.95 — the posterior probabilities are calibrated by construction",
+      "Above 0.95 — selection on discovery censors effects and leaves sets conservative",
+      "Below 0.95 — credible sets systematically overclaim at every power level",
+      "Determined only by sample size, not by the region's p-value"
+     ],
+     "answer": 1,
+     "feedbackByChoice": [
+      "Calibration holds averaging over the prior. These regions are not draws from the prior; they are the survivors of a significance filter, which is exactly what breaks it.",
+      "Correct: at intermediate power the claimed 0.95 understates the true containment probability, which is why Hutchinson and colleagues could shrink 27 of 39 type 1 diabetes credible sets without adding variants anywhere.",
+      "The sign flips only in poorly powered studies; at 1e-6 the bias is toward sets that are too big, not too small.",
+      "Their simulations show coverage tracking the region's p-value, i.e. its power, at fixed sample sizes — the censoring, not N alone, is what moves it."
+     ],
+     "misconception": "A posterior probability computed under a prior stays calibrated for the selected subset of regions that actually get fine-mapped."
+    },
+    {
+     "type": "text",
+     "text": "The remedy is to measure the bias instead of assuming it away. Simulate association summary statistics from the observed allele frequencies and LD structure, refit the credible sets many times, and count how often the simulated causal variant lands inside. This adjusted coverage estimate remains accurate when the frequencies and correlations come from a large reference panel rather than the study itself. Inverting the estimate gives an adjusted credible set: the smallest set whose estimated conditional coverage meets the target."
+    },
+    {
+     "type": "experiment",
+     "title": "Calibrating credible sets in real data (Hutchinson et al., 2020)",
+     "source": "hutchinson2020",
+     "question": "Do standard 95% credible sets actually contain the causal variant 95% of the time in the regions people fine-map?",
+     "design": "The authors simulated case/control association studies on real haplotypes (1006 European and 1322 African from 1000 Genomes), placing one causal SNP per region with an additive effect either drawn from the conventional $N(0, 0.2^2)$ prior or fixed at β = log(1.05) or β = log(1.2) (odds ratios 1.05 or 1.2), with up to 50,000 cases and controls. They ran the standard Bayesian single-causal-variant fine-mapping method and measured, over 5000 replicates, how often the credible set held the causal variant — then stratified the results by the region's smallest p-value. Finally they applied the resulting adjustment to 39 type 1 diabetes regions from a study of 6,670 cases and 12,262 controls.",
+     "result": "Claimed coverage was systematically biased exactly where fine-mapping is actually performed (region p-values between 1e-12 and 1e-4), mostly conservative, and anti-conservative in low-powered settings. Adjusted estimates tracked the empirical coverage, including when correlations were estimated from a reference panel. In the diabetes data, the 95% credible sets in 27 of 39 regions could be shrunk, none needed extra variants, and the total list of putative causal variants fell from 658 to 582. Two sets collapsed to single variants, one of them pinning rs2476601 over a partner in r² = 0.996 LD.",
+     "logic": "Stratifying by p-value isolates one variable — the power of the discovered region — and shows coverage tracks it. That rules out the reading that a Bayesian 95% number transfers to a discovery-selected region, where the effective effect distribution has been censored. The diabetes application shows the bias is large enough to matter with real summary statistics and that correction is one-directional here: it only removes variants. What the study leaves open is the single-causal-variant assumption itself, and whether multi-signal methods inherit the problem — Wang and colleagues' own simulations showed SuSiE-style 95% sets running slightly below 0.95."
+    }
+   ]
+  }
+ ],
+ "models": {
+  "process": "The data-generating chain has three stages, each with its own noise. First, genotypes: DNA is fixed at conception, so there is no biological noise in the genotype itself — but a chip measures only pre-selected common SNPs, and imputation fills in the rest probabilistically, so an untyped 'genotype' is a posterior guess. Second, phenotypes: a case label comes from clinical criteria applied by humans, or from an electronic-record phenotyping algorithm tuned to a target positive predictive value; misclassification attenuates associations directly, and quantitative traits measured precisely are preferred precisely because they shrink this noise. Third, for most analyses you see neither: you see z-scores, standard errors and sample sizes, plus an LD matrix from a reference panel that never touched the study. The structural confound is population stratification — ancestry moves genotype and phenotype together. Discovery effects are inflated by the winner's curse. And invisible to all of it: the cell type and physiological state in which a regulatory variant acts, environmental exposure, and rare variants the chip never typed.",
+  "biases": [
+   {
+    "name": "Sparsity of causal structure",
+    "why": "A region contains one to a few causal variants among hundreds of correlated candidates, which is what licenses single-effect and sum-of-single-effects priors. It breaks in highly polygenic loci where many weak variants overlap."
+   },
+   {
+    "name": "Small-effect prior",
+    "why": "The conventional $N(0, 0.2^2)$ prior on log odds ratios encodes the common-disease/common-variant logic. Conditional on discovery, the effective effect distribution is censored toward the upper tail, so the prior that calibrates the posterior over all regions is not the distribution that generated the regions you actually fine-map."
+   },
+   {
+    "name": "Correlated tests, not independent ones",
+    "why": "LD makes the effective number of tests far below the SNP count. Models should exploit the covariance — as summary-data likelihoods do — rather than pretend tests are independent; counting LD blocks undercorrects, leaving family-wise error near 0.2 in Johnson et al.'s data."
+   },
+   {
+    "name": "Ancestry-specific LD",
+    "why": "The correlation structure is an artifact of population history, so every LD-dependent inference carries its reference panel as an assumption. A panel matched to Europeans misestimates LD in African-descent samples, and short African LD is exactly what gives finer resolution."
+   }
+  ],
+  "tools": [
+   {
+    "name": "PLINK with EIGENSTRAT",
+    "how": "The standard scan stack: per-SNP additive regression with ancestry PCs as covariates, plus permutation for an empirical null.",
+    "breaks": "Permutation is heavy genome-wide, and marginal single-SNP scans are blind to purely epistatic models whose heritability lives in the interaction rather than in any main effect."
+   },
+   {
+    "name": "SuSiE / susieR (SuSiE-RSS)",
+    "how": "Fits the sum-of-single-effects model by iterative Bayesian stepwise selection, producing PIPs and per-signal credible sets; the RSS variant rebuilds the likelihood from z-scores, a reference LD matrix and N without ever inverting R̂.",
+    "breaks": "Iterative fitting can stall at poor local optima (a refinement step helps); out-of-sample LD pushes credible-set coverage below its target; one allele flip can manufacture a whole false credible set."
+   },
+   {
+    "name": "FINEMAP, DAP-G, CAVIAR",
+    "how": "Alternative Bayesian fine-mappers from summary data, differing in prior and in how they approximate the likelihood; CAVIAR exhaustively enumerates causal configurations.",
+    "breaks": "CAVIAR's enumeration is slow; FINEMAP needed LD regularization with an estimated parameter to stay competitive with small reference panels; DAP-G produced some high-PIP false positives in Zou et al.'s simulations."
+   },
+   {
+    "name": "corrcoverage",
+    "how": "Re-estimates the conditional coverage of single-causal-variant credible sets by fast simulation from the observed MAF and LD, and shrinks sets to the smallest size meeting the target.",
+    "breaks": "It is built on the single-causal-variant model, so it inherits that assumption's failures in regions with multiple signals."
+   }
+  ],
+  "design": "If you build for this data, make the LD matrix a first-class uncertain object rather than a fixed input: estimate its regularization from the data, or place a prior on reference-panel error, because every downstream posterior is bounded by LD accuracy. Make every credible-set claim conditional on the discovery step, and validate coverage by simulation from the fitted LD before publishing. Run z-score-versus-LD consistency diagnostics before fine-mapping — comparing each z-score with its conditional expectation given the rest — because one allele flip poisons a neighborhood. And since most surviving variants are regulatory, couple credible sets to regulatory priors learned from functional data instead of treating all noncoding variants as exchangeable."
+ },
+ "ideas": [
+  {
+   "title": "Amortized coverage calibration",
+   "idea": "Train a model that predicts the true conditional coverage of a credible set directly from (z-scores, LD matrix, N, and the region's lead p-value), replacing per-region Monte Carlo with a fast amortized estimator that internalizes the selection-induced censoring.",
+   "test": "On held-out UK Biobank regions with simulated causal variants, compare predicted coverage against corrcoverage-style Monte Carlo estimates as ground truth, and against the unadjusted sum-of-PIPs baseline.",
+   "risk": "The learned correction inherits the simulation-to-real gap: if real effect distributions differ from the simulated ones, the amortized map transfers the wrong bias."
+  },
+  {
+   "title": "Fine-mapping with an uncertain LD matrix",
+   "idea": "Treat the reference-panel LD as latent and infer or marginalize it jointly with the effects from the z-scores themselves, instead of plugging in a fixed R̂.",
+   "test": "Downsample reference panels in the style of Zou et al.'s simulations and measure whether credible sets retain nominal coverage where fixed-R̂ methods demonstrably lose it.",
+   "risk": "LD error and effect structure may be only weakly identifiable from marginal z-scores, so the joint model could be ill-conditioned exactly where it is needed most."
+  },
+  {
+   "title": "Cross-ancestry credible sets",
+   "idea": "Assume one causal variant shared across ancestries with ancestry-specific LD, and pool populations so that the short LD blocks of African-descent samples cut the ambiguity that long European blocks leave behind.",
+   "test": "Simulate quantitative traits on 1000 Genomes African and European haplotypes with causal variants placed in shared haplotype structure; compare pooled-ancestry credible-set sizes against single-ancestry SuSiE baselines.",
+   "risk": "Effect sizes and LD may genuinely differ across populations — local adaptation, gene-environment interaction — so the shared-causal assumption can fail and pooling could import bias instead of resolution."
+  }
+ ],
+ "recap": [
+  "Common variants must have small effects: an allele at 40% frequency with a strong effect would make the disease common at 40%, and observed GWAS odds ratios run 1.2 to 2.",
+  "LD is a population-history artifact — shortest in African-descent populations, longer after founder events — and it is why a GWAS hit is a correlated witness rather than the causal variant.",
+  "Genome-wide significance corrects for an effective number of independent tests; LD-block counts undercorrect (realized family-wise error 0.15–0.20 in Johnson et al.'s data), so permutation or correlation-aware estimates are the safe choices.",
+  "Fine-mapping is sparse Bayesian regression rebuilt from summary statistics; its accuracy is bounded by how well the reference LD matches the study, and a single allele flip can manufacture a false credible set.",
+  "Credible sets are miscalibrated by selection: discovery censors effect sizes, leaving sets mostly conservative in the typical power regime — and most surviving variants are regulatory, not coding."
+ ],
+ "quiz": [
+  {
+   "kind": "recall",
+   "prompt": "Why is a SNP-wise Bonferroni correction conservative for a GWAS scan?",
+   "choices": [
+    "LD makes the tests correlated, so there are fewer independent tests than typed SNPs",
+    "GWAS effects are small, so p-values come out inflated across the board",
+    "Case/control tests have fewer degrees of freedom than the correction assumes",
+    "Genotyping error adds noise that shrinks every test statistic"
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Correct: Bonferroni bounds the family-wise error for independent tests; correlation means the effective test count is smaller, so the bound is stricter than necessary.",
+    "Effect size affects power, not the validity of the error bound; the bound holds whatever the true effects.",
+    "Degrees of freedom affect the shape of each test statistic, not the independence assumption the correction uses.",
+    "Measurement error moves test statistics randomly in both directions and is unrelated to the independence assumption."
+   ],
+   "explanation": "Bonferroni's guarantee assumes independence; LD violates it, so the same family-wise protection is achievable at a looser threshold."
+  },
+  {
+   "kind": "apply",
+   "prompt": "A Manhattan plot shows a tower of 60 SNPs at one locus, lead p = 1e-10, with all 60 crossing a suggestive threshold. What is the most likely explanation?",
+   "choices": [
+    "One or a few causal variants, with dozens of SNPs tagging them by proxy",
+    "Sixty independently causal variants concentrated at that locus",
+    "A genotyping artifact confined to that chromosome region",
+    "Population stratification, since ancestry varies along the chromosome"
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Correct: SNPs in one LD block travel with the causal variant, so a single signal lights up a whole tower of bystanders.",
+    "Independently causal variants would each need its own effect and LD structure; the correlated tower is the signature of shared correlation, not independent causation.",
+    "Array artifacts do occur, which is why QC exists, but a clean LD-shaped tower at genome-wide significance is the expected shape of a real signal.",
+    "Stratification produces broad, often chromosome-scale patterns rather than a tight LD tower; that is why ancestry covariates are adjusted before plotting."
+   ],
+   "explanation": "The tower is LD made visible: one effect, many correlated witnesses."
+  },
+  {
+   "kind": "apply",
+   "prompt": "You fine-map with z-scores from 50,000 people but an LD matrix from a 500-person reference panel, and the 95% credible sets come back suspiciously large. What should you suspect first, based on Zou et al.'s simulations?",
+   "choices": [
+    "LD mismatch with the study; enlarging the panel beats regularization",
+    "Too few allowed signals; raise L and refit the model",
+    "Winner's curse in the z-scores; shrink them before fine-mapping",
+    "An overly strong single-effect prior; switch to a diffuse prior on b"
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Correct: in their simulations out-of-sample LD degraded credible-set coverage below its target, and enlarging the panel helped more than any regularization.",
+    "The number of signals affects how many credible sets you get, but the dominant error here is the mismatched correlation structure the model is conditioned on.",
+    "Winner's curse inflates discovery effect estimates; it does not explain the LD-driven calibration loss.",
+    "The prior's strength matters, but no prior can rescue inference conditioned on a wrong LD matrix."
+   ],
+   "explanation": "Every posterior in summary-data fine-mapping is bounded by how faithfully the reference panel reproduces the study's LD."
+  },
+  {
+   "kind": "transfer",
+   "prompt": "A newly settled island population descends from a few hundred founders, twenty generations ago. You run the same GWAS and fine-mapping pipeline there. Compared with a large European cohort, what changes?",
+   "choices": [
+    "Fewer tag SNPs cover the genome, but credible sets get larger, because correlation stretches farther",
+    "More tag SNPs are needed, and credible sets get larger",
+    "Fewer tag SNPs cover the genome, and credible sets get smaller",
+    "Neither coverage nor credible sets change, since calibration depends only on sample size"
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Correct: a strong founder event leaves long LD blocks, so genotyping is cheaper but the causal variant hides among more correlated bystanders.",
+    "Long LD after a founder event means less dense tagging is needed, not more; resolution is what suffers.",
+    "Long LD cuts resolution, because more variants share the causal one's statistical signature.",
+    "Coverage and resolution depend on the LD structure, not sample size alone; a founder population is the extreme case."
+   ],
+   "explanation": "The same population history that economizes on genotyping spends the savings from fine-mapping resolution."
+  }
+ ],
+ "reviewItems": [
+  {
+   "kind": "recall",
+   "difficulty": 1,
+   "prompt": "In one sentence, why does the most significant SNP at a GWAS locus usually fail to be the causal variant?",
+   "answer": "Because genotyped SNPs are tags that are often in LD with the causal variant, association transfers through correlation, so the strongest signal can sit on a bystander rather than on the variant that changes biology.",
+   "id": "bio-044:r1",
+   "explanation": "A significant association names a locus, not a variant: LD passes the signal from the causal variant to whatever tag SNP was typed, and the most strongly associated typed SNP is often just the best-positioned witness."
+  },
+  {
+   "kind": "recall",
+   "difficulty": 2,
+   "prompt": "What quantity does a credible set's 'claimed coverage' equal in the standard Bayesian fine-mapping pipeline?",
+   "choices": [
+    "The sum of the posterior probabilities of the variants in the set",
+    "The posterior inclusion probability of the lead SNP",
+    "One minus the region's lead p-value",
+    "The prior probability that the region contains any causal variant"
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Correct: variants are ranked by posterior probability and accumulated until the sum passes the threshold, and that sum is what gets reported as coverage.",
+    "The lead SNP's PIP is only one term in the sum, and the credible set exists precisely because that single number is not enough.",
+    "P-values measure marginal association evidence, not posterior causality, and do not sum across the set.",
+    "The prior applies before seeing the data; coverage is a posterior quantity."
+   ],
+   "explanation": "Claimed coverage is the sum of PIPs inside the set — a quantity Hutchinson et al. showed is biased once you condition on the region having been discovered.",
+   "id": "bio-044:r2"
+  },
+  {
+   "kind": "apply",
+   "difficulty": 2,
+   "prompt": "Two SNPs have r² = 0.99 in your study population and exactly one is causal with a modest effect. What do you expect their marginal single-SNP z-scores to look like?",
+   "choices": [
+    "Nearly equal, with the causal SNP modestly higher in expectation",
+    "The causal SNP clearly significant and the other essentially null",
+    "The non-causal SNP higher, because LD amplifies the signal",
+    "Both null, because their effects cancel in the regression"
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Correct: at r² = 0.99 the bystander inherits almost all of the causal SNP's marginal association, so the two z-scores are nearly interchangeable and the ranking carries little information.",
+    "That would require low LD; at 0.99 the correlation, not causality, drives both marginal signals.",
+    "LD propagates association; it does not amplify it beyond what the causal variant produces.",
+    "Nothing cancels in a marginal test; both SNPs show the same association through their correlation."
+   ],
+   "explanation": "Near-perfect LD makes marginal z-scores nearly collinear, which is exactly why fine-mapping must model the joint LD structure rather than read significance rankings.",
+   "id": "bio-044:r3"
+  },
+  {
+   "kind": "transfer",
+   "difficulty": 2,
+   "prompt": "You can study either a disease diagnosis (binary case/control) or a precisely measured risk factor for the same disease (quantitative). What does the GWAS design literature say about the choice?",
+   "choices": [
+    "Quantitative is preferred for power; binary traits succeed with rigorous criteria",
+    "The binary trait is preferred because odds ratios are robust to measurement error",
+    "It makes no difference, because power depends only on sample size",
+    "The quantitative trait is preferred because it removes the need for multiple-testing correction"
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Correct: precise quantitative measurement raises power and yields interpretable per-allele effects, which is why lipid-level meta-analyses found so many loci; still, standardized criteria made binary multiple sclerosis GWAS succeed.",
+    "Case/control classification is looser measurement, not more robust; it attenuates associations.",
+    "Power depends on measurement precision and effect encoding, not just N.",
+    "Multiple testing is a property of the marker set, not of the phenotype's scale."
+   ],
+   "explanation": "Measurement error in the phenotype is part of the data-generating process; tighter phenotypes buy real power.",
+   "id": "bio-044:r4"
+  },
+  {
+   "kind": "critique",
+   "difficulty": 3,
+   "prompt": "A paper states: \"Our 95% credible sets contain the causal variant with probability at least 0.95, because the posterior probabilities inside each set sum to 0.95.\" What is wrong with that inference, and in which direction does it err where fine-mapping is usually done?",
+   "answer": "The sum of posterior probabilities has no mathematical guarantee of equaling the conditional coverage for a region that was selected for fine-mapping because it passed genome-wide significance. Hutchinson et al.'s simulations show the bias tracks power: in the intermediate-power regime where fine-mapping typically happens, the sets are conservative (true coverage above 0.95), while in poorly powered studies the bias is anti-conservative and the claim fails outright. An adjusted, simulation-based coverage estimate is the defensible number.",
+   "id": "bio-044:r5",
+   "explanation": "Claimed coverage is a prior-averaged statement, but the regions that get fine-mapped are discovery-selected: their effects are censored toward the upper tail, so the sum of PIPs no longer equals conditional coverage, and the bias tracks power."
+  },
+  {
+   "kind": "diagnose",
+   "difficulty": 3,
+   "prompt": "SuSiE-RSS converges very slowly at one locus and returns two credible sets whose lead SNPs are in strong LD with each other. What is the likely cause, and what is your next step?",
+   "answer": "This pattern signals inconsistent summary data — commonly an allele flip or an LD matrix from a poorly matched reference panel, per Zou et al. Run the diagnostics that compare each z-score with its conditional expectation given the rest under the LD model; the outliers point to the offending SNPs, and fixing or removing a single mis-encoded SNP often resolves the whole neighborhood. Then rerun and check that the two spurious credible sets collapse.",
+   "id": "bio-044:r6",
+   "explanation": "Inconsistent summary data — an allele flip or a poorly matched LD panel — is the classic cause of slow convergence and duplicated signals in strong LD, which is why Zou et al. built z-score consistency diagnostics into the fine-mapping workflow."
+  }
+ ],
+ "glossary": [
+  {
+   "term": "SNP (single nucleotide polymorphism)",
+   "definition": "A position in the genome where individuals commonly differ by one base pair, usually with two alleles in a population."
+  },
+  {
+   "term": "minor allele frequency (MAF)",
+   "definition": "The population frequency of the less common allele at a variant."
+  },
+  {
+   "term": "linkage disequilibrium (LD)",
+   "definition": "Correlation between alleles at nearby SNPs, left over from shared chromosome ancestry; recombination erodes it over generations."
+  },
+  {
+   "term": "r²",
+   "definition": "The squared correlation between the alleles at two SNPs; a high value means one SNP tags, or stands in for, the other."
+  },
+  {
+   "term": "tag SNP",
+   "definition": "A SNP chosen for genotyping because its alleles capture the variation of the correlated SNPs around it."
+  },
+  {
+   "term": "Manhattan plot",
+   "definition": "The standard display of a genome-wide scan: one dot per SNP, height −log₁₀ of the p-value, plotted along genomic position. Real signals appear as towers of correlated SNPs."
+  },
+  {
+   "term": "genome-wide significance",
+   "definition": "The ≈5×10⁻⁸ p-value threshold, a Bonferroni-style correction for roughly a million effectively independent variant tests."
+  },
+  {
+   "term": "posterior inclusion probability (PIP)",
+   "definition": "The posterior probability that a given SNP has a nonzero effect on the trait."
+  },
+  {
+   "term": "credible set",
+   "definition": "SNPs ranked by posterior probability of causality and accumulated until the sum reaches a coverage target such as 95%."
+  },
+  {
+   "term": "allele flip",
+   "definition": "The same SNP encoded with opposite alleles in the study data and the reference panel; it corrupts LD estimates and z-score consistency."
+  },
+  {
+   "term": "linkage equilibrium",
+   "definition": "The state in which alleles at different sites are statistically independent, reached after enough generations of random mating and recombination."
+  }
+ ],
+ "sources": [
+  {
+   "id": "bush2012",
+   "title": "Bush et al. (2012) Chapter 11: Genome-wide association studies. PLoS computational biology",
+   "url": "https://doi.org/10.1371/journal.pcbi.1002822",
+   "locator": "CD/CV logic, LD and tag SNPs, study design, association tests, multiple testing, replication",
+   "role": "review"
+  },
+  {
+   "id": "johnson2010",
+   "title": "Johnson et al. (2010) Accounting for multiple comparisons in a genome-wide association study (GWAS). BMC genomics",
+   "url": "https://doi.org/10.1186/1471-2164-11-724",
+   "locator": "Empirical comparison of multiple-testing corrections; LD-block counting anti-conservative",
+   "role": "landmark"
+  },
+  {
+   "id": "zou2022",
+   "title": "Zou et al. (2022) Fine-mapping from summary data with the \"Sum of Single Effects\" model. PLoS genetics",
+   "url": "https://doi.org/10.1371/journal.pgen.1010299",
+   "locator": "SuSiE-RSS, summary-data likelihood, allele flips, reference-panel effects on coverage",
+   "role": "frontier"
+  },
+  {
+   "id": "hutchinson2020",
+   "title": "Hutchinson et al. (2020) Improving the coverage of credible sets in Bayesian genetic fine-mapping. PLoS computational biology",
+   "url": "https://doi.org/10.1371/journal.pcbi.1007829",
+   "locator": "Credible-set coverage bias under selection and its correction; type 1 diabetes application",
+   "role": "frontier"
+  }
+ ],
+ "meta": {
+  "created": "2026-12-30",
+  "models": {
+   "sources": "opencode/glm-5.3-flash",
+   "draft": "opencode/glm-5.3",
+   "review": "opencode/deepseek-v4.1-flash",
+   "revise": "opencode/glm-5.3",
+   "format": "opencode/glm-5.3",
+   "format2": "opencode/glm-5.3",
+   "settled": "opencode/qwen4-max"
+  },
+  "usage": {
+   "requests": 12,
+   "in": 164452,
+   "out": 88201,
+   "usd": 0,
+   "allowance": 0.1748
+  },
+  "evidence": [
+   {
+    "id": "bush2012",
+    "use": "full text",
+    "licence": "cc by"
+   },
+   {
+    "id": "johnson2010",
+    "use": "full text",
+    "licence": "cc by"
+   },
+   {
+    "id": "zou2022",
+    "use": "full text",
+    "licence": "cc by"
+   },
+   {
+    "id": "hutchinson2020",
+    "use": "full text",
+    "licence": "cc by"
+   }
+  ],
+  "review": {
+   "model": "opencode/deepseek-v4.1-flash",
+   "verdict": "revise",
+   "summary": "Four real errors were found: a reversed explanation of why block counting is anti-conservative, a misreading of a 0.15–0.20 error rate as above 50%, a factor-scale error in the simulated log odds ratios, and an off-by-one order-of-magnitude comparison.",
+   "comments": [
+    {
+     "where": [
+      "sections[1].blocks[1]",
+      "sections[1].blocks[3]"
+     ],
+     "comment": "The lesson says Haploview block definitions 'undercount the dependence between tests'; the direction is reversed. Counting blocks gives too few independent tests and hence a threshold that is too lenient, which is why it is anti-conservative.",
+     "fix": "Say that the block count underestimates the effective number of tests (or overstates how completely correlated SNPs collapse into blocks), so Bonferroni correction by block count is too permissive."
+    },
+    {
+     "where": [
+      "sections[1].blocks[1]"
+     ],
+     "comment": "A realized family-wise error rate of 0.15–0.20 means a 15–20% chance of at least one false hit, not that a false hit is more likely than not.",
+     "fix": "Remove 'more likely than not'; say it remains several times the nominal 5% level, or roughly a 15–20% chance of at least one false hit."
+    },
+    {
+     "where": [
+      "sections[3].blocks[3]"
+     ],
+     "comment": "The fixed effects in Hutchinson et al. were β = log(1.05) or β = log(1.2), corresponding to odds ratios of 1.05 or 1.2. The lesson instead states log odds ratios of 1.05 or 1.2, much larger values.",
+     "fix": "Say the effect was fixed at β = log(1.05) or log(1.2) (odds ratios 1.05 or 1.2)."
+    },
+    {
+     "where": [
+      "hook"
+     ],
+     "comment": "A threshold of 5×10⁻⁸ is six orders of magnitude smaller than 0.05 (which is 5×10⁻²), not five.",
+     "fix": "Say six orders of magnitude stricter than 0.05."
+    }
+   ]
+  },
+  "warnings": []
+ }
+}
