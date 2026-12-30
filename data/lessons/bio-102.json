@@ -1,0 +1,525 @@
+{
+ "schema": 2,
+ "kind": "chapter",
+ "id": "bio-102",
+ "version": 1,
+ "track": "bio",
+ "unit": "bio-u21",
+ "title": "Clustering, Annotation, and Integration",
+ "minutes": 15,
+ "question": "What is a cell type in a count matrix, how do graph clustering and annotation recover it, and when does integration across experiments corrupt the result instead of fixing it?",
+ "hook": "In 2018, Wolf and colleagues loaded a matrix of 2,700 human blood cells, itself mostly zeros, into their new SCANPY toolkit and ran every step from raw counts to named cell types in minutes. T cells, B cells, monocytes and natural killer cells assembled themselves into islands on a two-dimensional map. Nobody had labeled a single cell. The only ingredients were the count matrix, a graph, and a handful of genes whose names biologists already knew. This lesson is about why that works: what a cell type actually is in expression space, how a graph recovers it, how the recovered groups get named, and why the same pipeline can quietly fabricate cell types when the cells come from two different experiments.",
+ "sections": [
+  {
+   "heading": "One genome, many running programs",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Every nucleated cell in your blood carries the same genome. What makes a T cell a T cell is not extra genes but a stable program of gene expression: a set of transcription factors that keep each other's genes switched on and keep competing programs off. Once that program is established during development it maintains itself, and a dividing cell passes it to its daughters. This stability is the biological fact that makes clustering a sensible operation. If programs drifted freely, distances between cells would mean nothing; because they hold, cells of one type sit near each other in expression space, and the count matrix is a mixture of a few programs plus noise.\n\nTypes come in levels, not as a flat list. A tissue typically contains a small number of major cell types, and each major type splits into subtypes, forming a hierarchy. The protein `CD3`, which T cells assemble together with their antigen receptor to pass signals inward, appears in essentially every T cell and nowhere else, so its counts across cells are bimodal: a pile of zeros and a pile of positives. `CD19` marks B cells the same way. Subtypes keep the major-type markers and add finer ones of their own.\n\nA separate axis is state. A T cell can be resting or activated, and activation changes the expression of hundreds of genes within hours without changing identity. A single-cell experiment is a snapshot, so type and state arrive entangled, and nothing in the matrix labels which variance is which. On top of both sits the stochasticity of transcription itself: two identical cells never produce identical counts. The earlier lessons in this unit covered how that noise behaves; here we ask what survives it."
+    }
+   ]
+  },
+  {
+   "heading": "A graph where cell types hang together",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Take the 2,700 blood cells through the steps of the previous lessons: quality control, normalization, highly variable genes, principal components. In the resulting few dozen dimensions the groups are irregular. The T cells form a long curved strip, the natural killer cells attach at one end, and monocyte precursors trail off the monocyte blob. Any method that cuts the space with flat or ellipsoidal boundaries will slice these shapes wrongly."
+    },
+    {
+     "type": "check",
+     "kind": "predict",
+     "prompt": "The T cells form a long, curved strip in the PCA space, with natural killer cells attached at one end. You must cut the cells into groups. Which method is least harmed by the shapes of the groups?",
+     "choices": [
+      "k-means, with the number of clusters chosen by the silhouette score",
+      "A k-nearest-neighbour graph followed by community detection",
+      "A Gaussian mixture model with full covariance matrices"
+     ],
+     "answer": 1,
+     "feedbackByChoice": [
+      "k-means partitions the space with flat boundaries and prefers round, similarly sized blobs, so it tends to cut a curved strip into pieces rather than follow it.",
+      "Correct. The graph records only which cells are near which, so an elongated or bent group stays connected as long as neighbours chain along it, and community detection can then find it as one dense region.",
+      "Full covariance lets each component be an ellipsoid, but a bent strip cannot be covered by one ellipsoid; the model either fragments the strip or blurs it into a neighbouring group."
+     ],
+     "misconception": "Clustering algorithms are interchangeable, and the geometric shape of the groups does not matter."
+    },
+    {
+     "type": "text",
+     "text": "The standard pipeline builds a k-nearest-neighbour graph in the reduced space and runs community detection on it, usually Louvain or Leiden, which search for groups unusually rich in internal edges. This is what SCANPY implements, with clustering in the style of PhenoGraph, and Wolf and colleagues showed it scales to 1.3 million cells in hours on a small server. The graph wins on this data for two reasons. Sparsity distorts absolute distances, but it distorts them roughly equally for neighbouring cells, so connectivity survives where distances wobble. And the method never draws boundaries in the ambient space, so the shape of a group is irrelevant.\n\nCommunity detection carries a resolution parameter that sets how eagerly it splits groups. At low resolution, distinct types merge into one cluster. At high resolution, the stochastic noise wins: one type shatters into slivers that differ by how much RNA was captured, not by identity. There is no principled unique setting. Cheng and colleagues point to Kleinberg's impossibility theorem: no clustering function can satisfy a short list of reasonable axioms simultaneously, so the number of clusters is a choice of scale, not a fact waiting to be discovered. Helper criteria exist, such as the silhouette score or scLCA's combination of a random-matrix test on eigenvalues with silhouette ranking, and a benchmarking study reported in Cheng et al. found community-detection-based approaches generally performed well at inferring the number of cell types, while inter-class versus intra-class similarity methods varied widely. But the same study found that high clustering performance did not guarantee an accurate estimate of the cell types.\n\nA single resolution has a deeper limitation: it cannot show coarse and fine structure at once, and real cell types exist at both. Multi-resolution methods answer this by clustering hierarchically, dividing and re-dividing with different marker evidence at each level, as scMRMA and TooManyCells do."
+    },
+    {
+     "type": "diagram",
+     "template": "flow",
+     "data": {
+      "steps": [
+       {
+        "label": "QC and normalize",
+        "detail": "Remove damaged cells and make counts comparable across cells, as in the earlier lessons."
+       },
+       {
+        "label": "Select and reduce",
+        "detail": "Keep highly variable genes and project cells into a few dozen principal components."
+       },
+       {
+        "label": "Build the graph",
+        "detail": "Connect each cell to its nearest neighbours, ignoring the shapes of the groups."
+       },
+       {
+        "label": "Detect communities",
+        "detail": "Louvain or Leiden splits the graph into dense groups; resolution sets the granularity."
+       },
+       {
+        "label": "Name the groups",
+        "detail": "Marker genes or a reference atlas attach biological labels to the clusters."
+       }
+      ]
+     },
+     "caption": "The standard path from a count matrix to named cell types.",
+     "alt": "A pipeline flowing from quality control and normalization, through gene selection and dimensionality reduction, to a neighbour graph, community detection, and finally annotation of the clusters."
+    }
+   ]
+  },
+  {
+   "heading": "Naming what the algorithm found",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Clusters arrive nameless, and there are two ways to name them: ask the genes, or ask a reference atlas. The gene route scores each cluster against signatures of marker genes from databases such as PanglaoDB or CellMarker. Its ideal case is the bimodal marker, expressed at a stable level in one type and silent elsewhere. Single-cell data rarely give that ideal: most genes are zero or erratically expressed in any one cell, and methods inherited from bulk RNA-seq, like ssGSEA and GSVA, assume continuous expression distributions that the zeros violate.\n\nSingle-cell scoring methods therefore work with ranks and controls rather than values. AUCell asks whether a critical subset of the signature sits at the top of that cell's ranked gene list. Ucell computes a Mann-Whitney statistic of the signature against the rest. Seurat's ModuleScore subtracts, for each signature, the score of random control gene sets binned by average expression. All of these survive library-size differences, but they inherit the problems of the signatures themselves, which Cheng and colleagues list bluntly: sets smaller than about 20 genes give unstable scores, sets larger than about 100 behave like averages of many genes and drift toward a normal distribution; signatures derived from bulk or microarray data transfer poorly to single cells; databases overlap and disagree; and most are flat, with no hierarchy to distinguish a major type from its subtypes.\n\nThe reference route replaces curated lists with a labelled atlas, of which the Human Cell Atlas is the largest. scmap matches a query cell to reference cluster centroids or to the labels of its nearest reference cells. SingleR correlates query profiles against purified bulk references. CellAssign fits a Bayesian model over a marker-gene matrix by expectation-maximization, and supports an explicit unassigned state. CHETAH walks a hierarchy built from the reference and may stop at an intermediate node rather than commit. Seurat and Conos transfer labels through the integration machinery of the next section, propagating labels along anchors or graph edges.\n\nEvery reference method shares one structural weakness: it is built to classify into known classes, not to discover new ones. If the query contains a type the reference lacks, the model has nowhere to put it."
+    },
+    {
+     "type": "check",
+     "kind": "concept",
+     "prompt": "Your query dataset contains plasma cells. The reference atlas has none, and your classifier has no option to reject a prediction. What does it output for those cells?",
+     "choices": [
+      "An error or an empty label for the plasma cells, since the model was never shown that type",
+      "A reference label, most likely the nearest learned class such as B cells, for every plasma cell",
+      "A separate cluster that the classifier itself flags as a possible new type, left unlabelled"
+     ],
+     "answer": 1,
+     "feedbackByChoice": [
+      "Without a rejection mechanism the model cannot output this; it must emit one of the labels it was trained on, so errors surface silently rather than loudly.",
+      "Correct. Supervised methods are not optimized for novel types; the closest learned class absorbs the unknown cells, which is why scmap, CellAssign and CHETAH add thresholds on prediction odds that leave cells unassigned instead.",
+      "The clustering step may well isolate the plasma cells, but the classifier as posed maps every cell into its known classes; discovery has to come from elsewhere."
+     ],
+     "misconception": "A supervised classifier can discover cell types it was never shown."
+    },
+    {
+     "type": "text",
+     "text": "Thresholds on prediction odds, as in scmap, CellAssign and CHETAH, turn forced errors into honest unassigned cells. Two further problems remain. Rare cell types sit in the long tail of the label distribution, and models tend to serve the majority classes; Li and colleagues report that training an SVM on mixed 10x and Smart-seq2 data cut recall on T-cell subtypes by 15 to 22 percent. And reference quality bounds everything downstream, since the atlases were themselves annotated by hand, at some subjective resolution. Cheng et al. recommend a conservative pattern for new or rare types: assign the major types with a well-curated reference, then cluster unsupervised within each major type, and prefer omitting a label to guessing one."
+    }
+   ]
+  },
+  {
+   "heading": "Batches that lie, and how to catch them",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Run the same cells through two protocols and you get two different matrices. A droplet platform such as 10x Genomics encapsulates cells at high throughput but detects few genes per cell, leaving sparse profiles; Smart-seq2 amplifies the full transcript of each cell and detects more genes, from fewer cells. Add donor differences, reagent lots and dissociation conditions, and the result is that cells cluster by experiment rather than by type. This is the batch effect.\n\nThe bulk-era fix, a linear model that removes a per-sample shift, fails here for a reason worth stating precisely, as Forcato and colleagues do. Bulk correction assumes the batch effect is uniform across samples and that the expression structure is conserved. In single-cell data the shift varies across cell types, and different experiments capture cell populations that are unbalanced or only partly shared. A single correction vector cannot serve all of them.\n\nAlmost every integration method instead rests on one assumption: the batches share at least one cell population. The mutual nearest neighbours idea of Haghverdi and colleagues, used in the batchelor package, makes the assumption operational. If cell $i$ in batch A and cell $j$ in batch B are each other's nearest neighbours across batches, that mutual closeness is evidence they are the same kind of cell despite the shift, because a batch shift moves cells in the same direction and mutual proximity is invariant to it. Each pair then measures the local batch difference, and a cell $k$ in batch B is corrected by a kernel-weighted average of those differences:\n\n$$x'_k = x_k - \\sum_{(i,j)} w_{kj}\\,(x_j - x_i)$$\n\nRead it back: take the matched pairs near cell $k$, average how much batch B sits above batch A at those pairs, and subtract that estimate from $k$. The correction is local, so different cell types can be shifted by different amounts."
+    },
+    {
+     "type": "check",
+     "kind": "concept",
+     "prompt": "Batch A is healthy blood. Batch B is a dissociated tumour with no cell type in common with A. An anchor-based integrator is run anyway. What is the most likely outcome?",
+     "choices": [
+      "It finds no mutual nearest neighbours at all and leaves the two datasets unaligned",
+      "It pairs the least-dissimilar cells across batches and warps both datasets toward each other",
+      "It aligns only the fraction of cells the two samples truly share and leaves the rest alone"
+     ],
+     "answer": 1,
+     "feedbackByChoice": [
+      "Mutual nearest neighbours almost always exist in high-dimensional data; the algorithm has no way to notice that they are spurious, so it proceeds.",
+      "Correct. Anchors are found among the most similar cells even when no type is truly shared, so the correction vectors have no biological basis and the integration fabricates an alignment.",
+      "The premise says the samples share nothing, and the method has no mechanism for restricting itself to a shared fraction; it corrects everywhere it finds pairs."
+     ],
+     "misconception": "Integration methods check their own central assumption that the batches share cell populations."
+    },
+    {
+     "type": "text",
+     "text": "The same logic reappears in the other major tools, with different geometry. Seurat v3 finds its anchors in a canonical-correlation space and scores them by the overlap of their mutual neighbourhoods. Harmony iterates a soft k-means clustering in the principal component space and recenters each dataset within clusters. LIGER factorizes all datasets jointly by integrative non-negative matrix factorization into shared factors and dataset-specific factors, then matches factor quantiles within joint clusters. BBKNN corrects at the graph level, forcing each cell's neighbours to be drawn from every batch. All of them assume overlap, and none of them verifies it.\n\nThe machinery that removes batch can also remove biology. If a disease genuinely changes the expression of a type, or changes how many cells of each type are present, an aligner trained on shared populations cannot tell a technical shift from a real one, and an aggressive setting will erase the difference you set out to measure. Forcato et al. warn separately that corrected expression values can introduce artificial differences, so downstream analysis on aligned matrices needs care, and cell-type identification is best done in the latent or graph space rather than on corrected counts."
+    },
+    {
+     "type": "diagram",
+     "template": "table",
+     "data": {
+      "columns": [
+       "Method",
+       "What it aligns on",
+       "Where it corrects",
+       "Weak point"
+      ],
+      "rows": [
+       [
+        "MNN / batchelor",
+        "Mutual nearest neighbour pairs",
+        "Local correction vectors in expression or latent space",
+        "Spurious pairs when batches share little; unbalanced compositions"
+       ],
+       [
+        "Seurat v3",
+        "Anchors in a CCA space, scored by neighbourhood overlap",
+        "Latent space and label transfer",
+        "Anchor quality depends on real shared populations"
+       ],
+       [
+        "Harmony",
+        "Soft k-means cluster centroids in PC space",
+        "Iterative latent realignment",
+        "Treats dataset identity as nuisance, so real condition effects can be removed"
+       ],
+       [
+        "LIGER",
+        "Shared versus dataset-specific factors from iNMF",
+        "Factor quantiles within joint clusters",
+        "Depends on the factorization capturing type structure"
+       ],
+       [
+        "BBKNN",
+        "Neighbours drawn from each batch",
+        "The neighbour graph itself",
+        "Leaves expression values uncorrected"
+       ]
+      ],
+      "illustrative": true
+     },
+     "caption": "Five integration strategies and where each one is fragile (after Forcato et al. 2021).",
+     "alt": "A table listing MNN, Seurat v3, Harmony, LIGER and BBKNN, what each aligns on, where each corrects, and each one's weak point."
+    },
+    {
+     "type": "experiment",
+     "title": "Tran and colleagues benchmark batch-integration tools (read in Forcato et al. 2021)",
+     "source": "forcato2021",
+     "question": "Which methods for integrating scRNA-seq datasets across batches actually work, and under what conditions?",
+     "design": "A systematic comparison of the performance and usability of the available batch-integration tools across integration scenarios, using standardized evaluation rather than per-method case studies.",
+     "result": "No method was the gold standard under all scenarios. Harmony, LIGER and Seurat v3 stood out as the most effective overall, and scMerge was the recommended tool when differential expression had to be quantified on a corrected expression matrix.",
+     "logic": "The spread of results across scenarios rules out any claim that one integrator dominates, which is what the shared-population assumption predicts: performance tracks how well each scenario satisfies each method's assumptions. The recommendation of a different tool for downstream differential expression confirms that alignment quality and expression fidelity are separate goals. The comparison left open the harder question of benchmarking multimodal and spatial integration, for which gold standards did not yet exist."
+    }
+   ]
+  }
+ ],
+ "models": {
+  "process": "Each row of the count matrix is one cell whose transcriptome is the sum of a stable type-program, a transient state, and stochastic bursting; the assay then thins this. Droplet protocols capture so little RNA that most expressed genes yield zero or one UMI, so zeros are mostly censoring rather than a separate biological event, and Chen et al. showed that UMI counts need no zero-inflated model (read in Cheng et al. 2023). Each platform, donor, dissociation and run adds its own shift, varying by cell type. Cell composition, how many cells of each type, is genuine biology, yet it is entangled with sampling and with integration's own correction. Invisible to the assay: which part of the variance is type, which is state, which is noise; protein levels; spatial context.",
+  "biases": [
+   {
+    "name": "Discrete hierarchy, not a flat K",
+    "why": "Types exist at multiple granularities, a few major types per tissue that split into subtypes. A model with a single cluster count or a flat class list will be right at one scale and wrong at every other."
+   },
+   {
+    "name": "Mutual, not absolute, proximity",
+    "why": "Batch shifts corrupt absolute positions in any embedding. Matching cells across batches should be invariant to translation and mild distortion, which is exactly what mutual nearest neighbour pairing buys."
+   },
+   {
+    "name": "Markers are bimodal, magnitudes are not",
+    "why": "Per-gene single-cell distributions are mostly zeros with a heavy tail, so ranks and presence patterns carry more type information than normalized values; bulk-style enrichment statistics inherit the wrong noise model."
+   },
+   {
+    "name": "Zeros are censored, not generated",
+    "why": "For UMI data the excess zeros come from limited capture. Fitting a zero-inflation parameter adds a component that models the assay, not the biology, and can distort integration trained on raw counts."
+   },
+   {
+    "name": "Integration needs shared support",
+    "why": "Anchor and graph correction estimate shifts from populations present in both batches. Without overlap the estimates are spurious, and the correction fabricates agreement; a model should carry and test this assumption explicitly."
+   }
+  ],
+  "tools": [
+   {
+    "name": "Seurat (v3 anchors and label transfer)",
+    "how": "Finds cross-dataset anchor pairs in a CCA space, scores them by neighbourhood overlap, and transfers labels through anchor weights.",
+    "breaks": "Anchor quality collapses when the datasets share few populations, and transferred labels inherit every error in the reference annotation."
+   },
+   {
+    "name": "Harmony",
+    "how": "Iteratively soft-clusters cells in the PC space and aligns dataset-specific centroids, removing systematic bias fast.",
+    "breaks": "It treats dataset identity as pure nuisance, so a genuine condition effect present in one dataset can be integrated away."
+   }
+  ],
+  "tools2": null,
+  "design": "Cluster in the graph or latent space but validate in gene space: a cluster is credible when its marker genes are bimodal across cells, not merely when the silhouette is high. Report the resolution parameter and show cluster membership across a range of it; a finding that exists at only one resolution is an artefact until proven otherwise. Build annotation with a rejection path and evaluate it leave-one-type-out, removing each type from the reference and measuring whether it lands in unassigned rather than in a wrong class; quote the wrong-assignment rate at fixed coverage, since accuracy alone hides it. Keep raw counts for differential expression and composition analysis; if you must analyse corrected matrices, prefer a tool designed for that, and treat composition as a separate estimand rather than something the integrator is allowed to normalize away. Prefer hierarchical outputs and rank-based signature scores, and model the shared-population assumption of integration explicitly instead of hoping it holds.",
+  "tools_rest": [
+   {
+    "name": "LIGER",
+    "how": "Integrative non-negative matrix factorization separates factors shared across datasets from dataset-specific factors, then aligns quantiles within joint clusters.",
+    "breaks": "It depends on the factorization capturing the type structure; strongly dataset-specific biology can be pushed into the batch-specific factors and discarded."
+   },
+   {
+    "name": "MNN / batchelor and BBKNN",
+    "how": "Mutual nearest neighbour pairs yield local correction vectors, or a batch-balanced neighbour graph.",
+    "breaks": "Mutual nearest neighbours are almost always found even when nothing is truly shared, so unbalanced compositions produce confident, wrong corrections."
+   }
+  ]
+ },
+ "ideas": [
+  {
+   "title": "An integrator that knows what it shares",
+   "idea": "Estimate the shared-population support between batches, with uncertainty, before correcting: which types plausibly exist in both, and where the correction has no evidence. Restrict alignment to the supported region and report the rest as uncorrected rather than warping it.",
+   "test": "Subsample public atlases by cell type to create batch pairs with controlled overlap, from fully shared to disjoint. Check that the estimated overlap tracks the truth, and that correction error in unsupported regions stays at the no-correction baseline instead of growing. Compare against Harmony and Seurat v3 on the same pairs.",
+   "risk": "Estimating overlap may itself require anchors, making the test circular; a disjoint-pair calibration set is the escape hatch."
+  },
+  {
+   "title": "Leave-one-type-out as the annotation metric",
+   "idea": "Make open-set behaviour the headline evaluation of annotation tools: for each type in a reference, remove it, annotate the held-out cells, and measure the rate of confident wrong labels versus unassigned at fixed coverage. Add a calibrated rejection layer, for instance conformal, on top of existing classifiers.",
+   "test": "Run the protocol across atlases such as the Human Cell Atlas and Tabula Muris for CellAssign, CHETAH and transformer-based annotators; the comparison is the wrong-label rate at matched unassigned rates, not accuracy on closed data.",
+   "risk": "Some held-out types are genuinely close to retained ones, so a floor of ambiguity may make perfect rejection unattainable; the measurement is still informative as a curve."
+  },
+  {
+   "title": "Resolution chosen by replication, not by taste",
+   "idea": "Use biological replicates to decide cluster resolution: a cluster counts as a type only if it reappears across independent donors, while donor-specific structure is flagged as possible biology of its own. Model this as a prior over clusters rather than a post hoc filter.",
+   "test": "On a tissue profiled across many donors, check cluster-to-cluster correspondence across donors against an expert hierarchy at each resolution, against fixed-resolution Leiden as the baseline. The method should recover the hierarchy's levels without a resolution sweep.",
+   "risk": "Real inter-donor variation, such as infection or age effects, could be mistaken for noise; the model needs a category for reproducible-but-rare structure."
+  }
+ ],
+ "recap": [
+  "A cell type is a stable, self-maintaining expression program; because programs are stable, cells of one type sit near each other in expression space, which is why clustering a count matrix recovers types at all.",
+  "Graph-based clustering wins on single-cell data because connectivity survives the sparsity and irregular shapes that break boundary-based methods, but the resolution parameter is a scale choice, not a discovery, and no clustering can be optimal in general.",
+  "Marker and reference annotation both fail on the open set: without a rejection threshold, a classifier forces cells of unseen types into the nearest learned class, and rare types suffer most.",
+  "Every batch-integration method assumes the batches share at least one cell population; mutual nearest neighbours exploit that assumption, and when it fails the correction is fabrication.",
+  "Integration can remove biology along with batch, and corrected expression values can distort downstream analysis, so composition and differential expression deserve estimates that do not pass through the alignment."
+ ],
+ "quiz": [
+  {
+   "kind": "recall",
+   "prompt": "In graph-based clustering of single-cell data, what happens as the resolution parameter is raised well past the true number of types?",
+   "choices": [
+    "Clusters merge until only the major cell types remain, giving too few groups",
+    "Each true type splits into fragments that differ by capture depth and stochastic noise",
+    "The algorithm reports the number of clusters it is most confident in, and stops there"
+   ],
+   "answer": 1,
+   "feedbackByChoice": [
+    "That is the direction of lowering resolution; merging is what happens when resolution is too small.",
+    "Correct. At high resolution the dominant remaining within-type variance is technical and stochastic, so slivers of one type separate for reasons unrelated to identity.",
+    "Community detection has no confidence-based stopping rule; the resolution is set by the user, and no setting is uniquely right."
+   ],
+   "explanation": "Resolution controls granularity; past the true structure, what remains to be split is noise, so same-type cells divide by capture depth."
+  },
+  {
+   "kind": "apply",
+   "prompt": "A signature of 15 genes gives per-cell scores that jump around between identical cells in the same cluster. What is the most likely cause and the most direct fix?",
+   "choices": [
+    "The zeros come from a zero-inflated biological process, so switch to a zero-inflated model of the counts",
+    "Small gene sets give unstable scores; use a larger set or a rank-based method and check the histogram",
+    "The cells were clustered at too high a resolution; lower the resolution and rescore the signature"
+   ],
+   "answer": 1,
+   "feedbackByChoice": [
+    "UMI zeros are mostly capture censoring, not a separate process, and the instability here is a property of the score, not of the counts.",
+    "Correct. Sets under about 20 genes yield erratic scores because each gene carries a large share of the weight; larger sets or rank-based methods stabilize it, and the histogram shows whether a bimodal signal exists at all.",
+    "Within-cluster instability of a score is a property of the signature, not evidence about cluster resolution; rescoring after reclustering would reproduce it."
+   ],
+   "explanation": "Signature size drives score variance; small sets are unstable regardless of how well the cells were clustered."
+  },
+  {
+   "kind": "apply",
+   "prompt": "After integrating healthy and diseased samples with an aggressive anchor-based method, the population found only in the diseased sample now overlaps its healthy counterpart, and its marker genes show much smaller differences than before. What is the most defensible diagnosis?",
+   "choices": [
+    "The batch effect has been removed and the earlier differences were technical",
+    "The integration has likely overcorrected and removed genuine biological differences along with batch",
+    "The diseased population was a doublet artefact that the integration correctly dissolved"
+   ],
+   "answer": 1,
+   "feedbackByChoice": [
+    "A disease-specific population is exactly where alignment has no shared support to estimate batch, so removing its difference is not evidence it was technical.",
+    "Correct. Alignment trained on shared populations cannot distinguish a technical shift from a real condition effect, and a population present in only one batch is where overcorrection bites hardest; the comparison should be redone per batch or with composition treated separately.",
+    "Doublets are removed at quality control, before integration, and an integrator has no mechanism for dissolving them."
+   ],
+   "explanation": "Aggressive integration removes whatever differs between datasets, including the biology you meant to measure, especially for populations without cross-batch support."
+  },
+  {
+   "kind": "transfer",
+   "prompt": "You profile a tissue from an organism with no reference atlas and almost no validated marker genes. Which annotation route is still available, and what does it give up?",
+   "choices": [
+    "Reference correlation against a nearby species' atlas, which transfers its labels directly to your cells",
+    "Cluster, then find genes that distinguish the clusters as candidate markers, giving structure but no validated names",
+    "A large pretrained transformer model, which labels the cells using the label set of its pretraining corpus"
+   ],
+   "answer": 1,
+   "feedbackByChoice": [
+    "Cross-species correlation is unreliable exactly where you need it, since expression programs and markers diverge, and no atlas exists by premise.",
+    "Correct. The marker route can run entirely inside the dataset: cluster, find genes that distinguish clusters, and treat those as candidate markers pending wet-lab validation; the cost is that names and cross-dataset comparability arrive late.",
+    "Pretrained models were trained on other organisms' data and have no rejection mechanism for types outside their corpus, so their confident labels cannot be trusted here."
+   ],
+   "explanation": "Without a reference, only the data-internal route works, and its output is candidate structure and candidate markers rather than names."
+  }
+ ],
+ "reviewItems": [
+  {
+   "kind": "recall",
+   "difficulty": 1,
+   "prompt": "Define a mutual nearest neighbour pair across two batches, and say why mutual closeness is taken as evidence of shared cell type.",
+   "choices": [
+    "Cells that are each other's nearest neighbours across batches; mutual closeness survives a uniform batch shift",
+    "Cells with identical count profiles in both batches; exact identity of the counts rules out any batch effect",
+    "Cells that lie nearest to their own batch centroid; centroid proximity is stable under sampling noise"
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Correct. A uniform shift preserves who-is-nearest-to-whom while changing absolute positions, so mutuality filters out the shift.",
+    "Identical counts essentially never occur under capture noise, and the criterion used is proximity, not equality.",
+    "Centroid proximity says nothing about cross-batch pairing and is sensitive to composition."
+   ],
+   "explanation": "Mutual proximity is invariant to the translation that a batch effect applies, which is why it identifies likely same-type pairs.",
+   "id": "bio-102:r1"
+  },
+  {
+   "kind": "apply",
+   "difficulty": 2,
+   "prompt": "You suspect your tissue contains a rare dendritic subtype, perhaps one cell in a thousand. How should the resolution and annotation strategy be set up so the subtype is neither lost nor invented?",
+   "answer": "Cluster at moderate resolution so the major types are clean, then cluster unsupervised within the major type that could contain the subtype, using enough highly variable genes to keep rare populations detectable. Assign the major types from a curated reference, and for the candidate subtype prefer de novo markers over forcing a reference label; if no solid validation exists, leave it unassigned rather than mislabel it. Report the result across resolutions, because a cluster that exists at only one setting is suspect.",
+   "id": "bio-102:r2",
+   "explanation": "The rare subtype must be searched for at the right scale: clean major types first, unsupervised structure within the containing type, and honest unassignment over a forced label."
+  },
+  {
+   "kind": "critique",
+   "difficulty": 3,
+   "prompt": "A paper states: 'After Harmony integration, the samples no longer separate by batch, so the clusters we report are pure biology.' Critique this claim.",
+   "answer": "The disappearance of batch separation shows only that dataset identity no longer predicts position; it cannot show that what remains is biology. Harmony treats dataset identity as nuisance, so genuine condition effects can be removed along with batch, and a disease sample whose composition or expression truly differs can be aligned into spurious agreement. The claim also ignores that integration can introduce artificial differences in corrected expression values. The right evidence is per-batch consistency of clusters and marker bimodality, plus a check that known biological differences survive the integration.",
+   "id": "bio-102:r3",
+   "explanation": "The claim equates the removal of batch structure with the preservation of biology, but Harmony cannot distinguish the two, so post-integration purity of separation is not evidence of biological validity."
+  },
+  {
+   "kind": "diagnose",
+   "difficulty": 2,
+   "prompt": "In your integrated UMAP, every large cluster splits into two sub-clusters, and the split runs along donor identity. What is the likely cause and what do you check first?",
+   "answer": "This is a residual batch or donor effect: the integration removed between-dataset shifts only where it found shared support, so donor-specific shifts within each type survived. Check first whether the two sub-clusters differ mainly in library size, detected genes or platform rather than in marker genes; if a marker gene separates them, the split may instead be real biology. Then test whether a stronger or different integration removes the split while a known biological difference remains intact.",
+   "id": "bio-102:r4",
+   "explanation": "A donor-aligned split inside every cluster is the signature of a residual batch or donor effect that the integration corrected only where it found shared support."
+  },
+  {
+   "kind": "transfer",
+   "difficulty": 3,
+   "prompt": "You annotate 10x droplet query cells using a Smart-seq2 reference, and accuracy on major types is good but T-cell subtypes are often confused. Why, and what could you change?",
+   "choices": [
+    "The droplet data are zero-inflated relative to Smart-seq2, so a zero-inflated model of the counts will fix it",
+    "Droplet cells detect fewer genes, so subtype markers are censored; use well-detected genes or depth-robust methods",
+    "The subtypes are new cell types absent from the reference, so add an unassigned threshold to the classifier"
+   ],
+   "answer": 1,
+   "feedbackByChoice": [
+    "UMI zeros reflect capture censoring rather than a distinct process, and the problem here is fewer detected genes, not the model family.",
+    "Correct. The platform difference in gene detection censors exactly the low-expression markers that separate subtypes, matching the reported recall losses for subtype classification under cross-platform training; feature and method choice should follow the detection profile.",
+    "If the subtypes exist in the reference and are merely confused, the problem is information loss, not novelty, and a threshold only hides it."
+   ],
+   "explanation": "Platform-dependent gene detection removes the evidence subtype discrimination needs, so accuracy decays exactly where markers are weakest.",
+   "id": "bio-102:r5"
+  }
+ ],
+ "glossary": [
+  {
+   "term": "cell type",
+   "definition": "A self-maintaining program of gene expression, stabilized by transcription factors and inherited across cell divisions; cells of one type have similar transcriptomes."
+  },
+  {
+   "term": "cell state",
+   "definition": "A transient condition of a cell, such as activation, that changes the expression of many genes for hours without changing its type."
+  },
+  {
+   "term": "marker gene",
+   "definition": "A gene expressed essentially in one cell type and not others, so its counts across cells are bimodal; `CD3` for T cells and `CD19` for B cells."
+  },
+  {
+   "term": "signature score",
+   "definition": "A per-cell summary of a gene set, computed by ranks or control-set subtraction so that library size and zeros distort it less; bulk methods like GSVA fit single-cell data poorly."
+  },
+  {
+   "term": "k-nearest-neighbour graph",
+   "definition": "The graph obtained by connecting each cell to its nearest neighbours in a reduced space; the basis of graph-based clustering because it ignores the shape of the groups."
+  },
+  {
+   "term": "community detection",
+   "definition": "Algorithms such as Louvain and Leiden that partition a graph into groups unusually rich in internal edges; a resolution parameter sets how eagerly groups split."
+  },
+  {
+   "term": "batch effect",
+   "definition": "Systematic differences between datasets caused by platform, protocol, donor or reagents, which make cells cluster by experiment rather than by type."
+  },
+  {
+   "term": "mutual nearest neighbours (MNN)",
+   "definition": "A pair of cells in different batches that are each other's nearest neighbours across batches; mutual closeness is taken as evidence of shared cell type and used to estimate the batch shift."
+  },
+  {
+   "term": "overcorrection",
+   "definition": "Removal of genuine biological differences by an integration method, which happens because the method cannot distinguish a technical shift from a real condition effect."
+  },
+  {
+   "term": "label transfer",
+   "definition": "Assigning cell types to a query dataset by propagating labels from a labelled reference, through anchors, graph edges or a trained classifier."
+  }
+ ],
+ "sources": [
+  {
+   "id": "cheng2023b",
+   "title": "Cheng et al. (2023) A Review of Single-Cell RNA-Seq Annotation, Integration, and Cell-Cell Communication. Cells",
+   "url": "https://doi.org/10.3390/cells12151970",
+   "locator": "Clustering benchmarks and Kleinberg's theorem; signature scoring methods and their failure modes; supervised annotation and unassigned thresholds; UMI count modeling without zero inflation",
+   "role": "review"
+  },
+  {
+   "id": "ref2025b",
+   "title": "Li et al. (2025) An overview of computational methods in single-cell transcriptomic cell type annotation. Briefings in bioinformatics",
+   "url": "https://doi.org/10.1093/bib/bbaf207",
+   "locator": "Annotation method taxonomy; 10x versus Smart-seq2 platform effects; long-tail rare types and the 15-22 percent recall loss; open-world and pretraining directions",
+   "role": "review"
+  },
+  {
+   "id": "forcato2021",
+   "title": "Forcato et al. (2021) Computational methods for the integrative analysis of single-cell data. Briefings in bioinformatics",
+   "url": "https://doi.org/10.1093/bib/bbaa042",
+   "locator": "Integration methods: MNN, Seurat v3, Harmony, LIGER, BBKNN, scMerge; the shared-population assumption; the Tran et al. benchmark",
+   "role": "review"
+  },
+  {
+   "id": "wolf2018",
+   "title": "Wolf et al. (2018) SCANPY: large-scale single-cell gene expression data analysis. Genome biology",
+   "url": "https://doi.org/10.1186/s13059-017-1382-0",
+   "locator": "SCANPY: graph-based clustering in the PhenoGraph style, the 2,700-cell PBMC workflow, million-cell scalability",
+   "role": "landmark"
+  }
+ ],
+ "meta": {
+  "created": "2026-12-30",
+  "models": {
+   "sources": "opencode/glm-5.3-flash",
+   "draft": "opencode/glm-5.3",
+   "review": "opencode/deepseek-v4.1-flash",
+   "revise": "opencode/glm-5.3",
+   "format": "opencode/glm-5.3"
+  },
+  "usage": {
+   "requests": 8,
+   "in": 88102,
+   "out": 42912,
+   "usd": 0,
+   "allowance": 0.0614
+  },
+  "evidence": [
+   {
+    "id": "cheng2023b",
+    "use": "full text",
+    "licence": "cc by"
+   },
+   {
+    "id": "ref2025b",
+    "use": "full text",
+    "licence": "cc by"
+   },
+   {
+    "id": "forcato2021",
+    "use": "full text",
+    "licence": "cc by"
+   },
+   {
+    "id": "wolf2018",
+    "use": "full text",
+    "licence": "cc by"
+   }
+  ],
+  "review": {
+   "model": "opencode/deepseek-v4.1-flash",
+   "verdict": "publish",
+   "summary": "The lesson accurately reflects the provided sources, and its keyed questions do not contain substantive errors.",
+   "comments": []
+  },
+  "warnings": [
+   "the text says \"guarantee\": is it literally true?"
+  ]
+ }
+}
