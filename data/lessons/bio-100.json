@@ -1,0 +1,445 @@
+{
+ "schema": 2,
+ "kind": "chapter",
+ "id": "bio-100",
+ "version": 1,
+ "track": "bio",
+ "unit": "bio-u21",
+ "title": "From Reads to Count Matrices and Quality Control",
+ "minutes": 15,
+ "question": "How do millions of sequenced droplets become a cells-by-genes count matrix, and which barcodes in that matrix were never a single intact cell?",
+ "hook": "You load a suspension of dissociated cells onto a microfluidic chip and get back, from one sequencing run, gene counts for thousands of individual cells. Except the sequencer never saw cells. It saw droplets. The chip partitions your sample into millions of them: most are empty, some hold debris, some hold a dying cell, some hold two cells at once, and only a fraction hold exactly one intact cell. Every number in your count matrix hangs off a molecular barcode, and asserting that a given barcode belonged to one intact cell is an inference you make from the reads. This lesson is about how that inference is built, and about the specific ways it fails.",
+ "sections": [
+  {
+   "heading": "A droplet is a nanolitre reaction with a name tag",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "The droplet format turns one experiment into millions of small ones. A microfluidic chip brings together a stream of cells in suspension, a stream of beads, and a stream of oil, so that each droplet traps at most one cell together with one bead and the reagents for reverse transcription. The beads do the bookkeeping. Each bead is coated with many short DNA strands, and every strand has three parts: a run of T at one end that base-pairs with the poly(A) tail of a messenger RNA, a cell barcode that is the same on every strand of that bead but different from bead to bead, and a unique molecular identifier (UMI) that differs from strand to strand, drawn from a random library so large that collisions are rare.\n\nWhen the cell lyses inside the droplet, its mRNA diffuses to the bead and the T runs capture every polyadenylated molecule that reaches them. Reverse transcription copies each captured molecule into DNA, and the copy carries the cell barcode and UMI along with it. The droplets are then broken, all the tagged DNA is pooled, amplified by PCR, and sequenced. Each read pair that comes out contains one end holding the barcode and UMI, and the other end a fragment of the transcript itself."
+    },
+    {
+     "type": "text",
+     "text": "Turning reads into a matrix is then a counting problem with one subtlety. The transcript fragment is aligned to the reference genome to name the gene. The barcode is corrected for sequencing errors, because a typo in a cell barcode would invent a phantom cell. And molecules, not reads, are counted: for cell $c$ and gene $g$, over the set $R$ of corrected read triples,\n\n$$x_{cg} \\;=\\; \\#\\{\\,u : (b_c, u, g) \\in R\\,\\}$$\n\nRead that back: a cell's count for a gene is the number of distinct UMIs seen for that gene among that barcode's reads. This matters because PCR amplifies molecules unevenly, so the same original transcript may appear as three reads or thirty. All copies of one molecule share its UMI, and deduplication collapses them to one. UMIs are what convert read counts into estimates of molecule counts and remove most amplification bias; their main limitation is that at very high expression the tag space saturates and counts stop growing (Haque et al. 2017).\n\nThe numbers here are unforgiving. DropSeq is predicted to capture about 10% of a cell's mRNA (AlJanahi et al. 2018), and across protocols capture efficiency ranges from 10 to 40% (Haque et al. 2017). A gene transcribed at a handful of molecules per cell therefore has a substantial chance of yielding zero captured molecules. That is the dropout problem, and it is mostly plain sampling, not a mysterious second process. Sequencing depth sets a second limit: 10,000 to 50,000 reads per cell suffice to classify cell types, while libraries approach saturation only near one million reads per cell (Haque et al. 2017). One more constraint to carry forward: poly(T) capture sees only polyadenylated RNA. Mitochondrial transcripts happen to be polyadenylated, which will matter in the next section."
+    },
+    {
+     "type": "diagram",
+     "template": "flow",
+     "data": {
+      "steps": [
+       {
+        "label": "Droplet forms",
+        "detail": "One cell and one bead are trapped together in oil."
+       },
+       {
+        "label": "mRNA captured",
+        "detail": "Poly(T) strands on the bead grab polyadenylated RNA, tagging each molecule with the bead's cell barcode and its own UMI."
+       },
+       {
+        "label": "Pool and amplify",
+        "detail": "Droplets are broken; all tagged cDNA is pooled and amplified by PCR."
+       },
+       {
+        "label": "Reads",
+        "detail": "Each read carries a barcode, a UMI, and a transcript fragment."
+       },
+       {
+        "label": "Count matrix",
+        "detail": "Align fragments to genes, correct barcodes, count distinct UMIs per barcode and gene."
+       }
+      ]
+     },
+     "caption": "From droplets to a count matrix: each cell's expression becomes a column of molecule counts, tagged by a barcode.",
+     "alt": "A five-step pipeline: droplet formation, mRNA capture on beads, pooling and amplification, sequencing, and construction of the count matrix by alignment, barcode correction and UMI deduplication."
+    }
+   ]
+  },
+  {
+   "heading": "Three ways a barcode lies",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "The first lie is the empty droplet. The chip makes far more droplets than there are cells, so most droplets hold only a bead. But dissociating a tissue and pushing it through microfluidics kills cells, and a lysed cell spills its RNA into the suspension. That free RNA, called ambient RNA, floats in the medium and gets captured by beads in droplets that never held a cell. This is not speculation: reads in cell-free droplets map back to specific genes (Su et al. 2022). So empty barcodes are not zero; they carry a library-wide \"soup\" profile, dominated by whichever cells died. Cell-calling software such as Cell Ranger separates presumed cells from this background by examining the distribution of total counts per barcode, but when damaged cells or debris make up a large share of the library, no clean threshold separates the two (Su et al. 2022)."
+    },
+    {
+     "type": "check",
+     "kind": "predict",
+     "prompt": "A cell in the suspension loses membrane integrity before capture: its cytoplasm leaks out, but its mitochondria, each still carrying its own small genome, remain inside until the droplet lysis step. What happens to the fraction of its reads that come from mitochondrial genes?",
+     "choices": [
+      "It rises, as cytoplasmic RNA leaks out but mitochondrial RNA stays put.",
+      "It falls, because damaged cells transcribe less overall.",
+      "It stays the same, because both RNA pools shrink proportionally.",
+      "It rises, because stressed cells transcribe mitochondrial genes harder."
+     ],
+     "answer": 0,
+     "feedbackByChoice": [
+      "Correct. Leakage removes the cytoplasmic pool selectively; the mitochondria, as intact organelles, keep theirs.",
+      "Overall output does drop, but the two pools are not affected equally, so the fraction moves.",
+      "If the two pools were lost in proportion the fraction would hold; the membrane barrier is exactly what fails selectively.",
+      "This is a real idea people hold, but the dominant effect here is physical loss of cytoplasmic RNA, not a transcriptional response, which would be far too slow to matter here."
+     ],
+     "misconception": "Treating the mitochondrial fraction as a pure stress signal rather than the ratio of a retained pool to a lost pool."
+    },
+    {
+     "type": "text",
+     "text": "The second lie is the broken cell. Cytoplasmic RNAs are usually lost while mitochondrial RNAs are retained in broken cells (Chen et al. 2019). Since mitochondria are organelles that keep their own DNA, and their transcripts are polyadenylated and therefore captured, a barcode from a ruptured cell shows the signature you just predicted: total counts fall, detected genes fall, and the mitochondrial fraction climbs. In plate-based protocols that add ERCC spike-ins, a fixed known quantity of synthetic RNA, the same event shows up differently: the cell's endogenous RNA is gone, so a large share of its reads land on the spike-ins, and cells with an extremely high spike-in fraction are removed as probably ruptured (Chen et al. 2019).\n\nThe third lie is the doublet: two cells trapped in one droplet share one bead, so one barcode labels the sum of two transcriptomes. Doublet rates can reach up to 40% of cell barcodes in high-throughput experiments (Su et al. 2022). The standard model of why is plain Poisson loading. If cells land in droplets at mean rate $\\lambda$, the fraction of occupied droplets that hold two or more cells is $(1 - e^{-\\lambda}(1+\\lambda))/(1 - e^{-\\lambda})$, which is close to $\\lambda/2$ for small $\\lambda$. Loading the chip with twice as many cells roughly doubles your capture and roughly doubles the doublet rate among captured cells: capture and doublets are traded against each other at the wet bench, not fixed afterwards."
+    },
+    {
+     "type": "text",
+     "text": "Doublets made of two different cell types are the dangerous ones, because they co-express marker genes that never co-occur in one real cell and so confound clustering, differential expression, and trajectory inference (Su et al. 2022). Doublets of two same-type cells are harder to spot but usually less damaging, since they sit inside an existing cluster. Filtering on counts and detected genes alone is not adequate, particularly when the cell-type composition is complex and singlet count distributions overlap doublet distributions (Su et al. 2022)."
+    },
+    {
+     "type": "experiment",
+     "title": "Watching the chambers before lysis: the Fluidigm C1 doublet check",
+     "source": "aljanahi2018",
+     "question": "When a barcode carries far more transcripts than average, is that really two cells, or could it be one transcriptionally busy cell?",
+     "design": "The Fluidigm C1 platform captures cells in microscope-visible chambers sized for single cells, rather than in opaque droplets. Operators image each chamber before lysis and discard chambers that visibly contain two cells, then compare doublet rates and count distributions with and without this visual inspection.",
+     "result": "Reported for the C1 system, the doublet rate fell from 7% to 3% after microscopic examination of chambers, and the residual 3% came from cells stacked on top of each other in a chamber, which look like one cell to the microscope (AlJanahi et al. 2018).",
+     "logic": "This validates the count-based suspicion of doublets: visibly two-celled chambers do carry excess transcripts. It also shows visual inspection cannot fully solve the problem, because stacked cells hide from the camera. And in droplet systems there is no camera at all, so the same judgement has to be made computationally from expression profiles alone, which is what doublet-detection tools attempt."
+    }
+   ]
+  },
+  {
+   "heading": "Every QC metric is also a biological variable",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "The three standard cell-level QC metrics are total UMI count (count depth), number of detected genes, and the fraction of counts from mitochondrial genes (Su et al. 2022). Low values of the first two point to damaged or dead cells; high mitochondrial fraction points to dying cells; and unusually high counts and gene numbers point to doublets (Su et al. 2022). The trap is that each of these quantities is also shaped by biology, so a threshold that is protective in one tissue deletes a cell type in another."
+    },
+    {
+     "type": "text",
+     "text": "The mitochondrial fraction is the clearest case. About 30% of total mRNA in the heart is mitochondrial, reflecting the energy demands of cardiomyocytes, compared with 5% or less in tissues with low energy demands (AlJanahi et al. 2018). A lymphocyte at 30% mitochondrial reads is stressed; a cardiomyocyte at 30% is healthy. A universal cutoff cannot serve both. Thresholds depend on the tissue, the dissociation protocol, and the library preparation protocol, so the practical advice is to consult studies with similar designs and to inspect the joint distribution of the metrics rather than each one in isolation (Su et al. 2022)."
+    },
+    {
+     "type": "check",
+     "kind": "concept",
+     "prompt": "You sequence blood from a patient with circulating tumour cells: rare, transcriptionally active cancer cells amid a large majority of mostly quiescent blood cells. A pipeline removes every barcode whose total UMI count is more than two standard deviations above the mean. What most likely happens?",
+     "choices": [
+      "Most doublets are removed, at little cost to the biology.",
+      "Nothing changes, because standard-deviation cutoffs are scale-free.",
+      "The blood-cell clusters become cleaner and the tumour cluster is unchanged.",
+      "The rare cancer cells are removed: their high counts are biology, not doublets."
+     ],
+     "answer": 3,
+     "feedbackByChoice": [
+      "Some doublets go, but in this mixture the extreme counts are more likely to be the rare, highly active cells you came to find.",
+      "Scale-invariance is beside the point; the cutoff is being calibrated on the wrong majority population.",
+      "The tumour cells are precisely the ones the rule removes, so the tumour cluster shrinks or vanishes.",
+      "Correct. This exact scenario is warned about: a mean-and-SD rule built on quiescent blood cells treats the tumour cells' transcriptional activity as an artifact (AlJanahi et al. 2018)."
+     ],
+     "misconception": "Treating QC thresholds as measures of technical quality alone, independent of cell-type composition."
+    },
+    {
+     "type": "text",
+     "text": "Total counts and detected genes carry their own confound: cell size and cell-cycle phase drive absolute transcript numbers and the number of genes detected per cell (Haque et al. 2017), so big, cycling, or secretory cells look statistically \"extreme\" while being perfectly healthy. Two further deliberate choices complete the picture. Accumulated expression of ribosomal protein genes is not a typical QC metric, because variation there can be biologically meaningful (Su et al. 2022). And contaminating cell types are handled gene-specifically: in blood and solid-tissue libraries, cells expressing high levels of haemoglobin genes such as `HBB` are discarded as red-blood-cell contamination (Su et al. 2022).\n\nThe computational repairs are now reasonably good tools. For ambient RNA, SoupX, DecontX, FastCAR and CellBender estimate and remove the contamination, and removing it improves downstream analysis and interpretation (Su et al. 2022). For doublets, most methods build artificial doublets by combining two singlet profiles (Scrublet, DoubletFinder, Solo, and others) or score unexpected gene co-expression (cxds); in a benchmarking study over synthetic and real data, DoubletFinder achieved both the highest detection accuracy and the best downstream performance, and was recommended on that basis (Su et al. 2022). What all of this is really doing is a per-barcode latent-state inference: empty, singlet, damaged, or doublet. That framing is where a modeller should pick it up."
+    }
+   ]
+  }
+ ],
+ "models": {
+  "process": "What is measured: the polyadenylated RNA of each lysed cell, partitioned into droplets, captured by beads at 10–40% efficiency per molecule, tagged with a cell barcode and UMI, amplified, pooled and sequenced. The count matrix is several inferences downstream of the molecules: barcodes are error-corrected, reads are collapsed to molecules, and each barcode is classified as a cell or background. Noise enters at identifiable points: sampling loss of molecules (dropout, mostly binomial thinning of a 10–40% capture step); ambient RNA added to every droplet from the cells that lysed before partitioning, a library-specific soup profile; doublets, which are additive mixtures of two expression profiles under one barcode; broken cells, which lose cytoplasmic RNA selectively while retaining mitochondrial RNA; dissociation stress, which alters transcriptomes before capture (Haque et al. 2017); and batch effects from operators, reagents and timing. Invisible to the assay: non-polyadenylated RNA, spatial position of the cell in the tissue, the true in-vivo pre-dissociation state, and absolute molecule counts where UMIs or spike-ins are absent. One encouraging note: benchmarking suggests the choice among raw-processing pipelines matters less than downstream analysis choices (Su et al. 2022).",
+  "biases": [
+   {
+    "name": "A barcode is a latent state, not a cell",
+    "why": "Whether a barcode was an empty droplet, a singlet, a damaged cell or a doublet is never observed directly. Models should infer this state probabilistically, because knee-based thresholds demonstrably fail when damaged cells dominate a library (Su et al. 2022)."
+   },
+   {
+    "name": "Zeros are sampling, not a separate mystery",
+    "why": "With ~10% capture, a gene present at 2 molecules per cell yields zero captured molecules about 81% of the time. Much of the apparent zero-inflation is thinning of a modest count, so a binomial or Poisson capture layer in the likelihood explains sparsity without an extra zero-generating process."
+   },
+   {
+    "name": "QC covariates are biology",
+    "why": "Cell size, cell cycle, tissue energy metabolism and transcriptional activity move total counts, detected genes and mitochondrial fraction. Hard absolute filters delete real cells (cardiomyocytes, circulating tumour cells), so these quantities belong in the model as covariates, not just as gatekeepers."
+   },
+   {
+    "name": "The soup is shared and low-rank",
+    "why": "Ambient contamination is one library-level expression profile added in small amounts to many barcodes, and it is estimable from the near-empty droplets. That structure is a strong, exploitable prior for any generative model of the matrix."
+   }
+  ],
+  "tools": [
+   {
+    "name": "Cell Ranger",
+    "how": "Calls cells from the count-depth distribution per barcode (the knee plot), separating presumed cells from background.",
+    "breaks": "When damaged cells or debris are a large fraction of the library, the count-depth distributions of real cells and background overlap and the threshold becomes arbitrary (Su et al. 2022)."
+   },
+   {
+    "name": "CellBender, SoupX, DecontX, FastCAR",
+    "how": "Estimate the ambient RNA profile from the same library (including its low-count barcodes) and subtract contamination per gene and cell; removal improves downstream analyses (Su et al. 2022).",
+    "breaks": "They must estimate the contaminant from the very data it contaminates, and a soup dominated by one cell type's RNA can resemble genuine expression of that type, making the correction ambiguous."
+   },
+   {
+    "name": "DoubletFinder, Scrublet, Solo",
+    "how": "Construct artificial doublets by combining pairs of singlet profiles, then score each real barcode by its similarity to them; a benchmark recommended DoubletFinder for detection accuracy and downstream performance (Su et al. 2022).",
+    "breaks": "Homotypic (same-type) doublets look like ordinary members of a cluster, and in complex tissues singlet and doublet count distributions overlap, so count-based filtering alone is inadequate (Su et al. 2022)."
+   }
+  ],
+  "design": "Build the matrix and the QC as one generative model rather than a pipeline of hard cuts. For each barcode, posit a mixture over states (empty with soup-only counts, singlet, doublet as a sum of two profiles, damaged as a thinned cytoplasmic pool with retained mitochondrial counts), use the near-empty droplets as a control channel that directly estimates the soup, and let capture efficiency be a fitted global parameter so dropout is explained rather than patched. Report per-barcode posterior state probabilities instead of binary pass/fail, and pass the QC-relevant covariates (total counts, mitochondrial fraction, cell-cycle scores) into downstream models so that biology correlated with them is retained and modelled. Validate on data where the truth is known: sample multiplexing with SNP-based deconvolution of pooled donors gives verifiable singlet and doublet labels (Haque et al. 2017, Su et al. 2022)."
+ },
+ "ideas": [
+  {
+   "title": "Cell calling as posterior inference",
+   "idea": "Replace knee-plot thresholds and separate doublet/damage filters with one joint mixture model over barcode states, fit with the empty droplets anchored as soup-only observations.",
+   "test": "Run on SNP-multiplexed or sample-hashed datasets where each barcode's true singlet/doublet identity is known, and compare barcode-classification accuracy and downstream cluster purity against a Cell Ranger plus DoubletFinder pipeline.",
+   "risk": "Damaged singlets and soup-heavy background barcodes may have nearly indistinguishable count profiles, leaving the states only weakly identifiable."
+  },
+  {
+   "title": "The soup remembers which cells died",
+   "idea": "Treat ambient RNA not as noise but as data: its composition is a census of the cells that ruptured during dissociation, so it carries information about which cell types the library under-represents.",
+   "test": "Across public libraries with matched composition, test whether a cell type's enrichment in the estimated soup predicts its depletion among called cells, and whether a fragility correction improves agreement between replicate dissociations of the same tissue.",
+   "risk": "The soup may be dominated by a few abundant, fragile cell types, drowning the signal from rare sensitive ones."
+  },
+  {
+   "title": "Correct broken cells instead of deleting them",
+   "idea": "Model ruptured cells as gene-independent thinning of the cytoplasmic pool with near-full retention of mitochondrial RNA, fit a per-cell leakage parameter, and deconvolve the damage rather than discarding the cell.",
+   "test": "Mixing experiments with a known fraction of deliberately membrane-damaged cells would show whether the fitted leakage recovers the planted proportions and whether corrected cells cluster with their intact counterparts.",
+   "risk": "Leakage may depend on transcript length or localization, so the gene-independent thinning assumption could be wrong in a way that imputes distorted profiles."
+  }
+ ],
+ "recap": [
+  "A cell's count for a gene is the number of distinct UMIs observed for that barcode and gene, which converts uneven PCR amplification into molecule-count estimates.",
+  "Capture efficiency of roughly 10–40% per molecule means most zeros in a count matrix are sampling dropout, not true absence of expression.",
+  "Empty droplets are not empty of reads: ambient RNA from lysed cells gives them a soup profile that contaminates real cells and makes barcode calling a genuine inference problem.",
+  "A ruptured cell shows low counts, few genes, and a high mitochondrial fraction, because cytoplasmic RNA leaks while mitochondrial RNA is retained in the organelles.",
+  "Every QC metric is also a biological variable: mitochondrial fraction is ~30% in healthy heart, and high total counts mark active tumour cells as easily as doublets, so no threshold is universal."
+ ],
+ "quiz": [
+  {
+   "kind": "recall",
+   "prompt": "In a droplet protocol, why does counting distinct UMIs rather than raw reads give a better estimate of a transcript's abundance in one cell?",
+   "choices": [
+    "PCR copies of a molecule share its UMI, so deduplication counts molecules.",
+    "UMIs correct sequencing errors in the transcript fragment before alignment.",
+    "UMIs identify which droplet a read came from, replacing the cell barcode.",
+    "Read counts grow without bound at high expression while UMI counts stay linear."
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Correct: the UMI marks the original molecule, so however many times PCR copied it, it counts once.",
+    "Barcode correction handles identity, but the UMI says nothing about errors in the gene-assigning fragment.",
+    "The droplet identity is the cell barcode's job; the UMI tags the molecule within it.",
+    "This is inverted: it is UMI counts that saturate at very high expression, a known limitation."
+   ],
+   "explanation": "UMIs label molecules before amplification, so deduplicating on them removes amplification bias; their weakness is saturation, not linearity."
+  },
+  {
+   "kind": "apply",
+   "prompt": "A barcode in a droplet library shows 40% mitochondrial counts, total UMIs far below the library median, and very few detected genes. What is the most likely explanation?",
+   "choices": [
+    "An intact cell from an energy-hungry tissue such as the heart.",
+    "A doublet of two small cells that happen to share one bead.",
+    "An empty droplet whose reads all come from ambient RNA.",
+    "A ruptured cell that lost cytoplasmic RNA but kept mitochondrial RNA."
+   ],
+   "answer": 3,
+   "feedbackByChoice": [
+    "A cardiomyocyte can legitimately show a high mitochondrial fraction, but it would not show collapsed total counts and gene detection alongside it.",
+    "Doublets push counts and detected genes upward, roughly summing two cells, not downward.",
+    "Ambient-dominated empty barcodes are usually removed at cell calling, and the defining signature here is the selective mitochondrial enrichment of a retained organelle pool.",
+    "Correct: this triple signature (low counts, few genes, high mito fraction) is exactly the broken-cell pattern."
+   ],
+   "explanation": "Membrane rupture removes the cytoplasmic pool selectively; mitochondria keep their polyadenylated transcripts, so the fraction of mito counts rises while totals fall."
+  },
+  {
+   "kind": "apply",
+   "prompt": "A team applies a 10% mitochondrial-fraction cutoff to a heart sample. Given that about 30% of mRNA in heart tissue is mitochondrial, what happens?",
+   "choices": [
+    "Most healthy cardiomyocytes are removed as failing QC.",
+    "The cutoff is safe because heart cells compensate by lowering mitochondrial transcription.",
+    "Only genuinely stressed cells are removed, since 30% is the healthy mean and outliers alone exceed 10%.",
+    "The cutoff removes red-blood-cell contamination identified by haemoglobin genes."
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Correct: a threshold far below the tissue's healthy baseline deletes the cells it was meant to protect (AlJanahi et al. 2018).",
+    "No such compensation exists; the high baseline reflects the energy demands of cardiomyocytes.",
+    "If the healthy mean is around 30%, nearly all cells sit far above a 10% cutoff, not merely outliers.",
+    "Haemoglobin-gene filtering is a separate, gene-specific rule for red-blood-cell contamination."
+   ],
+   "explanation": "QC thresholds must be tissue-aware; a number that flags a dying lymphocyte is normal for a cardiomyocyte."
+  },
+  {
+   "kind": "transfer",
+   "prompt": "You switch from a droplet protocol to plate-based Smart-seq2 with ERCC spike-ins and one cell per well. Which QC change is most direct?",
+   "choices": [
+    "Ambient RNA largely disappears as an issue, but a ruptured cell now shows up as an abnormally high spike-in fraction.",
+    "The mitochondrial fraction becomes uninformative because plate protocols do not capture mitochondrial transcripts.",
+    "Doublets become undetectable because wells cannot contain two cells.",
+    "UMI deduplication becomes essential because plate protocols amplify more aggressively."
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Correct: with physical isolation there is no soup, and the fixed spike-in amount stands out when the cell's own RNA has leaked away (Chen et al. 2019).",
+    "Mitochondrial transcripts are polyadenylated and still captured; the metric remains informative.",
+    "Wells can still receive two cells, and microscopy misses stacked ones (AlJanahi et al. 2018); doublets remain possible.",
+    "Typical plate protocols such as Smart-seq2 lack UMIs, which is precisely a limitation of that format."
+   ],
+   "explanation": "The measurement geometry changes the failure modes: partitioning removes ambient RNA, and spike-ins provide an internal ruler that flags cells which lost endogenous RNA."
+  }
+ ],
+ "reviewItems": [
+  {
+   "kind": "recall",
+   "difficulty": 1,
+   "prompt": "What two pieces of identity does each read in a droplet experiment carry, and what does each one identify?",
+   "answer": "Each read carries a cell barcode, identifying the bead and hence the droplet (and, by assumption, the cell), and a UMI, identifying the original mRNA molecule within that droplet so that PCR copies collapse to one count.",
+   "explanation": "The barcode assigns the read to a droplet-level identity; the UMI assigns it to a molecule within that identity. The two act at different levels, which is why both are needed to build a cells-by-genes matrix of molecule counts.",
+   "id": "bio-100:r1"
+  },
+  {
+   "kind": "apply",
+   "difficulty": 2,
+   "prompt": "Under the Poisson loading model, cells enter droplets at mean rate $\\lambda = 0.06$. Roughly what fraction of occupied droplets are doublets, and what happens if the operator doubles the loading to raise capture?",
+   "answer": "For small $\\lambda$ the doublet fraction among occupied droplets is about $\\lambda/2$, so roughly 3%. Doubling $\\lambda$ roughly doubles both the capture rate and the doublet fraction, which is why capture and doublets are traded off at the wet bench rather than fixed later.",
+   "explanation": "Poisson loading couples occupancy and multiplicity: raising the mean rate puts more cells in droplets and more pairs in droplets at once. The trade-off is therefore set by loading density before partitioning, not by any later computational step.",
+   "id": "bio-100:r2"
+  },
+  {
+   "kind": "diagnose",
+   "difficulty": 3,
+   "prompt": "In a PBMC dataset, a small cluster co-expresses T-cell and B-cell marker genes at moderate total counts. Diagnose the most likely origin and how you would test it.",
+   "answer": "The pattern fits heterotypic doublets: one T cell and one B cell under one barcode. Score the cluster with an artificial-doublet method such as DoubletFinder or Scrublet and check whether the cluster is enriched for high doublet scores and intermediate counts; if it persists as a coherent, doublet-score-free population, a genuine rare transitional or dual-marker population becomes plausible.",
+   "explanation": "Co-expression of markers that never co-occur in one real cell type is the classic heterotypic-doublet signature. The test works because artificial doublets built from known singlets reproduce that signature, so a cluster matching them is explained; a cluster that does not match needs another explanation.",
+   "id": "bio-100:r3"
+  },
+  {
+   "kind": "critique",
+   "difficulty": 2,
+   "prompt": "A pipeline removes all barcodes with total UMI counts more than two standard deviations above the mean \"to eliminate doublets\" in a blood sample containing rare circulating tumour cells. What is the strongest objection?",
+   "choices": [
+    "Standard deviations are the wrong dispersion measure for this kind of count data.",
+    "Doublets should instead be removed using the mitochondrial fraction threshold.",
+    "The cutoff should sit at three standard deviations rather than at two.",
+    "The high-count tail is the rare tumour cells, so the rule deletes the biology it seeks."
+   ],
+   "answer": 3,
+   "feedbackByChoice": [
+    "A fair statistical point, but not the decisive one here.",
+    "Mitochondrial fraction flags ruptured cells, not doublets of intact ones.",
+    "Moving the threshold does not fix the fundamental problem that the extreme counts are the signal.",
+    "Correct: the cutoff is calibrated on the quiescent majority, so the tumour cells' activity is misread as an artifact (AlJanahi et al. 2018)."
+   ],
+   "explanation": "QC thresholds inherit the composition of the population they are calibrated on; rare active cells sit in the same statistical tail as doublets.",
+   "id": "bio-100:r4"
+  },
+  {
+   "kind": "transfer",
+   "difficulty": 3,
+   "prompt": "In a plate-based protocol with ERCC spike-ins, how would you detect a cell that ruptured before capture, and why does this signal not exist in droplet data?",
+   "answer": "A ruptured cell has lost endogenous RNA while the spike-in amount is fixed, so its spike-in fraction is abnormally high; cells with extremely high spike-in fractions are removed as probably broken (Chen et al. 2019). Droplet protocols cannot use spike-ins this way because spike-ins are incompatible with droplet capture, and instead broken cells are flagged by low counts with a high mitochondrial fraction.",
+   "explanation": "The spike-in acts as a fixed internal ruler: when the cell's own RNA is gone, the ruler's share of reads rises. Droplet protocols lack that ruler, so rupture must be inferred from the relative loss of cytoplasmic versus mitochondrial RNA instead.",
+   "id": "bio-100:r5"
+  }
+ ],
+ "glossary": [
+  {
+   "term": "cell barcode",
+   "definition": "A DNA sequence shared by all the capture oligos on one bead, used to assign every sequenced molecule back to the droplet, and by assumption the cell, that produced it."
+  },
+  {
+   "term": "unique molecular identifier (UMI)",
+   "definition": "A random short sequence on each capture oligo that tags one original mRNA molecule, so that PCR duplicates of that molecule can be collapsed and molecule counts estimated."
+  },
+  {
+   "term": "ambient RNA",
+   "definition": "Free RNA released by cells that lysed before partitioning; it is captured in droplets that never held a cell and adds a library-wide background to counts."
+  },
+  {
+   "term": "doublet",
+   "definition": "Two cells captured together in one droplet or chamber, so that one barcode records the summed transcriptomes of both."
+  },
+  {
+   "term": "dropout",
+   "definition": "The failure to detect a transcript that was present, mostly a consequence of low capture efficiency rather than true absence of the gene."
+  },
+  {
+   "term": "count depth",
+   "definition": "The total UMI count assigned to one barcode; used as a QC metric and driven by both technical capture and biological factors such as cell size."
+  },
+  {
+   "term": "mitochondrial fraction",
+   "definition": "The share of a barcode's counts mapping to mitochondrial genes; it rises in ruptured cells because cytoplasmic RNA leaks away while mitochondrial RNA is retained."
+  },
+  {
+   "term": "cell calling",
+   "definition": "The inference step that decides which barcodes correspond to real cells, usually from the distribution of count depth across barcodes."
+  },
+  {
+   "term": "knee plot",
+   "definition": "A plot of count depth against barcode rank whose sharp bend separates presumed cells from background barcodes; it fails when damaged cells blur the separation."
+  }
+ ],
+ "sources": [
+  {
+   "id": "ref2022b",
+   "title": "Su et al. (2022) Data analysis guidelines for single-cell RNA-seq in biomedical studies and clinical applications. Military Medical Research",
+   "url": "https://doi.org/10.1186/s40779-022-00434-8",
+   "locator": "QC metrics, thresholds and their protocol dependence; ambient RNA evidence and tools; doublet rates, methods and benchmark; HBB and ribosomal-gene notes",
+   "role": "review"
+  },
+  {
+   "id": "aljanahi2018",
+   "title": "AlJanahi et al. (2018) An Introduction to the Analysis of Single-Cell RNA-Sequencing Data. Molecular therapy. Methods & clinical development",
+   "url": "https://doi.org/10.1016/j.omtm.2018.07.003",
+   "locator": "Droplet and bead barcoding mechanism; capture efficiency; cancer-in-blood QC example; mitochondrial fraction in heart; C1 microscopy doublet rates",
+   "role": "review"
+  },
+  {
+   "id": "haque2017",
+   "title": "Haque et al. (2017) A practical guide to single-cell RNA-sequencing for biomedical research and clinical applications. Genome medicine",
+   "url": "https://doi.org/10.1186/s13073-017-0467-4",
+   "locator": "Capture efficiency range, sequencing depth guidance, UMI saturation, cell-size and cycle effects, SNP-based demultiplexing, dissociation effects",
+   "role": "review"
+  },
+  {
+   "id": "chen2019",
+   "title": "Chen et al. (2019) Single-Cell RNA-Seq Technologies and Related Computational Data Analysis. Frontiers in genetics",
+   "url": "https://doi.org/10.3389/fgene.2019.00317",
+   "locator": "Broken-cell logic (cytoplasmic loss, mitochondrial retention), spike-in-based QC, UMI and protocol trade-offs",
+   "role": "review"
+  }
+ ],
+ "meta": {
+  "created": "2026-12-30",
+  "models": {
+   "sources": "opencode/glm-5.3-flash",
+   "draft": "opencode/glm-5.3",
+   "review": "opencode/deepseek-v4.1-flash",
+   "revise": "opencode/glm-5.3"
+  },
+  "usage": {
+   "requests": 5,
+   "in": 81232,
+   "out": 41252,
+   "usd": 0,
+   "allowance": 0.0554
+  },
+  "evidence": [
+   {
+    "id": "ref2022b",
+    "use": "full text",
+    "licence": "cc by"
+   },
+   {
+    "id": "chen2019",
+    "use": "full text",
+    "licence": "cc by"
+   },
+   {
+    "id": "aljanahi2018",
+    "use": "full text",
+    "licence": "cc by"
+   },
+   {
+    "id": "haque2017",
+    "use": "full text",
+    "licence": "cc by"
+   }
+  ],
+  "review": {
+   "model": "opencode/deepseek-v4.1-flash",
+   "verdict": "publish",
+   "summary": "No substantive factual errors, misattributions, or problematic question keys were found.",
+   "comments": []
+  },
+  "warnings": []
+ }
+}
