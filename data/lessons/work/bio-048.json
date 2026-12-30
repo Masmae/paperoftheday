@@ -1,0 +1,849 @@
+{
+ "id": "bio-048",
+ "spec": "f5b6fed81797",
+ "stages": {
+  "sources": {
+   "at": "2026-12-30T06:54:12.907Z",
+   "model": "opencode/glm-5.3-flash",
+   "tokens": null,
+   "usage": {
+    "requests": 4,
+    "in": 10015,
+    "out": 457,
+    "usd": 0,
+    "allowance": 0.0017
+   },
+   "out": {
+    "ids": [
+     "yan2020",
+     "worsley2014",
+     "cheng2013",
+     "levitsky2014"
+    ],
+    "gaps": "TF families and DNA-binding domain classification (covered only by narrow lineage-specific work [3], excluded as tangential); JASPAR database itself is only touched indirectly (TRANSFAC/JASPAR mentioned in [2], which is a niche similarity-methods paper). Textbook pointing covers these."
+   }
+  },
+  "draft": {
+   "at": "2026-12-30T06:56:44.299Z",
+   "model": "opencode/glm-5.3",
+   "tokens": 53247,
+   "usage": {
+    "requests": 1,
+    "in": 34265,
+    "out": 18982,
+    "usd": 0,
+    "allowance": 0.0394
+   },
+   "out": {
+    "question": "Why does a transcription factor's DNA motif match millions of places in the genome while the factor binds only thousands, and what does that gap mean for models of gene regulation?",
+    "hook": "Take a good position weight matrix for a human transcription factor and scan all 3 billion bases of the genome with it. You get tens of thousands of hits. Then run ChIP-seq for that factor in one cell type: a few thousand regions come back, most of your hits are absent, and many of the returned peaks contain no match to the factor's own motif at all. In a survey of 285 human ChIP-seq datasets, peaks carrying the ChIPped factor's motif averaged only 55% of each dataset, and in the worst cases up to 45% of peaks carried a different factor's motif instead. Sequence alone neither guarantees binding nor describes it.",
+    "sections": [
+     {
+      "heading": "Proteins that read DNA, one fold at a time",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "A transcription factor (TF) carries two parts: a DNA-binding domain that grips a particular short stretch of sequence, and regulatory regions that recruit other proteins once it has landed. Human genomes encode roughly 1600 TFs, and for a little over half of them we have motif models obtained experimentally or computationally.\n\nEach major family reads DNA with a different protein fold, and the fold shapes the motif. Homeodomains and other helix-turn-helix proteins press one alpha helix into the major groove, where side chains read about six base pairs; the Hox proteins in this family bind rather similar sequences alone and gain specificity through a cofactor. C2H2 zinc fingers read about three base pairs each, and proteins string fingers together in arrays, which makes this the largest and most modular family in humans. The bZIP and bHLH families bind as dimers, so their motifs are two half-sites whose spacing and orientation record which subunits paired; the Drosophila bZIP protein Giant binds DNA as a homodimer, and bHLH proteins form characteristic dimers as well. Forkhead proteins use a winged helix; `FOXA2` belongs here and acts as a pioneer factor, able to bind DNA that is wrapped on nucleosomes and closed to most other TFs.\n\nOne consequence matters for everything downstream. Family members share the fold, so they share the motif: TFs from the same family can have very similar motifs, and a motif match often identifies a family rather than a single protein. On top of that, many TFs have no characterized motif at all. When you scan a peak set with a motif database, you are querying a partial, family-level catalogue of binding specificities."
+       }
+      ]
+     },
+     {
+      "heading": "Counting bases into a matrix",
+      "blocks": [
+       {
+        "type": "experiment",
+        "text": "A motif model starts from an alignment of binding sites, gathered either from gene-by-gene experiments or discovered in the sequences under ChIP-seq peaks. Count how often each base appears in each aligned column, turn the counts into frequencies $f_{b,i}$ (base $b$, column $i$), and compare them to the background frequency $p_b$ of that base in the genome. The position weight matrix entry is the log ratio:\n\n$$w_{b,i}=\\log_2\\frac{f_{b,i}}{p_b}$$\n\nThe score of a candidate sequence is the sum $S=\\sum_i w_{s_i,i}$, in bits. Read it back: a column that always holds G against a uniform background contributes $\\log_2 4=2$ bits for a G and negative bits for anything else; a column split 50/50 between A and T contributes 1 bit; a column that matches the background contributes about zero. A perfect consensus site for a typical 10–20 bp site can score in the teens of bits. Picking the threshold is the hard practical choice: lower it and you keep more true sites while admitting more matches that occur by chance, and without external calibration you have no principled way to place it.\n\nThe sum encodes an assumption: that each base contributes to binding energy independently, so log-affinity adds across positions. Real binding violates this to a measurable degree. When Levitsky et al. compared models on FoxA2 ChIP-seq data, dinucleotide matrices beat mononucleotide ones, and SiteGA, which allows dependencies between arbitrary positions, beat an optimized PWM; part of the advantage came from informative flanking bases, which made longer models better. The plain PWM is the zeroth-order model of TF specificity, and its residuals are structured.",
+        "title": "EMSA-calibrated motif models for FoxA2 (Levitsky et al., 2014)",
+        "source": "levitsky2014",
+        "question": "Which predicted FoxA binding sites can the protein actually bind, and where should each model's threshold sit?",
+        "design": "The authors took FoxA2 ChIP-seq peaks from mouse adult liver (4455 loci) and from human HepG2 cells, and scored putative binding sites with four models: an optimized PWM, SiteGA, and the de novo discoverers ChIPMunk and diChIPMunk. They picked 64 predicted sites chosen to include cases where the models disagreed, and measured each one by EMSA: the double-stranded oligonucleotide competed, at rising concentrations, against a labeled known FoxA site for binding by a purified FoxA2 DNA-binding domain.",
+        "result": "Measured affinities formed a continuum, from non-sites (relative affinity below 0.25) to strong sites (above 0.75), not two separated classes. Setting each model's threshold at the highest non-site score found reliable sites in about 77% of peaks for SiteGA, 82% for ChIPMunk, but only 43–45% of peaks for the optimized PWM. Combining SiteGA with ChIPMunk reached about 90% of peaks, and most peaks contained more than one site.",
+        "logic": "EMSA asks a purely physical question, whether this sequence binds this protein in solution, so it calibrates thresholds without circular reference to the ChIP data. This rules out the excuse that a PWM's poor showing is a threshold artifact, and shows that the independence assumption costs real sites. It leaves open which capable sites are occupied in vivo, because chromatin and partner proteins decide that. The choice of FoxA2 helps in one way and limits in another: as a pioneer factor its binding is mostly direct, so unexplained peaks are hard to blame on tethering, yet the ~10% of peaks with no site from any model still need some other account."
+       }
+      ]
+     },
+     {
+      "heading": "A match is permission, not a binding event",
+      "blocks": [
+       {
+        "type": "check",
+        "kind": "predict",
+        "prompt": "You scan the whole genome with a well-calibrated PWM for a TF that is expressed in your cell type. Roughly what fraction of all its motif matches do you expect to be occupied in that cell?",
+        "choices": [
+         "Most of them, since the matrix was calibrated against real binding sites",
+         "About half",
+         "Under 10%"
+        ],
+        "answer": 2,
+        "feedbackByChoice": [
+         "Calibration fixes the score-to-affinity mapping, not where the protein goes. A calibrated model tells you which sequences could bind, and the genome offers vastly more capable sequences than any one cell uses.",
+         "Half would already require an extraordinarily efficient search. Most matches sit in closed chromatin, in cells where the TF is absent, or next to partners that never arrive.",
+         "Correct. A motif of $I$ bits is expected about once every $2^I$ bases in random sequence, so even a 12-bit motif has hundreds of thousands of genome-wide matches, while ChIP-seq for one cell type returns a few thousand regions, many lacking the motif entirely."
+        ],
+        "misconception": "Treating a sequence match as evidence of binding."
+       },
+       {
+        "type": "text",
+        "text": "Four gates stand between a match and a binding event, and each one is a modelable mechanism.\n\nThe first gate is chance itself. Short patterns occur by chance throughout the genome; Worsley Hunt et al. controlled for this by shuffling their motif matrices and showing the true motifs' enrichment frequencies were vanishingly unlikely under chance. The second gate is chromatin. A nucleosome wraps about 147 bp of DNA and hides it; most TFs require accessible chromatin to bind, and only pioneer factors like `FOXA2` reach into nucleosomal DNA. In Drosophila embryos, Cheng et al. found that the motifs of the factors VFL and TRL improved occupancy predictions for many other TFs mostly when sites lay within 150 bp, a nucleosome-scale distance, and rarely at 30 bp. When they added measured DNA accessibility to the model, TRL's facilitative effect vanished into it, while part of VFL's persisted, so TRL seems to act entirely by opening chromatin and VFL partly by other means.\n\nThe third gate is concentration. For a site whose affinity is a fraction $a$ of the factor's best site, equilibrium binding gives\n\n$$P(\\text{bound})=\\frac{[T]\\,K_a\\,a}{1+[T]\\,K_a\\,a}$$\n\nwhere $[T]$ is the TF's concentration and $K_a$ its association constant for the optimal site. Cheng et al. fitted this product, which they call $\\gamma$, across 45 Drosophila ChIP datasets and found optimal values spanning $10^2$ to $10^4$: at the low end the best site is half-occupied, at the high end nearly everything capable saturates. In eight dataset pairs for the same TF at two developmental stages, the fitted $\\gamma$ ratios moved in the same direction as the expression ratios. The practical lesson is that occupancy is a saturating function, so summing motif scores across a region stops tracking binding once the TF is abundant."
+       },
+       {
+        "type": "check",
+        "kind": "concept",
+        "prompt": "A cell raises a TF's concentration from a regime where its best sites are already near saturation. Which matches gain the most occupancy?",
+        "choices": [
+         "The strongest matches, which bind hardest",
+         "Moderate-affinity matches, sitting between the saturated and the negligible",
+         "All matches gain proportionally"
+        ],
+        "answer": 1,
+        "feedbackByChoice": [
+         "The strongest sites were already almost fully occupied at high $\\gamma$, so they have almost no headroom left.",
+         "Correct. The occupancy curve is steep in its middle: strong sites are pinned near one, weak sites near zero, and the moderate sites carry the entire response to concentration.",
+         "The curve is nonlinear at both ends. Sites at saturation and sites far below threshold barely move, which is exactly why summed motif scores fail at high concentration."
+        ],
+        "misconception": "Binding scales linearly with TF concentration."
+       },
+       {
+        "type": "text",
+        "text": "The fourth gate is every other protein at the locus. Cheng et al. found short-range cooperative pairs whose sites sit at preferred spacings: hunchback and ADF1 sites biased to 18–23 bp apart in the top ChIP peaks and at no preferred spacing elsewhere. They tested eight such computationally predicted pairs in vitro with purified proteins, and seven interacted physically; for three pairs, pull-down assays on real peak sequences showed cooperative binding that collapsed when either site was mutated or when the spacing was stretched by 5 bp, so high-affinity binding needs both sites on the same DNA molecule at the right distance. The same analysis found the mirror image: overlapping sites of repressors such as Retained, Extradenticle and Homothorax anticorrelate with the primary TF's occupancy, with strong peaks apparently selected against competitor sites.\n\nThen there is binding that is not binding by your TF at all. ChIP pulls down whatever is attached to your protein, including tethering through other proteins. Worsley Hunt et al. surveyed 285 human ChIP-seq datasets for 101 TFs against 165 JASPAR motifs and found four motif classes, CTCF-like, ETS-like, JUN-like and THAP11, enriched near the peak maxima of datasets ChIPped for other factors. They called these zingers. After background correction, peaks carrying the Chipped factor's own motif averaged 55% of a dataset, while zinger-motif peaks lacking it reached up to 45%. These regions recur: pooling them gave 257,631 neighborhoods, of which 92,244 were recovered by two or more different TFs, some by as many as 41, and 77% appeared across multiple cell lines. The recurring neighborhoods sit within 500 bp of cohesin in 77% of cases, against 13% for neighborhoods carrying the ChIPped factor's own motif. Many are real binding of the zinger factor, since 75% of strong CTCF zinger-motif peaks overlapped CTCF ChIP-seq peaks in the same cell type. The authors propose a loading-station model, where cohesin-marked structural features stabilize protein-DNA complexes that many ChIP experiments sample; the mechanism remains open."
+       },
+       {
+        "type": "check",
+        "kind": "concept",
+        "prompt": "Your ChIP-seq for TF X returns peaks, 35% of which lack X's motif but carry a high-scoring CTCF motif centered near the maximum. Which reading is best supported?",
+        "choices": [
+         "X binds cooperatively with CTCF at those peaks",
+         "Those peaks are likely recurrent regions genuinely bound by CTCF, not necessarily by X",
+         "CTCF tethers X to the DNA at those peaks",
+         "The antibody failed and the whole dataset is noise"
+        ],
+        "answer": 1,
+        "feedbackByChoice": [
+         "Nothing in the data speaks to cooperation; the zinger analysis found no strong tendency of zinger motifs to co-occur with each other, and these peaks lack X's motif entirely.",
+         "Correct. Worsley Hunt et al. found such regions recur across datasets for many unrelated TFs, largely overlap ChIP-seq for the zinger factor itself, and sit near cohesin, so the most defensible reading is recurrent recovery of regions bound by the zinger TF.",
+         "Tethering is one mechanism the survey's authors list as a possible explanation, but the recurrence across dozens of TFs and the cohesin proximity point to a region-level property rather than a specific X-CTCF interaction.",
+         "The dataset can be partly informative and partly confounded; the zinger-containing peaks skew toward lower peak scores, but the motif-carrying peaks remain."
+        ],
+        "misconception": "A motif inside a ChIP peak implies the ChIPped factor binds there."
+       },
+       {
+        "type": "diagram",
+        "template": "flow",
+        "data": {
+         "steps": [
+          {
+           "label": "PWM match",
+           "detail": "The sequence could bind the factor; this is permission, in bits."
+          },
+          {
+           "label": "Accessible chromatin",
+           "detail": "Most TFs need open DNA; pioneers are the exception."
+          },
+          {
+           "label": "TF present",
+           "detail": "Concentration sets a saturating occupancy for each site."
+          },
+          {
+           "label": "Partner grammar",
+           "detail": "Cooperators at fixed spacings help; overlapping competitors hurt."
+          },
+          {
+           "label": "Bound",
+           "detail": "What ChIP-seq sees as a peak and ATAC-seq sees as a footprint."
+          }
+         ]
+        },
+        "caption": "From a sequence match to an occupied site: each stage removes most of the candidates that passed the previous one.",
+        "alt": "A five-step funnel: motif match, then chromatin accessibility, then TF concentration, then partner proteins, then actual binding."
+       }
+      ]
+     },
+     {
+      "heading": "What motif enrichment in an ATAC peak set measures",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "ATAC-seq applies a hyperactive Tn5 transposase that cuts accessible chromatin and ligates sequencing adapters, so the peaks mark open regulatory regions, a mixture of promoters and distal enhancers. Motif enrichment asks a narrower question than it appears to: are the sites recognized by a given specificity overrepresented inside peaks relative to a matched background? HOMER answers it with a hypergeometric test and MEME-AME with a rank-sum test; CentriMo asks whether a motif sits near peak centers more often than chance, and DAStk computes a displacement score, the ratio of motif occurrences within 150 bp of each peak center to those within 1500 bp. ChromVAR goes further in one direction: for each motif it computes an accessibility deviation z-score across single cells, adjusted for GC content, average accessibility and the fraction of reads in peaks, so it estimates whether a motif's sites are more or less open than the cell's baseline.\n\nFootprinting tries to read binding directly off the cut pattern: a bound TF shields its site from Tn5, leaving a dip inside the peak. It is delicate. The reads must first be shifted, +4 bp on the positive strand and −5 on the negative, to undo the 9-bp duplication that nick repair leaves behind. Tn5 itself prefers certain sequences, and its preferred motif confounds the footprints of some C2H2 zinc-finger TFs, so bias correction is mandatory; around 200 million reads per sample are recommended for footprinting, and the supervised motif-centric tools, trained on ChIP-seq and DNase-seq from particular TFs and cell types, lose accuracy when applied across TFs or cell types.\n\nSo keep the claims honest. Predicted sites from sequence contain a significant fraction of false positives, miss TFs without known motifs, and cannot tell family members apart. Motif enrichment in an ATAC comparison is evidence about which binding specificities have opportunity in the chromatin that opened, and which specificities track the condition change; it is not a census of binding, and a zinger-like motif enriched in your peaks may reflect open, cohesin-proximal, recurrently active regions rather than the regulator you hoped for."
+       }
+      ]
+     }
+    ],
+    "models": {
+     "process": "Three different quantities get conflated in this data. A PWM scan is a pure sequence prior: it says what could bind, with a threshold problem that is rarely calibrated against physical binding. ATAC-seq measures Tn5 cut sites in open chromatin: the enzyme has its own sequence preference (GC-associated), leaves a 9-bp duplication that must be shifted away, and mitochondrial reads, PCR duplicates and blacklisted regions must be removed; peaks are a mixture of cis-regulatory elements, and footprint signal needs roughly 200 million reads and still confounds Tn5 bias with C2H2 zinc-finger motifs. ChIP-seq measures occupancy of the precipitated protein, direct or tethered: input DNA and ChIP DNA are both enriched for open promoter-proximal regions, and a mean of about 55% of peaks carry the ChIPped factor's own motif, with up to 45% carrying another factor's motif in recurrent, cohesin-proximal regions. Invisible to all of it: the TF's concentration, its in vivo affinity, which paralog of a family sat on each site, and transient binding with fast turnover, which leaves weak footprints.",
+     "biases": [
+      {
+       "name": "Accessibility gating",
+       "why": "Most TFs bind only open chromatin, so P(bound | site) must depend on local accessibility; pioneer factors are the learned exception. Ignoring this makes the model predict binding across the whole genome from sequence alone."
+      },
+      {
+       "name": "Saturating occupancy",
+       "why": "Occupancy is a nonlinear function of concentration times affinity; at high concentration even moderate sites saturate, so summed motif scores stop tracking binding. Cheng et al.'s fitted concentration-affinity product spanned two orders of magnitude across conditions."
+      },
+      {
+       "name": "Family ambiguity",
+       "why": "TFs in one family share nearly indistinguishable motifs, so a motif identifies a specificity class, not a protein. Models should treat factor identity within a family as a latent variable constrained by expression data."
+      },
+      {
+       "name": "Position dependencies",
+       "why": "Binding energy is not additive across positions: dinucleotide models and SiteGA beat optimized PWMs, and flanking bases carry signal. A first-order PWM is a deliberate simplification with structured residuals."
+      },
+      {
+       "name": "Grammar",
+       "why": "Partner sites at fixed spacings (18–23 bp for hunchback-ADF1) raise occupancy and overlapping competitor sites lower it, so site arrangements, not just site presence, generate the signal in peaks."
+      }
+     ],
+     "tools": [
+      {
+       "name": "JASPAR and its neighbours (CIS-BP, TRANSFAC, HOCOMOCO)",
+       "how": "Curated PWM libraries, retrievable by API, that supply the prior on each specificity; the scan itself is done by FIMO, HOMER, TFBSTools or PWMScan.",
+       "breaks": "There is no central, consistent database; entries differ because source ChIP experiments and discovery software differ, and one mononucleotide PWM per TF cannot encode dependencies or family structure."
+      },
+      {
+       "name": "MEME suite and HOMER enrichment",
+       "how": "Test motif overrepresentation in peaks against a background (hypergeometric, rank-sum), motif centrality (CentriMo, DAStk's displacement score), and de novo discovery (MEME, ChIPMunk).",
+       "breaks": "Results are sensitive to background choice, and enrichment of a family motif says nothing about which member binds or whether any member binds at each site."
+      },
+      {
+       "name": "chromVAR",
+       "how": "Computes bias-adjusted per-motif accessibility deviation z-scores across single cells, turning scATAC into motif-activity profiles.",
+       "breaks": "It assigns activity to a family-wide motif, its bulk performance is untested, and open recurrent regions can drive deviations with no specific regulator bound."
+      },
+      {
+       "name": "Thermodynamic occupancy models (STAP, TRAP)",
+       "how": "Convert PWM scores into predicted occupancy with a concentration-affinity parameter, and extend to two-factor cooperative or competitive models with interaction terms.",
+       "breaks": "The parameter must be trained per TF and condition; pairwise models do not scale to full grammars, and accessibility must come from external data or be inferred from secondary factors."
+      }
+     ],
+     "design": "Model occupancy, not site presence. Concretely: condition P(bound) for each motif instance on local accessibility (ATAC or a learned accessibility model), carry a per-condition concentration-like latent variable so occupancy saturates, and represent specificity beyond position independence, using dinucleotide or k-mer models or a learned sequence model that sees flanking bases. Calibrate score thresholds against physical binding measurements, EMSA or selection-based assays, rather than setting them by convention, and reuse those calibrations across datasets as Levitsky et al. did across species. When you use cut-site information, model Tn5's sequence preference explicitly. Evaluate against ChIP-seq peak recovery and ranked occupancy correlation, not motif enrichment, and score your method on peaks lacking the motif, where zingers and tethering live, to see whether it confuses recurrence with regulation."
+    },
+    "ideas": [
+     {
+      "title": "Calibrated threshold resource",
+      "idea": "Build a public table of EMSA- or SELEX-calibrated score thresholds per motif per model class (mononucleotide PWM, dinucleotide, dependency model), so every scan returns sites with a stated expected binding capability instead of an arbitrary cutoff.",
+      "test": "Hold out ChIP-seq datasets for TFs with calibrated thresholds and measure peak recovery (fraction of peaks containing at least one passing site) against the same models with default thresholds, reproducing the Levitsky et al. evaluation design.",
+      "risk": "In vitro affinity may not transfer to in vivo occupancy, since chromatin and partners dominate in cells; the calibration could be condition-blind and still miss."
+     },
+     {
+      "title": "Family-resolved motif activity",
+      "idea": "A latent-variable model over scATAC and matched scRNA that attributes a motif family's accessibility deviations to specific expressed members, rather than reporting one activity per motif.",
+      "test": "Predict which individual family member's ChIP-seq peaks overlap the deviating sites, using ENCODE ChIP-seq for family members in matched cell types; baseline is chromVAR's family-level score.",
+      "risk": "Co-expressed paralogs with near-identical motifs and overlapping targets make the attribution unidentifiable from these data alone."
+     },
+     {
+      "title": "Bias-corrected occupancy predictor",
+      "idea": "Extend a thermodynamic occupancy model with an explicit learned Tn5 cleavage bias and footprint shape, predicting bound versus unbound motif instances inside ATAC peaks rather than merely scoring sequences.",
+      "test": "Train on matched ATAC-seq and ChIP-seq for several TFs, evaluate AUC on held-out TFs and cell types against a motif-score-only baseline, and specifically test whether C2H2 zinc-finger predictions survive bias correction.",
+      "risk": "Footprint signal is weak for transient, fast-turnover binding, so the ATAC cut pattern may not contain enough information for the hardest cases."
+     }
+    ],
+    "glossary": [
+     {
+      "term": "transcription factor (TF)",
+      "definition": "A protein that binds specific short DNA sequences and, through its other regions, recruits the machinery that raises or lowers transcription nearby. Human genomes encode roughly 1600."
+     },
+     {
+      "term": "DNA-binding domain",
+      "definition": "The part of a TF that physically reads DNA sequence. Families such as homeodomains, C2H2 zinc fingers, bZIP, bHLH and forkhead each use a distinct protein fold, and family members tend to share motifs."
+     },
+     {
+      "term": "motif",
+      "definition": "The sequence specificity of a TF, summarized from an alignment of its binding sites, most often as a position weight matrix."
+     },
+     {
+      "term": "position weight matrix (PWM)",
+      "definition": "A matrix of log-ratios between each base's frequency at each motif column and its background frequency; a candidate sequence scores the sum of its entries, in bits. It assumes positions contribute independently to binding energy."
+     },
+     {
+      "term": "transcription factor binding site (TFBS)",
+      "definition": "A genomic location whose sequence a TF can recognize. A capable site is a permission to bind, not a binding event."
+     },
+     {
+      "term": "pioneer factor",
+      "definition": "A TF, such as `FOXA2` or Drosophila VFL, that can bind DNA packaged on nucleosomes and help open it for other factors."
+     },
+     {
+      "term": "zinger",
+      "definition": "In Worsley Hunt et al.'s terminology, one of a few motif classes (CTCF-like, ETS-like, JUN-like, THAP11) enriched in ChIP-seq peaks for many unrelated TFs; zinger regions recur across datasets and sit near cohesin."
+     },
+     {
+      "term": "footprint",
+      "definition": "In ATAC-seq or DNase-seq, the dip in cleavage where a bound TF physically shields its binding site from the enzyme."
+     },
+     {
+      "term": "EMSA",
+      "definition": "Electrophoretic mobility shift assay: a labeled DNA oligonucleotide is mixed with a protein, and competition by unlabeled sequences measures whether each sequence can actually bind."
+     },
+     {
+      "term": "chromatin accessibility",
+      "definition": "How open a region of DNA is to enzymes and TFs, measured genome-wide by ATAC-seq; nucleosome-wrapped DNA is inaccessible to most TFs."
+     }
+    ],
+    "sources": [
+     {
+      "id": "yan2020",
+      "locator": "TF counts, motif databases, motif enrichment and footprinting methods, Tn5 bias and C2H2 zinc-finger confounding, caveats of sequence-based TFBS prediction",
+      "role": "review"
+     },
+     {
+      "id": "worsley2014",
+      "locator": "Zinger motifs across 285 ChIP-seq datasets, 55% mean motif-containing peaks, up to 45% zinger peaks, recurrence and cohesin proximity",
+      "role": "landmark"
+     },
+     {
+      "id": "cheng2013",
+      "locator": "STAP occupancy model, concentration parameter, VFL and TRL accessibility-mediated effects, short-range cooperative interactions validated in vitro, competitive binding",
+      "role": "frontier"
+     },
+     {
+      "id": "levitsky2014",
+      "locator": "EMSA calibration of FoxA2 motif models, continuous affinity distribution, PWM versus dependency models, combined-model peak recovery",
+      "role": "landmark"
+     }
+    ],
+    "recap": [
+     "A PWM scores sequences in bits under an independence assumption that real binding violates; dinucleotide and dependency models recover sites that plain PWMs miss.",
+     "A motif match is permission to bind: chance occurrence, closed chromatin, TF concentration, and partner proteins each remove most candidates before any binding happens.",
+     "Occupancy is a saturating function of concentration times affinity, so summed motif scores stop tracking binding when a TF is abundant.",
+     "Only about 55% of ChIP-seq peaks on average carry the ChIPped factor's motif, and recurrent, cohesin-proximal zinger regions explain much of the rest.",
+     "Motif enrichment in ATAC peaks reports which binding specificities have opportunity in open chromatin, not which proteins occupy each site."
+    ],
+    "quiz": [
+     {
+      "kind": "recall",
+      "prompt": "What did the EMSA calibration by Levitsky et al. reveal about the distribution of affinities among predicted FoxA sites?",
+      "choices": [
+       "Affinities split cleanly into bound and unbound classes, so thresholds are trivial to set",
+       "Affinities formed a continuum from non-sites to strong sites, so any threshold trades off errors",
+       "Most predicted sites were indistinguishable from the known high-affinity control"
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "The measured affinities did not separate into two classes, which is precisely why threshold choice matters.",
+       "Correct: the 64 tested sites spread continuously, with non-sites below 0.25 relative affinity and strong sites above 0.75, so a cutoff placed anywhere sacrifices some sites or admits some non-sites.",
+       "Most sites were not strong; the strong-site category was the minority defined above 0.75 relative affinity."
+      ],
+      "explanation": "The continuum of affinities is why model thresholds must be calibrated against physical binding rather than chosen by convention."
+     },
+     {
+      "kind": "apply",
+      "prompt": "An ATAC-seq comparison between two conditions shows the JUN motif enriched among newly opened peaks. Which claim is best supported?",
+      "choices": [
+       "JUN protein binds every peak containing a JUN motif match",
+       "JUN-family sites are overrepresented in the chromatin that opened, so a JUN-family factor may be involved",
+       "JUN caused the accessibility change"
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "Motif matches occur by chance and family members share motifs, so site presence at each peak proves nothing about occupancy.",
+       "Correct: enrichment is a statement about the sequence content of the accessible set, and the bZIP family sharing means the specific protein remains to be established with expression or ChIP data.",
+       "Enrichment is consistent with JUN involvement but is correlational; the open regions could be driven by other factors or reflect recurrent accessible regions."
+      ],
+      "explanation": "Motif enrichment constrains which specificities have opportunity; causation and per-site occupancy require additional evidence."
+     },
+     {
+      "kind": "transfer",
+      "prompt": "In a new insect species you find a VFL-like pioneer factor. Which model should predict its in vivo binding best, by analogy with Cheng et al.'s Drosophila results?",
+      "choices": [
+       "Its PWM alone, since pioneers bind by their own specificity",
+       "Its PWM combined with measured accessibility and the motifs of co-expressed factors, with a cooperative term",
+       "Its PWM plus the motifs of its competitors only, since pioneers face no cooperation"
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "Even for the best single factor in their analysis, motif-only correlation left most occupancy unexplained, and pioneers facilitate other factors rather than escaping all context.",
+       "Correct: STAP-style models improved substantially when secondary motifs and accessibility entered, and the pioneer's own effect partly operated through accessibility.",
+       "Competition at overlapping sites was one mechanism among several; cooperative and accessibility-mediated effects dominated the improvements in their data."
+      ],
+      "explanation": "Occupancy depends on the factor's specificity, its concentration, local accessibility, and partner sites, so a multi-factor thermodynamic model transfers best."
+     },
+     {
+      "kind": "diagnose",
+      "prompt": "A footprinting analysis on 50 million ATAC reads per sample reports widespread footprints for many C2H2 zinc-finger TFs. What is the most likely diagnosis?",
+      "choices": [
+       "Genuine pervasive zinc-finger binding, since these are the most numerous TFs",
+       "Tn5 cleavage bias, whose preferred motif resembles some C2H2 zinc-finger sites, plus insufficient depth",
+       "Failure to remove PCR duplicates, which creates dips at random positions"
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "TF number does not produce ubiquitous footprints; binding remains cell-type specific and most motif matches go unbound.",
+       "Correct: the Tn5 preferred motif was shown to confound some C2H2 zinc-finger TFs, around 200 million reads are recommended for footprinting, and strand-specific bias correction, as in HINT-ATAC, is required.",
+       "Duplicates inflate coverage rather than producing the peak-dip-peak pattern of a footprint, and their removal is routine."
+      ],
+      "explanation": "Enzyme sequence preference and depth, not biology, are the standing explanations for implausibly pervasive footprint calls."
+     }
+    ],
+    "reviewItems": [
+     {
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "State in one sentence what a PWM entry $w_{b,i}=\\log_2(f_{b,i}/p_b)$ represents and what assumption its additive use carries.",
+      "answer": "It is the log-ratio of the base's frequency in that motif column to its genome background, measured in bits; summing entries assumes each position contributes independently to binding energy, which dinucleotide and dependency models show is only an approximation.",
+      "kindNote": "open"
+     },
+     {
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "In Cheng et al.'s in vitro tests of computationally predicted short-range cooperative pairs, how many of the eight tested pairs physically interacted?",
+      "choices": [
+       "Three of eight",
+       "Seven of eight",
+       "All eight"
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "Three pairs were taken further into cooperative DNA-binding assays on peak sequences, but seven of the eight showed physical interaction.",
+       "Correct: seven of eight pairs interacted in vitro, and cooperative binding to endogenous peak sequences was demonstrated for three of them.",
+       "One pair failed the interaction test, which is why the result is seven of eight."
+      ],
+      "explanation": "The spacing-bias signal in ChIP data predicted physical protein-protein interactions with useful but imperfect accuracy."
+     },
+     {
+      "kind": "apply",
+      "difficulty": 2,
+      "prompt": "A collaborator's ChIP-seq for their favorite TF shows 40% of peaks with no motif for that TF but a centered CTCF motif. Suggest one concrete follow-up to decide what those peaks represent.",
+      "answer": "Overlap those peaks with CTCF ChIP-seq in the same cell type and with the published recurrent zinger neighborhoods: if most overlap CTCF binding and recur across other TFs' datasets, they are likely CTCF-bound, cohesin-proximal regions recovered repeatedly, not binding by the favorite TF; a few also deserve checks for tethering or an unrecognized motif variant.",
+      "kindNote": "open"
+     },
+     {
+      "kind": "diagnose",
+      "difficulty": 2,
+      "prompt": "chromVAR reports a strong accessibility deviation for a motif family in a cell cluster, but no member of that family is detectably expressed there. What is the most likely explanation to check first?",
+      "choices": [
+       "The family's members are all expressed below detection but still active",
+       "The deviation reflects open chromatin carrying the family's sites, since chromVAR measures accessibility at motif instances, not binding",
+       "The motif is a sequencing artifact of the ATAC protocol"
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "Possible in principle, but it is the harder claim and needs protein evidence; check it second, not first.",
+       "Correct: chromVAR scores whether motif instances are more accessible than baseline; recurrent open regions or a zinger-like signal can drive deviations with no member of the family bound.",
+       "Motifs are sequence priors independent of the assay, so this does not apply; enzyme bias affects cut sites, not motif matching."
+      ],
+      "explanation": "chromVAR's quantity is accessibility at sites of a specificity, which open-region structure can move without any specific regulator."
+     },
+     {
+      "kind": "critique",
+      "difficulty": 3,
+      "prompt": "A paper claims: 'Because the AP-1 motif is significantly enriched in our ATAC-seq peaks, AP-1 binds and drives the enhancer activation we observe.' Critique the inference chain.",
+      "answer": "Two gaps break the chain. Enrichment establishes overrepresentation of a family-wide specificity among accessible regions, not occupancy of individual sites, since matches occur by chance and family members share motifs; and even where binding occurs, enrichment is correlational, so the direction of causation between AP-1 activity and chromatin opening needs perturbation or time-course evidence. Overlap with AP-1 ChIP-seq and expression of family members would strengthen the first link; a perturbation the second.",
+      "kindNote": "open"
+     },
+     {
+      "kind": "transfer",
+      "difficulty": 3,
+      "prompt": "A bacterial regulator's in vitro selection data show strong dinucleotide dependencies between positions 3 and 9 of its 14-bp site. What does this predict about mononucleotide PWM-based genome-wide scans for this regulator?",
+      "choices": [
+       "The scan will perform as well as for any other TF, since dependencies average out over many sites",
+       "The scan will both miss real sites whose dependency structure gives them high affinity and score some weak sites too highly, so a dependency-aware model is needed",
+       "The scan will systematically over-predict binding only at high concentration"
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "Dependencies do not average out; Levitsky et al. found dinucleotide and arbitrary-position dependency models recovered sites that mononucleotide PWMs missed.",
+       "Correct: an independent-positions model mis-scores any site whose affinity comes partly from the interaction between positions, in both directions, as the FoxA2 comparison showed.",
+       "Concentration affects the saturation of occupancy, not the sequence scoring itself, so this misattributes the failure."
+      ],
+      "explanation": "Non-additive energy contributions make additive scorers err on specific sequences, which is a reason to move beyond first-order PWMs for such regulators."
+     }
+    ]
+   }
+  },
+  "review": {
+   "at": "2026-12-30T06:58:26.203Z",
+   "model": "opencode/glm-5.3-flash",
+   "tokens": 48592,
+   "usage": {
+    "requests": 1,
+    "in": 39183,
+    "out": 9409,
+    "usd": 0,
+    "allowance": 0.0106
+   },
+   "out": {
+    "verdict": "revise",
+    "summary": "The lesson is faithful to its sources on almost every checked claim (Levitsky's EMSA-calibrated percentages, Worsley Hunt's zinger statistics, Cheng's cooperative-pair results, and the ATAC technical details all check out), but it misreports Cheng et al.'s fitted γ range, and a few smaller points are stated more strongly than the sources support.",
+    "comments": [
+     {
+      "serious": true,
+      "where": [
+       "sections[2].blocks[1]",
+       "models.biases[1]"
+      ],
+      "comment": "Cheng et al.'s optimal γ values span 10^0 to 10^4 (four orders of magnitude), not 10^2 to 10^4, and their paper states that γ = 10^0 (i.e., 1) corresponds to the best site being half-occupied, while γ = 10^4 gives near-saturation. The lesson attaches 'half-occupied' to the low end of a 10^2–10^4 range, which is internally inconsistent: at γ = 10^2 the best site is already ~99% occupied. models.biases[1] repeats the error as 'spanned two orders of magnitude', which should be four. Since the saturating-occupancy argument is built on these numbers, the reader gets the wrong dynamic range for the concentration regime.",
+      "fix": "State the range as 10^0 to 10^4 with a roughly equal split, note that γ = 1 corresponds to half-occupancy of the best site and γ = 10^4 to near-saturation, and change 'two orders of magnitude' in models.biases[1] to 'four orders of magnitude'."
+     },
+     {
+      "serious": false,
+      "where": [
+       "sections[1].blocks[0]"
+      ],
+      "comment": "'Without external calibration you have no principled way to place it' overstates the case. There are principled statistical ways to set a PWM threshold (log-odds p-values under the background model, as FIMO reports), and the paper's actual point is narrower: such statistical thresholds do not tell you which scores correspond to sequences that physically bind, which is why EMSA calibration was needed (e.g., the oPWM recognizing sites in only 43–45% of peaks at the EMSA-derived threshold).",
+      "fix": "Rewrite to say that statistical thresholds control the chance-match rate but say nothing about physical binding capability, so a threshold calibrated against measured affinity is needed to interpret a score as 'can bind'."
+     },
+     {
+      "serious": false,
+      "where": [
+       "sections[2].blocks[3]"
+      ],
+      "comment": "Extradenticle is grouped with Retained and Homothorax as repressors whose overlapping sites 'anticorrelate with the primary TF's occupancy'. In Cheng et al.'s competitive-binding analysis, EXD showed no correlation between EXD sites and primary-TF occupancy in all three cases where it exerted an influence; it was HTH that showed a clear negative correlation (~−0.18), with RETN also behaving as a competitive repressor.",
+      "fix": "Drop EXD from the anticorrelation example or note that its influence was detectable without a correlation between its sites and occupancy, keeping Retained and Homothorax as the anticorrelating cases."
+     },
+     {
+      "serious": false,
+      "where": [
+       "quiz[2]"
+      ],
+      "comment": "The feedback for choice 0 claims 'even for the best single factor in their analysis, motif-only correlation left most occupancy unexplained'. The best baseline in Cheng et al. was TRL with CC = 0.765, which explains the majority of the variance; the typical dataset had CC ~0.3, so the general point (motif alone is insufficient) is right but this particular sentence misstates the best case.",
+      "fix": "Reword to 'for most datasets, motif-only correlation was modest (CC ~0.2–0.4), leaving most occupancy unexplained', without claiming this for the single best factor."
+     },
+     {
+      "serious": false,
+      "where": [
+       "hook",
+       "sections[2].blocks[3]",
+       "glossary[0]"
+      ],
+      "comment": "For a newcomer, ChIP-seq itself is never explained: the hook asks the reader to 'run ChIP-seq' before the lesson says what the assay does, and the glossary has no entry for it. The mechanics (crosslinking, antibody pull-down, input control, and why that makes the assay blind to direct versus tethered binding) only appear implicitly later ('ChIP pulls down whatever is attached to your protein').",
+      "fix": "Add one or two sentences early (or a glossary entry) defining ChIP-seq: an antibody-specific pull-down of crosslinked DNA fragments bound by the target protein, which measures recovery of regions associated with that protein, directly or through other molecules."
+     }
+    ]
+   }
+  },
+  "revise": {
+   "at": "2026-12-30T06:58:52.591Z",
+   "model": "opencode/glm-5.3",
+   "tokens": 19141,
+   "usage": {
+    "requests": 1,
+    "in": 11034,
+    "out": 8107,
+    "usd": 0,
+    "allowance": 0.0153
+   },
+   "out": {
+    "changes": [
+     {
+      "where": "sections[0].blocks[0]",
+      "value": {
+       "type": "text",
+       "text": "A transcription factor (TF) carries two parts: a DNA-binding domain that grips a particular short stretch of sequence, and regulatory regions that recruit other proteins once it has landed. Human genomes encode roughly 1600 TFs, and for a little over half of them we have motif models obtained experimentally or computationally. ChIP-seq, the assay behind most of the binding numbers in this lesson, crosslinks DNA to its bound proteins, pulls down fragments with an antibody against the target, sequences them against an input control, and so reports regions associated with that protein, whether it touches the DNA directly or is tethered through another molecule.\n\nEach major family reads DNA with a different protein fold, and the fold shapes the motif. Homeodomains and other helix-turn-helix proteins press one alpha helix into the major groove, where side chains read about six base pairs; the Hox proteins in this family bind rather similar sequences alone and gain specificity through a cofactor. C2H2 zinc fingers read about three base pairs each, and proteins string fingers together in arrays, which makes this the largest and most modular family in humans. The bZIP and bHLH families bind as dimers, so their motifs are two half-sites whose spacing and orientation record which subunits paired; the Drosophila bZIP protein Giant binds DNA as a homodimer, and bHLH proteins form characteristic dimers as well. Forkhead proteins use a winged helix; `FOXA2` belongs here and acts as a pioneer factor, able to bind DNA that is wrapped on nucleosomes and closed to most other TFs.\n\nOne consequence matters for everything downstream. Family members share the fold, so they share the motif: TFs from the same family can have very similar motifs, and a motif match often identifies a family rather than a single protein. On top of that, many TFs have no characterized motif at all. When you scan a peak set with a motif database, you are querying a partial, family-level catalogue of binding specificities."
+      }
+     },
+     {
+      "where": "sections[1].blocks[0]",
+      "value": {
+       "type": "text",
+       "text": "Before the models, the library. JASPAR is the open, curated collection of TF motif models, and its neighbours CIS-BP, TRANSFAC and HOCOMOCO hold overlapping but not identical entries, because each draws on different ChIP experiments and different discovery software. There is no single central database, so the prior you scan with depends on which library you chose, and a TF missing from all of them is invisible to every scan that follows.\n\nThe models themselves start from alignments of binding sites, and the question of where to cut a scan's score list is the practical crux, as the experiment below shows."
+      }
+     },
+     {
+      "where": "sections[1].blocks[1]",
+      "value": {
+       "type": "experiment",
+       "text": "A motif model starts from an alignment of binding sites, gathered either from gene-by-gene experiments or discovered in the sequences under ChIP-seq peaks. Count how often each base appears in each aligned column, turn the counts into frequencies $f_{b,i}$ (base $b$, column $i$), and compare them to the background frequency $p_b$ of that base in the genome. The position weight matrix entry is the log ratio:\n\n$$w_{b,i}=\\log_2\\frac{f_{b,i}}{p_b}$$\n\nThe score of a candidate sequence is the sum $S=\\sum_i w_{s_i,i}$, in bits. Read it back: a column that always holds G against a uniform background contributes $\\log_2 4=2$ bits for a G and negative bits for anything else; a column split 50/50 between A and T contributes 1 bit; a column that matches the background contributes about zero. A perfect consensus site for a typical 10–20 bp site can score in the teens of bits. Picking the threshold is the hard practical choice: lower it and you keep more true sites while admitting more matches that occur by chance. A statistical cutoff can control the rate of chance matches, but it says nothing about which scores correspond to sequences that physically bind, so reading a score as 'can bind' needs a threshold calibrated against measured affinity.\n\nThe sum encodes an assumption: that each base contributes to binding energy independently, so log-affinity adds across positions. Real binding violates this to a measurable degree. When Levitsky et al. compared models on FoxA2 ChIP-seq data, dinucleotide matrices beat mononucleotide ones, and SiteGA, which allows dependencies between arbitrary positions, beat an optimized PWM; part of the advantage came from informative flanking bases, which made longer models better. The plain PWM is the zeroth-order model of TF specificity, and its residuals are structured.",
+       "title": "EMSA-calibrated motif models for FoxA2 (Levitsky et al., 2014)",
+       "source": "levitsky2014",
+       "question": "Which predicted FoxA binding sites can the protein actually bind, and where should each model's threshold sit?",
+       "design": "The authors took FoxA2 ChIP-seq peaks from mouse adult liver (4455 loci) and from human HepG2 cells, and scored putative binding sites with four models: an optimized PWM, SiteGA, and the de novo discoverers ChIPMunk and diChIPMunk. They picked 64 predicted sites chosen to include cases where the models disagreed, and measured each one by EMSA: the double-stranded oligonucleotide competed, at rising concentrations, against a labeled known FoxA site for binding by a purified FoxA2 DNA-binding domain.",
+       "result": "Measured affinities formed a continuum, from non-sites (relative affinity below 0.25) to strong sites (above 0.75), not two separated classes. Setting each model's threshold at the highest non-site score found reliable sites in about 77% of peaks for SiteGA, 82% for ChIPMunk, but only 43–45% of peaks for the optimized PWM. Combining SiteGA with ChIPMunk reached about 90% of peaks, and most peaks contained more than one site.",
+       "logic": "EMSA asks a purely physical question, whether this sequence binds this protein in solution, so it calibrates thresholds without circular reference to the ChIP data. This rules out the excuse that a PWM's poor showing is a threshold artifact, and shows that the independence assumption costs real sites. It leaves open which capable sites are occupied in vivo, because chromatin and partner proteins decide that. The choice of FoxA2 helps in one way and limits in another: as a pioneer factor its binding is mostly direct, so unexplained peaks are hard to blame on tethering, yet the ~10% of peaks with no site from any model still need some other account."
+      }
+     },
+     {
+      "where": "sections[2].blocks[1]",
+      "value": {
+       "type": "text",
+       "text": "Four gates stand between a match and a binding event, and each one is a modelable mechanism.\n\nThe first gate is chance itself. Short patterns occur by chance throughout the genome; Worsley Hunt et al. controlled for this by shuffling their motif matrices and showing the true motifs' enrichment frequencies were vanishingly unlikely under chance. The second gate is chromatin. A nucleosome wraps about 147 bp of DNA and hides it; most TFs require accessible chromatin to bind, and only pioneer factors like `FOXA2` reach into nucleosomal DNA. In Drosophila embryos, Cheng et al. found that the motifs of the factors VFL and TRL improved occupancy predictions for many other TFs mostly when sites lay within 150 bp, a nucleosome-scale distance, and rarely at 30 bp. When they added measured DNA accessibility to the model, TRL's facilitative effect vanished into it, while part of VFL's persisted, so TRL seems to act entirely by opening chromatin and VFL partly by other means.\n\nThe third gate is concentration. For a site whose affinity is a fraction $a$ of the factor's best site, equilibrium binding gives\n\n$$P(\\text{bound})=\\frac{[T]\\,K_a\\,a}{1+[T]\\,K_a\\,a}$$\n\nwhere $[T]$ is the TF's concentration and $K_a$ its association constant for the optimal site. Cheng et al. fitted this product, which they call $\\gamma$, across 45 Drosophila ChIP datasets and found optimal values spanning $10^0$ to $10^4$, roughly evenly across that range: at $\\gamma=1$ the best site is half-occupied, and at $\\gamma=10^4$ nearly every capable site saturates. In eight dataset pairs for the same TF at two developmental stages, the fitted $\\gamma$ ratios moved in the same direction as the expression ratios. The practical lesson is that occupancy is a saturating function, so summing motif scores across a region stops tracking binding once the TF is abundant."
+      }
+     },
+     {
+      "where": "sections[2].blocks[2]",
+      "value": {
+       "type": "check",
+       "kind": "concept",
+       "prompt": "A cell raises a TF's concentration from a regime where its best sites are already near saturation. Which matches gain the most occupancy?",
+       "choices": [
+        "The strongest matches, since they bind DNA the hardest",
+        "Moderate-affinity ones, between saturated and negligible",
+        "All matches gain occupancy in equal proportion"
+       ],
+       "answer": 1,
+       "feedbackByChoice": [
+        "The strongest sites were already almost fully occupied at high $\\gamma$, so they have almost no headroom left.",
+        "Correct. The occupancy curve is steep in its middle: strong sites are pinned near one, weak sites near zero, and the moderate sites carry the entire response to concentration.",
+        "The curve is nonlinear at both ends. Sites at saturation and sites far below threshold barely move, which is exactly why summed motif scores fail at high concentration."
+       ],
+       "misconception": "Binding scales linearly with TF concentration."
+      }
+     },
+     {
+      "where": "sections[2].blocks[3]",
+      "value": {
+       "type": "text",
+       "text": "The fourth gate is every other protein at the locus. Cheng et al. found short-range cooperative pairs whose sites sit at preferred spacings: hunchback and ADF1 sites biased to 18–23 bp apart in the top ChIP peaks and at no preferred spacing elsewhere. They tested eight such computationally predicted pairs in vitro with purified proteins, and seven interacted physically; for three pairs, pull-down assays on real peak sequences showed cooperative binding that collapsed when either site was mutated or when the spacing was stretched by 5 bp, so high-affinity binding needs both sites on the same DNA molecule at the right distance. The same analysis found the mirror image: overlapping sites of the repressors Retained and Homothorax anticorrelate with the primary TF's occupancy, with strong peaks apparently selected against competitor sites. Extradenticle also exerted a competitive influence, but in the three cases where its effect was detectable, its sites showed no correlation with the primary TF's occupancy, so its competition works through something other than site overlap counts.\n\nThen there is binding that is not binding by your TF at all. ChIP pulls down whatever is attached to your protein, including tethering through other proteins. Worsley Hunt et al. surveyed 285 human ChIP-seq datasets for 101 TFs against 165 JASPAR motifs and found four motif classes, CTCF-like, ETS-like, JUN-like and THAP11, enriched near the peak maxima of datasets ChIPped for other factors. They called these zingers. After background correction, peaks carrying the Chipped factor's own motif averaged 55% of a dataset, while zinger-motif peaks lacking it reached up to 45%. These regions recur: pooling them gave 257,631 neighborhoods, of which 92,244 were recovered by two or more different TFs, some by as many as 41, and 77% appeared across multiple cell lines. The recurring neighborhoods sit within 500 bp of cohesin in 77% of cases, against 13% for neighborhoods carrying the ChIPped factor's own motif. Many are real binding of the zinger factor, since 75% of strong CTCF zinger-motif peaks overlapped CTCF ChIP-seq peaks in the same cell type. The authors propose a loading-station model, where cohesin-marked structural features stabilize protein-DNA complexes that many ChIP experiments sample; the mechanism remains open."
+      }
+     },
+     {
+      "where": "sections[2].blocks[4]",
+      "value": {
+       "type": "check",
+       "kind": "concept",
+       "prompt": "Your ChIP-seq for TF X returns peaks, 35% of which lack X's motif but carry a high-scoring CTCF motif centered near the maximum. Which reading is best supported?",
+       "choices": [
+        "X binds those peaks cooperatively together with CTCF",
+        "Recurrent regions truly bound by CTCF, not necessarily by X",
+        "CTCF tethers X to the DNA at those peaks directly",
+        "The antibody failed and the whole dataset is noise"
+       ],
+       "answer": 1,
+       "feedbackByChoice": [
+        "Nothing in the data speaks to cooperation; the zinger analysis found no strong tendency of zinger motifs to co-occur with each other, and these peaks lack X's motif entirely.",
+        "Correct. Worsley Hunt et al. found such regions recur across datasets for many unrelated TFs, largely overlap ChIP-seq for the zinger factor itself, and sit near cohesin, so the most defensible reading is recurrent recovery of regions bound by the zinger TF.",
+        "Tethering is one mechanism the survey's authors list as a possible explanation, but the recurrence across dozens of TFs and the cohesin proximity point to a region-level property rather than a specific X-CTCF interaction.",
+        "The dataset can be partly informative and partly confounded; the zinger-containing peaks skew toward lower peak scores, but the motif-carrying peaks remain."
+       ],
+       "misconception": "A motif inside a ChIP peak implies the ChIPped factor binds there."
+      }
+     },
+     {
+      "where": "models.biases[1]",
+      "value": {
+       "name": "Saturating occupancy",
+       "why": "Occupancy is a nonlinear function of concentration times affinity; at high concentration even moderate sites saturate, so summed motif scores stop tracking binding. Cheng et al.'s fitted concentration-affinity product spanned four orders of magnitude across conditions."
+      }
+     },
+     {
+      "where": "glossary[0]",
+      "value": {
+       "term": "transcription factor (TF)",
+       "definition": "A protein that binds specific short DNA sequences and, through its other regions, recruits the machinery that raises or lowers transcription nearby. Human genomes encode roughly 1600."
+      }
+     },
+     {
+      "where": "quiz[1]",
+      "value": {
+       "kind": "apply",
+       "prompt": "An ATAC-seq comparison between two conditions shows the JUN motif enriched among newly opened peaks. Which claim is best supported?",
+       "choices": [
+        "JUN protein occupies every newly opened peak carrying its motif",
+        "JUN-family sites are overrepresented among the opened peaks",
+        "The JUN motif's enrichment caused the accessibility change"
+       ],
+       "answer": 1,
+       "feedbackByChoice": [
+        "Motif matches occur by chance and family members share motifs, so site presence at each peak proves nothing about occupancy.",
+        "Correct: enrichment is a statement about the sequence content of the accessible set, and the bZIP family sharing means the specific protein remains to be established with expression or ChIP data.",
+        "Enrichment is consistent with JUN involvement but is correlational; the open regions could be driven by other factors or reflect recurrent accessible regions."
+       ],
+       "explanation": "Motif enrichment constrains which specificities have opportunity; causation and per-site occupancy require additional evidence."
+      }
+     },
+     {
+      "where": "quiz[2]",
+      "value": {
+       "kind": "transfer",
+       "prompt": "In a new insect species you find a VFL-like pioneer factor. Which model should predict its in vivo binding best, by analogy with Cheng et al.'s Drosophila results?",
+       "choices": [
+        "Its PWM alone, since pioneers bind by their own specificity",
+        "Its PWM plus measured accessibility and co-expressed factors' motifs, cooperatively",
+        "Its PWM plus the motifs of its competitors only, since pioneers face no cooperation"
+       ],
+       "answer": 1,
+       "feedbackByChoice": [
+        "For most datasets, motif-only correlation was modest (CC ~0.2–0.4), leaving most occupancy unexplained, and pioneers facilitate other factors rather than escaping all context.",
+        "Correct: STAP-style models improved substantially when secondary motifs and accessibility entered, and the pioneer's own effect partly operated through accessibility.",
+        "Competition at overlapping sites was one mechanism among several; cooperative and accessibility-mediated effects dominated the improvements in their data."
+       ],
+       "explanation": "Occupancy depends on the factor's specificity, its concentration, local accessibility, and partner sites, so a multi-factor thermodynamic model transfers best."
+      }
+     },
+     {
+      "where": "quiz[3]",
+      "value": {
+       "kind": "apply",
+       "prompt": "A footprinting analysis on 50 million ATAC reads per sample reports widespread footprints for many C2H2 zinc-finger TFs. What is the most likely diagnosis?",
+       "choices": [
+        "Genuine pervasive zinc-finger binding, since these are the most numerous TFs",
+        "Tn5 cleavage bias mimicking some zinc-finger sites, plus shallow depth",
+        "Failure to remove PCR duplicates, which creates dips at random positions"
+       ],
+       "answer": 1,
+       "feedbackByChoice": [
+        "TF number does not produce ubiquitous footprints; binding remains cell-type specific and most motif matches go unbound.",
+        "Correct: the Tn5 preferred motif was shown to confound some C2H2 zinc-finger TFs, around 200 million reads are recommended for footprinting, and strand-specific bias correction, as in HINT-ATAC, is required.",
+        "Duplicates inflate coverage rather than producing the peak-dip-peak pattern of a footprint, and their removal is routine."
+       ],
+       "explanation": "Enzyme sequence preference and depth, not biology, are the standing explanations for implausibly pervasive footprint calls."
+      }
+     },
+     {
+      "where": "reviewItems[0]",
+      "value": {
+       "kind": "recall",
+       "difficulty": 1,
+       "prompt": "State in one sentence what a PWM entry $w_{b,i}=\\log_2(f_{b,i}/p_b)$ represents and what assumption its additive use carries.",
+       "answer": "It is the log-ratio of the base's frequency in that motif column to its genome background, measured in bits; summing entries assumes each position contributes independently to binding energy, which dinucleotide and dependency models show is only an approximation.",
+       "explanation": "Each entry is a log frequency ratio in bits, and the additive score carries the independence assumption that real binding measurably violates.",
+       "kindNote": "open",
+       "id": "bio-048:r1"
+      }
+     },
+     {
+      "where": "reviewItems[2]",
+      "value": {
+       "kind": "apply",
+       "difficulty": 2,
+       "prompt": "A collaborator's ChIP-seq for their favorite TF shows 40% of peaks with no motif for that TF but a centered CTCF motif. Suggest one concrete follow-up to decide what those peaks represent.",
+       "answer": "Overlap those peaks with CTCF ChIP-seq in the same cell type and with the published recurrent zinger neighborhoods: if most overlap CTCF binding and recur across other TFs' datasets, they are likely CTCF-bound, cohesin-proximal regions recovered repeatedly, not binding by the favorite TF; a few also deserve checks for tethering or an unrecognized motif variant.",
+       "explanation": "Testing overlap with CTCF ChIP-seq and with published recurrent neighborhoods distinguishes CTCF-bound recurrent regions from binding by the ChIPped factor.",
+       "kindNote": "open",
+       "id": "bio-048:r3"
+      }
+     },
+     {
+      "where": "reviewItems[3]",
+      "value": {
+       "kind": "diagnose",
+       "difficulty": 2,
+       "prompt": "chromVAR reports a strong accessibility deviation for a motif family in a cell cluster, but no member of that family is detectably expressed there. What is the most likely explanation to check first?",
+       "choices": [
+        "The family's members are all expressed below detection but still active",
+        "chromVAR scores accessibility at motif sites, not binding, so open chromatin can drive it",
+        "The motif call is a sequencing artifact of the ATAC protocol itself"
+       ],
+       "answer": 1,
+       "feedbackByChoice": [
+        "Possible in principle, but it is the harder claim and needs protein evidence; check it second, not first.",
+        "Correct: chromVAR scores whether motif instances are more accessible than baseline; recurrent open regions or a zinger-like signal can drive deviations with no member of the family bound.",
+        "Motifs are sequence priors independent of the assay, so this does not apply; enzyme bias affects cut sites, not motif matching."
+       ],
+       "explanation": "chromVAR's quantity is accessibility at sites of a specificity, which open-region structure can move without any specific regulator.",
+       "id": "bio-048:r4"
+      }
+     },
+     {
+      "where": "reviewItems[4]",
+      "value": {
+       "kind": "critique",
+       "difficulty": 3,
+       "prompt": "A paper claims: 'Because the AP-1 motif is significantly enriched in our ATAC-seq peaks, AP-1 binds and drives the enhancer activation we observe.' Critique the inference chain.",
+       "answer": "Two gaps break the chain. Enrichment establishes overrepresentation of a family-wide specificity among accessible regions, not occupancy of individual sites, since matches occur by chance and family members share motifs; and even where binding occurs, enrichment is correlational, so the direction of causation between AP-1 activity and chromatin opening needs perturbation or time-course evidence. Overlap with AP-1 ChIP-seq and expression of family members would strengthen the first link; a perturbation the second.",
+       "explanation": "Enrichment shows overrepresentation of a specificity among accessible regions; per-site occupancy and causation each need separate evidence.",
+       "kindNote": "open",
+       "id": "bio-048:r5"
+      }
+     },
+     {
+      "where": "reviewItems[5]",
+      "value": {
+       "kind": "transfer",
+       "difficulty": 3,
+       "prompt": "A bacterial regulator's in vitro selection data show strong dinucleotide dependencies between positions 3 and 9 of its 14-bp site. What does this predict about mononucleotide PWM-based genome-wide scans for this regulator?",
+       "choices": [
+        "The scan will perform as well as for any other TF, since dependencies average out over many sites",
+        "It will miss real sites and overscore weak ones, since affinity comes partly from position interactions",
+        "The scan will systematically over-predict binding only at high concentration"
+       ],
+       "answer": 1,
+       "feedbackByChoice": [
+        "Dependencies do not average out; Levitsky et al. found dinucleotide and arbitrary-position dependency models recovered sites that mononucleotide PWMs missed.",
+        "Correct: an independent-positions model mis-scores any site whose affinity comes partly from the interaction between positions, in both directions, as the FoxA2 comparison showed.",
+        "Concentration affects the saturation of occupancy, not the sequence scoring itself, so this misattributes the failure."
+       ],
+       "explanation": "Non-additive energy contributions make additive scorers err on specific sequences, which is a reason to move beyond first-order PWMs for such regulators.",
+       "id": "bio-048:r6"
+      }
+     },
+     {
+      "where": "glossary[10]",
+      "value": {
+       "term": "ChIP-seq",
+       "definition": "Chromatin immunoprecipitation followed by sequencing: DNA is crosslinked to bound proteins, fragments attached to the target protein are pulled down with a specific antibody, and sequencing (against an input control) reports regions associated with that protein, directly or through tethering to other molecules."
+      }
+     }
+    ]
+   }
+  },
+  "format": {
+   "at": "2026-12-30T06:58:56.534Z",
+   "model": "opencode/glm-5.3",
+   "tokens": 9978,
+   "usage": {
+    "requests": 1,
+    "in": 9383,
+    "out": 595,
+    "usd": 0,
+    "allowance": 0.0047
+   },
+   "out": {
+    "changes": [
+     {
+      "where": "sections[1].blocks[1]",
+      "value": {
+       "type": "experiment",
+       "title": "Levitsky et al. 2014: calibrating FoxA2 motif scores against measured affinities",
+       "source": "levitsky2014",
+       "question": "Where should a PWM score cutoff sit between sites that can bind and sequences that cannot?",
+       "design": "The authors took the FoxA2 motif, predicted sites across the genome with models of increasing complexity (a plain mononucleotide PWM, a dinucleotide model, and models with dependencies between arbitrary positions), and tested 64 predicted FoxA2 sites plus control sequences by EMSA, mixing each labeled oligonucleotide with the FoxA2 protein and measuring relative affinity against a known high-affinity site.",
+       "result": "Measured affinities formed a continuum rather than two classes: non-sites sat below 0.25 relative affinity and strong sites above 0.75, with many sequences in between, so any threshold trades off missed sites against admitted non-sites. Dinucleotide and dependency models recovered sites that the optimized plain PWM missed, and combining models improved ChIP-seq peak recovery.",
+       "logic": "A threshold chosen by convention has no meaning if real affinities do not cluster, and the EMSA continuum shows they do not. Physical calibration of scores against measured binding, reused across datasets and species, replaces convention with measurement — while leaving open how well in vitro affinity predicts in vivo occupancy, where chromatin and partners dominate."
+      }
+     },
+     {
+      "where": "reviewItems[3].choices[1]",
+      "value": "Accessibility, not binding, is scored, so open chromatin can drive it"
+     }
+    ]
+   }
+  },
+  "format2": {
+   "at": "2026-12-30T06:59:00.606Z",
+   "model": "opencode/glm-5.3",
+   "tokens": 9977,
+   "usage": {
+    "requests": 1,
+    "in": 9339,
+    "out": 638,
+    "usd": 0,
+    "allowance": 0.0046
+   },
+   "out": {
+    "changes": [
+     {
+      "where": "sections[1].blocks[1]",
+      "value": {
+       "type": "experiment",
+       "title": "Levitsky et al. 2014 calibrate motif scores against measured affinities",
+       "source": "levitsky2014",
+       "question": "When a PWM scan ranks genomic sites, how well does the score correspond to actual binding strength, and where should the threshold between site and non-site sit?",
+       "design": "They took the FoxA2 motif models in common use, scanned for predicted sites, and tested 64 of those predicted sequences in an EMSA competition assay: each labeled oligonucleotide mixed with FoxA2 protein, competed by the unlabeled predicted site, yielding a relative affinity against the known high-affinity site.",
+       "result": "The measured affinities formed a continuum rather than two classes: predicted non-sites fell below 0.25 relative affinity, strong sites above 0.75, and everything in between spread continuously. Dinucleotide and arbitrary-position dependency models, and SiteGA, recovered real sites that mononucleotide PWMs missed, and combining models improved recovery of ChIP-seq peaks.",
+       "logic": "It rules out the comfortable assumption that a score threshold cleanly separates binders from non-binders: any cutoff trades missed real sites against admitted weak ones, so thresholds must be calibrated against physical binding measurements rather than set by convention. It also shows the independence assumption of the PWM costs real sites, since part of the affinity lives in interactions between positions. It left open whether in vitro affinities transfer to in vivo occupancy, where chromatin and partners dominate."
+      }
+     }
+    ]
+   }
+  }
+ },
+ "attempts": {
+  "sources": 1,
+  "draft": 1,
+  "review": 1,
+  "revise": 1,
+  "format": 1,
+  "format2": 1
+ },
+ "status": "needs-work",
+ "usage": {
+  "requests": 9,
+  "in": 113219,
+  "out": 38188,
+  "usd": 0,
+  "allowance": 0.0763
+ },
+ "held": "2026-12-30",
+ "problems": [
+  "1 format problems: sections: at least 1 experiment block (the landmark experiment or paper, with its logic)"
+ ]
+}
