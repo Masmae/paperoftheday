@@ -1,0 +1,531 @@
+{
+ "id": "ml-129",
+ "spec": "01b99de48137",
+ "stages": {
+  "sources": {
+   "at": "2026-12-30T09:09:05.150Z",
+   "model": "opencode/glm-5.3-flash",
+   "tokens": null,
+   "usage": {
+    "requests": 4,
+    "in": 13131,
+    "out": 822,
+    "usd": 0,
+    "allowance": 0.0024
+   },
+   "out": {
+    "ids": [
+     "khoshsirat2024",
+     "sun2018",
+     "cao2026"
+    ],
+    "gaps": "Partial pooling of donor effects specifically, and bio-model level-selection heuristics, are only indirectly covered; use textbook chapters and app examples."
+   }
+  },
+  "draft": {
+   "at": "2026-12-30T09:19:24.677Z",
+   "model": "opencode/glm-5.3-flash",
+   "tokens": 63317,
+   "usage": {
+    "requests": 1,
+    "in": 34214,
+    "out": 29103,
+    "usd": 0,
+    "allowance": 0.0197
+   },
+   "out": {
+    "question": "Why does pooling information across related units beat estimating each one alone, and when does sharing strength mislead instead of help?",
+    "hook": "In 1961 James and Stein proved something that still unsettles statistics. If you must estimate three or more unknown means from noisy measurements, some rule beats the ordinary sample mean no matter what the true means are. Not on average over some prior, but on every fixed problem. The rule is simple: take all the estimates and pull them slightly toward a common value. The pull is tiny when the data are strong and strong when the data hover near zero. Every RNA-seq pipeline that reports shrunk effect sizes, every dispersion estimate borrowed across thousands of genes, and every basket trial that pools toxicity across subgroups runs on this idea. The question this lesson answers: what exactly lets many weak estimates share strength, and when does sharing destroy the truth?",
+    "sections": [
+     {
+      "heading": "Estimating many means at once beats estimating one",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Start from the cleanest version of the problem. You observe $c$ independent measurements $X_j\\sim N(\\theta_j,\\sigma^2)$ with known noise $\\sigma^2$, and you must report all $c$ true means, scored by total squared error. For a single mean, the sample mean is the maximum likelihood estimator and nothing can beat it uniformly. James and Stein showed that this guarantee collapses at three dimensions: once you estimate $c\\ge3$ means under one shared loss, the vector of sample means is **inadmissible**. An estimator is admissible when no rival has risk at most as large for every possible truth and strictly smaller for at least one. Note that admissibility is a statement about the whole vector of estimates, judged against every fixed $\\theta$.\n\nThe estimator that dominates the sample mean is\n\n$$\\hat{\\theta}_{JS}=\\left(1-\\frac{(c-2)\\sigma^2}{\\|\\hat{\\theta}\\|^2}\\right)\\hat{\\theta}$$\n\nwhere $\\hat{\\theta}$ is the vector of sample means. Every coordinate is multiplied by one shared factor below one, so the whole vector moves toward zero, or toward any chosen point $\\mathbf{v}$. The factor depends on the data. When the estimates are collectively large, $\\|\\hat{\\theta}\\|^2$ dominates and the factor sits near one, so strong signals barely move. When the estimates hover at the noise level, the factor is small and the vector is pulled hard toward the target. The correction lands exactly where per-unit estimation is most unreliable.\n\nWhy does a biased estimator beat an unbiased one? Total squared error splits into squared bias plus variance. Shrinkage adds a small bounded bias and removes variance, and Stein's theorem says the trade wins in total risk for every $\\theta$ once $c\\ge3$. The gain concentrates in the coordinates that were dominated by noise and would have been wrong anyway."
+       },
+       {
+        "type": "check",
+        "kind": "concept",
+        "prompt": "The James–Stein estimator is biased toward zero, yet it beats the sample mean for every $\\theta$ when $c\\ge3$. What closes the gap?",
+        "choices": [
+         "The bias it adds is smaller than the variance it removes, so total squared error falls for every $\\theta$",
+         "The true means are in fact near zero in most applications, so the bias costs little",
+         "Errors cancel across coordinates because all estimates feed one shared loss",
+         "Shrinking toward zero uses the information in the other coordinates' data directly"
+        ],
+        "answer": 0,
+        "feedbackByChoice": [
+         "Correct: the risk is squared bias plus variance, and for $c\\ge3$ the variance reduction always outweighs the added bias in total.",
+         "No: the dominance holds for every fixed $\\theta$, including ones far from zero; no assumption about where the truth lies is involved.",
+         "No: risks add across coordinates, they do not cancel; the shared loss is what makes the vector-level comparison the right one, but cancellation is not the mechanism.",
+         "No: the data of other coordinates enter only through the scalar factor built from $\\|\\hat{\\theta}\\|^2$; no coordinate's data are borrowed as measurements."
+        ],
+        "misconception": "A biased estimator must lose somewhere, so unbiasedness is a prerequisite for optimality."
+       },
+       {
+        "type": "text",
+        "text": "Khoshsirat et al. (2024) showed that this applies inside deep networks. A batch-normalization layer estimates a running mean and variance for each channel with the usual sample estimators, and all channels feed one loss. That is precisely Stein's setup, and vision networks always have far more than three channels. Their JSNorm applies the formula above to the vectors of per-channel means and variances. On ImageNet, top-1 accuracy rose by up to 1.3% for ResNet-18 and 1.5% for GENet-light, and the gains were largest at small batch sizes, where each statistic is estimated from few samples and shrinkage has the most to fix; the method stayed robust from batch size 32 to 1024. Ridge and LASSO shrinkage of the same statistics also helped, but less than James–Stein. The same shrinkage pays anywhere many noisy statistics share one loss, including statistics pipelines in genomics."
+       }
+      ]
+     },
+     {
+      "heading": "Shrinkage is a posterior mean under a shared prior",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "The James–Stein factor is not arbitrary; it is a posterior mean in disguise. Give each mean a Gaussian prior $\\theta_j\\sim N(0,\\tau^2)$ and keep the likelihood $X_j\\mid\\theta_j\\sim N(\\theta_j,s_j^2)$. Conjugacy makes the posterior Gaussian, and its mean is\n\n$$\\mathbb{E}[\\theta_j\\mid X_j]=\\frac{\\tau^2}{\\tau^2+s_j^2}\\,X_j$$\n\nwhich is a precision-weighted average of the data and the prior mean. A unit with small noise $s_j$ keeps its own measurement; a unit with large noise is pulled toward the prior. Shrinkage is Bayesian conditioning with a prior centered where the other units live.\n\nNobody knows $\\tau^2$, so the hierarchical move treats it as a parameter with its own prior: unit-specific $\\theta_j$ are drawn from a shared distribution $g$, and the parameters of $g$ get a prior at the level above. Two levels. The upper level is where borrowing happens: every unit's data inform $g$, and $g$ then informs each unit, so information flows sideways through a population. The assumption that licenses this is **exchangeability**: the units are modeled as draws from one distribution, with no ordering or labeling that carries information. De Finetti's theorem says any exchangeable joint distribution can be written as a mixture of independent identical distributions, so the hierarchical form is not an extra restriction; it is the general form of treating units alike.\n\nThe shape of $g$ decides what shrinkage does. A Gaussian $g$ scales every estimate by the same factor. A spiky $g$, a point mass at zero plus wide Gaussian components, behaves like thresholding: small estimates go essentially to zero while large ones survive almost untouched. And exchangeability can fail in a way that matters biologically: when the units belong to several populations with different effect scales, one $g$ smears them together. The remedy is stratification or a mixture over $g$, which is where the remaining sections go."
+       }
+      ]
+     },
+     {
+      "heading": "Empirical Bayes learns the prior, and correlation corrupts it",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Empirical Bayes removes the need to guess $g$ by estimating it from the data. In the normal means problem, $X_j=\\theta_j+s_jZ_j$ with $\\theta_j\\sim g$, the marginal density of each $X_j$ is $g$ convolved with the noise, so $g$ can be fitted by maximum likelihood over all units, a deconvolution problem. The recipe has two steps: fit $\\hat g$ from all $c$ observations, then compute each posterior $p(\\theta_j\\mid X_j,s_j,\\hat g)$. With thousands of units, $\\hat g$ is accurate and the amount of shrinkage is learned rather than assumed. Stephens's adaptive shrinkage takes $g$ to be a mixture of zero-mean Gaussians on a grid; its posterior means are the shrinkage estimates, and the posterior probability that $\\theta_j=0$ gives the local false discovery rate. Efron and Hastie observed that the large parallel datasets of modern science are what make empirical Bayes practical."
+       },
+       {
+        "type": "check",
+        "kind": "predict",
+        "prompt": "You have 10,000 z-scores for truly null effects. Genes share latent factors, so the z-scores are correlated; their histogram is wider than $N(0,1)$ in the shoulders but has thin tails. An empirical Bayes method that assumes independence fits $g$ to this histogram. What will it conclude?",
+        "choices": [
+         "$g$ is more dispersed than it really is, so the method over-calls signal and per-dataset false discovery proportions run above nominal",
+         "$g$ is less dispersed than it really is, so the method shrinks too hard and loses power",
+         "$g$ is fitted correctly, because each z-score is marginally standard normal",
+         "The method inflates the per-gene standard errors to compensate for the wide histogram"
+        ],
+        "answer": 0,
+        "feedbackByChoice": [
+         "Correct: the empirical distribution is what gets fit, and shoulder inflation reads as extra dispersion, hence extra signal.",
+         "No: that is the pseudo-deflation direction, where the histogram is narrower; this histogram is wider in the shoulders.",
+         "No: marginal calibration of each z-score does not make the empirical distribution of correlated samples match the marginal at large scale.",
+         "No: nothing in the independence-based fit touches the given $s_j$; the distortion enters through the fitted $g$."
+        ],
+        "misconception": "If every statistic is marginally $N(0,1)$, the empirical distribution must look like $N(0,1)$, so empirical Bayes is safe under any correlation."
+       },
+       {
+        "type": "text",
+        "text": "The failure has a precise mechanism. The empirical distribution of correlated variables can differ from their marginal distribution even in large samples. Schwartzman's result, which Sun and Stephens (2018) build on, writes the limiting histogram of many correlated standard normals as\n\n$$f(z)\\approx\\varphi(z)+\\sum_{l\\ge1}W_l\\,\\frac{\\varphi^{(l)}(z)}{\\sqrt{l!}},\\qquad \\mathrm{var}(W_l)=\\overline{\\rho^l}$$\n\nthat is, the standard normal density plus Gaussian derivatives, with each coefficient's variance equal to the average $l$-th power of the pairwise correlations over all pairs. Two consequences follow. First, only **pervasive** correlation distorts the histogram. If a few pairs share correlation one while the rest are independent, the average over all $p^2$ pairs stays near zero and the histogram still looks like $N(0,1)$; the dangerous case is low-rank structure, where all units share a few random factors and every pair carries some correlation. Second, the low-order derivatives shape the shoulders of the density, so pseudo-inflation shows up at moderate $|z|$ while the extreme tails stay thin. Sun and Stephens quantified this: 10,000 iid $N(0,1.6^2)$ samples would produce 43 p-values below the Bonferroni threshold $0.05/10^4$, but their pseudo-inflated correlated nulls produced none, so a Gaussian empirical null with inflated variance is the wrong shape."
+       },
+       {
+        "type": "diagram",
+        "template": "flow",
+        "data": {
+         "steps": [
+          {
+           "label": "Per-unit estimates",
+           "detail": "Compute $X_j$ and $s_j$ for each unit: gene, donor, subtrial, or channel."
+          },
+          {
+           "label": "Fit shared prior $g$",
+           "detail": "Maximum likelihood over all units; the shrinkage scale is learned from the population."
+          },
+          {
+           "label": "Fit noise distribution $f$",
+           "detail": "If correlation is suspected, absorb it into a Gaussian-derivative basis instead of pretending the noise is independent."
+          },
+          {
+           "label": "Posterior per unit",
+           "detail": "Condition each $\\theta_j$ on $X_j$, $\\hat g$, and $\\hat f$; correlation effects are absorbed, so posteriors factorize."
+          },
+          {
+           "label": "Shrunk estimates, lfdr",
+           "detail": "Posterior means give the shrunk estimates; the posterior null probability gives the local FDR."
+          }
+         ]
+        },
+        "caption": "The empirical Bayes two-step, extended to correlated noise: the population of effects and the population of noise are both estimated from the margins, then each unit is conditioned on both.",
+        "alt": "A five-step flow: compute per-unit estimates, fit the shared prior, fit the noise distribution, compute each unit's posterior, and read off shrunk estimates with local false discovery rates."
+       },
+       {
+        "type": "experiment",
+        "title": "Correlated nulls from real RNA-seq break standard empirical Bayes (Sun and Stephens, 2018)",
+        "source": "sun2018",
+        "question": "Does pervasive correlation in the noise distort the empirical Bayes estimate of $g$, and does modeling the correlated noise distribution restore calibrated inference?",
+        "design": "From GTEx liver RNA-seq (the 10,000 most expressed genes across 119 tissues) they drew two random groups of five samples and ran edgeR, voom and limma to compute one z-score per gene. Because the groups were random, the z-scores are true nulls, marginally $N(0,1)$, but correlated across genes. These served as the noise $Z$; effects $\\theta$ were drawn from $g=0.6\\delta_0+0.3N(0,1)+0.1N(0,3^2)$; observations were $X_j=\\theta_j+s_jZ_j$ with per-gene $s_j$ from the same pipeline, scaled to average variance one. Across 1,000 simulations per prior, with null proportion 0.5, 0.9 or 0.99, each method built a discovery set at nominal FDR 0.1.",
+        "result": "All independence-assuming methods tested (EbayesThresh, REBayes, ashr, deconvolveR) misestimated $g$: too dispersed under pseudo-inflation, too narrow under pseudo-deflation, with the estimated null proportion worst hit. Their per-dataset false discovery proportions swung far from 0.1 even when the average was controlled. Their own method cashr, which fits the noise distribution $f$ in the Gaussian-derivative basis jointly with $g$, estimated $g$ consistently, gave the lowest root mean squared error of FDP around the nominal level in every scenario, and retained power.",
+        "logic": "The effects $\\theta$ were fixed across replicates while the noise distortion varied, so any discrepancy tracks the noise model rather than the signal. This rules out the view that average FDR control suffices for scientific use: calibration must hold per dataset. cashr works by de Finetti's route: treating the exchangeable noise as conditionally iid from $f$ absorbs the correlation into one estimated distribution, after which the posteriors for each $\\theta_j$ factorize as in the independent case. What remains open is uncertainty in the noise coefficients, which the empirical Bayes point fit ignores."
+       },
+       {
+        "type": "text",
+        "text": "The cashr recipe generalizes the two-step: model what is shared at two levels, the population of effects $g$ and the population of noise $f$, estimate both from the margins, then condition each unit on both. The fitting problem stays convex in each block of parameters, and 10,000 units take seconds on a desktop. Correlation and true signal can usually be separated, because signal lives in the tails while correlation-induced distortion lives in the shoulders."
+       }
+      ]
+     },
+     {
+      "heading": "Deciding what is shared and what is free",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Every hierarchical model makes a design decision: which parameters share a prior and which stand alone. Full pooling masks heterogeneity; no pooling wastes data. The hardest cases sit between: some units resemble each other, others do not, and you do not know which in advance.\n\nCao, Zheng and Mozgunov (2026) built this uncertainty into the prior itself. Their basket dose-finding trial runs four subtrials over five doses, modeling toxicity with a monotone logistic curve and efficacy with a quadratic curve in log-dose, which can express plateaus and unimodal responses. Each subtrial's curve parameters come from a three-component mixture: a fully exchangeable component that borrows the whole curve across subtrials, a partially exchangeable component that borrows the dose-shape parameters while leaving each subtrial's baseline level on its own fixed prior, and a non-exchangeable component with no borrowing at all. All three components start with equal weight, and the posterior shifts mass toward whichever component fits the accumulating data. This is an exchangeability assumption that can switch itself off."
+       },
+       {
+        "type": "check",
+        "kind": "concept",
+        "prompt": "In the mixed scenarios where subtrials had true optimal doses at opposite ends of the dose range, borrowing produced negative gains. What is the mechanism?",
+        "choices": [
+         "The exchangeable component pulls the subtrials' curves toward a common middle, biasing estimates toward doses optimal for neither",
+         "The half-normal prior on between-subtrial heterogeneity was too wide, letting curves drift together",
+         "The utility function weighted toxicity and efficacy unequally, favoring compromise doses",
+         "Monte Carlo error in the posterior sampling swamped the small differences between designs"
+        ],
+        "answer": 0,
+        "feedbackByChoice": [
+         "Correct: over-borrowing toward intermediate values is exactly what the authors identified in the widely separated OBD scenarios.",
+         "No: a wider heterogeneity prior reduces borrowing; the problem is the direction of the shared component's pull, not its width.",
+         "No: the utility weights were set equal; the failure sits in the prior, not the decision rule.",
+         "No: the study ran 5,000 simulations per scenario to keep the error in estimated selection proportions below 0.7%."
+        ],
+        "misconception": "Mixture priors over borrowing always protect against inappropriate pooling."
+       },
+       {
+        "type": "text",
+        "text": "Across 70 scenarios covering all non-redundant placements of the four true optimal doses, the mixture prior raised the geometric mean of correct selection from 0.308 to 0.378, won in 67 of 70 scenarios, cut early stopping from 0.057 to 0.039, and cut overly toxic final recommendations from 0.115 to 0.036 in the scenarios where that risk exists. But the mixed low-and-high scenarios showed negative or near-zero gains, consistent with over-borrowing toward intermediate doses. Borrowing is strongest and safest when units truly resemble each other, and its cost concentrates when they do not.\n\nMap this onto transcriptomic models. Donor effects: give each donor an offset drawn from a shared $N(0,\\sigma^2_{\\text{donor}})$, so donors are pooled in their variance but keep their own values. Dispersion: let each gene's dispersion shrink toward a genome-wide mean–dispersion trend, since low-count genes carry almost no information about their own dispersion. Perturbations: guide effects share a prior whose scale is learned from all guides. The working rule: share what plausibly comes from one process, such as a dispersion trend or a donor population, and keep free what identifies the unit, such as a donor's composition or a cell type's effect sign. Where the choice is unclear in advance, a mixture prior or a hierarchical scale lets the data make the call, at the price of occasional over-borrowing when the truth is spread wide."
+       }
+      ]
+     }
+    ],
+    "models": {
+     "process": "Shrinkage and hierarchical pooling apply wherever one model estimates many related quantities from few observations each: per-gene dispersions and log-fold changes in bulk and single-cell RNA-seq, per-donor baselines, per-guide perturbation effects, per-subtrial dose-response curves, even per-channel statistics in a normalization layer. The data structure that makes it matter is many units, small samples per unit, and one shared loss or decision. The path from method to biology is always the same: define the units, decide what they plausibly share, fit the shared structure from all units, and condition each unit on it.",
+     "biases": [
+      {
+       "name": "Exchangeability",
+       "why": "The model treats units as draws from one prior. When units belong to several regimes with different effect scales, such as subtrials with different optimal doses, one prior smears them together; the failure appeared as over-borrowing toward intermediate doses in the widely separated scenarios."
+      },
+      {
+       "name": "Independent or exchangeable noise",
+       "why": "Empirical Bayes reads the prior from the empirical distribution, which is faithful only under independence or when correlation is modeled. Pervasive low-rank correlation from latent donor and batch factors creates pseudo-inflation that reads as signal."
+      },
+      {
+       "name": "Known per-unit noise",
+       "why": "The normal means setup takes each $s_j$ as given. Miscalibrated per-gene variances pass directly into the shrinkage weight, so genes with overstated noise get over-shrunk and genes with understated noise keep spurious signal."
+      },
+      {
+       "name": "Squared error and Gaussian shapes",
+       "why": "The James–Stein dominance holds for squared error with known common variance and independent Gaussian observations; under other losses, heavy tails, or $c\\le2$, the ranking of estimators changes. The Schwartzman representation further assumes bivariate normality of pairs."
+      }
+     ],
+     "tools": [
+      {
+       "name": "ashr (Stephens 2017)",
+       "how": "Fits the effect prior as a mixture of zero-mean Gaussians on a grid and returns shrunk posterior means, local FDR and local false sign rates for effects such as RNA-seq log-fold changes.",
+       "breaks": "Under pervasive correlation it reads pseudo-inflation as signal, so per-dataset false discovery proportions exceed nominal; Sun and Stephens document this on realistic correlated nulls."
+      },
+      {
+       "name": "cashr (Sun and Stephens 2018)",
+       "how": "Adds a correlated noise distribution fitted in the Gaussian-derivative basis, jointly with the prior $g$, under exchangeability of the noise; posteriors then factorize per unit.",
+       "breaks": "Assumes bivariate normality of pairs and fixed known $s_j$, ignores uncertainty in the noise coefficients, and can misfit when the exchangeable-noise approximation strains."
+      },
+      {
+       "name": "DF-EXNEX (Cao et al. 2026)",
+       "how": "Basket dose-finding with mixture priors that let each subtrial choose full, partial or no borrowing for its toxicity and efficacy curve parameters.",
+       "breaks": "Over-borrows when true optimal doses sit far apart, producing negative or near-zero gains in mixed scenarios."
+      },
+      {
+       "name": "JSNorm (Khoshsirat et al. 2024)",
+       "how": "Applies James–Stein shrinkage to the vectors of per-channel mean and variance estimates inside batch and layer normalization layers.",
+       "breaks": "Assumes roughly Gaussian feature statistics; validated on vision tasks, so its behavior on transcriptomic or single-cell layers is untested."
+      }
+     ],
+     "design": "Before building, inspect the empirical distribution of your near-null statistics, generated by permuting labels within donors or batches so realistic correlation survives. If the histogram matches $N(0,1)$, independence-based shrinkage is safe; if it shows shoulder inflation, skew, or thin tails, model the noise distribution or stratify the units. Decide pooling per parameter, not per model: share population-level quantities such as dispersion–mean trends, donor variance and curve shapes, and keep unit-identifying quantities free such as donor offsets and cell-type effect signs. Where the choice is unclear, use a mixture prior or a hierarchical scale so the data decide. Judge success by per-dataset calibration, meaning FDP or lfdr near nominal across replicates rather than on average, plus MSE on held-out effects and retained power.",
+     "sectionRefs": ""
+    },
+    "ideas": [
+     {
+      "title": "Donor-aware empirical Bayes for perturbation screens",
+      "idea": "Extend the correlated-noise empirical Bayes model so that donor- and batch-induced correlations in guide-level effect estimates are absorbed by a Gaussian-derivative noise distribution fitted per screen, then compute shrunk posteriors per guide.",
+      "test": "On a public Perturb-seq dataset, build realistic null z-scores by permuting cells within donors so the correlation structure survives; compare per-dataset FDP calibration and power against independence-based ashr and Benjamini–Hochberg at nominal FDR 0.1.",
+      "risk": "Correlation may vary across guides, for example with expression level, which violates the exchangeable-noise assumption the method needs."
+     },
+     {
+      "title": "EXNEX pooling across cell lines for drug response",
+      "idea": "Model concentration-response curves per cell line with mixture priors that borrow curve shape while leaving baseline potency free, and test whether partial pooling improves estimated optimal concentrations.",
+      "test": "Fit on a pharmacogenomic panel with wide IC50 spread; compare selection accuracy for the truly most-responsive concentration and prediction MSE on held-out cell lines against full pooling and no pooling baselines.",
+      "risk": "With few doses per cell line the mixture weights may fail to separate, collapsing behavior toward full pooling."
+     },
+     {
+      "title": "James–Stein layer statistics for batch-aware single-cell models",
+      "idea": "Replace per-donor or per-batch mean and variance estimates inside a normalization layer with James–Stein-shrunk versions pulled toward a shared vector, following JSNorm.",
+      "test": "Benchmark integration quality, trading off batch mixing against marker-gene conservation, on a multi-donor scRNA-seq dataset against standard layer normalization, verifying that shrunk statistics preserve cell-type signals.",
+      "risk": "If batch statistics are estimated from millions of cells their noise is already small, so the gain should appear only in small-donor or rare-cell-type strata; elsewhere it may vanish."
+     }
+    ],
+    "glossary": [
+     {
+      "term": "admissibility",
+      "definition": "An estimator is admissible if no rival has risk at most as large for every possible true parameter and strictly smaller for at least one; an inadmissible estimator is dominated."
+     },
+     {
+      "term": "shrinkage estimator",
+      "definition": "An estimator that deliberately pulls naive estimates toward a target value, trading a small bias for a larger variance reduction."
+     },
+     {
+      "term": "James–Stein estimator",
+      "definition": "For three or more Gaussian means under squared error, the sample-mean vector multiplied by $1-(c-2)\\sigma^2/\\|\\hat{\\theta}\\|^2$, which has lower total risk than the sample mean for every $\\theta$."
+     },
+     {
+      "term": "empirical Bayes",
+      "definition": "Estimating the prior distribution $g$ from the data itself, then computing each unit's posterior under the estimated prior."
+     },
+     {
+      "term": "exchangeability",
+      "definition": "The assumption that the units' joint distribution is unchanged by permuting them, which licenses modeling them as draws from one shared prior."
+     },
+     {
+      "term": "conjugate prior",
+      "definition": "A prior that, combined with an exponential-family likelihood, yields a posterior in the same family, so the posterior mean is a precision-weighted average of data and prior mean."
+     },
+     {
+      "term": "hierarchical model",
+      "definition": "A model with parameters at two levels: unit-specific parameters drawn from a shared population distribution whose own parameters receive a prior or are estimated."
+     },
+     {
+      "term": "pseudo-inflation",
+      "definition": "Correlation-induced widening of the empirical distribution of null statistics, concentrated in the shoulders with thin tails, which mimics extra signal; pseudo-deflation is the narrower counterpart."
+     },
+     {
+      "term": "partial pooling",
+      "definition": "Estimating each unit's parameter as a precision-weighted compromise between the unit's own data and a shared population value."
+     },
+     {
+      "term": "local FDR",
+      "definition": "The posterior probability that a given effect is exactly null; averaged over a discovery set it estimates the FDR, and its sign-aware cousin is the local false sign rate."
+     }
+    ],
+    "sources": [
+     {
+      "id": "khoshsirat2024",
+      "locator": "James–Stein estimator and admissibility; JSNorm applied to normalization statistics; ImageNet, batch-size and Ridge/LASSO comparisons",
+      "role": "frontier"
+     },
+     {
+      "id": "sun2018",
+      "locator": "Empirical Bayes normal means problem; Schwartzman representation of correlated nulls; GTEx-based simulation and cashr results",
+      "role": "frontier"
+     },
+     {
+      "id": "cao2026",
+      "locator": "EXNEX mixture priors for robust borrowing; 70-scenario dose-finding simulation with gains and over-borrowing failures",
+      "role": "frontier"
+     }
+    ],
+    "recap": [
+     "For $c\\ge3$ Gaussian means under squared error, the James–Stein estimator has lower total risk than the sample mean for every possible truth, and its factor $1-(c-2)\\sigma^2/\\|\\hat{\\theta}\\|^2$ automatically spares strong signals.",
+     "Shrinkage is the posterior mean of a hierarchical model: a shared prior $g$ plus per-unit likelihoods, with exchangeability the assumption that licenses $g$.",
+     "Empirical Bayes estimates $g$ from the empirical distribution of all units, so pervasive correlation distorts it: shoulder inflation reads as signal, deflation hides it, and the fix is to model the noise distribution as well.",
+     "Whether a parameter pools is a per-parameter design choice; mixture priors let the data choose, but over-borrowing toward intermediate values appears when units genuinely differ.",
+     "Calibration must be checked per dataset, not on average, because average FDR control can coexist with wildly variable per-dataset error."
+    ],
+    "quiz": [
+     {
+      "kind": "recall",
+      "prompt": "An estimator is declared inadmissible. What does that commit you to believing?",
+      "choices": [
+       "Its bias is nonzero on at least one problem, so it should be avoided",
+       "Some other estimator has risk at most as large for every true parameter and strictly smaller for at least one",
+       "Its risk varies with the true parameter, so it cannot be uniformly recommended",
+       "It performs worse than a shrinkage alternative under cross-validation"
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "Bias alone is not the criterion; many biased estimators are admissible, and the James–Stein estimator itself is biased.",
+       "Correct: inadmissibility means a dominating estimator exists, which is what Stein's theorem establishes for the sample mean vector at $c\\ge3$.",
+       "Almost all estimators have $\\theta$-dependent risk; that is why risk is a function of the truth, and it does not by itself imply domination.",
+       "Cross-validation performance is not the definition; admissibility concerns expected loss against the true parameter under a stated loss."
+      ],
+      "explanation": "Admissibility is a dominance relation between estimators over the whole parameter space under a fixed loss."
+     },
+     {
+      "kind": "apply",
+      "prompt": "Two genes have the same estimate $\\hat{\\theta}=0.3$. Gene A has standard error 1.0 and gene B has 0.1. Under an empirical Bayes prior concentrated near zero, which posterior mean lies closer to zero, and why?",
+      "choices": [
+       "Gene A, because with large noise the likelihood is flat and the prior dominates the posterior",
+       "Gene B, because strong data should be shrunk hardest to avoid overfitting",
+       "Both equally, because shrinkage depends only on the size of the estimate",
+       "Neither, because empirical Bayes shrinks only when the prior is estimated from very many units"
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct: the posterior mean is a precision-weighted average, and gene A's likelihood carries little information, so the shared prior pulls it toward zero.",
+       "Reversed: strong data dominate the prior, so gene B's posterior stays near its observation.",
+       "No: precision weighting depends on $s_j$ as well as on the estimate, which is the whole point of adaptive shrinkage.",
+       "No: once any prior is fitted, every unit gets shrunk according to its own precision; the number of units affects how well the prior is estimated, not whether shrinkage applies."
+      ],
+      "explanation": "The shrinkage weight $\\tau^2/(\\tau^2+s_j^2)$ grows with the unit's own noise."
+     },
+     {
+      "kind": "transfer",
+      "prompt": "A single-cell CRISPR screen processes cells across many donors; latent donor-quality factors correlate guide-level z-scores throughout the genome. A team fits an independence-assuming empirical Bayes model to call significant guides. What is the most likely failure?",
+      "choices": [
+       "Pseudo-inflation is read as signal, so called guides include many nulls and per-dataset FDP exceeds the nominal level",
+       "True effects are over-shrunk toward zero, losing most real hits",
+       "The signs of reported effects flip because the noise model is misspecified",
+       "The fit fails to converge because correlated data invalidate the likelihood"
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct: pervasive low-rank correlation widens the shoulders of the null histogram, the fitted prior becomes too dispersed, and discoveries turn anti-conservative per dataset.",
+       "No: over-shrinkage with lost power corresponds to pseudo-deflation, where the histogram is too narrow, the opposite distortion.",
+       "No: correlation distortion acts on the scale and shape of the fitted prior, not on the sign of individual estimates.",
+       "No: the likelihood remains valid marginally and the fit converges; it converges to the wrong prior."
+      ],
+      "explanation": "Donor-level latent factors are exactly the low-rank pervasive correlation that corrupts empirical Bayes fits under independence."
+     },
+     {
+      "kind": "transfer",
+      "prompt": "Among 20,000 null z-scores, 100 disjoint pairs are perfectly correlated ($\\rho=1$ within each pair) and all other pairs are independent. Does the histogram deviate visibly from $N(0,1)$?",
+      "choices": [
+       "Yes, strongly, because perfect correlations are the most extreme kind",
+       "No; the coefficient variances are averages of $\\rho^l$ over all roughly $4\\times10^8$ pairs, and 200 correlated pairs leave that average near zero",
+       "Yes, but only in the extreme tails of the histogram",
+       "It depends on whether the z-scores are marginally standard normal"
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "No: the extremity of individual correlations does not matter; the variance of each distortion coefficient is the average of $\\rho^l$ over all pairs.",
+       "Correct: only pervasive correlation, such as low-rank shared factors, makes that average non-negligible.",
+       "No: the low-order Gaussian derivatives act on the shoulders, and in any case the magnitude here is negligible.",
+       "No: marginal standard normality is assumed throughout; the question concerns the empirical distribution, which follows from the average correlation."
+      ],
+      "explanation": "Per Schwartzman's representation, distortion is governed by $\\mathrm{var}(W_l)=\\overline{\\rho^l}$, the average powered correlation over all pairs, which sparse perfect pairs leave near zero."
+     }
+    ],
+    "reviewItems": [
+     {
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "Write the James–Stein estimator that shrinks toward zero, and state the condition on $c$ under which it dominates the sample mean vector.",
+      "choices": [
+       "$\\hat{\\theta}_{JS}=\\hat{\\theta}\\left(1-\\frac{(c-2)\\sigma^2}{\\|\\hat{\\theta}\\|^2}\\right)$, dominant for $c\\ge3$ under squared error with known $\\sigma^2$",
+       "$\\hat{\\theta}_{JS}=\\hat{\\theta}\\left(1-\\frac{\\sigma^2}{\\|\\hat{\\theta}\\|^2}\\right)$, dominant for $c\\ge2$",
+       "$\\hat{\\theta}_{JS}=\\hat{\\theta}-\\frac{(c-2)\\sigma^2}{\\|\\hat{\\theta}\\|}$, dominant for any $c$",
+       "$\\hat{\\theta}_{JS}=\\hat{\\theta}\\left(1-\\frac{(c-2)\\sigma^2}{\\|\\hat{\\theta}\\|^2}\\right)$, dominant for all $c$"
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct: the factor includes $c-2$, and dominance holds from three dimensions upward under squared error with known common variance.",
+       "The factor is missing the $(c-2)$ term and the dimension threshold is wrong; for $c\\le2$ the sample mean is admissible.",
+       "This subtracts a fixed-length shift rather than scaling the vector proportionally, which is not the James–Stein form.",
+       "The formula is right but the scope is wrong: Stein showed the sample mean is admissible for $c\\le2$."
+      ],
+      "explanation": "The estimator scales the whole vector by a data-dependent factor below one toward the shrinkage target, and the dominance theorem requires $c\\ge3$."
+     },
+     {
+      "kind": "recall",
+      "difficulty": 2,
+      "prompt": "In the empirical Bayes normal-means two-step, what is estimated first, from what, and what is computed second?",
+      "answer": "First the prior $g$ is estimated, by maximum likelihood deconvolution, from the full set of observations $X_j$ together with their standard errors $s_j$. Second, each unit's posterior $p(\\theta_j\\mid X_j,s_j,\\hat g)$ is computed; its mean is the shrunk estimate, and the posterior probability of exact nullity gives the local FDR."
+     },
+     {
+      "kind": "diagnose",
+      "difficulty": 2,
+      "prompt": "A collaborator's empirical Bayes differential-expression analysis shows a z-score histogram that is wide in the shoulders with unusually thin tails. Name the phenomenon and predict what happens to per-dataset FDP and apparent power if they proceed with an independence-assuming method.",
+      "answer": "This is pseudo-inflation from pervasive correlation. The fitted prior will be too dispersed, so correlation-induced spread is read as signal: more calls are made with an apparent gain in power, but per-dataset FDP tends to run above the nominal level. The remedy is to model the noise distribution, as cashr does, or to remove the shared factors."
+     },
+     {
+      "kind": "critique",
+      "difficulty": 3,
+      "prompt": "A colleague claims: 'Stein's paradox shows the sample mean is always the wrong estimator.' Give two reasons the claim is too strong.",
+      "answer": "First, the dominance is conditional: it needs squared-error loss, known common variance, independent observations, and $c\\ge3$; for one or two means the sample mean is admissible. Second, dominance concerns total risk over the whole vector under every fixed truth, so it does not say the shrunk estimate is better for every coordinate on a given dataset, and other losses change the comparison."
+     },
+     {
+      "kind": "transfer",
+      "difficulty": 3,
+      "prompt": "You model expression $y_{ij}$ for gene $i$ in donor $j$, with cell-type proportions varying by donor. List which parameters you would pool and which you would keep free, with a reason for each.",
+      "answer": "Pool population-level quantities: the dispersion–mean trend (low-count genes cannot estimate their own dispersion), the donor population variance $\\sigma^2_{\\text{donor}}$, and any shared shape parameters of covariate effects. Keep free what identifies the unit: each donor's offset and composition, and each cell type's effect signs, because pooling those erases real biological heterogeneity. For quantities whose status is uncertain, use a hierarchical scale or mixture prior so the data decide, watching for over-borrowing."
+     },
+     {
+      "kind": "apply",
+      "difficulty": 2,
+      "prompt": "Which correlation structure among 10,000 null z-scores most distorts their histogram away from $N(0,1)$?",
+      "choices": [
+       "A few hundred disjoint pairs with $\\rho=1$, the rest independent",
+       "A low-rank factor structure giving every pair $\\rho\\approx0.3$",
+       "$\\rho=0.9$ within 100 disjoint clusters of 10, the rest independent",
+       "All pairs with $\\rho=0.001$"
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "Sparse perfect pairs contribute about 200 correlated ordered pairs out of roughly $10^8$, so $\\mathrm{var}(W_l)$ stays near zero and the histogram is undistorted.",
+       "Correct: $\\mathrm{var}(W_1)\\approx0.3$ and the higher moments decay geometrically, so pervasive moderate correlation produces the largest visible distortion.",
+       "Strong but sparse: about 9,000 correlated ordered pairs out of $10^8$ gives $\\mathrm{var}(W_1)$ around $10^{-4}$, far too small to see.",
+       "Pervasive but tiny: $\\mathrm{var}(W_1)\\approx0.001$ distorts the histogram far less than an average correlation of 0.3."
+      ],
+      "explanation": "Distortion is governed by the average of $\\rho^l$ over all pairs, so coverage of the correlation matters more than the strength of individual correlations."
+     }
+    ]
+   }
+  },
+  "review": {
+   "at": "2026-12-30T09:20:38.959Z",
+   "model": "opencode/gpt-6-luna",
+   "tokens": 48062,
+   "usage": {
+    "requests": 1,
+    "in": 39348,
+    "out": 8714,
+    "usd": 0,
+    "allowance": 0.0371
+   },
+   "out": {
+    "verdict": "revise",
+    "summary": "The lesson overstates when James–Stein dominance applies, equates it with fixed Gaussian-prior shrinkage, and overgeneralizes de Finetti and one simulation design.",
+    "comments": [
+     {
+      "where": [
+       "sections[0].blocks[2]",
+       "models.process"
+      ],
+      "comment": "A shared loss and three or more channels do not by themselves put batch-normalization statistics in the James–Stein setup. The theorem requires independent Gaussian observations with known common variance and squared-error loss; channel means may be correlated or have unequal noise, and channel variance estimates are not Gaussian mean observations.",
+      "fix": "Describe JSNorm as applying the James–Stein formula to normalization statistics, but do not claim the classical dominance theorem directly proves those statistics are inadmissible unless its assumptions are established."
+     },
+     {
+      "where": [
+       "sections[1].blocks[0]"
+      ],
+      "comment": "The displayed Gaussian-prior posterior mean is not the James–Stein estimator: with fixed $\\tau^2$, its shrinkage factor is fixed for a given noise level, whereas the James–Stein factor depends on the observed vector and has the specific $(c-2)\\sigma^2/\\|\\hat\\theta\\|^2$ form.",
+      "fix": "Present Gaussian-prior shrinkage as a related Bayesian example, not as the James–Stein factor itself; explain separately what data-dependent prior or other construction yields a James–Stein-type rule."
+     },
+     {
+      "where": [
+       "hook",
+       "sections[0].blocks[0]",
+       "reviewItems[0]"
+      ],
+      "comment": "The displayed, untruncated James–Stein estimator can have a negative factor when $\\|\\hat\\theta\\|^2<(c-2)\\sigma^2$. In that case it overshoots the target rather than moving the estimate toward it, so the claims that it always pulls toward the target and that the factor is a pull strength are false.",
+      "fix": "State that the standard formula can overshoot; if describing an estimator that never overshoots, specify the positive-part James–Stein version, which truncates the factor at zero."
+     },
+     {
+      "where": [
+       "sections[1].blocks[0]"
+      ],
+      "comment": "De Finetti's representation applies to infinitely exchangeable sequences, not to every finite exchangeable joint distribution. Thus exchangeability of a finite collection alone does not make a mixture-of-i.i.d. hierarchical model its general representation.",
+      "fix": "Qualify the claim as applying to infinitely exchangeable sequences, and describe the shared-prior hierarchy as a modeling choice for finite units rather than a consequence of finite exchangeability alone."
+     },
+     {
+      "where": [
+       "sections[2].blocks[4]"
+      ],
+      "comment": "This description conflates two different Sun–Stephens simulations. The same effects were reused across five illustrative datasets with different noise, but that does not describe the separate 1,000-simulation study; there, 1,000 simulations were run for each signal distribution and divided among the three null proportions.",
+      "fix": "Separate the five-dataset illustration from the larger simulation study, and do not say effects were fixed across replicates of the larger study."
+     }
+    ]
+   }
+  }
+ },
+ "attempts": {
+  "sources": 1,
+  "draft": 1,
+  "review": 1,
+  "revise": 1
+ },
+ "status": "new",
+ "usage": {
+  "requests": 6,
+  "in": 86693,
+  "out": 38639,
+  "usd": 0,
+  "allowance": 0.0592
+ }
+}
