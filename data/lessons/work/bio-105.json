@@ -22,18 +22,439 @@
     ],
     "gaps": ""
    }
+  },
+  "draft": {
+   "at": "2026-12-30T10:19:05.983Z",
+   "model": "opencode/glm-5.3",
+   "tokens": 50308,
+   "usage": {
+    "requests": 1,
+    "in": 28727,
+    "out": 21581,
+    "usd": 0,
+    "allowance": 0.0404
+   },
+   "out": {
+    "question": "How can a few thousand sparse DNA fragments from one cell reveal that cell's regulatory program, and what can such data honestly support?",
+    "hook": "A drop of reagent can walk through a cell's entire genome and report, in one five-minute reaction, which stretches of DNA the cell is actually using. The active ingredient is Tn5, a bacterial transposase loaded with synthetic adapters: wherever it can physically reach the DNA, it cuts and pastes in a sequencing handle in one step. It cannot reach DNA wrapped on nucleosomes or occupied by proteins, so what it labels is open chromatin: the promoters and enhancers primed for regulation. Scaled to single cells, the output is startlingly meagre. A cell yields a few thousand short fragments, mostly a single read at any given region, scattered across a genome with millions of candidate regulatory windows. This lesson is about how the field turns that near-empty matrix into cell types, regulators and gene links, and where the inference still breaks.",
+    "sections": [
+     {
+      "heading": "A transposase that only reaches naked DNA",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Tn5 was not built for sequencing. In its bacterial home it is a cut-and-paste transposase: it excises a piece of DNA and inserts it elsewhere, and each insertion duplicates 9 bp of the target at the junction. The enzyme works as a homodimer that must grip two 19-bp end sequences at once, so the reaction needs nothing but the protein and a loaded end oligo. Picelli and colleagues (2014) recount the engineering: three missense mutations (E54K, M56A, L372P) in the 476-residue protein turn a sluggish enzyme into a hyperactive one, and swapping the natural end sequence for a synthetic one lets you choose what gets pasted in. In ATAC-seq what gets pasted in is a sequencing adapter, so fragmentation and labeling happen together. This combined operation is called tagmentation.\n\nWhy does the reaction measure chromatin? A nucleosome wraps about 147 bp of DNA around a core of histone proteins, and a transposase cannot get its hands on that DNA, nor on DNA occupied by other proteins. Adapters therefore land in the stretches between nucleosomes and at sites that proteins have vacated. The library proves this by itself: fragment lengths pile up below 100 bp, then again near 200, 400 and 600 bp, the signature of one, two and three nucleosomes between successive insertions. The shortest fragments concentrate at transcription start sites, while the 200-bp class avoids them and flanks them instead. If Tn5 cut wherever it pleased, none of that periodic structure would appear.\n\nTwo artifacts follow from the mechanism and must enter any model. First, mitochondrial DNA has no chromatin packaging, so it is cut far more often than nuclear DNA and is discarded. Second, the insertion is staggered: repair of the nick leaves a 9-bp duplication, so the apparent cut position is offset on the two strands, and base-pair-resolution analyses shift reads by +4 and −5 bp. More importantly, Tn5 prefers certain sequence contexts. Its cleavage bias tracks GC content, and an identified Tn5-preferred motif can mimic some C2H2 zinc-finger transcription factors in footprinting analyses, so raw cut counts are not an unbiased sample of accessibility.\n\nThe single-cell versions rest on two facts from the same paper. Crowding the reaction with 8% PEG sequesters water, and tagmentation then works on 0.1 pg of DNA, roughly the scale of material in one nucleus. And because purified Tn5 accepts any end oligo, the pasted-in sequence can carry a barcode. Fragment, label and index a single cell's genome, all in one step."
+       },
+       {
+        "type": "diagram",
+        "template": "flow",
+        "data": {
+         "steps": [
+          {
+           "label": "Isolate nuclei",
+           "detail": "Chromatin survives where intact cells may not; each nucleus carries one genome's worth of open chromatin."
+          },
+          {
+           "label": "Tn5 tagmentation",
+           "detail": "The transposase inserts barcoded adapters only where DNA is reachable, between nucleosomes and clear of bound proteins."
+          },
+          {
+           "label": "Droplet barcoding",
+           "detail": "Each tagmented nucleus shares a droplet with a barcoded bead, so fragments get a cell identity."
+          },
+          {
+           "label": "Fragment file",
+           "detail": "Per cell: roughly 1,000 to 10,000 fragments, each with a genomic position and a length."
+          },
+          {
+           "label": "Sparse matrices",
+           "detail": "Counts per peak or per fixed bin; a cell-by-window matrix that is mostly zeros."
+          },
+          {
+           "label": "Scores and deviations",
+           "detail": "Accessibility is aggregated per gene (gene scores) and per motif across all its genomic instances (deviations)."
+          }
+         ]
+        },
+        "caption": "From a nucleus to a regulatory readout; every later modelling choice inherits the sampling properties of the first three steps.",
+        "alt": "Flowchart: isolated nuclei undergo Tn5 tagmentation of open DNA, then droplet barcoding assigns fragments to cells, producing a sparse count matrix from which gene activity scores and motif deviations are computed."
+       }
+      ]
+     },
+     {
+      "heading": "One cell, a few thousand fragments",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Droplet protocols scale the assay by isolating nuclei first, tagmenting them, then separating them into droplets where a barcoded bead labels everything from one nucleus (as Kashima and colleagues describe for the Chromium ATAC system). The operating range is austere: in the quality scales Granja and colleagues (2021) used for benchmarking, cells carry about 1,000, 5,000 or 10,000 fragments. Set against a genome whose regulatory elements run 300 to 500 bp each, this means a given open element yields zero fragments in most cells and one in a few. Single-cell ATAC data is close to a binary matrix, and that fact, more than anything else, shapes every downstream method.\n\nThe first modelling decision is what the columns of the matrix are. Peaks are the natural currency of bulk ATAC, but a peak set must come from somewhere, and calling peaks requires knowing where to look."
+       },
+       {
+        "type": "check",
+        "kind": "predict",
+        "prompt": "Suppose you pool fragments from 20,000 nuclei of a mixed tissue, call peaks on the pooled sample, then count each cell's fragments in those peaks. One cell type is 0.1% of the tissue and uses a distal enhancer that no other type touches. What happens to that enhancer?",
+        "choices": [
+         "It is never called as a peak, so the rare type's defining region is absent from the matrix before clustering even starts.",
+         "It becomes one of the strongest peaks, because peak callers give extra weight to distal elements.",
+         "It becomes a peak, and the rare cells' counts there are noisy but clustering recovers the type anyway.",
+         "It is discarded by the ENCODE blacklist, because regions used by rare cells look artifactual."
+        ],
+        "answer": 0,
+        "feedbackByChoice": [
+         "Correct. A region used by 0.1% of cells contributes about 0.1% of the pooled signal, far below any peak caller's threshold, so the feature never exists.",
+         "Peak callers weight regions by total enrichment, not by distance, so rarity is exactly what kills it.",
+         "Clustering can only separate cells on features that exist; if the enhancer was never called, it is a structural all-zero column.",
+         "Blacklist regions are defined by anomalous signal in many samples, not by which cells use a region."
+        ],
+        "misconception": "That a feature matrix built from pooled data is neutral with respect to cell-type composition."
+       },
+       {
+        "type": "text",
+        "text": "The pooled-peak strategy fails exactly as you predicted: it biases the feature space toward dominant cell types before clustering has a chance to see them. In the hematopoiesis compendium Granja and colleagues analyzed, plasma cells made up about 0.1% of roughly 220,000 cells; any peak unique to them would drown in pooled statistics. The alternative is to fix the features in advance: tile the genome into windows and count each cell's fragments per window. SnapATAC chose 5-kb bins, which is unbiased but coarse, because a regulatory element is 300 to 500 bp with transcription-factor binding sites under 50 bp, so one 5-kb bin mixes several elements. ArchR instead uses a genome-wide tile matrix of 500-bp bins, keeping element-scale resolution while storing everything sparsely on disk so that a laptop can still hold more than a million cells' worth of counts.\n\nTwo quality filters matter before any of this. Cells are scored by transcription start site enrichment, the standard bulk ATAC quality metric: real libraries show a sharp accessibility peak at TSSs, and cells lacking that profile are generating noise. And droplets occasionally capture two nuclei. Such doublets superpose two regulatory programs and can masquerade as a spurious intermediate cell type. ArchR flags them by synthesizing doublets in silico, projecting them into the embedding, and marking their nearest neighbors; validated against genotype-based doublet calls (demuxlet) on a mixture of ten human cell lines, this reached a ROC area under the curve of 0.918, against 0.641 for a simple fragment-count heuristic."
+       }
+      ]
+     },
+     {
+      "heading": "Reading regulators out of the sparse matrix",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Two aggregations rescue signal from the sparsity, one over space and one over motif instances. The first turns accessibility into a proxy for gene expression, because genes are the vocabulary the RNA world already speaks."
+       },
+       {
+        "type": "experiment",
+        "title": "Granja and colleagues (2021): which accessibility transform best predicts a gene's expression",
+        "source": "granja2021",
+        "question": "If you want a gene's activity from a cell's ATAC fragments, which regions should you count, and how should distance matter?",
+        "design": "The authors built 56 candidate gene-score models, varying which regions count (promoter only, gene body, distal elements), the region sizes, and the distance-based weights. Using matched single-cell ATAC and RNA data from PBMCs and bone marrow, they linked cells across the two assays by canonical correlation analysis, then scored each model by how well its ATAC-derived gene scores predicted the linked RNA expression, especially for differentially expressed and highly variable genes.",
+        "result": "Models that counted the gene body beat promoter-only models, and adding distal elements, weighted by distance and truncated at neighboring gene boundaries, improved every test. The best model counted the whole gene body, extended 5 kb upstream of the transcription start site, weighted accessibility by an exponential decay outward from both gene ends, and stopped at neighboring genes' boundaries.",
+        "logic": "The benchmark rules out the folk assumption that promoter accessibility alone tracks expression: an actively transcribed gene's body is itself more accessible, so body counts carry real information. The gene-boundary correction rules out a subtler failure, in which one gene's distal signal bleeds into a neighbor's score. What it leaves open is causality; correlation across cells says nothing about which opened first, and the fixed exponential decay is a prior, not a learned quantity."
+       },
+       {
+        "type": "text",
+        "text": "The second aggregation asks a sharper question: which transcription factor is running this cell? Human genomes encode roughly 1,600 transcription factors, and each recognizes a short sequence motif, usually summarized as a position weight matrix. A single motif instance is a terrible feature, since a cell samples it once or not at all. But a motif occurs at many places in the genome, and chromVAR, introduced by Schep and colleagues, pools across all of them. For each cell it computes the average accessibility over every instance of motif $m$, compares it with the expectation under background sequences matched for GC content and accessibility, and standardizes across cells into a deviation score:\n\n$$z_{cm}=\\frac{\\bar{x}_{cm}-\\mu_m}{\\sigma_m},\\qquad \\bar{x}_{cm}=\\frac{1}{|G_m|}\\sum_{i\\in G_m} x_{ci}$$\n\nHere $G_m$ is the set of genomic instances of the motif, $x_{ci}$ is cell $c$'s accessibility at instance $i$, and $\\mu_m$ and $\\sigma_m$ come from the matched backgrounds, with further correction for GC bias, average accessibility and the fraction of a cell's reads falling in peaks. Read it back: a deviation of +2 says this cell's open regions carry the motif about two standard deviations more often than expected. One instance per cell is a coin flip; a thousand instances pooled make the estimate of the program reliable even though every individual count is sparse.\n\nThe check this provides is elegant. Find transcription factors whose inferred expression (gene score) correlates with their own motif's deviation across cells. In the hematopoiesis data, this recovers the known drivers: GATA1 in erythroid cells, LEF1 in naive T cells, EOMES in natural killer and memory T cells, with CEBPB and PAX5 motifs enriched in monocyte and B-cell marker peaks. The caveat is that a motif is a sequence, not a protein. Transcription factors in the same family share nearly identical motifs, so deviation cannot always name a specific factor, and a few pioneer factors bind nucleosomal DNA, so low accessibility does not even rule out binding. Footprinting, which would settle occupancy directly, needs depths around 200 million reads per bulk sample, far beyond any single cell."
+       },
+       {
+        "type": "check",
+        "kind": "concept",
+        "prompt": "A cluster of cells shows a +2 SD deviation at the GATA1 motif, while their inferred GATA1 gene score is near zero. Which conclusion is defensible?",
+        "choices": [
+         "Regions carrying GATA1 motifs are unusually open in these cells, but the data alone do not establish that GATA1 protein is present or bound.",
+         "GATA1 protein is absent, because a near-zero gene score is decisive evidence of absence.",
+         "The +2 SD deviation proves GATA1 is bound and driving the cluster's identity.",
+         "The deviation must be a technical artifact, because expression and accessibility disagree."
+        ],
+        "answer": 0,
+        "feedbackByChoice": [
+         "Correct. Deviation is an association between a sequence and open chromatin; binding requires independent evidence such as expression, footprinting, or protein measurement.",
+         "A gene score is a noisy distance-weighted heuristic, not a measurement of protein, so near-zero is weak evidence of anything.",
+         "Motif accessibility is indirect, and family members share motifs, so 'proves' overstates what a z-score can show.",
+         "Disagreement between two noisy proxies is common and often biological, for example post-transcriptional or pioneer-factor effects."
+        ],
+        "misconception": "Treating motif deviation as a direct occupancy measurement."
+       }
+      ]
+     },
+     {
+      "heading": "Two assays in one nucleus",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Everything so far infers expression from chromatin. The paired assays remove the inference: SNARE-seq, Paired-seq and scCAT-seq, and the commercial single-cell ATAC plus gene expression platforms, deliver both the tagmented fragments and the transcripts of the same nucleus. The pairing matters because the two layers report different timescales. Chromatin state carries a cell's lineage and potential, while the transcriptome reports its current state; Kashima and colleagues put it that the epigenome determines the basic characteristics and the transcriptome shows the consequences.\n\nSame-cell measurement also removes a confound that no amount of cohort matching can fix. ArchR exploits it by correlating peak accessibility with gene expression across the paired cells, identifying 70,239 significant peak-to-gene links across the hematopoietic hierarchy. Along the B-cell differentiation trajectory, accessibility and expression fall together at the progenitor gene HMGA1 and rise together at the B-cell gene BLK, the kind of coupled dynamics that separate assays can only correlate through cell-type averages.\n\nThe older alternative, integration of separately measured scRNA-seq and scATAC-seq, is exactly that: a correlation through averages. Seurat label transfer builds anchors between RNA expression and ATAC gene activity, and Kashima and colleagues, who used it on mouse lung, are candid about its limits. It works at the level of coarse cell types, but it treats ATAC as if it were RNA, ignoring the binary structure of accessibility data and the enhancers that gene activity scores cannot see; they note that scAI exposed this weakness. States that differ only in chromatin, with matching or absent RNA, will be merged by such methods and separated by paired data."
+       },
+       {
+        "type": "check",
+        "kind": "concept",
+        "prompt": "Study A measures RNA and ATAC in the same cells. Study B measures RNA and ATAC in two separately sampled cohorts and correlates cluster averages. What can confound Study B but not Study A?",
+        "choices": [
+         "Cell-type composition differences between the cohorts, which create peak-gene correlations without any within-cell regulation.",
+         "Tn5 cleavage bias at the motif, which distorts accessibility in Study B only.",
+         "Mitochondrial reads, which inflate accessibility estimates in Study B only.",
+         "PCR duplicates, which accumulate in separately sequenced libraries."
+        ],
+        "answer": 0,
+        "feedbackByChoice": [
+         "Correct. If cohort composition shifts, a peak and a gene that both mark a shared cell type correlate across clusters regardless of any regulatory link; within-cell pairing holds the composition fixed.",
+         "Tn5 bias affects both designs equally, because it enters at tagmentation, before cells or cohorts exist.",
+         "Mitochondrial reads are a property of nuclei, not of cohort design, and are filtered in both.",
+         "Duplicates are handled in preprocessing in both designs and are not the structural difference."
+        ],
+        "misconception": "That cohort-level correlation carries the same meaning as within-cell linkage."
+       }
+      ]
+     }
+    ],
+    "models": {
+     "process": "The measured object is one nucleus's open chromatin, a distribution over genomic positions. Tn5 draws roughly 1,000 to 10,000 fragments from it with sequence-dependent rates, biased toward certain motifs and against GC extremes; mitochondrial DNA, unpackaged, is drawn far too often and must be modeled or dropped. PCR then amplifies the draw unevenly, and droplet barcodes assign fragments to cells with two errors: doublets, where two nuclei share one barcode, and barcode reuse. The observable is therefore a near-binary cell-by-window count matrix, not a continuous accessibility field: a zero is ambiguous between 'closed' and 'closed to sampling'. What stays invisible: direct transcription factor occupancy (footprints are detectable only at bulk depths near 200 million reads), nucleosome positions outside open regions, histone marks, methylation, and 3D contact frequency. Paired RNA adds a second, faster layer measured on the same cell, so within-cell covariance between the layers is observable even though each layer alone is sparse.",
+     "biases": [
+      {
+       "name": "Counts are Bernoulli, not Gaussian",
+       "why": "Each cell gives zero or one fragment at most windows, so noise is multiplicative sampling noise, not measurement error around a mean. Models that denoise by smoothing assume a continuous signal that the assay does not produce; models that pool (over motif instances, over cells) or that use binomial likelihoods respect the actual generative process."
+      },
+      {
+       "name": "Feature choice sets the rare-type horizon",
+       "why": "Peaks called on pooled cells exist only where majority types are open, so a cell type below roughly a percent can lose its defining regions before clustering starts. Fixed tiling keeps rare-type signal but trades resolution against per-feature sparsity: 500-bp bins separate regulatory elements, 5-kb bins merge them."
+      },
+      {
+       "name": "Sequence bias is an offset, not noise",
+       "why": "Tn5 cleavage preference tracks GC content and includes a preferred motif that mimics some C2H2 zinc fingers. An accessibility model that ignores the cleavage rate's sequence dependence will mistake enzyme bias for biology precisely at the motif analyses that matter most."
+      },
+      {
+       "name": "Gene scores are a fixed prior, not a measurement",
+       "why": "The best distance-decay gene-score model is still a hand-set exponential from each gene's ends. It works because gene bodies gain accessibility during transcription, but it structurally underweights enhancers hundreds of kilobases away, so enhancer-driven genes get wrong scores."
+      },
+      {
+       "name": "Paired cells remove composition confounding",
+       "why": "Correlating peak accessibility with gene expression across separately sampled cohorts confounds regulation with cell-type composition. Same-cell measurement holds composition fixed, which is the only design in which a peak-gene correlation is evidence about a cell rather than about a mixture."
+      }
+     ],
+     "tools": [
+      {
+       "name": "chromVAR",
+       "how": "Pools accessibility over all instances of each motif, standardizes into per-cell deviation z-scores, and corrects for GC content, average accessibility and fraction of reads in peaks.",
+       "breaks": "It assumes the many cells are comparable replicates and that its background matching removes the biases it corrects for; motifs shared across a TF family cannot be attributed to one factor, and its authors have not evaluated it on bulk data."
+      },
+      {
+       "name": "ArchR",
+       "how": "Runs on a genome-wide 500-bp tile matrix, iterated LSI on the most variable tiles for dimension reduction, the benchmarked gene-body-plus-decay gene score, scalable chromVAR deviations, and peak-to-gene links from paired or integrated data.",
+       "breaks": "The gene score is a fixed heuristic, not a learned link, so enhancer-dominant genes are mis-scored; peak-to-gene correlations are not causal and inherit whatever composition and batch structure the cells carry."
+      },
+      {
+       "name": "SnapATAC",
+       "how": "Uses genome-wide 5-kb bins and diffusion-map embeddings for unbiased coverage of rare types.",
+       "breaks": "A 5-kb bin mixes several 300-to-500-bp regulatory elements, and the memory cost of higher-resolution bins or non-linear projections limits scale; in Granja's benchmarks its clusters of downsampled data followed biological sample rather than cell type."
+      },
+      {
+       "name": "Seurat label transfer",
+       "how": "Builds anchors between scRNA expression and scATAC gene activity scores, then transfers cluster labels from an RNA reference into the ATAC cells.",
+       "breaks": "Because it reduces ATAC to gene activity, it is blind to enhancer-driven and purely epigenomic states; its own users report it merges subpopulations that differ only in chromatin."
+      }
+     ],
+     "design": "Model fragments, not derived matrices: a likelihood in which each cell's fragments are draws from a nucleus-specific accessibility distribution, with the Tn5 cleavage bias estimated from naked-DNA tagmentation entering as a per-position offset. Keep the feature space fixed (tiles) rather than data-derived (pooled peaks) if rare cell types are the target, and let the model learn its own aggregation instead of accepting gene scores as given: train a peak-to-gene linkage on paired Multiome data and use it in place of distance decay, holding out genes and cell types to test transfer. Treat motif deviation as one weak proxy among several (deviation, TF gene score, footprint) and model their agreement, not any one alone. Whenever an analysis correlates two modalities, ask whether the pairing is within-cell or across-cohorts; the answer determines which confounds are live."
+    },
+    "ideas": [
+     {
+      "title": "Learn gene scores from paired cells",
+      "idea": "Replace the fixed exponential-decay gene score with a model that predicts a gene's expression from the accessibility pattern of a learned window around it, trained on Multiome data where both are measured in the same cell.",
+      "test": "Train on paired PBMC or bone-marrow Multiome data, then evaluate on held-out genes and held-out cell types against ArchR's model-42 gene score, measuring correlation with measured RNA and performance on enhancer-dominant genes specifically.",
+      "risk": "Local accessibility may genuinely underdetermine expression, because distal enhancers and post-transcriptional regulation contribute; the gain may vanish exactly on the genes that motivated the work."
+     },
+     {
+      "title": "Tn5-bias-corrected motif deviations",
+      "idea": "Estimate the transposase's sequence-dependent cleavage rate from tagmentation of naked genomic DNA, and use it as an offset inside the motif-deviation calculation rather than correcting only GC content after the fact.",
+      "test": "Recompute deviations with the offset on published scATAC data and ask whether the confounded C2H2 zinc-finger signals shrink while validated regulators (GATA1 in erythroid, PAX5 in B cells) are unchanged; ChIP-seq for a zinc-finger factor would serve as the external check.",
+      "risk": "Cleavage preferences estimated in one buffer and protocol may not transfer to another, and the per-instance counts are so sparse that the offset may not change the pooled statistic."
+     },
+     {
+      "title": "Peak-set-free recovery of rare cell types",
+      "idea": "A generative model that consumes fragment positions directly (or fixed tiles) and infers cell-type-specific accessibility programs without any pooled peak-calling step, so a 0.1% subtype's private regions survive.",
+      "test": "Downsample mixtures of known cell types and measure rare-cluster recovery and purity against peak-based pipelines, using the plasma-cell-like populations in the public hematopoiesis compendia as ground truth.",
+      "risk": "At extreme sparsity the rare subtype's signal may be statistically indistinguishable from doublets, and the model may need doublet modeling built in to avoid trading one artifact for another."
+     }
+    ],
+    "glossary": [
+     {
+      "term": "Tagmentation",
+      "definition": "The simultaneous fragmentation and adapter-labeling of DNA by Tn5 transposase, which cuts where it can reach and pastes a sequencing handle into the gap in one reaction."
+     },
+     {
+      "term": "Nucleosome",
+      "definition": "About 147 bp of DNA wrapped around a histone protein core; wrapped DNA is physically out of reach of Tn5, which is why the enzyme reports open chromatin."
+     },
+     {
+      "term": "Peak",
+      "definition": "A genomic region enriched in ATAC fragments, marking an accessible regulatory element; in single-cell data, peaks called on pooled cells exist only where majority cell types are open."
+     },
+     {
+      "term": "Tile matrix",
+      "definition": "An alternative to peaks: fixed genome-wide bins (for example 500 bp) in which each cell's fragments are counted, so no region is excluded in advance at the cost of sparser per-feature counts."
+     },
+     {
+      "term": "Gene activity score",
+      "definition": "A distance-weighted count of a cell's ATAC accessibility in and around a gene, used as a proxy for that gene's expression; the best-performing variants include the gene body and stop at neighboring gene boundaries."
+     },
+     {
+      "term": "Position weight matrix",
+      "definition": "A table of base preferences per position summarizing the short DNA sequence a transcription factor recognizes; many factors in the same family share nearly the same matrix."
+     },
+     {
+      "term": "Motif deviation",
+      "definition": "chromVAR's per-cell z-score for a motif: the average accessibility over all genomic instances of that motif, standardized against bias-matched backgrounds, so sparse per-region counts pool into a reliable per-motif estimate."
+     },
+     {
+      "term": "Pioneer factor",
+      "definition": "A transcription factor able to bind DNA wrapped on nucleosomes, so that closed chromatin at a motif does not imply the factor is absent."
+     },
+     {
+      "term": "Doublet",
+      "definition": "Two nuclei captured under one droplet barcode, superposing two accessibility programs and able to masquerade as a false intermediate cell type."
+     },
+     {
+      "term": "Paired multiome assay",
+      "definition": "A protocol (such as SNARE-seq or commercial ATAC plus gene expression) that measures chromatin accessibility and transcripts from the same single cell, allowing within-cell rather than cohort-level linkage."
+     }
+    ],
+    "sources": [
+     {
+      "id": "yan2020",
+      "locator": "ATAC-seq mechanism, fragment-size ladder, TSS enrichment, peak calling, chromVAR, footprinting depth, Tn5 bias and C2H2 confound, pioneer factors, TF counts",
+      "role": "review"
+     },
+     {
+      "id": "picelli2014",
+      "locator": "Tn5 biochemistry: hyperactive mutations, mosaic ends, 9-bp duplication, PEG crowding, sub-picogram tagmentation, custom oligos",
+      "role": "frontier"
+     },
+     {
+      "id": "granja2021",
+      "locator": "ArchR: 500-bp tiles vs 5-kb bins, 56 gene-score models and model 42, rare plasma cells, doublet validation (AUC 0.918), TF deviation-expression correlations, 70,239 peak-to-gene links",
+      "role": "landmark"
+     },
+     {
+      "id": "kashima2020",
+      "locator": "Single-cell ATAC platforms and nuclei preparation, Seurat label transfer and its gene-activity limits, scAI critique, SNARE-seq and paired platforms, epigenome-transcriptome timescales",
+      "role": "review"
+     }
+    ],
+    "recap": [
+     "Tn5 measures accessibility because nucleosomes and bound proteins physically exclude the enzyme, so adapters land only in reachable DNA, and the 9-bp duplication and sequence-dependent cleavage preference are artifacts that every model must carry.",
+     "Per-cell ATAC data is near-binary because a cell contributes a few thousand fragments against millions of candidate windows, which is why pooling over motif instances (chromVAR) or over genes works while per-region modeling of single cells mostly fails.",
+     "Pooled peak calling before clustering erases regions unique to cell types below roughly a percent, so fixed tiling is the safe feature space when rare types matter.",
+     "Gene activity scores are a fixed distance-decay prior, validated as the best of 56 variants for predicting expression, but they underweight distal enhancers and should be treated as a heuristic to be learned past.",
+     "Paired RNA and ATAC in the same cell removes the cell-type composition confound that corrupts cohort-level peak-to-gene correlation, which is the design reason to prefer multiome data for regulatory linkage."
+    ],
+    "quiz": [
+     {
+      "kind": "recall",
+      "prompt": "Why does Tn5 tagmentation report chromatin accessibility rather than DNA in general?",
+      "choices": [
+       "Nucleosomes and bound proteins physically block the transposase, so adapters only land where DNA is open.",
+       "The transposase is recruited to active promoters by transcription factors themselves.",
+       "PCR amplification preferentially enriches fragments copied from open regions.",
+       "The adapter sequence hybridizes specifically to regulatory DNA."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct: exclusion by occupancy is the mechanism, and the nucleosome-periodic fragment-length ladder is the assay's own evidence for it.",
+       "Tn5 is a free enzyme in solution with no recruitment machinery; the assay works precisely because it needs none.",
+       "PCR amplifies whatever was tagmented; it cannot distinguish open from closed after the fact.",
+       "Adapters are pasted by the transposase, not hybridized to any sequence."
+      ],
+      "explanation": "The assay's specificity comes entirely from physical access: wrapped or occupied DNA cannot be reached."
+     },
+     {
+      "kind": "apply",
+      "prompt": "A gene's expression is controlled almost entirely by an enhancer 400 kb away, with no other genes in between. Under ArchR's best gene-score model (gene body plus exponential decay from both gene ends, truncated at neighboring gene boundaries), what does that enhancer contribute to the gene's score?",
+      "choices": [
+       "Almost nothing, because the exponential decay leaves a site 400 kb away with negligible weight.",
+       "Full weight, because with no neighboring genes the boundary truncation never fires.",
+       "About half weight, because decay is symmetric around the transcription start site.",
+       "Exactly zero, because the model excludes all distal elements by construction."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct: decay, not the boundary, is what removes far sites, which is why enhancer-dominant genes are mis-scored.",
+       "The boundary truncation indeed never fires here, but the decay still kills the contribution; the two mechanisms are separate.",
+       "Decay runs outward from both gene ends, so a site 400 kb beyond them is weighted near zero, not half.",
+       "The model does include distal elements, only down-weighted by distance; this is a weighting failure, not an exclusion."
+      ],
+      "explanation": "Distance decay is the operative term; gene boundaries only prevent a neighbor from stealing signal."
+     },
+     {
+      "kind": "transfer",
+      "prompt": "A team brings the single-cell ATAC pipeline to a newly sequenced marine invertebrate genome: the motif catalog is well populated from protein homology, but gene annotation is sparse and neighboring-gene boundaries are unreliable. Which downstream analysis degrades most?",
+      "choices": [
+       "Gene activity scores, which need transcription start and termination sites and neighboring-gene boundaries to weight local accessibility.",
+       "Motif deviations, which depend only on motif instances, genome sequence and bias-matched backgrounds.",
+       "Fragment-length quality control, which uses only the insert-size distribution.",
+       "Doublet detection, which works from synthetic mixtures of the cells themselves."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct: the gene-score machinery is annotation-dependent by construction, so sparse annotation hits it first.",
+       "chromVAR needs a motif catalog and a genome, both of which exist here, so it survives.",
+       "The nucleosome ladder needs no annotation at all, only fragment lengths.",
+       "Synthetic-doublet detection needs only the cell-by-feature matrix, not gene models."
+      ],
+      "explanation": "The pipeline's two aggregations have different dependencies; gene scores inherit annotation error, motif deviations largely do not."
+     },
+     {
+      "kind": "apply",
+      "prompt": "Two studies link an enhancer to a gene. Study A uses a paired assay measuring RNA and ATAC in the same cells. Study B measures RNA and ATAC in two separately sampled cohorts and correlates across cluster averages. Which failure mode threatens Study B but not Study A?",
+      "choices": [
+       "Cell-type composition differences between the cohorts can produce the correlation with no within-cell regulation at all.",
+       "Tn5 cleavage bias distorts the enhancer's counts in cohort designs specifically.",
+       "Mitochondrial reads contaminate the accessibility estimates only when assays are separate.",
+       "PCR duplicates accumulate only when libraries are built from separate nuclei."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct: composition shifts correlate any peak and gene that mark the same cell type, a confound that within-cell pairing structurally removes.",
+       "Tn5 bias enters at tagmentation and affects both designs identically.",
+       "Mitochondrial contamination is a property of nuclei and is filtered in both designs.",
+       "Duplicates arise in library prep regardless of whether the modalities are paired."
+      ],
+      "explanation": "Within-cell pairing holds composition fixed, which is the design advantage of paired assays for regulatory linkage."
+     }
+    ],
+    "reviewItems": [
+     {
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "Why must ATAC reads be shifted by +4 and −5 bp on the two strands before base-pair-resolution analyses?",
+      "choices": [
+       "Tn5 makes a staggered cut whose repair leaves a 9-bp duplication, offsetting the apparent cut positions.",
+       "Sequencing error accumulates at fragment ends and must be trimmed symmetrically.",
+       "Adapter ligation adds fixed bases to each end that inflate coordinates.",
+       "Nucleosome phasing shifts cut positions relative to binding sites."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct: the target-side duplication makes the two strands' cut points appear 9 bp apart, so +4/−5 restores the true insertion point.",
+       "End trimming addresses quality, not a systematic coordinate offset.",
+       "The adapter is pasted by the transposase at the cut, not ligated afterward as extra bases.",
+       "Nucleosome phasing shapes where cuts can occur, not where recorded positions sit."
+      ],
+      "explanation": "The 9-bp target duplication is a deterministic geometric artifact of tagmentation."
+     },
+     {
+      "kind": "apply",
+      "difficulty": 2,
+      "prompt": "A cell type makes up 0.3% of your sample. Explain in a sentence or two why calling peaks on all pooled cells before clustering can make this type's distinctive regions invisible, and name a feature choice that avoids it.",
+      "answer": "A region used by 0.3% of cells contributes only about 0.3% of the pooled fragment signal, which falls below any peak caller's enrichment threshold, so the type's private enhancers never become features. A fixed genome-wide tiling (for example 500-bp bins) keeps every region in the matrix regardless of which cells use it."
+     },
+     {
+      "kind": "critique",
+      "difficulty": 3,
+      "prompt": "A preprint reports a +2 SD deviation at a GATA-family motif in a cluster and concludes that GATA1 protein is bound there and drives the cluster's identity. Give two distinct reasons why this overstates the evidence.",
+      "answer": "First, transcription factors within a family often share nearly indistinguishable position weight matrices, so a motif deviation cannot by itself attribute the signal to GATA1 rather than a relative. Second, deviation measures an association between motif-bearing regions and open chromatin, not occupancy; pioneer-factor binding and post-transcriptional regulation both break the identity between open motif and active protein, and confirming binding would require the factor's expression, footprinting, or protein-level data."
+     },
+     {
+      "kind": "diagnose",
+      "difficulty": 3,
+      "prompt": "In a scATAC analysis of four donors, the clusters separate primarily by donor rather than by cell type. Name one plausible technical cause and a remedy with a reason.",
+      "answer": "The dimension reduction may be dominated by sample-level variation carried by the many low-variance features, which is what Granja and colleagues observed when other tools clustered downsampled mixtures by biological sample rather than cell type. A remedy is iterated latent semantic indexing restricted to the most variable tiles, which focuses the embedding on cell-type-discriminating features and reduces susceptibility to batch; doublet contamination is a second possible cause worth checking first."
+     },
+     {
+      "kind": "transfer",
+      "difficulty": 2,
+      "prompt": "You have a frozen tissue archive whose RNA is degraded but whose nuclei are intact. Which chromatin-derived readouts still work, and what happens to expression-linked analyses?",
+      "answer": "Nuclear ATAC still yields fragment files, tile or peak matrices, cluster structure, gene activity scores and motif deviations, since none of these require RNA from the same cells. Expression-linked analyses lose within-cell pairing entirely; the only route to gene expression is label transfer from an external RNA reference, which carries the known limits of gene-activity anchors, including blindness to enhancer-driven and chromatin-only states."
+     }
+    ]
+   }
   }
  },
  "attempts": {
   "sources": 1,
-  "draft": 1
+  "draft": 1,
+  "review": 1
  },
  "status": "new",
  "usage": {
-  "requests": 4,
-  "in": 9178,
-  "out": 532,
+  "requests": 5,
+  "in": 37905,
+  "out": 22113,
   "usd": 0,
-  "allowance": 0.0016
+  "allowance": 0.042
  }
 }

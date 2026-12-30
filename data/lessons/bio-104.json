@@ -1,0 +1,497 @@
+{
+ "schema": 2,
+ "kind": "chapter",
+ "id": "bio-104",
+ "version": 1,
+ "track": "bio",
+ "unit": "bio-u21",
+ "title": "Differential Expression and Composition Across Conditions",
+ "minutes": 15,
+ "question": "When is a cell a valid replicate for a between-condition claim, and what must a model assume about the hierarchy from subjects to molecules to get differential expression and cell-type proportions right?",
+ "hook": "In one analysis of secretory cells from the small airways of seven pigs, split into CF and non-CF groups of four and three animals, a Wilcoxon test on cells declared 6,928 genes differentially expressed between genotypes. A test that took the pig as the experimental unit declared 3, among them `CFTR`. Earlier bulk RNA-seq and microarray studies of newborn CF pig airway epithelium had found few expression differences at birth. Both analyses used the same count matrix. One of them was manufacturing significance out of correlated cells, and understanding which one — and why — changes how every multi-donor single-cell study must be analyzed.",
+ "sections": [
+  {
+   "heading": "Ten thousand cells are not ten thousand replicates",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Every replicated single-cell study samples in two stages. You first draw subjects — mice, patients, organoid lines — from a population and take a piece of tissue from each; you then profile many cells from each piece. The claim you want to test, \"treated tissue differs from control,\" is a claim about the population of subjects, so only the subjects are independent evidence for it. The cells are repeated measurements of one experimental unit. Hafner et al. (2025) call such cells pseudoreplicates, and the error of testing them as independent, pseudoreplication bias.\n\nA one-line model makes the sharing explicit. For gene $k$ in cell $j$ of subject $i$ under condition $c$, write\n\n$$Y_{cijk} = \\mu_{ck} + b_{cik} + \\varepsilon_{cijk},$$\n\nwhere $b_{cik}$ is an effect shared by every cell of that subject and $\\varepsilon$ is cell-level noise. Two cells of one subject then correlate at\n\n$$\\rho = \\frac{\\sigma_b^2}{\\sigma_b^2 + \\sigma_\\varepsilon^2},$$\n\nthe intraclass correlation: the fraction of the gene's variance that lives between subjects. Cells are independent only in the degenerate case $\\sigma_b^2 = 0$, and nothing in biology arranges that. Genotype, circulating signals, tissue environment, and often the library-preparation batch all move together inside one subject, so a shared offset $b$ is the rule."
+    },
+    {
+     "type": "check",
+     "kind": "predict",
+     "prompt": "A study has 5 treated and 5 control donors, with 1000 cells of one type from each. For the between-condition contrast, how many independent experimental units does this design contain?",
+     "choices": [
+      "About 10, one per donor",
+      "About 10,000, one per cell",
+      "About 5,000, the cells of each condition pool together",
+      "It depends on the sequencing depth per cell"
+     ],
+     "answer": 0,
+     "feedbackByChoice": [
+      "Correct. The condition contrast can only be supported by comparisons between subjects; cells are repeated measurements within them.",
+      "That is the pseudoreplication error: cells of one donor share genotype, environment and batch, so they are correlated, not independent.",
+      "Pooling cells within a condition erases the between-subject variation that the test must actually measure.",
+      "Depth changes how precisely each cell is measured, not how many independent units the design contains."
+     ],
+     "misconception": "Counting cells as replicates because they are the things being measured."
+    },
+    {
+     "type": "text",
+     "text": "Now compute what a per-cell test assumes. The variance of a condition mean over $N$ subjects with $n$ cells each is\n\n$$\\mathrm{Var}(\\bar{Y}) = \\frac{\\sigma_b^2 + \\sigma_\\varepsilon^2}{N\\,n}\\,\\bigl(1 + (n-1)\\rho\\bigr),$$\n\nand a test that treats cells as independent uses the same expression without the bracket. The bracket is the whole story. Hafner et al. (2025) take $N = 5$ subjects per condition and $n = 1000$ cells per subject: at $\\rho = 0.05$, meaning five percent of the gene's variance sits between subjects, the bracket is $1 + 999 \\times 0.05 \\approx 51$. The true variance of the estimator is about fifty times what the test assumed, so standard errors appear roughly seven times smaller than they are, and nominally significant findings become noise. At $\\rho = 1$ a two-sample t-test would spend $2Nn - 2 = 9998$ degrees of freedom where the design supports $2N - 2 = 8$.\n\nThis is where the 6,928 genes in the CF pigs come from. With thousands of pseudo-degrees of freedom, subject-to-subject drift reads as a condition effect; Thurman et al. (2021) show that the cell-level methods' top genes there track a highly variable third CF pig rather than the genotype."
+    }
+   ]
+  },
+  {
+   "heading": "Summing cells keeps the variance that matters",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Every replicated single-cell study samples in two stages. You first draw subjects — mice, patients, organoid lines — from a population and take a piece of tissue from each; you then profile many cells from each piece. The claim you want to test, \"treated tissue differs from control,\" is a claim about the population of subjects, so only the subjects are independent evidence for it. The cells are repeated measurements of one experimental unit. Hafner et al. (2025) call such cells pseudoreplicates, and the error of testing them as independent, pseudoreplication bias.\n\nA one-line model makes the sharing explicit. For gene $k$ in cell $j$ of subject $i$ under condition $c$, write\n\n$$Y_{cijk} = \\mu_{ck} + b_{cik} + \\varepsilon_{cijk},$$\n\nwhere $b_{cik}$ is an effect shared by every cell of that subject and $\\varepsilon$ is cell-level noise. Two cells of one subject then correlate at\n\n$$\\rho = \\frac{\\sigma_b^2}{\\sigma_b^2 + \\sigma_\\varepsilon^2},$$\n\nthe intraclass correlation: the fraction of the gene's variance that lives between subjects. Cells are independent only in the degenerate case $\\sigma_b^2 = 0$, and nothing in biology arranges that. Genotype, circulating signals, tissue environment, and often the library-preparation batch all move together inside one subject, so a shared offset $b$ is the rule."
+    },
+    {
+     "type": "diagram",
+     "template": "flow",
+     "data": {
+      "steps": [
+       {
+        "label": "Subjects",
+        "detail": "The condition acts at this level; each subject carries one random effect shared by all its cells."
+       },
+       {
+        "label": "Cells",
+        "detail": "Cell-level noise and state variation around the subject's mean, independent across cells."
+       },
+       {
+        "label": "Capture",
+        "detail": "Poisson sampling of molecules with a per-cell size factor such as total UMIs."
+       },
+       {
+        "label": "Pseudobulk",
+        "detail": "Sum counts within subject and cell type; the result is negative binomial with the subject-level dispersion."
+       }
+      ]
+     },
+     "caption": "Where independence lives in a replicated single-cell experiment: between subjects, not between cells.",
+     "alt": "A flow from subjects to cells to molecule capture to pseudobulk sums, marking the subject level as the level at which conditions act and at which independence holds."
+    },
+    {
+     "type": "text",
+     "text": "Aggregation still discards things, and it helps to know exactly which. Crowell et al. (2020) sort state changes into shifts of the mean (DE), shifts in the proportions of low- and high-expressing cells (DP), changes of modality (DM), and both at once (DB). Pseudobulk detects DE well and performs respectably on DM and DP; DB, where the means do not move, is nearly invisible to it. Thurman et al. give the clean failure case: a gene bimodal in one condition and unimodal with the same mean in the other passes a pseudobulk test untouched. Aggregation also needs enough cells. The $o(1)$ remainder is small only when $C_j$ is, and rare cell types — a handful of cells in some subjects — are exactly where the averaging gets shaky; Thurman et al. omit such comparisons in practice. In their simulations, Crowell et al. put the practical floor near 100 cells per cell type per sample: performance climbs sharply from 20 to 100 and only moderately beyond.\n\nA quieter cost appears when aggregation is skipped but log-transformed cell-level data are modeled. Crowell et al. found that mixed models and limma-trend on mean log counts systematically underestimated log-fold-changes, with estimates collapsing toward zero for many gene-subpopulation pairs, because the logarithm compresses small counts. Detection was less affected than the effect sizes, so a method can rank genes sensibly and still report shrunken biology."
+    }
+   ]
+  },
+  {
+   "heading": "Three benchmarks converge on the same verdict",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Crowell et al. (2020) built a simulator anchored to real reference datasets — PBMCs from eight lupus patients before and after IFN-β stimulation, and cortex from eight mice — sampling negative binomial counts with empirical mean, dispersion and library-size parameters, and adding condition-specific state changes to a chosen fraction of genes. Across 16 methods and scenarios varying replicate numbers, cells per type, and the kind of change, pseudobulk approaches and cell-level mixed models with a subject random effect performed best and most consistently. Tests designed for marker detection between sets of cells were outperformed. Among full-distribution methods, the Anderson–Darling tests deviated furthest from uniform p-values under the null, and Anderson–Darling tests on variance-stabilized residuals returned unacceptably high false discovery rates in some regimes; scDD, another full-distribution method, performed poorly in general and notably so for DB changes.\n\nJunttila et al. (2022) compared 18 methods, including three mixed models never tested together — MAST with a subject random effect, muscat's mixed model, and NEBULA-LN — six pseudobulk variants, and five naive methods including the Wilcoxon rank-sum test. Pseudobulk methods performed generally best. The naive methods were the most sensitive and the least trustworthy: their extra hits were false positives driven by variation between biological replicates. Latent variable modeling in Seurat, meant to absorb variables like subject identity, did not repair them. Hafner et al. (2025) reached a compatible verdict on simulated and real data with unbalanced designs and atlas-scale settings: single-cell-specific differential expression methods offered no advantage over plain DESeq2 on pseudobulks for individual datasets, at substantially longer runtimes; at atlas scale, permutation-based methods performed best but slowly, with the mixed model DREAM as the recommended compromise; they also adapted hierarchical bootstrapping, resampling subjects and then cells, as a sound nonparametric route. Mixed models match pseudobulk statistically in these comparisons but cost far more compute — Crowell et al. measured runtimes varying across several orders of magnitude, with mixed models slowest and aggregation fastest — which is why the earlier recommendation of a MAST random-effect model by Zimmerman et al., as described by Junttila et al., did not survive the broader race."
+    },
+    {
+     "type": "experiment",
+     "title": "Permuting pig labels exposes inflated p-values (Thurman et al., 2021)",
+     "source": "thurman2021",
+     "question": "Are cell-level differential expression p-values calibrated when subjects vary but no condition effect exists?",
+     "design": "Seven pigs, CF versus non-CF, small-airway secretory cells. The group labels were permuted between subjects in all 35 distinct ways, producing datasets that contain subject-to-subject variation but, by construction, no genotype effect. For each method, its nominal p-values on the real data were compared with permutation p-values obtained by using each method's own p-value as the test statistic across the permuted datasets.",
+     "result": "The subject-level pseudobulk method's p-values agreed with the permutation null across the small-p-value range; the mixed model came close with slight inflation; Wilcoxon, the negative binomial GLM, MAST, DESeq2 and Monocle, all run at the cell level, produced p-values far smaller than the permutation null.",
+     "logic": "Permuting labels at the subject level builds a true null that preserves the hierarchy, so a calibrated test must match it; methods that ignore the hierarchy fail exactly there. This rules out the defense that the thousands of cell-level hits in the real comparison were real effects — under a guaranteed null those methods still issued tiny p-values. It leaves open the coarseness of the null: with seven animals only 35 distinct permutations exist, so the reference distribution is rough."
+    },
+    {
+     "type": "text",
+     "text": "What a correct analysis returns looks like the LPS experiment of Crowell et al. Peripheral injection of LPS, a bacterial cell-wall fragment, triggers a neuroinflammatory response in the brain; LPS can cross the blood–brain barrier or act outside it through afferent nerves and circumventricular organs. The authors profiled nuclei from the cortex of four vehicle and four treated mice, annotated 22 clusters into 8 cell types, and tested pseudobulks per mouse and type with edgeR. They found 915 genes changed in at least one type at FDR < 0.05 and $|\\log \\mathrm{FC}| > 1$, and 751 of those in exactly one type. Clustering the fold-changes exposed one program up in every type, enriched for immune-response genes, hitting endothelial cells hardest and glia next. A per-cell quantity — how much each cell's deviations match the population-level fold-changes — then separated the conditions cleanly in endothelial and glial cells, so most of those cells respond, while in neurons the distributions overlap, so only a minority do. That heterogeneity is invisible in a pseudobulk mean, and it is the kind of result a better model should report directly. The same authors state the honest limit: power favors abundant subpopulations, so a null result in a rare type is weak evidence of no change."
+    }
+   ]
+  },
+  {
+   "heading": "The proportions are the other half of the answer",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "A condition can also act on how many cells of each type there are. Crowell et al. separate differential state (DS), where expression within a defined subpopulation changes, from differential abundance (DA), where the subpopulation's share of cells changes, and describe the two as orthogonal analyses whose combination should be able to detect the interesting differences that either alone can miss.\n\nShares are compositional data. The proportions $p_1, \\dots, p_K$ of $K$ types are nonnegative and sum to one, so they carry only $K-1$ degrees of freedom: one type's gain must appear as some other type's loss. Testing each type's proportion in isolation overstates the evidence, much as testing each gene without a size factor overstates it. Crowell et al. note that a compositional model folding cell-type proportions into differential analysis had been proposed, but that it did not consider replication. The pseudoreplication story repeats one level up: the cells of a type from one subject are repeated measurements of that subject's composition, and a test treating them as independent cells will report abundance differences whenever subjects differ at all.\n\nComposition also leaks into DS through the annotation. Thurman et al. give the counterexample: suppose cells labeled type A are in reality a mixture of types A and B, and subjects differ in the mixture. DS results then reflect composition, not per-cell expression."
+    },
+    {
+     "type": "check",
+     "kind": "concept",
+     "prompt": "A treatment doubles the fraction of B-state cells inside a cluster your annotation calls \"type A\" (A and B states are genuinely similar). Per-cell expression of every state is unchanged. Pseudobulk DS on the cluster reports B-marker genes upregulated. What actually changed?",
+     "choices": [
+      "The mixture composition inside the cluster shifted toward B",
+      "Per-cell expression of the B markers rose in every cell",
+      "Subject-level dispersion of the B markers increased",
+      "Sequencing depth increased in the treated samples"
+     ],
+     "answer": 0,
+     "feedbackByChoice": [
+      "Correct. A cluster-level mean is a mixture average, so a proportion shift moves it without any cell changing its expression.",
+      "Every cell changing uniformly would shift the mean, but here the per-cell distributions are stated to be unchanged.",
+      "Dispersion changes affect the test's variance, not the sign and size of a consistent mean shift across subjects.",
+      "Depth is absorbed by the size factors and would not selectively raise B markers."
+     ],
+     "misconception": "Reading a change in the cluster-level mean as a change in per-cell expression."
+    },
+    {
+     "type": "text",
+     "text": "Imbalance in the opposite direction is mostly handled. When a treatment changes composition, subjects contribute different numbers of cells per type, and the pseudobulk absorbs moderate imbalance through subject-specific size factors; the damage is confined to extreme cases, types nearly absent in some subjects. The working protocol is therefore a pair of analyses: DA on proportions with the subject as the unit, DS on pseudobulks, reported together, and every DS claim about a finely split cluster checked against a possible shift in the underlying mixture. Annotation, the topic of earlier lessons in this unit, is not a preprocessing detail here — its errors enter DS as fake biology."
+    }
+   ]
+  }
+ ],
+ "models": {
+  "process": "A replicated single-cell experiment is a two-stage sample: subjects drawn from a population, then many cells profiled from each subject's tissue, then molecules captured from each cell's RNA pool. The measured quantity is a UMI count per gene per cell, with a per-cell size factor driven by capture efficiency and library depth. Three variance sources sit at three scales — subject-level expression (dispersion $\\alpha$), cell-level state variation ($\\sigma^2$), and Poisson molecular sampling — and only the first supports inference about conditions. Noise and bias enter as batch effects that are often confounded with subject (one library prep per subject), as cell-type proportions that shift with condition, and as annotation error that mixes states within clusters. Invisible to the assay: protein abundance, chromatin state, spatial position, and a cell's history. Timing matters too — a snapshot of mRNA reflects minutes-scale transcript lifetimes, while the condition acts over hours to days.",
+  "biases": [
+   {
+    "name": "Sample as the unit of inference",
+    "why": "A model for between-condition claims should let the condition effect depend on the data only through subject-level summaries, unless cell-level covariates are explicitly modeled; otherwise it re-commits pseudoreplication in a new form."
+   },
+   {
+    "name": "Two dispersion scales, not one",
+    "why": "Cell-level and subject-level overdispersion have different magnitudes and different roles: aggregation divides the first by the cell count and preserves the second. A generative model must keep them separate, as in the Gamma–Gamma–Poisson hierarchy."
+   },
+   {
+    "name": "Compositional constraint on abundances",
+    "why": "Cell-type proportions sum to one, so a model of DA has only $K-1$ degrees of freedom; independent per-type tests overstate evidence, and a shift in one type forces apparent shifts elsewhere."
+   },
+   {
+    "name": "Annotation uncertainty propagates",
+    "why": "Cluster means are mixture averages over whatever the annotation merged, so proportion shifts can masquerade as expression changes; a DS model should carry label uncertainty rather than condition on hard labels."
+   },
+   {
+    "name": "Mean is not the whole state",
+    "why": "Changes in the shape of a within-subject expression distribution (DP, DM, DB categories) are real biology that mean-based tests cannot see; models that conflate state with mean will miss them."
+   }
+  ],
+  "tools": [
+   {
+    "name": "muscat / aggregateBioVar + edgeR, DESeq2, limma-voom",
+    "how": "Aggregate counts within subject and cell type, then run a bulk negative-binomial engine with the subject as sample; muscat also provides the anchored simulator used to benchmark DS methods.",
+    "breaks": "Loses all distributional information (DB is nearly invisible); unreliable for types with very few cells per subject; per-subpopulation separate fits lose power on rare types."
+   },
+   {
+    "name": "Mixed models (MAST with subject random effect, muscat_MM, NEBULA-LN, DREAM)",
+    "how": "Fit cell-level models with a subject random effect, so the between-subject variance enters the standard error directly; DREAM extends limma-voom to nested designs and scaled well in Hafner et al.'s atlas-level tests.",
+    "breaks": "Orders of magnitude slower in Crowell et al.'s timings; models on log-transformed cell counts attenuate log-fold-changes because the log compresses small counts."
+   },
+   {
+    "name": "Hierarchical bootstrap, permutation at the subject level, distinct",
+    "how": "Resample or permute subjects (then cells) to build null distributions that respect the hierarchy; distinct compares per-sample ECDFs and can see distributional changes.",
+    "breaks": "Resampling needs enough subjects to be meaningful (7 pigs give only 35 distinct permutations); resampling-based p-values bottom out at the inverse iteration count."
+   },
+   {
+    "name": "scVI-style Bayesian differential expression",
+    "how": "A decoder posterior supports Bayes-factor comparisons of expression between groups after latent correction.",
+    "breaks": "In Hafner et al.'s benchmark it offered no performance advantage over DESeq2 pseudobulks on individual datasets, and per-cell latent corrections do not by themselves make cells independent replicates."
+   }
+  ],
+  "design": "Build the hierarchy into the model rather than correcting for it afterwards: generate subject-level expression, then cell-level states, then Poisson capture, and fit the condition effect at the subject level. Require a minimum cell count per subject and type before testing (drop or flag below roughly 20; Crowell et al.'s simulations showed the sharp gains ending near 100). Report DS jointly with DA from a compositional model that uses the subject as the replicate, and carry annotation uncertainty through as mixture weights instead of hard labels. Report effect heterogeneity across cells, not only means — Crowell et al.'s per-cell effect coefficients showed a majority of endothelial cells responding to LPS but only a minority of neurons, a distinction a mean-based test cannot express. When distributional changes matter, use a within-subject distributional statistic as the unit of replication, not cells."
+ },
+ "ideas": [
+  {
+   "title": "One joint model for states and shares",
+   "idea": "Couple a compositional abundance model (multinomial or logistic-normal over cell-type proportions, with subject random effects) to per-type NB expression models, so that a proportion shift cannot masquerade as differential expression and the two signals are tested with shared replication. Crowell et al. note existing compositional models lack replication; this closes that gap.",
+   "test": "Simulate with muscat or splatPop, inducing both DA and DS plus annotation noise that mixes two similar states within one cluster; compare DS false-positive rates against a separate pseudobulk-plus-per-type-proportion pipeline. Success is calibrated DS calls under the Thurman-style mixture confound, where the baseline pipeline fails.",
+   "risk": "Joint models may trade power for calibration; with few subjects the abundance and expression random effects may be hard to identify separately."
+  },
+  {
+   "title": "Replicated distributional testing",
+   "idea": "Treat each subject's within-type expression distribution (an ECDF or a low-dimensional summary of it) as the observation, and test between-condition distributional change with permutation at the subject level — repairing the failure Crowell et al. observed in Anderson–Darling and scDD, which mixed cells across samples or tested them as independent.",
+   "test": "Run on Crowell et al.'s simulated DS categories, especially DB where means do not move and pseudobulk loses power; baseline is pseudobulk edgeR plus scDD. Success is controlled FDR with clearly higher true-positive rate on DP, DM and DB at equal sample sizes.",
+   "risk": "Per-subject ECDFs from few cells are noisy, so the test may need shrinkage across genes or subjects to keep power; permutation resolution is bounded by the number of subjects."
+  },
+  {
+   "title": "Partial pooling across cell types",
+   "idea": "Replace per-subpopulation independent fits with one hierarchical model over all types, shrinking dispersions and condition effects toward shared values — the alternative Crowell et al. point to for separating global from type-specific responses and, in principle, recovering power on rare types.",
+   "test": "Simulate with muscat at varying subpopulation sizes, including rare types; compare rare-type sensitivity and FDR against per-type pseudobulk fits and against a global-effect-only model. Success is higher rare-type true-positive rate at matched FDR and cleaner separation of global versus type-specific programs.",
+   "risk": "Pooling assumes effects are exchangeable across types; if a few types respond very differently, shrinkage could bias their estimates and hide genuinely specific programs."
+  }
+ ],
+ "recap": [
+  "For a between-condition claim the independent units are subjects; a per-cell test understates the variance of its estimator by the factor $1 + (n-1)\\rho$.",
+  "Summing counts within subject and cell type yields approximately negative binomial counts whose dispersion is the subject-level variance, so bulk RNA-seq engines on pseudobulks give calibrated DS tests.",
+  "Pseudobulk detects mean shifts; distributional changes such as DB, where the means do not move, require cell-level statistics replicated at the subject level, which current tools handle poorly.",
+  "In their simulations, Crowell et al. found the sharp performance gains ending near 100 cells per cell type per sample; power for rare types stays low, so a null result there is weak evidence.",
+  "Report DS together with DA: proportions are compositional, and a shift in the mixture inside a cluster can masquerade as a change in per-cell expression."
+ ],
+ "quiz": [
+  {
+   "kind": "recall",
+   "prompt": "In the three-stage model of Thurman et al. (2021), the pseudobulk count of a gene in one subject is approximately negative binomial. What does its dispersion parameter $\\alpha_i$ represent?",
+   "choices": [
+    "Subject-to-subject variation in that gene's expression",
+    "Cell-to-cell variation within one subject",
+    "Poisson noise from sequencing and molecule capture",
+    "Variation in library size across the cells"
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Correct: $\\alpha_i$ survives aggregation because every cell of a subject inherits the same subject-level expression draw.",
+    "Cell-level variation is divided by the number of cells and vanishes into the $o(1)$ term as cells accumulate.",
+    "Molecular sampling noise is the linear term $\\mu$ in the variance, not the quadratic term.",
+    "Size factors enter the mean, and the theorem's conditions concern their averages, not a separate dispersion."
+   ],
+   "explanation": "The quadratic variance term of the aggregated count carries the subject-level dispersion, which is exactly what a between-subject test needs to estimate."
+  },
+  {
+   "kind": "apply",
+   "prompt": "In a treated-versus-control study with 6 subjects per condition, the treatment leaves only about 5 cells of one type in each treated subject. You want DS calls for that type. What is the sound move?",
+   "choices": [
+    "Exclude that type or flag its results as unreliable at such cell numbers",
+    "Run a per-cell Wilcoxon test, which does not need many cells per subject",
+    "Sum the counts across all subjects within each condition for larger numbers",
+    "Keep the pseudobulk test but apply a stricter p-value threshold"
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Correct: with a handful of cells the cell-level term no longer washes out, and Thurman et al. omit such comparisons for exactly this reason.",
+    "The Wilcoxon test trades the small-sample problem for pseudoreplication and will read subject drift as a treatment effect.",
+    "Summing across subjects leaves one pseudo-replicate per condition and destroys the design entirely.",
+    "A threshold cannot repair a mis-specified variance; the problem is the model, not the cutoff."
+   ],
+   "explanation": "The pseudobulk approximation needs enough cells per subject for the $o(1)$ term to be negligible; below that, neither the variance model nor the size-factor assumptions hold."
+  },
+  {
+   "kind": "transfer",
+   "prompt": "A team builds an atlas of gut organoids from many donors and finds that a merged \"absorptive\" cluster shows upregulation of a marker of a rare secretory state in disease, while the per-cell expression of that marker within each state is unchanged. What should they check first?",
+   "choices": [
+    "Whether disease organoids hold a higher fraction of that state in the cluster",
+    "Whether the disease donors were simply sequenced to greater depth per cell",
+    "Whether the marker gene has higher cell-level dispersion in disease",
+    "Whether the pseudobulk dispersion was overestimated for that cluster"
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Correct: a cluster-level mean is a mixture average, so a proportion shift moves it with no cell changing expression — the counterexample Thurman et al. spell out.",
+    "Depth is absorbed by size factors and would not selectively raise one marker.",
+    "Dispersion affects the test's variance, not a consistent mean shift across donors.",
+    "Dispersion misestimation changes significance, not the direction of a reproducible fold-change."
+   ],
+   "explanation": "Composition and expression are confounded through the annotation; the first check is a differential-abundance analysis of the states within the cluster, with the donor as the unit."
+  },
+  {
+   "kind": "apply",
+   "prompt": "A colleague argues that mixed models with a subject random effect should always replace pseudobulk because they use every cell. Which response is best supported by the benchmarks?",
+   "choices": [
+    "Pseudobulk matched or beat mixed methods in the largest comparisons and is far cheaper, so \"always\" is not supported",
+    "Mixed models cannot represent subject-level random effects, so the colleague is right to distrust them",
+    "The benchmarks found naive cell-level tests well calibrated, so neither approach is necessary",
+    "Pseudobulk requires an equal number of cells per subject, which real experiments never satisfy"
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Correct: Crowell et al. and Junttila et al. found comparable or better pseudobulk performance at a small fraction of the runtime; Hafner et al. found no advantage for single-cell-specific methods.",
+    "Mixed models are defined by their ability to carry subject random effects; this states the opposite of fact.",
+    "The benchmarks uniformly found naive cell-level tests inflated: their extra sensitivity came with false positives.",
+    "Crowell et al. found unbalanced sample and group sizes had no effect for most methods, except extreme rare-type cases."
+   ],
+   "explanation": "For the between-subject contrast, cells add precision on within-subject means but little independent information; the empirical question is power per unit of compute, where pseudobulk wins."
+  }
+ ],
+ "reviewItems": [
+  {
+   "kind": "recall",
+   "difficulty": 1,
+   "prompt": "What does the factor $1 + (n-1)\\rho$ multiply, and in which direction does ignoring it err?",
+   "choices": [
+    "It multiplies the variance a cells-as-independent test assumes; ignoring it understates variance",
+    "The estimated fold-change of a pseudobulk test; ignoring it overstates effect sizes",
+    "The false-discovery rate of any per-cell test; ignoring it overstates FDR by this factor",
+    "The number of cells needed per subject; ignoring it under-sequences the library"
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Correct: the bracket is the design effect, and dropping it shrinks standard errors by roughly its square root.",
+    "Fold-changes are means, whose expectation is unaffected by the correlation.",
+    "The factor scales the variance of the estimator, not the FDR directly, though the FDR consequence follows.",
+    "It concerns the statistics of already-measured cells, not sequencing depth."
+   ],
+   "explanation": "It is the design effect of cluster sampling: correlation within subjects inflates the variance of the mean by $1+(n-1)\\rho$.",
+   "id": "bio-104:r1"
+  },
+  {
+   "kind": "apply",
+   "difficulty": 2,
+   "prompt": "Crowell et al. found pseudobulk DS performance improves sharply between 20 and 100 cells per cell type per sample and only moderately beyond. What does this pattern tell you about what extra cells actually buy?",
+   "choices": [
+    "Within-subject precision, which saturates; the contrast is capped by subjects",
+    "More cells linearly increase power for the condition contrast without limit",
+    "Cells beyond 100 mainly reduce the subject-level dispersion itself",
+    "20 cells is a hard threshold below which every method fails outright"
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Correct: aggregation divides cell noise by the cell count, so its benefit saturates, while the contrast's variance is governed by $N$ and $\\alpha$.",
+    "Power for the contrast is capped by subject-level replication; deep sampling cannot substitute for it.",
+    "Subject-level dispersion is a property of the population, not of how many cells you sequence.",
+    "The transition is gradual; 20 cells still gives usable, if unstable, performance in their simulations."
+   ],
+   "explanation": "The two variance scales decouple: cell count controls the within-subject term, subject count and dispersion control the between-subject term.",
+   "id": "bio-104:r2"
+  },
+  {
+   "kind": "apply",
+   "difficulty": 2,
+   "prompt": "Wilcoxon on cells returns 6,928 differential genes in a 7-animal comparison; a subject-level pseudobulk returns 3. Which list do you trust for claims about the treatment, and what single analysis should you run before publishing?",
+   "answer": "Trust the subject-level list for any claim about the treatment in the population; the cell-level list mostly reflects subject-to-subject drift, which Thurman et al. traced to one variable animal. Before publishing, run a label-permutation at the subject level, as they did, and check that your chosen test's p-values match the permutation null.",
+   "explanation": "Permuting subject labels constructs a true null that preserves the hierarchy; a calibrated test must agree with it, and in Thurman et al.'s data only the subject-level and mixed methods did.",
+   "id": "bio-104:r3"
+  },
+  {
+   "kind": "diagnose",
+   "difficulty": 3,
+   "prompt": "In a pseudobulk DS analysis, one cell type yields borderline p-values across many genes, and you notice two subjects contribute 80% of that type's cells. Diagnose the problem and prescribe a remedy.",
+   "answer": "First inspect the per-subject cell counts for that type. Two subjects dominating the cell total does not by itself collapse replication — the other subjects still contribute pseudobulk samples, and moderate library-size imbalance is handled by size factors. Only if the remaining subjects carry too few cells of that type should it be flagged or omitted as unreliable; otherwise keep it, account for the unequal cell numbers, and interpret power cautiously.",
+   "explanation": "The pseudobulk approximation needs enough cells per subject, so the diagnosis turns on per-subject counts, not on the share of total cells; unequal but adequate counts are handled by size factors and mainly affect power.",
+   "id": "bio-104:r4"
+  },
+  {
+   "kind": "critique",
+   "difficulty": 3,
+   "prompt": "A paper claims that cell-level log-transformed mixed models and pseudobulk aggregation give equivalent effect sizes, not just equivalent significance. What did Crowell et al. observe that bears on this?",
+   "answer": "Crowell et al. found that mixed models and limma-trend on mean log counts systematically underestimated log-fold-changes, with estimates near zero for many gene-subpopulation pairs, because the logarithm compresses small counts; detection was less affected. Effect sizes, unlike rankings, depend on where in the hierarchy the response is measured.",
+   "explanation": "The claim conflates calibrated detection with unbiased effect estimation; Crowell et al.'s comparison of simulated and estimated logFC separates the two.",
+   "id": "bio-104:r5"
+  }
+ ],
+ "glossary": [
+  {
+   "term": "Pseudoreplication",
+   "definition": "Treating correlated observations, such as cells from one subject, as independent replicates. It understates the variance of estimators and inflates type I error."
+  },
+  {
+   "term": "Intraclass correlation",
+   "definition": "The fraction of a gene's variance attributable to differences between subjects; two cells of the same subject correlate at exactly this value."
+  },
+  {
+   "term": "Pseudobulk",
+   "definition": "Gene counts summed over all cells of one type within one subject, producing one bulk-like sample per subject and cell type."
+  },
+  {
+   "term": "Differential state (DS)",
+   "definition": "A change in gene expression within a defined cell subpopulation across conditions, tested separately for each subpopulation."
+  },
+  {
+   "term": "Differential abundance (DA)",
+   "definition": "A change in the relative proportion of a cell subpopulation across conditions."
+  },
+  {
+   "term": "Random effect",
+   "definition": "A model term for unit-level offsets drawn from a distribution, such as per-subject effects in a mixed model; it carries between-unit variance into standard errors."
+  },
+  {
+   "term": "Negative binomial dispersion",
+   "definition": "The parameter $\\alpha$ in $\\mathrm{Var} = \\mu + \\alpha\\mu^2$; at the pseudobulk level it measures subject-to-subject variation in expression."
+  },
+  {
+   "term": "Size factor",
+   "definition": "A per-cell or per-sample scale, such as total UMIs, that corrects counts for sequencing depth or capture efficiency."
+  },
+  {
+   "term": "Compositional data",
+   "definition": "Proportions constrained to be nonnegative and sum to one, carrying only $K-1$ degrees of freedom; cell-type abundance analysis must respect this constraint."
+  }
+ ],
+ "sources": [
+  {
+   "id": "crowell2020",
+   "title": "Crowell et al. (2020) muscat detects subpopulation-specific state transitions from multi-sample multi-condition single-cell transcriptomics data. Nature Communications 11:6077",
+   "url": "https://doi.org/10.1038/s41467-020-19894-4",
+   "locator": "muscat benchmark of 16 DS methods; anchored simulation framework; DS/DA distinction; LPS mouse cortex analysis and effect coefficients",
+   "role": "landmark"
+  },
+  {
+   "id": "thurman2021",
+   "title": "Thurman et al. (2021) Differential gene expression analysis for multi-subject single-cell RNA-sequencing studies with aggregateBioVar. Bioinformatics (Oxford, England)",
+   "url": "https://doi.org/10.1093/bioinformatics/btab337",
+   "locator": "Three-stage Gamma–Gamma–Poisson model, Theorem 1 justifying pseudobulk, CF pig analyses and subject-level permutation experiment",
+   "role": "landmark"
+  },
+  {
+   "id": "junttila2022",
+   "title": "Junttila et al. (2022) Benchmarking methods for detecting differential states between conditions from multi-subject single-cell RNA-seq data. Briefings in bioinformatics",
+   "url": "https://doi.org/10.1093/bib/bbac286",
+   "locator": "18-method benchmark of naive, pseudobulk and mixed-model DS testing; latent-variable result",
+   "role": "review"
+  },
+  {
+   "id": "hafner2025",
+   "title": "Hafner et al. (2025) Single-cell differential expression analysis between conditions within nested settings. Briefings in bioinformatics",
+   "url": "https://doi.org/10.1093/bib/bbaf397",
+   "locator": "Variance-inflation framework for nested designs; benchmark including hierarchical bootstrap, DREAM and scVI; atlas-level recommendations",
+   "role": "frontier"
+  }
+ ],
+ "meta": {
+  "created": "2026-12-30",
+  "models": {
+   "sources": "opencode/glm-5.3-flash",
+   "draft": "opencode/glm-5.3",
+   "review": "opencode/deepseek-v4.1-flash",
+   "revise": "opencode/glm-5.3",
+   "settled": "opencode/qwen4-max"
+  },
+  "usage": {
+   "requests": 8,
+   "in": 86230,
+   "out": 46417,
+   "usd": 0,
+   "allowance": 0.0921
+  },
+  "evidence": [
+   {
+    "id": "crowell2020",
+    "use": "full text",
+    "licence": "cc by"
+   },
+   {
+    "id": "junttila2022",
+    "use": "full text",
+    "licence": "cc by"
+   },
+   {
+    "id": "hafner2025",
+    "use": "full text",
+    "licence": "cc by"
+   },
+   {
+    "id": "thurman2021",
+    "use": "full text",
+    "licence": "cc by"
+   }
+  ],
+  "review": {
+   "model": "opencode/deepseek-v4.1-flash",
+   "verdict": "revise",
+   "summary": "The lesson is largely sound but contains one factual slip about the pig cohort, one overgeneralization of a benchmark finding to scDD, an overly strict statement of the pseudobulk theorem's size-factor condition, and an unsupported diagnosis based only on cell-count concentration.",
+   "comments": [
+    {
+     "where": [
+      "hook"
+     ],
+     "comment": "The seven CF study pigs were not evenly divided: the source describes two groups of four and three animals, not half with CF.",
+     "fix": "Say that the seven pigs were split into CF and non-CF groups of four and three."
+    },
+    {
+     "where": [
+      "sections[2].blocks[0]"
+     ],
+     "comment": "Crowell et al. found that the Anderson–Darling tests specifically deviated furthest from uniform null p-values and that AD tests on variance-stabilized residuals could have unacceptably high FDRs; scDD underperformed notably for DB changes, and those AD-specific null/FDR findings are incorrectly generalized to scDD.",
+     "fix": "Attribute the worst null instability and high-FDR regime specifically to Anderson–Darling tests, while describing scDD as one of the full-distribution methods that performed poorly, especially for DB."
+    },
+    {
+     "where": [
+      "sections[1].blocks[0]"
+     ],
+     "comment": "A common size factor for all cells is a sufficient simple case for Thurman et al.'s convergence conditions, not an exact if-and-only-if requirement; heterogeneous size factors also satisfy them when their first two moments converge appropriately.",
+     "fix": "Say the theorem's mild moment conditions hold in the simple case where all cells share a size factor, and can also hold for varying size factors."
+    },
+    {
+     "where": [
+      "reviewItems[3]"
+     ],
+     "comment": "Two subjects contributing 80% of a type's cells does not by itself show that effective replication has collapsed to those two subjects; the remaining subjects still contribute pseudobulk samples and moderate library-size imbalance is handled by size factors. The conclusion requires evidence that the other subjects have too few cells of that type.",
+     "fix": "Inspect the per-subject cell counts; only if other subjects have too few cells should the type be flagged or omitted as unreliable, while otherwise accounting for the unequal cell numbers and interpreting power cautiously."
+    }
+   ]
+  },
+  "warnings": []
+ }
+}
