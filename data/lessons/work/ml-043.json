@@ -1,9 +1,460 @@
 {
  "id": "ml-043",
  "spec": "40931a6c70bb",
- "stages": {},
- "attempts": {
-  "sources": 1
+ "stages": {
+  "sources": {
+   "at": "2026-12-30T11:01:52.691Z",
+   "model": "opencode/glm-5.3-flash",
+   "tokens": null,
+   "usage": {
+    "requests": 4,
+    "in": 12421,
+    "out": 752,
+    "usd": 0,
+    "allowance": 0.0022
+   },
+   "out": {
+    "ids": [
+     "watson2023",
+     "ref2024b",
+     "lisanza2025",
+     "chu2024"
+    ],
+    "gaps": "No work gives a general tutorial on discrete/token denoising diffusion outside proteins (e.g., categorical DDPM for text-like tokens); flow-based generative models of cell states (vs. diffusion) are only touched tangentially."
+   }
+  },
+  "draft": {
+   "at": "2026-12-30T11:03:52.418Z",
+   "model": "opencode/glm-5.3",
+   "tokens": 63384,
+   "usage": {
+    "requests": 1,
+    "in": 36893,
+    "out": 26491,
+    "usd": 0,
+    "allowance": 0.0501
+   },
+   "out": {
+    "question": "What must change in a diffusion model when the data is a protein — rotations instead of coordinates, tokens instead of pixels, and an atom set that changes while you generate — and why does a fine-tuned structure predictor beat a denoiser trained from scratch?",
+    "hook": "In 2023 a diffusion model designed a protein that grips influenza haemagglutinin, and a cryo-EM experiment settled the argument: at 2.9 Å resolution the binder sits within 0.6 Å of the design, binding at roughly 30 nM with no experimental optimization (Watson et al., RFdiffusion). Nothing in that model diffuses over an image. Its state is a chain of rigid residue frames, so half the coordinates live on the manifold of rotations. Its design brief pins a handful of atoms and the network invents a protein around them. And the denoiser was barely trained for the job: it is the RoseTTAFold structure predictor, fine-tuned to remove noise. This lesson follows what diffusion becomes when the data is a protein: noise on rotations, diffusion over an alphabet, an object whose dimension changes during generation, and a pretrained prior that does most of the work.",
+    "sections": [
+     {
+      "heading": "Noise that respects geometry",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "RFdiffusion describes a backbone of $N$ residues as $N$ rigid frames: each residue carries its Cα position plus the orientation of its N–Cα–C atoms, so the state lives in $\\mathrm{SE}(3)^N$. Additive Gaussian noise suits the positions and fails for the orientations, because rotations carry no vector-space structure: you cannot add two orientations and stay on the manifold. So RFdiffusion runs two coupled forward processes — Gaussian noise on the Cα translations and Brownian motion on the rotation manifold for the orientations — and its prior is a cloud of independently random frames. The denoiser must return, at every step, a prediction of the full clean structure.\n\nThe noise process itself can carry the symmetry, which frees the architecture. Chu et al. (Protpardelle) observe that the isotropic Gaussian density is rotation-invariant, and centering every structure at the origin makes it translation-invariant, so the marginals are $\\mathrm{SE}(3)$-invariant whatever the network believes. Equivariance in the denoiser then serves sample efficiency, and Protpardelle drops it: a plain vision U-ViT trained with random-rotation augmentation costs 4 GPU-days where equivariant protein denoisers cost 2 to 24 GPU-weeks, and samples 0.1 to 0.5 s per 100 residues where they take 20 to 60 s."
+       },
+       {
+        "type": "check",
+        "kind": "predict",
+        "prompt": "Equivariant protein denoisers often also respect reflection. Before the evidence: what does that extra symmetry cost you on real protein data?",
+        "choices": [
+         "It blurs long-range contacts, since a mirror image has different contact geometry",
+         "It puts equal probability on a structure and its mirror image, so the model generates left-handed versions of right-handed proteins",
+         "It caps the achievable sequence length, because reflections grow with protein size",
+         "It makes the learned score unbiased while leaving its variance too high for sampling"
+        ],
+        "answer": 1,
+        "feedbackByChoice": [
+         "Contact geometry is preserved under reflection; mirrors do not blur contacts.",
+         "Correct: the density is symmetrized under the mirror, and proteins are chiral, so half the mass sits on structures biology does not make.",
+         "Reflection is a global operation; it does not scale with protein length.",
+         "This is about expressivity of the density, not estimator variance."
+        ],
+        "misconception": "Equivariance is a free inductive bias with no price in what the model can represent."
+       },
+       {
+        "type": "text",
+        "text": "The cost is chirality. Natural proteins assemble from one mirror form of their amino acids, and their backbone angles show it: in the joint distribution of the dihedrals $\\phi$ and $\\psi$, right-handed α-helices form a dense basin and left-handed ones a sparse one. A denoiser scoring a structure and its reflection identically has a mirror-symmetric density, and Wu et al. (FoldingDiff) report that reflection-equivariant networks cannot distinguish the two helix handednesses at all. Their fix moves the symmetry from the network into the coordinates: describe each residue by six internal angles relative to the previous one, an intrinsically invariant representation, and denoise those with a vanilla transformer. The asymmetric natural distribution of angles then carries chirality, and their generations reproduce all three Ramachandran basins with the correct imbalance.\n\nInternal coordinates buy the transformer and charge you in global geometry. Rebuilding Cartesian atoms from angles adds them one at a time, so small angular errors accumulate along the chain; Wu et al. measured the round-trip error on real structures up to 128 residues and found it small, with residual clashes removed by standard relaxation. What angles cannot express directly is a global constraint: RFdiffusion designs symmetric oligomers by seeding $n-1$ rotated copies of a random monomer and letting network equivariance, plus explicit resymmetrization each step, hold the symmetry — a statement about the whole object that a per-residue angle sequence makes only awkwardly. Choosing a representation is choosing which pathology you would rather babysit: frame errors at every step, or angular drift over long range."
+       }
+      ]
+     },
+     {
+      "heading": "Diffusing over tokens where the classifiers live",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "A protein sequence is categorical: $L$ positions over twenty symbols. Lisanza et al. (ProteinGenerator) diffuse in sequence space, and their first decision is where. They represent sequences as scaled one-hot tensors — the true amino acid at $+1$, the other nineteen at $-1$ — corrupt them with Gaussian noise under a square-root schedule, and embed with one linear layer. The alternative, diffusing in a learned embedding space, would force every downstream guide to live in that latent too. Raw one-hots keep the diffusion where the rest of the world's models already operate: classifiers trained on sequences, activity predictors, composition counters.\n\nThe parameterization that makes the categorical process steerable is predict-then-renoise. At each step the fine-tuned RoseTTAFold predicts the clean sequence $\\hat{x}_0$ (trained with cross-entropy) together with its structure, and at inference the next state is drawn as $x_{t-1}\\sim q(x_{t-1}\\mid\\hat{x}_0)$, which they found better than also conditioning on $x_t$. Self-conditioning — feeding the previous prediction back as input, the recycling trick behind AlphaFold2 — improved both ProteinGenerator and RFdiffusion. The payoff of predicting $\\hat{x}_0$ is that every design intent becomes an edit on the logits before renoising: fixed motif positions carry a flag token and are never diffused, structural constraints enter through RoseTTAFold's tracks, and soft preferences enter as additive biases.\n\nSoft sequence guidance is where this space pays. Biasing the top-ranked positions toward a chosen amino acid at each step, ProteinGenerator made proteins with 20% cysteine that formed three to four disulfide bonds with no structural conditioning, and valine-enriched designs that gained beta-sheet content, matching valine's secondary-structure propensity. On the GB1 landscape — IgG-binding activity measured for every combination of four varied residues — two-layer MLPs trained on earlier rounds steered the trajectories, and mean and maximum fitness rose every round, beating a batched upper-confidence-bound Bayesian optimization baseline. The gap is the prior: the network's sequence–structure knowledge substitutes for data the Gaussian process never sees."
+       },
+       {
+        "type": "text",
+        "text": "Sequence space also holds objects structure space cannot: a sequence that folds two ways. The aim is a parent chain folding into one α/β structure intact, and into two different all-helical structures when cleaved. A structure-space trajectory must commit to one structure; in sequence space you run the same predictor on the same noised sequence under three structural conditionings and average the logits,\n\n$$\\hat z \\;=\\; \\tfrac{1}{3}\\big(z_{\\text{parent}} + z_{\\text{childA}} + z_{\\text{childB}}\\big), \\qquad x_{t-1}\\sim q\\big(x_{t-1}\\mid \\hat{x}_0\\big),$$\n\nthen renoise. Solution NMR placed the MS2 parent within 1.06 Å of the design, with CD spectra and amide chemical shifts putting the cleaved children in distinct all-helical folds. The move generalizes: when several condition-dependent experts must agree on one latent object, average their $\\hat{x}_0$ predictions rather than their finished outputs."
+       }
+      ]
+     },
+     {
+      "heading": "Generating an object whose atoms are undecided",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "All-atom generation adds a problem images never pose: which coordinates exist depends on the answer to a discrete question you are still generating. A serine carries five heavy atoms beyond the backbone, a histidine ten; the atom set at each position is decided by the amino acid there. Chu et al. call this the chicken-and-egg problem, and it bites the machinery: networks take fixed-size inputs, varying data is handled with masks, and now the mask itself changes at every denoising step. A forward process is hard to define smoothly when coordinates keep appearing and vanishing.\n\nProtpardelle's answer is to carry every possibility at once. The state is a superposition: the backbone plus all twenty sidechains' coordinates at every residue — the authors call it an unrealistic model of a protein — and a sequence estimate collapses it to a single structure that drives the denoising step. They read the loop as expectation–maximization: an E-step infers the discrete variable (sequence, via a fast noise-conditioned ProteinMPNN variant) and an M-step denoises the continuous one. Two decouplings matter: the network always sees the same noise level regardless of the step being taken, and atoms take steps of different sizes — backbone atoms move every iteration, while a sidechain advances in one large step whenever the current sequence calls for it."
+       },
+       {
+        "type": "diagram",
+        "template": "flow",
+        "data": {
+         "steps": [
+          {
+           "label": "Collapse",
+           "detail": "The noisy superposition is collapsed using the current sequence estimate into one structure."
+          },
+          {
+           "label": "Predict x̂0",
+           "detail": "The score network denoises the collapsed structure."
+          },
+          {
+           "label": "Update sequence",
+           "detail": "A fast MPNN variant reads the prediction and proposes a new sequence."
+          },
+          {
+           "label": "Take the ODE step",
+           "detail": "Current and predicted collapsed states are integrated; sidechains jump when their residue is chosen."
+          },
+          {
+           "label": "Repeat",
+           "detail": "The loop runs until the noise is gone and the superposition has collapsed for good."
+          }
+         ]
+        },
+        "caption": "Protpardelle's sampling loop alternates between inferring the discrete variable (sequence) and denoising the continuous one (all-atom structure).",
+        "alt": "A cycle of five steps: collapse the superposition with a sequence estimate, predict the clean structure, update the sequence, take the ODE step, and repeat."
+       },
+       {
+        "type": "text",
+        "text": "The sequence estimate creates a leak. If the network's input contains only the atoms the estimate implies, the atom mask itself encodes the sequence: the network can learn to read the mask and short-circuit the denoising, and at sampling time, when the estimate is wrong, it faces inputs unlike anything in training. Chu et al. fix this by noising all 37 atom-position inputs whether or not the sequence calls for them. A second, cheaper pathology is fixed downstream: a final sampling pass conditioned on the finished backbone and sequence acts as rotamer packing and removed faulty sidechains.\n\nBecause the model solves the probability-flow ODE rather than only running a sampler, it can also score its own samples cheaply. Likelihoods below roughly 5 nats per atom flag low-quality generations: natural structures almost never score that low, and the threshold trims the bad tail of the self-consistency distribution without running an inverse-folding model and a structure predictor on every candidate. Any pipeline with expensive downstream validation should design a likelihood pre-filter in from the start."
+       },
+       {
+        "type": "check",
+        "kind": "concept",
+        "prompt": "In Protpardelle, why does noising all 37 atom positions — including atoms no longer implied by the sequence estimate — improve samples?",
+        "choices": [
+         "It hides the sequence information carried by the input mask, closing the gap between training inputs and wrong-estimate sampling inputs",
+         "It makes the forward process SE(3)-equivariant without an equivariant network",
+         "It lowers the variance of the denoising score-matching loss",
+         "It lets the sampler take larger steps per residue"
+        ],
+        "answer": 0,
+        "feedbackByChoice": [
+         "Correct: the mask was a side channel revealing the answer; blurring it removes the train–sample distribution shift.",
+         "Equivariance comes from the isotropic Gaussian and centering, not from how many atoms are noised.",
+         "The loss is computed on collapsed states at training time; this is a sampling-time input issue.",
+         "Step sizes are set by the integrator and per-atom schedule, not by input noising."
+        ],
+        "misconception": "Masks are neutral bookkeeping; whatever you mask out carries no signal."
+       }
+      ]
+     },
+     {
+      "heading": "Fine-tuning a predictor beats training a denoiser",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "RFdiffusion's denoiser is RoseTTAFold with new weights for an old job. A structure predictor already maps partial sequence and structure information to a complete structure; diffusion only changes the input distribution, from natural partial inputs to noised ones, and fine-tuning on that task beat training from scratch for equal compute by a wide margin. Conditioning then needs no new machinery: a motif to scaffold is a set of residues held fixed with their coordinates, and for binder design the team fine-tuned on complexes with a feature marking interface 'hotspot' residues on the target that the diffused chain should touch.\n\nOne loss choice quietly anchors the whole trajectory. FAPE, the frame-aligned point error used to train structure predictors, is invariant to the global reference frame. For prediction that invariance is right; for diffusion it is a leak, because nothing ties the frame of the prediction at step $t$ to the frame at step $t-1$, so the protein's global orientation can wander between steps. The mean-squared error on frames is frame-sensitive, and RFdiffusion found it crucial for unconditional generation. The lesson generalizes: alignment-invariant losses delete exactly the anchor a multi-step sampler needs.\n\nPredicting the final structure at every step turns inference into a set of knobs. Larger reverse steps and truncated trajectories generate a 100-residue protein in 11 s on a single GPU, where gradient-descent 'hallucination' through the same network takes 8.5 minutes. On 17 of 23 motif-scaffolding benchmark problems, removing the stochastic noise from the reverse trajectory improved success — the randomness that buys diversity in images costs precision when a motif must land exactly. Protpardelle finds the same knob from the sampler side: the amount of injected noise, and a step scale that acts as an inverse temperature, since\n\n$$\\beta\\,\\nabla_x \\log p_t(x) \\;=\\; \\nabla_x \\log p_t(x)^{\\beta}$$\n\nsharpens the density toward its modes as $\\beta$ grows."
+       },
+       {
+        "type": "experiment",
+        "title": "A binder designed from structure alone, confirmed at atomic resolution (Watson et al. 2023)",
+        "source": "watson2023",
+        "question": "Can a diffusion model generate functional proteins — binders to a chosen site on a target — at success rates that remove high-throughput screening?",
+        "design": "The authors fine-tuned RFdiffusion on protein complexes with a hotspot feature marking target residues, generated binders to five targets (influenza HA, IL-7Rα, PD-L1, InsR and TrkA), filtered designs by AF2 confidence, and tested 95 designs per target by biolayer interferometry at 10 µM binder. The best influenza binder was then solved by cryo-EM in complex with HA.",
+        "result": "19% of designs bound at or above 50% of the positive control's response, where earlier Rosetta-based campaigns on the same targets had needed thousands of designs. Titrations showed roughly 30 nM binders to HA and IL-7Rα with no further optimization. The cryo-EM map at 2.9 Å matched the design model at 0.63 Å over the complex and 0.6 Å over the binder alone.",
+        "logic": "The cryo-EM structure rules out the boring explanation that the binder binds elsewhere or differently: the designed interface is physically realized as computed. The success-rate comparison rules out gains from filtering alone. Left open: polar target sites, where the authors expect harder problems."
+       }
+      ]
+     }
+    ],
+    "models": {
+     "process": "These methods meet biological data at three joints. First, the training set: Wu et al. trained on 30,395 CATH domains of 40 to 128 residues, and RFdiffusion on PDB structures — small, skewed datasets by deep-learning standards, which is why pretrained priors and fine-tuning carry so much weight. Second, the evaluation loop: generate a backbone, design a sequence with an inverse-folding model (ProteinMPNN), predict the structure back with AlphaFold2 or ESMFold, and keep designs where prediction matches generation — the self-consistency filter, whose correlation with experimental success is the field's working assumption. Third, the wet lab: solubility, oligomeric state by size-exclusion chromatography, secondary structure by circular dichroism, binding by biolayer interferometry. The same three joints recur in your field: a small biased atlas in place of the PDB, a round-trip consistency filter in place of AF2, and perturbation readouts in place of BLI.",
+     "biases": [
+      {
+       "name": "Designability factorization",
+       "why": "Backbone-then-sequence pipelines assume every generated backbone has a sequence that folds to it and that ProteinMPNN plus a predictor can find that sequence. FoldingDiff found 22.7% of its unconditional generations designable, and even natural structures reached only 87% under the same pipeline, so the metric has a noise floor; beta-sheet-rich designs fared worst (16 of 177 designable backbones contained sheets)."
+      },
+      {
+       "name": "Mirror-symmetric density",
+       "why": "Equivariant denoisers that also respect reflection place equal mass on structures biology does not make, producing chirality errors. The representation or the noise process must break the mirror symmetry; the architecture alone cannot."
+      },
+      {
+       "name": "Orthogonal tokens",
+       "why": "Scaled one-hots with Gaussian noise treat the twenty amino acids as equidistant points; the corruption knows nothing about substitution similarity. That is cheap for guidance-heavy use and wasteful when data are scarce."
+      },
+      {
+       "name": "Frame continuity",
+       "why": "A frame-sensitive loss assumes the global coordinate frame should persist across denoising steps. For data whose global frame is a pure nuisance, the same loss would inject spurious signal."
+      },
+      {
+       "name": "PDB prior",
+       "why": "The model's notion of 'protein' is the PDB's explored space. RFdiffusion still generated dihedral and icosahedral oligomers the PDB barely represents, using equivariance plus resymmetrization and an auxiliary contact potential — but its designs are validated by AF2, trained on the same distribution."
+      }
+     ],
+     "tools": [
+      {
+       "name": "RFdiffusion",
+       "how": "Fine-tuned RoseTTAFold denoising SE(3) residue frames: Gaussian translation noise, Brownian rotation noise, self-conditioning, mse loss, conditioning through fixed partial inputs.",
+       "breaks": "No explicit ligand atoms, and soft sequence-level constraints (composition, multistate) are awkward compared with sequence-space diffusion."
+      },
+      {
+       "name": "ProteinGenerator",
+       "how": "Sequence-space diffusion on scaled one-hots with predict-then-renoise, logit-level guidance and multistate logit averaging, all through a fine-tuned RoseTTAFold.",
+       "breaks": "The authors' own comparison shows worse unconditional and large-protein performance than RFdiffusion followed by ProteinMPNN."
+      },
+      {
+       "name": "FoldingDiff",
+       "how": "Diffusion over internal angles with a vanilla transformer, trained on domains up to 128 residues; the representation removes the need for equivariance.",
+       "breaks": "Designability falls with length (Spearman ρ = −0.38 in their data), and beta-sheet-rich designs are underrepresented among designable outputs."
+      },
+      {
+       "name": "Protpardelle",
+       "how": "All-atom superposition state with EM-style sequence inference, a non-equivariant U-ViT, two-stage sampling and a likelihood filter.",
+       "breaks": "Less robust than its own backbone-only variant (about 60% success below 250 residues), with possible residual effects of sequence leakage on diversity."
+      }
+     ],
+     "design": "When you build a biological generative model on these patterns: (1) Put the diffusion in the space where your conditioning signals are natively expressed; a learned latent costs you every guide you might attach. (2) Parameterize by $\\hat{x}_0$ and renoise from it, so all guidance is logit-level edits and multi-expert agreement is logit averaging. (3) If a discrete variable gates which continuous features exist, alternate between estimating it and denoising (superposition or EM) rather than fixing the mask. (4) Choose symmetry handling by budget — equivariant network, invariant representation, or invariant noise plus augmentation — and remember Protpardelle's numbers: the last was one to two orders of magnitude cheaper at comparable quality. (5) Calibrate your quality metric on real data before trusting it (FoldingDiff's 87% ceiling on natural structures), and add a likelihood filter if your sampler admits one. (6) Before training a denoiser from scratch, ask whether a pretrained predictor of the same data exists; in this literature, fine-tuning won every time it was tried."
+    },
+    "ideas": [
+     {
+      "title": "Superposition states for multiomics",
+      "idea": "Treat modality presence as the discrete variable gating which continuous features exist, the analog of sequence gating sidechain atoms. Diffuse a union-of-modalities superposition and infer the presence state with an EM-style E-step, so one model generates cells with any subset of modalities measured.",
+      "test": "On a paired single-cell multiomics atlas, compare round-trip imputation fidelity and generation quality (marker-gene coherence, batch mixing) against a fixed union-mask diffusion baseline that always diffuses all features.",
+      "risk": "The superposition's dimensionality may dominate compute, and the presence mask can leak the discrete state the way atom masks leaked sequence in Protpardelle."
+     },
+     {
+      "title": "Guided categorical diffusion for cell-state engineering",
+      "idea": "Build an $\\hat{x}_0$-predicting diffusion over discretized expression states and steer it with classifiers trained on measured perturbation outcomes in an active loop, modeled on ProteinGenerator's GB1 result, letting the generative prior substitute for scarce labels.",
+      "test": "Use a perturbation dataset with dense combinatorial coverage; run the active loop and compare maximum and mean achieved phenotype per round against Bayesian optimization using the same classifiers.",
+      "risk": "The GB1 comparison benefited from a complete landscape; with sparse outcomes the classifier may steer the diffusion into off-manifold states the prior cannot correct."
+     },
+     {
+      "title": "Stochasticity as a precision–diversity knob",
+      "idea": "Systematically map reverse-process noise injection and step scale (the inverse-temperature identity) against both precision and diversity on a molecular generation benchmark, testing whether RFdiffusion's noise-free advantage on 17 of 23 motif tasks generalizes.",
+      "test": "Fix a benchmark with both a precision criterion (motif RMSD after round-trip prediction) and a diversity criterion (mean pairwise TM), sweep sampler stochasticity, and report the Pareto front against a fixed-sampler baseline.",
+      "risk": "The tradeoff may be dataset- and task-specific, yielding a curve but no transferable rule."
+     }
+    ],
+    "glossary": [
+     {
+      "term": "residue frame",
+      "definition": "A residue's position and orientation in 3D: its Cα coordinate plus the rigid orientation of its N–Cα–C atoms. A backbone is a sequence of such frames."
+     },
+     {
+      "term": "Brownian motion on SO(3)",
+      "definition": "A random walk on the manifold of rotations, used as forward noise for orientations because rotations have no vector-space structure."
+     },
+     {
+      "term": "internal coordinates",
+      "definition": "A structure described by bond and dihedral angles between neighboring residues instead of Cartesian positions; intrinsically invariant to rotation and translation."
+     },
+     {
+      "term": "scaled one-hot",
+      "definition": "A categorical encoding in which the true token is +1 and all others −1, so that Gaussian noise can be added to a discrete object."
+     },
+     {
+      "term": "predict-then-renoise",
+      "definition": "A diffusion parameterization in which the network estimates the clean data $\\hat{x}_0$ and the next state is sampled from the forward kernel conditioned on that estimate."
+     },
+     {
+      "term": "self-conditioning",
+      "definition": "Feeding the model's previous $\\hat{x}_0$ prediction back as input at the next denoising step, analogous to recycling in AlphaFold2."
+     },
+     {
+      "term": "superposition state",
+      "definition": "Carrying the continuous variables of all possible discrete choices at once (all twenty sidechains per residue) and collapsing to one choice given a sequence estimate."
+     },
+     {
+      "term": "sequence leakage",
+      "definition": "A failure in which an input mask reveals the discrete variable, letting the network short-circuit denoising and shifting the input distribution when the estimate is wrong at sampling time."
+     },
+     {
+      "term": "FAPE",
+      "definition": "Frame-aligned point error: a structure-prediction loss, invariant to the global reference frame, that measures atom positions within each residue's local frame."
+     },
+     {
+      "term": "self-consistency TM (scTM)",
+      "definition": "A designability metric: design a sequence for a generated backbone, predict its structure, and score agreement with the original; 0.5 or above is taken as the same fold."
+     }
+    ],
+    "sources": [
+     {
+      "id": "watson2023",
+      "locator": "RFdiffusion: residue frames, rotation noise, mse versus FAPE, self-conditioning, symmetric oligomers, motif benchmark, binder campaign and cryo-EM",
+      "role": "landmark"
+     },
+     {
+      "id": "ref2024b",
+      "locator": "FoldingDiff: internal-angle representation, chirality of reflection-equivariant networks, designability statistics, autoregressive baseline",
+      "role": "frontier"
+     },
+     {
+      "id": "lisanza2025",
+      "locator": "ProteinGenerator: one-hot sequence diffusion, predict-then-renoise, composition and classifier guidance, multistate logit averaging, GB1",
+      "role": "frontier"
+     },
+     {
+      "id": "chu2024",
+      "locator": "Protpardelle: all-atom superposition, EM view, sequence leakage, per-atom step sizes, likelihood filtering, nonequivariant speed",
+      "role": "frontier"
+     }
+    ],
+    "recap": [
+     "Forward noise must be built per factor of the state space: Gaussian for translations, Brownian motion on SO(3) for orientations, Gaussian on scaled one-hots for tokens.",
+     "Predict-then-renoise turns every design constraint into an edit of the predicted $\\hat{x}_0$, which is what makes soft guidance and multistate logit averaging possible.",
+     "When a discrete variable decides which continuous coordinates exist, carry all possibilities at once and alternate estimating the discrete variable with denoising the continuous one.",
+     "Alignment-invariant losses like FAPE remove the global anchor a multi-step sampler needs; RFdiffusion's frame-sensitive mse loss keeps trajectories coherent.",
+     "Fine-tuning a pretrained predictor as the denoiser beat training one from scratch, and sampler stochasticity is a tunable knob trading diversity against precision."
+    ],
+    "quiz": [
+     {
+      "kind": "recall",
+      "prompt": "RFdiffusion trains its denoiser with a mean-squared error on frames rather than the frame-aligned point error (FAPE) used for structure prediction. What does this buy?",
+      "choices": [
+       "Training is cheaper because the loss needs no frame computations",
+       "The global coordinate frame stays continuous across denoising steps, since mse is sensitive to it while FAPE is not",
+       "Residues far from the fixed motif are down-weighted, focusing capacity where it matters",
+       "The loss becomes rotation-invariant, matching the equivariant architecture"
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "Compute was not the reason; the reason is what the loss can and cannot see.",
+       "Correct: FAPE's frame invariance lets the global orientation wander between steps; mse anchors it, and RFdiffusion found this crucial for unconditional generation.",
+       "The loss is averaged over all residues equally; down-weighting was not the mechanism.",
+       "The opposite: mse is precisely the frame-sensitive choice."
+      ],
+      "explanation": "A sampler takes many steps, so it needs the predicted structure to live in a consistent global frame across steps; an alignment-invariant loss cannot enforce that."
+     },
+     {
+      "kind": "apply",
+      "prompt": "You must design one amino-acid sequence that folds into structure A when intact, and into structures B and C when cleaved into two chains. Which design is most aligned with the methods in this lesson?",
+      "choices": [
+       "Diffuse structures A, B and C separately, then search for a sequence all three predictions share",
+       "Diffuse in sequence space, run the predictor under the three structural conditionings at each step, average the sequence logits, and renoise",
+       "Generate structure A by diffusion and fine-tune the sequence afterwards to also fold into B and C",
+       "Use classifier guidance on a structure-space diffusion with a multi-state classifier"
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "Independent trajectories have no mechanism to agree on one sequence; the search is over a combinatorial space.",
+       "Correct: this is ProteinGenerator's multistate recipe — one latent object, several condition-dependent experts, averaged $\\hat{x}_0$ logits.",
+       "Post-hoc sequence editing abandons the generative prior and offers no guarantee of a shared sequence.",
+       "Guidance shapes a distribution but a structure-space trajectory still commits to a single structure."
+      ],
+      "explanation": "A sequence is one object that can index several structures; logit averaging under different conditionings is exactly how ProteinGenerator built parent–child triples."
+     },
+     {
+      "kind": "apply",
+      "prompt": "A generative model over internal angle coordinates produces backbones whose local angle distributions match natural Ramachandran plots closely, but long designs drift and show atomic clashes. What is the most likely cause?",
+      "choices": [
+       "Reconstruction from angles accumulates small local errors into global ones along the chain",
+       "The transformer lacks the equivariance needed to keep distant residues consistent",
+       "The forward noise schedule is too aggressive at late timesteps",
+       "Mode collapse toward short helices reduced the diversity of long designs"
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct: atoms are added one at a time from angles, so local errors compound into global drift; FoldingDiff handled this with relaxation.",
+       "Internal coordinates are already invariant; equivariance of the network is not the issue here.",
+       "The schedule corrupts forward; the drift arises in the deterministic coordinate rebuild.",
+       "The symptom is geometric error in long chains, not a loss of diversity."
+      ],
+      "explanation": "The representation's known price is error accumulation in the Cartesian rebuild, which grows with chain length."
+     },
+     {
+      "kind": "transfer",
+      "prompt": "In a single-cell multiomics generative model, which genes or modalities were measured is a discrete fact that determines which features exist for a cell — the analog of sequence determining sidechain atoms. Which design move from this lesson transfers most directly?",
+      "choices": [
+       "Fix the union of all features ever measured and impute zeros wherever a modality is absent",
+       "Generate the measurement configuration autoregressively first, then condition expression generation on it",
+       "Carry a superposition over measurement configurations and collapse it with an estimate of the presence state, alternating the two in an EM-style loop",
+       "Make the denoiser equivariant to permutations of features so the discrete variable disappears"
+      ],
+      "answer": 2,
+      "feedbackByChoice": [
+       "Zero-imputation fixes the mask, which is exactly the pathology Protpardelle avoided: the mask then carries signal and the dimension never adapts.",
+       "Autoregressive pre-generation commits to the discrete variable before any structure exists, forfeiting joint refinement.",
+       "Correct: this is the superposition/EM pattern — infer the discrete presence state, denoise the continuous features, repeat.",
+       "Permutation equivariance addresses ordering, not the gating of feature existence."
+      ],
+      "explanation": "Whenever a discrete variable gates the support of the continuous data, the superposition-with-collapse pattern keeps generation joint and avoids mask leakage."
+     }
+    ],
+    "reviewItems": [
+     {
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "What two noise processes does RFdiffusion use on a residue frame, and why are there two?",
+      "answer": "Gaussian noise on the Cα translation and Brownian motion on the rotation manifold for the orientation. Translations live in a vector space where Gaussian noise is natural; rotations do not, so they need a process defined on their manifold."
+     },
+     {
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "What is self-conditioning in these diffusion models?",
+      "choices": [
+       "Feeding the model's previous $\\hat{x}_0$ prediction back as input at the next denoising step",
+       "Conditioning the denoiser on gradients from an external classifier",
+       "Holding motif residues fixed with a flag token so they are never diffused",
+       "Resymmetrizing symmetric oligomeric designs at every step"
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct — the recycling trick from AlphaFold2, improved results in both RFdiffusion and ProteinGenerator.",
+       "That is classifier guidance, a different mechanism.",
+       "That is motif conditioning through fixed partial inputs.",
+       "That is a symmetry-maintenance trick specific to oligomer design."
+      ],
+      "explanation": "Self-conditioning increases the coherence of predictions across timesteps by letting the network see its own previous estimate."
+     },
+     {
+      "kind": "apply",
+      "difficulty": 2,
+      "prompt": "A collaborator wants to steer generation with a pretrained model that consumes raw sequences. Why does this argue for diffusing on scaled one-hots rather than in a learned embedding space?",
+      "answer": "Guidance operates natively in one-hot space: the pretrained guide reads the predicted $\\hat{x}_0$ or its logits directly. In a learned latent, every guide would need an adapter or retraining. ProteinGenerator made exactly this choice to keep raw sequence-based classifiers usable."
+     },
+     {
+      "kind": "critique",
+      "difficulty": 3,
+      "prompt": "A colleague claims equivariant architectures are necessary for protein diffusion. Critique this claim with evidence from this lesson.",
+      "answer": "The claim overstates the requirement. The noise process itself can carry SE(3) invariance: an isotropic Gaussian is rotation-invariant and centering makes it translation-invariant, so the forward marginals are invariant regardless of the network. Protpardelle used a non-equivariant U-ViT with rotation augmentation, training in 4 GPU-days versus 2 to 24 GPU-weeks for equivariant models and sampling 0.1 to 0.5 s versus 20 to 60 s per 100 residues, at comparable quality. Equivariance is a sample-efficiency prior — and one that often brings reflection symmetry, which causes chirality errors."
+     },
+     {
+      "kind": "diagnose",
+      "difficulty": 2,
+      "prompt": "An autoregressive baseline over the same angular representation as a diffusion model scores 89% designable, but every output is a single α-helix. What does this tell you about evaluation?",
+      "choices": [
+       "Designability alone is insufficient; it rewards mode collapse, so diversity and novelty metrics must accompany it",
+       "The designability metric is broken and should be discarded entirely",
+       "The diffusion model must be overfitting to the training set",
+       "The angular representation is unsuitable for generative modeling"
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct — FoldingDiff observed exactly this: high designability with zero structural diversity is a trivial solution, not a success.",
+       "The metric is informative but incomplete; natural structures score 87% under it, so it has signal.",
+       "The finding concerns the autoregressive baseline, not the diffusion model.",
+       "The diffusion model on the same representation produced diverse secondary-structure content."
+      ],
+      "explanation": "A single-objective metric invites degenerate optima; evaluation must pair quality with diversity and novelty."
+     },
+     {
+      "kind": "transfer",
+      "difficulty": 2,
+      "prompt": "You add exact likelihood computation to your generative pipeline and want to use it as a cheap quality filter. What must you verify first, and what did Protpardelle find?",
+      "answer": "Verify that likelihood correlates with your quality metric and calibrate a threshold on real data. Protpardelle found likelihoods below roughly 5 nats per atom flag low-quality samples, correlating with scRMSD, scTM and pLDDT — but the correlation with self-consistency did not appear for natural proteins, so the filter trims bad tails rather than ranking good ones."
+     }
+    ]
+   }
+  }
  },
- "status": "new"
+ "attempts": {
+  "sources": 1,
+  "draft": 1,
+  "review": 1
+ },
+ "status": "new",
+ "usage": {
+  "requests": 5,
+  "in": 49314,
+  "out": 27243,
+  "usd": 0,
+  "allowance": 0.0523
+ }
 }

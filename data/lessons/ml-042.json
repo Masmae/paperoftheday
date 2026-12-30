@@ -1,0 +1,489 @@
+{
+ "schema": 2,
+ "kind": "chapter",
+ "id": "ml-042",
+ "version": 1,
+ "track": "ml",
+ "unit": "ml-u08",
+ "title": "Flow Matching and Rectified Flow",
+ "minutes": 15,
+ "question": "Why does regressing one conditional expectation onto straight interpolants give a valid, fast generative model, and where does that story break?",
+ "hook": "A diffusion sampler circa 2020 needed around a thousand network evaluations per image. Generators built on flow matching now sample images, audio and video in tens of steps, sometimes one, on the same architectures. What changed was not the network but the geometry of the trajectories it defines. The whole method reduces to a single fact: if you pair a noise sample with a data sample and interpolate, then regress the displacement onto the interpolant, the minimizer of that least-squares problem is a velocity field that transports the noise distribution to the data distribution. Why a regression can move a distribution, why straightness buys step size, and where the guarantees stop, are the subject of this lesson.",
+ "sections": [
+  {
+   "heading": "A generative model that is one regression",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Continuous normalizing flows train by simulating an ODE, which is expensive. Diffusion models avoid the simulation by fixing a Gaussian noising process whose marginals you can sample in closed form, but then the probability path is whatever the noise schedule dictates. Flow matching makes the opposite move: choose the path yourself, and learn the velocity that realizes it. The path is defined by a coupling, not by physics. Fix the convention that $t=0$ is noise and $t=1$ is data, draw a pair $(X_0, X_1)$ from any coupling of the reference $\\alpha_0$ and the data $\\alpha_1$ (usually the independent product), and define the interpolant $X_t = (1-t)X_0 + tX_1$. The probability path is simply the law $\\alpha_t$ of $X_t$.\n\nThe field that advects this path has a closed description. The velocity at a point $z$ is the conditional mean of the displacement of all interpolant particles passing through $z$:\n\n$$v_t(z) \\;=\\; \\mathbb{E}\\bigl[X_1 - X_0 \\mid (1-t)X_0 + tX_1 = z\\bigr].$$\n\nPeyré (2026) states the result that carries the method, due to Lipman et al. and to Albergo and Vanden-Eijnden: the pair $(\\alpha_t, v_t)$ satisfies the continuity equation $\\partial_t \\alpha_t + \\mathrm{div}(v_t \\alpha_t) = 0$, so integrating $\\dot{x} = v_t(x)$ from a draw of $\\alpha_0$ lands in $\\alpha_1$. Mena et al. (2025) sharpen the condition under which this holds: the integrated map $R$ is a valid transport, $R(X_0) \\sim \\mu_1$, whenever the ODE has an almost-surely unique solution. Uniqueness is doing real work here, and Section 4 shows it is not free.\n\nWhy this is trainable without any simulation is a property of conditional expectations: they are exactly the minimizers of squared error. So the population objective is an unconstrained regression on pairs,\n\n$$\\mathcal{L}(\\theta) = \\mathbb{E}\\bigl\\| v_\\theta\\bigl((1-t)x_0 + t x_1,\\, t\\bigr) - (x_1 - x_0) \\bigr\\|^2,$$\n\nwith $t$ drawn uniformly. No density estimation, no adversarial game, no Jacobian constraints on the architecture, no ODE solves during training. That loss is conditional flow matching, and it is why the method became a default recipe: the design freedom sits entirely in the coupling, and training is a vanilla MSE.\n\nOne subtlety matters for everything that follows. A path $\\alpha_t$ does not determine its velocity field: any field in the kernel of the weighted divergence operator, $\\{w : \\mathrm{div}(\\alpha_t w) = 0\\}$, can be added without changing the marginals (Peyré 2026). For a Gaussian $\\alpha_t$ this kernel contains whole rotation fields. The conditional expectation picks out the specific field consistent with your interpolant, and the non-uniqueness is best read as a design lever: you may choose a coupling whose field is easy to integrate numerically.\n\nDiffusion is one coupling in disguise. When the reference is an isotropic Gaussian, Peyré (2026) records the identity, which follows from Tweedie's formula,\n\n$$v_t(x) = \\frac{x}{t} + \\frac{1-t}{t}\\,\\nabla \\log \\alpha_t(x),$$\n\nso learning the velocity along a Gaussian-blur path is learning the score of that path. Nothing is lost relative to score-based training; flow matching just makes the path a choice."
+    }
+   ]
+  },
+  {
+   "heading": "Straight lines, and what happens where they cross",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Fast sampling needs more than a valid field; it needs a field whose trajectories a coarse solver can follow. Milanfar (2026) gives the cleanest account of why, by sitting on a particle instead of watching the density. Let $f(x,t) = \\mathbb{E}[X_1 \\mid X_t = x]$ be the Bayes-optimal denoiser of the interpolant: the best prediction of the data endpoint from the current state. On an ideal trajectory, the prediction never changes as you move, because the particle's destination is fixed. That invariance, $\\frac{d}{dt} f(x(t), t) = 0$, expands by the chain rule into a quasi-linear advection equation for the velocity:\n\n$$\\frac{\\partial f}{\\partial t}(x,t) + J_f(x,t)\\, v(x,t) = 0,$$\n\nwhere $J_f$ is the spatial Jacobian of the denoiser. Milanfar then posits a residual-driven field, $v \\propto f(x,t) - x$, and imposes invariance along its characteristics. The two conditions together force $f$ to stay constant along the path, and the self-consistent trajectories are straight geometric rays from noise to data: with an arbitrary schedule $\\sigma(t)$,\n\n$$X(t) \\;=\\; x_1 + \\sigma(t)\\,(z - x_1).$$\n\nThe affine time parameterization $(1-t)z + t\\,x_1$ is one particular schedule—the one flow matching trains on—but it is not forced by Milanfar's derivation. What is forced is the geometry: motion along a fixed ray, so the target stands still while you move.\n\nThe Jacobian explains the cost of curvature. For an optimal denoiser the Jacobian is proportional to the posterior covariance of the data given the noisy state, so it is positive semi-definite. Dot the advection equation with the velocity: $v^\\top \\partial_t f = -\\,v^\\top J_f v \\le 0$. Whenever the target drifts, it drifts against your direction of motion, along the axes of the model's unresolved uncertainty. As you approach the data, the target manifold sharpens, the posterior covariance's eigenvalues diverge, and a curved solver must take infinitesimal steps to avoid overshooting a target that keeps retreating. A straight characteristic has $\\partial_t f = 0$ and pays none of this.\n\nSo why do trained flow-matching models still need tens of steps? Because training draws straight lines independently between random noise and random data, and in a shared noise region the line to data point $A$ and the line to data point $B$ pass through the same point at the same time. At that intersection a deterministic network cannot output two answers."
+    },
+    {
+     "type": "check",
+     "kind": "predict",
+     "prompt": "A point $z$ lies on the straight line to data point $A$ and on the straight line to data point $B$, both at the same time $t$. What does the Bayes-optimal denoiser $\\mathbb{E}[X_1 \\mid X_t = z]$ output there?",
+     "choices": [
+      "The nearer of $A$ and $B$, because a denoiser is a local operation",
+      "A weighted average of $A$ and $B$, weighted by how likely each is given $z$",
+      "Either $A$ or $B$, resampled at each evaluation",
+      "Nothing: the optimum does not exist at a crossing"
+     ],
+     "answer": 1,
+     "feedbackByChoice": [
+      "Locality does not enter the conditional expectation; it averages over every explanation of $z$.",
+      "Correct. The MSE-optimal prediction marginalizes over all data points consistent with $z$, so it outputs their posterior-weighted mean.",
+      "A conditional expectation is a deterministic function of $(z,t)$; it cannot randomize.",
+      "The optimum exists everywhere; it is just an average, which is precisely the problem."
+     ],
+     "misconception": "That a Bayes-optimal model resolves ambiguity; in fact it averages over it, and the average is what bends the flow."
+    },
+    {
+     "type": "text",
+     "text": "The network learns the average velocity at crossings, and averaging bends the field off the straight characteristics. The posterior covariance explodes at those coordinates, the Jacobian penalty returns, and the sampler slows down. Milanfar (2026) reports that baseline flow matching typically needs on the order of 20 to 50 solver steps for exactly this reason. He also proposes a per-sample diagnostic you can compute during inference with no ground truth: monitor $|\\frac{d}{dt} f(x(t), t)|$ across solver steps. It is zero on a perfect characteristic and spikes exactly where the trajectory is fighting a crossing."
+    },
+    {
+     "type": "experiment",
+     "title": "Milanfar (2026): the two-mode crossing, made exact",
+     "source": "milanfar2026",
+     "question": "Do trajectories seeded near a crossing of characteristics actually bend and violate the invariance principle, and by how much?",
+     "design": "A one-dimensional toy where everything is closed-form: data $x_0 \\in \\{-1, +1\\}$ with equal probability, noise $z_1 \\sim \\mathcal{N}(0,1)$, linear interpolation between them (in the paper's convention, $t=0$ is clean data). The Bayes-optimal denoiser is $f(x,t) = \\tanh\\bigl((1-t)\\,x/t^2\\bigr)$, so the exact velocity field and its curvature can be computed without training any network. Trajectories were integrated backward from several noise seeds.",
+     "result": "Seeds far from the boundary ($z_1 = \\pm 2.0$) produced nearly straight trajectories with $|df/dt|$ decaying to numerical zero early. Seeds near the crossing ($z_1 = \\pm 0.05$) produced visibly curved S-shaped paths that linger near $x \\approx 0$ before committing to a mode, with peak $|df/dt| \\approx 9.23$ versus $\\approx 2.65$ for the far seeds, roughly 3.5 times larger, peaking around $t \\approx 0.2$ to $0.5$. The seed exactly on the boundary, $z_1 = 0$, never resolved: the state stayed frozen at the unstable fixed point $f = 0$, the toy analogue of mode-averaged blur in low-step samples.",
+     "logic": "Because the denoiser is exactly Bayes-optimal, curvature here cannot be blamed on underfitting; it isolates crossing characteristics as the mechanism. The experiment also validates $|df/dt|$ as an online signal for where a sampler is struggling, and shows the worst failure is not a wrong mode but an unresolvable average."
+    }
+   ]
+  },
+  {
+   "heading": "Rectification: uncross the paths with your own output",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "If crossings are the disease, the cure is to retrain on a coupling that has none. Rectified flow, introduced by Liu et al. (2022) and analysed statistically by Mena et al. (2025), iterates one operation. Learn the velocity from your current coupling, integrate the ODE from each $x_0$ to obtain $R(x_0)$, and treat the pairs $(X_0, R(X_0))$ as a new coupling. The new coupling is deterministic: each initial sample is paired with its unique generated endpoint. Retraining then draws straight chords between these paired endpoints—not the previous model's generally curved flow lines—and Liu et al. showed that iterating the operation straightens the induced flow: each round replaces a crossing coupling with one whose trajectories cross less. The method has been rediscovered at least twice under other names, as iterative $\\alpha$-deblending and as inversion by direct iteration (Mena et al. 2025).\n\nIn Milanfar's language, reflow is an uncertainty-elimination protocol. Once characteristics no longer cross, the mapping from any point on a trajectory to its data endpoint is deterministic, the posterior covariance collapses, the denoiser's Jacobian goes to zero, and the mechanism that generates target drift is starved. This is also why reflow doubles as distillation: a student trained on the teacher's simulated pairs inherits the uncrossed coupling and, in the limit, supports single-step generation.\n\nRectification is not, however, an optimal-transport solver, and the Gaussian case draws the line precisely. Between Gaussians, Mena et al. (2025) compute the rectified map in closed form; it equals the Monge map only when the two covariance matrices commute. Peyré (2026) records the same fact from the transport side, with the important special case: when the reference is isotropic, $\\Sigma_0 = \\mathrm{Id}$, the flow-matching velocity is a gradient field and the integrated map does coincide with the optimal transport map, for Gaussian data. Two further facts calibrate expectations. Gaussians are a fixed point of rectification: one iteration already yields the final map, and further rounds change nothing (Mena et al. 2025). And genuine OT estimation remains hard by other means: the empirical plug-in Monge-map estimator built from two samples costs $O(n^3)$ computation and converges at the slow rate $n^{-2/d}$ (Mena et al. 2025). Straightness is cheap; displacement-optimality is not."
+    },
+    {
+     "type": "diagram",
+     "template": "flow",
+     "data": {
+      "steps": [
+       {
+        "label": "Pair",
+        "detail": "Draw an initial coupling, usually independent noise and data pairs."
+       },
+       {
+        "label": "Regress",
+        "detail": "Fit the velocity by MSE on the interpolants of those pairs."
+       },
+       {
+        "label": "Integrate",
+        "detail": "Solve the learned ODE to map each noise sample to a generated endpoint."
+       },
+       {
+        "label": "Re-pair",
+        "detail": "Treat (noise, generated endpoint) as a new, more deterministic coupling."
+       },
+       {
+        "label": "Repeat",
+        "detail": "Retrain on the new coupling; crossings shrink each round."
+       }
+      ]
+     },
+     "caption": "One round of rectification: the model's own output becomes the training coupling for the next round.",
+     "alt": "A cycle of five steps: pair, regress, integrate, re-pair, repeat."
+    }
+   ]
+  },
+  {
+   "heading": "The endpoints are where the theory gets thin",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Mena et al. (2025) worked out what the conditional-expectation field actually looks like, and the answer should change how you schedule samplers. The field has four equivalent representations: as a conditional expectation, as a ratio of two convolutions of the endpoint densities, and as two single-expectation forms. From the ratio form one might guess that $v_t$ inherits the smoothness of the endpoint densities. It does not. When both distributions are supported on a bounded convex set, $v_t$ can fail to be continuous in $(t, z)$ even if the densities are infinitely differentiable. In the sharpest example, transport from $\\mathrm{Unif}(0,1)$ to itself, the velocity is explicitly computable and its Lipschitz constant behaves like\n\n$$\\mathrm{Lip}(v_t) \\;\\asymp\\; \\frac{1}{2\\,t(1-t)},$$\n\ndiverging as $t$ approaches either endpoint. With unbounded support and strongly log-concave endpoints, by contrast, the field is smooth and classical ODE theory applies.\n\nThree consequences follow, within the both-endpoints-bounded case, for anyone building models. First, the validity of the transport map rests on almost-sure ODE uniqueness, and at the endpoints that uniqueness needs the weaker Carathéodory notion of solution; a solver that assumes a Lipschitz field is on thin ice exactly where $t \\approx 0$ and $t \\approx 1$. Second, the estimation picture inverts your prior. A regression estimator of $v_t$ inherits the velocity's own nonsmoothness and slows down, but a density-based estimator, plugging kernel or parametric density estimates into the ratio representation, inherits the smoothness of the endpoint densities instead, and can converge at $n^{-1/2}$ for each fixed $t$ (Mena et al. 2025). Third, that fast rate fails uniformly over $t$: the endpoints are intrinsically the hard regime, so discretization error in a sampler concentrates there.\n\nDoes this land on biological data? Gene-expression counts are nonnegative and effectively bounded, so the data endpoint is the bounded one; a standard Gaussian reference is not. The sharpest results above assume both endpoint distributions are supported on a bounded convex set, so they do not directly license trouble at both $t = 0$ and $t = 1$ in this mixed case. What they do support is suspicion at the data end $t \\approx 1$, where the supported density is bounded and where biological interpretation happens. To invoke the two-endpoint degeneration you would need a bounded reference as well; the mixed-support case requires separate justification. Straightness is a property of the coupling; endpoint smoothness is a property of the supports."
+    },
+    {
+     "type": "check",
+     "kind": "concept",
+     "prompt": "Your data are UMI counts, nonnegative and effectively bounded, and you train with the linear interpolant against a Gaussian reference. Following Mena et al. (2025), where should you expect the learned velocity field, and the sampler that uses it, to be least reliable?",
+     "choices": [
+      "Near $t = 1$, the data end, where the supported density is bounded",
+      "Near $t = 0$ and $t = 1$, at both endpoints of the path alike",
+      "Near $t = 1/2$, where the noise and data overlap most",
+      "Uniformly in $t$, because the MSE loss weights all times equally"
+     ],
+     "answer": 0,
+     "feedbackByChoice": [
+      "Correct. The bounded-support pathology is established when both endpoint distributions are bounded; with a Gaussian reference only the data end $t = 1$ sits in that regime, and the mixed-support case needs separate justification.",
+      "The two-endpoint result requires both supports bounded; the Gaussian reference is unbounded, so the noise end is not covered by that theorem.",
+      "The middle of the path is where the ratio representation is best behaved; the difficulty sits at the data end.",
+      "Loss weighting affects training variance, not the regularity of the population target, which is what breaks here."
+     ],
+     "misconception": "That both path endpoints are equally at risk regardless of which endpoint distributions are actually bounded."
+    }
+   ]
+  }
+ ],
+ "models": {
+  "process": "Single-cell assays give snapshots: at each sampled time you get a cloud of cells in gene-expression space, with no pairing between a cell at one time and its descendants at the next. Peyré (2026) describes this exactly as the trajectory-inference problem for Wasserstein and flow-based methods: recover a velocity field $v_t$ from a few observed snapshot measures $\\alpha_t$. Flow matching fits naturally, because its default coupling between consecutive snapshots is the independent one, which is precisely what unpaired data gives you. Waddington-OT (Schiebinger et al., cited by Peyré 2026) estimates probabilistic cell-to-cell transitions between successive time points by optimal transport, and related approaches train neural networks to represent a continuous population velocity (Peyré 2026). The biological structure that makes the choice matter: cell-state distributions are strongly multimodal (cell types, lineages), the state space is nonnegative and bounded-ish for counts, and differentiation is branching, so paths from a common progenitor to distinct fates are crossing characteristics by construction.",
+  "biases": [
+   {
+    "name": "Independence coupling",
+    "why": "The default interpolant pairs a progenitor cell with a random descendant, not its true descendant. Where two lineages share progenitor states, the regression target averages across fates, which is exactly the crossing-characteristics regime that bends the flow and blurs generated intermediates."
+   },
+   {
+    "name": "Bounded, nonnegative support",
+    "why": "Count data sits in the case Mena et al. (2025) show to be pathological: the velocity field can lose continuity and its Lipschitz constant can blow up near the path endpoints, so ODE-based sampling is least trustworthy near the data end, where biological interpretation happens."
+   },
+   {
+    "name": "Straightness is not biology",
+    "why": "Rectified and OT-style straight paths minimize a geometric cost, not a physical one. Cells differentiate through regulatory dynamics that need not move linearly in expression space; a perfectly straight learned path can be a worse mechanistic model than a curved one, even while being a better sampler."
+   },
+   {
+    "name": "Snapshot marginals underdetermine the flow",
+    "why": "Infinitely many velocity fields advect the same observed marginals (Peyré 2026), so the interpolant choice is an unidentifiable prior. Two models can both match every snapshot and imply different fate biases."
+   }
+  ],
+  "tools": [
+   {
+    "name": "Waddington-OT",
+    "how": "Estimates transport between successive snapshot distributions to reconstruct differentiation trajectories and fate probabilities, the OT-style sibling of flow matching on the same data.",
+    "breaks": "The $O(n^3)$ cost and $n^{-2/d}$ rate noted by Mena et al. (2025) belong to the empirical plug-in Monge-map estimator built from two samples; Waddington-OT instead uses regularized optimal-transport solvers, so it does not inherit those exact properties. Its own limits are separate: bias and bandwidth choices from the regularization, scalability of the solver, and statistical error from finite snapshots. And its coupling is a cost-minimizing guess, not an observed lineage, so fate probabilities near branch points inherit the crossing-ambiguity problem."
+   },
+   {
+    "name": "Neural velocity models for population dynamics",
+    "how": "Per Peyré (2026), a family of trajectory-inference methods trains networks to represent a generalized velocity between snapshot measures, the flow-matching pattern applied directly to cell dynamics.",
+    "breaks": "With unpaired snapshots and multimodal targets, these models face mode averaging at branchings and the endpoint regularity problems of bounded count support; validation against held-out snapshots does not test the coupling itself."
+   },
+   {
+    "name": "Reflow / distillation pipelines",
+    "how": "Iterated rectification on snapshot pairs uncrosses lineage paths, giving few-step transport between time points.",
+    "breaks": "Uncrossing makes the sampler faster but pushes the model toward a deterministic coupling that may be biologically wrong where true fate is stochastic; Milanfar (2026) shows the uncrossed limit eliminates the posterior uncertainty that genuine stochastic differentiation retains."
+   }
+  ],
+  "design": "When you build a flow-matching model between cell states, treat the coupling as your main scientific assumption, not a training detail. Concretely: (1) put any known pairing information into the coupling (time-series barcoding, lineage tracing, RNA velocity directions) instead of leaving it independent, since the conditional expectation averages over whatever coupling you give it; (2) log-transform or otherwise smooth count data before interpolating: the endpoint degeneration theorems of Mena et al. (2025) assume both endpoint distributions are bounded, and with a Gaussian reference it is the data end $t \\approx 1$ that sits in that regime, so smoothing the data endpoint—or using a bounded reference if you want the two-endpoint result—is what moves you out of it; (3) monitor Milanfar's diagnostic $|\\frac{d}{dt} f(x(t), t)|$ per trajectory: in a biological model it localizes branch points, because it spikes exactly where the model is averaging across fates, and you can check those locations against known lineage markers; (4) measure whether the model helps by held-out snapshot prediction plus step-count robustness (does the transported distribution stay stable from 50 steps to 10?), not by training loss, which is blind to coupling error. If single-step samples are blurry in one region of expression space, suspect crossing characteristics there before suspecting underfitting."
+ },
+ "ideas": [
+  {
+   "title": "The invariance diagnostic as a branch-point detector",
+   "idea": "Use $|\\frac{d}{dt} f(x(t), t)|$ along inferred differentiation flows as an unsupervised map of fate ambiguity: it should spike at progenitor states where lineages cross, giving a computable, per-cell uncertainty measure that OT-based fate maps lack.",
+   "test": "On a dataset with known branching structure (e.g. a time-resolved hematopoiesis or reprogramming atlas), compare the spatial location of drift spikes against independently annotated progenitor and branch regions; baseline the comparison against local multimodality of the snapshot density, which is the obvious cheap alternative.",
+   "risk": "Snapshots are sparse and noisy, so the diagnostic may spike from sampling noise rather than genuine crossings; it would need smoothing or a bootstrap over cells to be interpretable."
+  },
+  {
+   "title": "Support-aware interpolants for count data",
+   "idea": "Design an interpolant that respects the nonnegative bounded support of UMI counts (for instance, interpolating in a transformed space or between smoothed endpoints), aiming to restore the endpoint regularity that Mena et al. (2025) show the linear interpolant loses on bounded supports.",
+   "test": "On synthetic negative-binomial count data with a known transport, compare the learned field's Lipschitz behaviour near $t \\approx 0, 1$ and the Wasserstein error of coarse-step ODE sampling, against the plain linear interpolant as baseline.",
+   "risk": "Nonlinear interpolants change the marginal path, and the closed-form link to scores and to straight characteristics may not survive; the remedy could trade endpoint smoothness for interior curvature."
+  },
+  {
+   "title": "Biologically constrained reflow",
+   "idea": "Run rectification between snapshots but block the uncrossing where lineage information says fates genuinely share a path, producing a coupling that is straight where biology is deterministic and deliberately stochastic at branch points.",
+   "test": "On simulated lineage trees with known ground-truth couplings and a stochastic branch, compare fate-probability estimates and sample sharpness against full reflow and against no reflow; the target is matching true fate probabilities, not minimal step count.",
+   "risk": "Partially-crossed couplings may keep the worst of both regimes: residual crossings still bend the flow, so sampling speed and fate fidelity may improve on neither."
+  }
+ ],
+ "recap": [
+  "The flow-matching velocity for a chosen coupling is the conditional expectation $\\mathbb{E}[X_1 - X_0 \\mid X_t = z]$, and because conditional expectations minimize squared error, the entire generative model trains as an unconstrained regression on pairs.",
+  "Straight trajectories are the ones on which the optimal denoiser's prediction is invariant; curvature costs step size because the denoiser's Jacobian, proportional to a posterior covariance, makes the prediction retreat against the direction of motion.",
+  "Independent pairings create crossing characteristics where the optimal model must average conflicting targets, which bends the flow; rectification retrains on the model's own deterministic output to uncross the paths.",
+  "Rectified flow is not optimal transport: even between Gaussians the learned map equals the Monge map only when the covariances commute (always, if the reference is isotropic).",
+  "The bounded-support degeneration of the velocity field near path endpoints is established when both endpoint distributions have bounded support; with a Gaussian reference and bounded data, that reasoning makes the data end $t = 1$ the least trustworthy region, and the mixed-support case needs separate justification."
+ ],
+ "quiz": [
+  {
+   "kind": "recall",
+   "prompt": "For a fixed coupling and its linear interpolant, what single statistical operation defines the velocity field that flow matching trains toward?",
+   "choices": [
+    "The score $\\nabla \\log \\alpha_t$ of the marginal at each time",
+    "The conditional expectation of displacement given position",
+    "The divergence of the marginal density with respect to time",
+    "The Jacobian of the optimal transport map at the interpolant"
+   ],
+   "answer": 1,
+   "feedbackByChoice": [
+    "The score determines the velocity only in the special case of an isotropic Gaussian reference, via Tweedie's formula; it is not the general definition.",
+    "Correct. The field $\\mathbb{E}[X_1 - X_0 \\mid X_t = z]$ satisfies the continuity equation and is the minimizer of the regression loss.",
+    "The divergence appears in the continuity equation as a constraint the field satisfies, not as its definition.",
+    "The rectified map generally differs from the optimal transport map, so its Jacobian cannot define the target."
+   ],
+   "explanation": "The conditional expectation is both the object that advects the marginals and the minimizer of the MSE loss, which is what makes training simulation-free."
+  },
+  {
+   "kind": "apply",
+   "prompt": "You train flow matching with an independent coupling on data with two far-apart clusters and sample with a 2-step Euler solver, no reflow. What artifact should you expect, and why?",
+   "choices": [
+    "Exact samples, because each training trajectory is a straight line by construction",
+    "Blurred, mode-averaged samples in the region where the two families of lines cross",
+    "Samples from the wrong marginal, because ODE uniqueness fails everywhere for multimodal data",
+    "A strong bias toward whichever cluster has more training points, from loss weighting"
+   ],
+   "answer": 1,
+   "feedbackByChoice": [
+    "Individual training pairs are straight, but the learned field averages where lines cross, so coarse integration follows the averaged, bent field.",
+    "Correct. Near crossings the optimal target is a posterior-weighted average of both clusters, so a coarse solver lands on the average rather than committing to a mode.",
+    "Uniqueness of the ODE is a property of the field, and multimodal data does not make it fail everywhere; the failure mode here is averaging, not invalid marginals.",
+    "Cluster sizes affect the averaging weights, but the dominant artifact appears even with balanced clusters."
+   ],
+   "explanation": "Straightness of the pair-level targets does not survive the regression, which marginalizes over all pairs consistent with a state."
+  },
+  {
+   "kind": "transfer",
+   "prompt": "You apply flow matching to transport one single-cell snapshot distribution to the next, with no cell pairing available. What coupling does training implicitly use, and what does that entail at a differentiation branch point?",
+   "choices": [
+    "A coupling that follows true ancestor-descendant pairs, since the loss recovers lineage from the marginals",
+    "The independent coupling, so the target averages across fates and blurs",
+    "The optimal transport coupling, because flow matching minimizes displacement cost by construction",
+    "A stochastic coupling learned jointly with the velocity, resolving branching automatically"
+   ],
+   "answer": 1,
+   "feedbackByChoice": [
+    "The marginals alone cannot identify lineage; the loss regresses onto whatever coupling you supply, and with unpaired data that is independence.",
+    "Correct. Independence is exactly the crossing-characteristics regime at branchings: the model must average over descendant fates sharing progenitor states, so generated intermediates blur there.",
+    "Flow matching with an independent coupling is not displacement-optimal; even Gaussians give the Monge map only under commuting covariances.",
+    "The coupling is a design input, not something the MSE loss infers; no joint learning happens by default."
+   ],
+   "explanation": "Unpaired snapshots force the independence coupling, which makes branch points the crossing regime and motivates injecting lineage information into the coupling when available."
+  },
+  {
+   "kind": "recall",
+   "prompt": "For Gaussian-to-Gaussian transport with non-commuting covariance matrices, what is the relation between the rectified-flow map and the optimal (Monge) transport map?",
+   "choices": [
+    "They coincide for all Gaussian pairs because the velocity field is linear",
+    "They differ in general, coinciding only when the two covariance matrices commute",
+    "They never coincide unless the reference is a point mass",
+    "They coincide only after infinitely many reflow iterations"
+   ],
+   "answer": 1,
+   "feedbackByChoice": [
+    "Linearity of the field does not imply displacement-optimality; the two linear maps have different matrix square-root placements.",
+    "Correct. Mena et al. (2025) give both closed forms; they agree exactly in the commuting (simultaneously diagonalizable) case, including isotropic references.",
+    "An isotropic reference already guarantees agreement for Gaussian data, so this is too strong.",
+    "Gaussians are a fixed point of rectification after one iteration, so further iterations change nothing."
+   ],
+   "explanation": "Rectified flow buys straightness and trainability, not displacement-optimality; the Gaussian case makes the gap exact."
+  }
+ ],
+ "reviewItems": [
+  {
+   "kind": "recall",
+   "prompt": "Why does the validity of the rectified-flow transport map require almost-sure uniqueness of the ODE solution?",
+   "choices": [
+    "Because without it the velocity field violates the continuity equation",
+    "Without it the flow can split mass, missing the target law",
+    "Because without it the regression loss is not minimized by a conditional expectation",
+    "Because without it the interpolant's marginals are not absolutely continuous"
+   ],
+   "answer": 1,
+   "feedbackByChoice": [
+    "The conditional-expectation field satisfies the continuity equation regardless; uniqueness is about the forward evolution of particles.",
+    "Correct. Mena et al. (2025) prove transport validity precisely under almost-sure uniqueness of the integral-equation solution, since non-uniqueness lets trajectories branch and the output law need not equal the target.",
+    "The loss and its minimizer are properties of the coupling, independent of ODE uniqueness.",
+    "Absolute continuity of marginals is a separate assumption about the endpoint densities."
+   ],
+   "explanation": "Uniqueness is what guarantees that pushing every noise sample through the same dynamics reproduces the target law.",
+   "id": "ml-042:r1"
+  },
+  {
+   "kind": "apply",
+   "prompt": "Your flow-matching model reaches a low training loss but needs 50 ODE steps for good samples and produces blur at 5 steps. Give two diagnostics and one remedy.",
+   "answer": "Diagnose by (1) monitoring $|\\frac{d}{dt} f(x(t), t)|$ along trajectories, which spikes where the model averages over crossing characteristics (Milanfar 2026), and (2) checking where in the data space the blurred samples concentrate. The remedy is reflow/distillation: retrain on pairs (noise, ODE output) to uncross the characteristics; if blur persists in one region, characteristics still cross there.",
+   "explanation": "Low loss with slow, blurring sampling points to a bent field from crossing characteristics; the drift diagnostic localizes them and reflow removes them.",
+   "difficulty": 2,
+   "id": "ml-042:r2"
+  },
+  {
+   "kind": "critique",
+   "prompt": "A colleague claims: 'Flow matching learns optimal transport, so its trajectories are Wasserstein geodesics.' Critique this with a concrete counterexample.",
+   "answer": "False in general. Even between Gaussians, where both maps are linear and closed-form, the rectified-flow map equals the Monge map only when the covariance matrices commute (Mena et al. 2025; Peyré 2026). Moreover, velocity fields advecting given marginals are non-unique, and flow matching picks the field consistent with the chosen interpolant, not the kinetic-energy minimizer. Only in special cases, such as an isotropic Gaussian reference with Gaussian data, does the learned map coincide with OT.",
+   "explanation": "The Gaussian commuting-covariance case and the non-uniqueness of advecting fields refute the claim: flow matching fixes the coupling, not the transport cost.",
+   "difficulty": 2,
+   "id": "ml-042:r3"
+  },
+  {
+   "kind": "transfer",
+   "prompt": "You are building a generative model of UMI count vectors (nonnegative, effectively bounded) with a linear interpolant and Gaussian reference. What regularity problem does the theory predict, and what would you change first?",
+   "answer": "Mena et al. (2025) show that when both endpoint distributions are bounded, the velocity field can lose continuity and its Lipschitz constant can blow up like $1/(2t(1-t))$ near the endpoints, even with smooth densities. Your setup is mixed-support—bounded data, unbounded Gaussian reference—so the cited theorem does not cover it directly; the region it does make you distrust is the data end $t \\approx 1$. To invoke the two-endpoint result you would need a bounded reference as well. First change: transform the data (e.g. log-type reparameterization) or redesign the interpolant to smooth the data endpoint, and evaluate the learned field's behaviour near $t = 1$ rather than trusting the mid-path.",
+   "explanation": "Only the bounded data endpoint falls in the regime the theory covers; smoothing that endpoint, or bounding the reference too, is the principled first move.",
+   "difficulty": 3,
+   "id": "ml-042:r4"
+  },
+  {
+   "kind": "diagnose",
+   "prompt": "A model trained on bounded-support data has low loss and samples correctly with 100 steps, but with 10 steps the sampled distribution is wrong everywhere, worst near the data end. What is the most likely cause?",
+   "choices": [
+    "The coupling was not independent, biasing the regression targets",
+    "Endpoint discretization error, where the velocity's Lipschitz constant blows up",
+    "The network underfits the score at high noise levels",
+    "The ODE solver is unstable at $t = 1/2$ where the distributions overlap"
+   ],
+   "answer": 1,
+   "feedbackByChoice": [
+    "The coupling choice affects the population target, not the gap between fine and coarse integration, which is what differs here.",
+    "Correct. Mena et al. (2025) show the field degenerates near the endpoints when both supports are bounded; with a Gaussian reference it is the data end that carries the risk, and a coarse Euler step pays that curvature most where the sampler ends.",
+    "Underfitting would show at all step counts, not only under coarse discretization.",
+    "The midpoint is the well-behaved region; the theory locates the difficulty at the data end."
+   ],
+   "explanation": "The contrast between fine and coarse sampling points to discretization error, and bounded-support theory predicts exactly where it concentrates.",
+   "id": "ml-042:r5"
+  },
+  {
+   "kind": "recall",
+   "prompt": "State the identity linking the flow-matching velocity to the score when the reference distribution is an isotropic Gaussian, and what it implies about the relationship to diffusion training.",
+   "answer": "The velocity is $v_t(x) = \\frac{x}{t} + \\frac{1-t}{t}\\nabla \\log \\alpha_t(x)$, following from Tweedie's formula (Peyré 2026). It means that with a Gaussian reference, learning the velocity along the interpolant path is learning the score of the same marginals, so diffusion training is a special path choice within flow matching rather than a different method.",
+   "explanation": "With an isotropic Gaussian reference the velocity equals the score up to known factors, so score-based diffusion is one path choice inside flow matching.",
+   "difficulty": 1,
+   "id": "ml-042:r6"
+  }
+ ],
+ "glossary": [
+  {
+   "term": "Flow matching (conditional)",
+   "definition": "Training a velocity field by regressing the displacement $x_1 - x_0$ onto the interpolant $(1-t)x_0 + t x_1$ over random pairs. The minimizer equals the conditional-expectation field that advects the interpolant's marginals, so the method is simulation-free."
+  },
+  {
+   "term": "Stochastic interpolant",
+   "definition": "A random curve $X_t$ built from a coupling of two distributions, typically the straight line $(1-t)X_0 + tX_1$ with $X_0$ noise and $X_1$ data. Its law at each $t$ defines the probability path the model transports."
+  },
+  {
+   "term": "Velocity field (conditional expectation form)",
+   "definition": "The field $v_t(z) = \\mathbb{E}[X_1 - X_0 \\mid X_t = z]$. It satisfies the continuity equation with the interpolant's marginals and is the population target of the flow-matching loss."
+  },
+  {
+   "term": "Continuity equation",
+   "definition": "The PDE $\\partial_t \\alpha_t + \\mathrm{div}(v_t \\alpha_t) = 0$ linking a time-varying distribution to any velocity field that advects it. Many fields satisfy it for the same path."
+  },
+  {
+   "term": "Straightness",
+   "definition": "A trajectory is straight when its velocity is constant in time, so the path is a line. Equivalently, the Bayes-optimal denoiser's prediction is invariant along it; straight paths admit large ODE steps."
+  },
+  {
+   "term": "Crossing characteristics",
+   "definition": "Straight interpolants from different data points passing through the same point at the same time. The optimal model must average there, which bends the flow and forces small solver steps."
+  },
+  {
+   "term": "Rectified flow / reflow",
+   "definition": "Retraining flow matching on the coupling (noise, ODE output of the previous model). Each round reduces crossings and straightens paths; in the limit it enables single-step generation."
+  },
+  {
+   "term": "Posterior covariance link",
+   "definition": "For a Bayes-optimal denoiser, the spatial Jacobian is proportional to the posterior covariance of the data given the state, hence positive semi-definite; this forces any drift of the prediction to oppose the direction of motion."
+  },
+  {
+   "term": "Transport map",
+   "definition": "A map $T$ with $T(X_0) \\sim \\mu_1$ when $X_0 \\sim \\mu_0$. Validity of the rectified-flow map requires almost-sure uniqueness of the ODE solution."
+  }
+ ],
+ "sources": [
+  {
+   "id": "mena2025",
+   "title": "Mena et al. (2025) Statistical Properties of Rectified Flow. arXiv:2511.03193",
+   "url": "https://arxiv.org/abs/2511.03193",
+   "locator": "Statistical analysis of rectified flow: velocity representations, Gaussian closed forms, bounded-support nonsmoothness, estimation rates",
+   "role": "frontier"
+  },
+  {
+   "id": "peyre2026",
+   "title": "Peyré (2026) Optimal and Diffusion Transports in Machine Learning. arXiv:2512.06797",
+   "url": "https://arxiv.org/abs/2512.06797",
+   "locator": "Lagrangian/Eulerian view, non-uniqueness of velocity fields, conditional expectation proposition, Gaussian cases, trajectory inference for genomics",
+   "role": "review"
+  },
+  {
+   "id": "milanfar2026",
+   "title": "Milanfar (2026) A Lagrangian View of Flow Matching. arXiv:2609.00198",
+   "url": "https://arxiv.org/abs/2609.00198",
+   "locator": "Lagrangian derivation, invariance PDE, Jacobian penalty, two-mode experiment, reflow as uncrossing",
+   "role": "frontier"
+  },
+  {
+   "id": "ranganath2026",
+   "title": "Ranganath et al. (2026) A Unified Measure-Theoretic View of Diffusion, Score-Based, and Flow Matching Generative Models. arXiv:2605.06829",
+   "url": "https://arxiv.org/abs/2605.06829",
+   "locator": "Unified path-field-sampler framework linking diffusion, score matching and flow matching",
+   "role": "review"
+  }
+ ],
+ "meta": {
+  "created": "2026-12-30",
+  "models": {
+   "sources": "opencode/glm-5.3-flash",
+   "draft": "opencode/glm-5.3",
+   "review": "opencode/deepseek-v4.1-flash",
+   "revise": "opencode/glm-5.3",
+   "settled": "opencode/qwen4-max"
+  },
+  "usage": {
+   "requests": 8,
+   "in": 115501,
+   "out": 51135,
+   "usd": 0,
+   "allowance": 0.1102
+  },
+  "evidence": [
+   {
+    "id": "mena2025",
+    "use": "full text",
+    "licence": "cc by"
+   },
+   {
+    "id": "ranganath2026",
+    "use": "full text",
+    "licence": "cc by"
+   },
+   {
+    "id": "peyre2026",
+    "use": "full text",
+    "licence": "cc by"
+   },
+   {
+    "id": "milanfar2026",
+    "use": "full text",
+    "licence": "cc by"
+   }
+  ],
+  "review": {
+   "model": "opencode/deepseek-v4.1-flash",
+   "verdict": "revise",
+   "summary": "The lesson has real overstatements about reflow interpolants, bounded-support endpoint behavior with a Gaussian reference, Milanfar's time parameterization, and the rates/computation attributed to Waddington-OT.",
+   "comments": [
+    {
+     "where": [
+      "sections[3].blocks[1]",
+      "reviewItems[3]",
+      "recap[4]",
+      "models.design"
+     ],
+     "comment": "Mena et al.'s bounded-support pathology assumes both endpoint distributions are supported on a bounded convex set. The scenario stated here has bounded UMI data but an unbounded Gaussian reference, so the theory does not justify trouble at both t=0 and t=1; only the bounded data endpoint is in the relevant regime (and the mixed-support case is not covered by the cited theorem).",
+     "fix": "Say that the least trustworthy region is the data endpoint t=1, where the supported density is bounded; to invoke the two-endpoint result, use a bounded reference as well or explicitly note that the mixed-support case requires separate justification."
+    },
+    {
+     "where": [
+      "sections[2].blocks[0]"
+     ],
+     "comment": "After reflow, the new coupling pairs each noise sample with its deterministic ODE output, but the new linear interpolants are straight chords between those endpoints, not the previous model's generally curved flow lines.",
+     "fix": "Say that the new coupling is deterministic—each initial sample is paired with its unique generated endpoint—and that retraining draws straight chords between these paired endpoints; iteration reduces crossing and straightens the induced flow."
+    },
+    {
+     "where": [
+      "sections[1].blocks[0]"
+     ],
+     "comment": "Milanfar's residual ansatz with arbitrary schedule c(t), together with invariance, forces trajectories to lie on straight geometric rays, but yields X=x_1+σ(t)(z-x_1) with arbitrary σ(t), not necessarily the linear-in-time interpolant (1-t)z+t x_1.",
+     "fix": "State that the conditions force trajectories onto straight rays from noise to data; the affine time parameterization (1-t)z+t x_1 is a particular flow-matching schedule, not forced by Milanfar's derivation."
+    },
+    {
+     "where": [
+      "models.tools[0]"
+     ],
+     "comment": "Mena et al.'s O(n^3) exact-computation cost and n^{-2/d} rate concern the empirical plug-in permutation map from two samples, whereas Waddington-OT estimates cell transitions using regularized optimal-transport solvers and does not inherit those exact properties.",
+     "fix": "Attribute O(n^3) and n^{-2/d} specifically to the empirical plug-in Monge-map estimator, and describe Waddington-OT's own regularization, scaling, and statistical limitations separately."
+    }
+   ]
+  },
+  "warnings": []
+ }
+}
