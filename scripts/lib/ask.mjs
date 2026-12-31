@@ -83,7 +83,8 @@ export function fixEscapes(text) {
     if (c !== "\\") { out += c; continue; }
     const n = text[i + 1] ?? "";
     if (n === "\\" || n === "\"" || n === "/") { out += c + n; i++; continue; }
-    if (n === "u" && /^[0-9a-fA-F]{4}$/.test(text.slice(i + 2, i + 6)) && !/[a-zA-Z]/.test(text[i + 6] ?? "")) { out += c; continue; }
+    // Four hex digits with a number among them are a character (Box\u2013Muller), not a LaTeX command.
+    if (n === "u" && /^(?=.*\d)[0-9a-fA-F]{4}$/.test(text.slice(i + 2, i + 6))) { out += c; continue; }
     if ("bfnrt".includes(n) && n !== "" && !LATEX_BFNRT.test(text.slice(i + 1, i + 16))) { out += c; continue; }
     out += "\\\\";
   }

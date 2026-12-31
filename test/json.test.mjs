@@ -2,6 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { lenientJSON, hoist } from "../scripts/lib/ask.mjs";
 
+test("an escaped character followed by a letter is still that character", () => {
+  assert.equal(lenientJSON(String.raw`{"a": "Box\u2013Muller, \u2018x\u2019, $\underline{x}$"}`).a, "Box–Muller, ‘x’, $\\underline{x}$");
+});
+
 test("brackets GLM forgets: a list never opened, an object never closed, keys left inside a nested object", () => {
   assert.deepEqual(lenientJSON(`{"q": {"answer": 1, "feedback": "No.", "Yes: right.", "No."], "misconception": "m"}}`), { q: { answer: 1, feedback: ["No.", "Yes: right.", "No."], misconception: "m" } });
   assert.deepEqual(lenientJSON(`{"blocks": [{"type": "text", "text": "One.", {"type": "check"}], "n": 1}`), { blocks: [{ type: "text", text: "One." }, { type: "check" }], n: 1 });
