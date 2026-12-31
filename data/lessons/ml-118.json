@@ -2,474 +2,336 @@
  "schema": 2,
  "kind": "chapter",
  "id": "ml-118",
- "version": 1,
+ "version": 2,
  "track": "ml",
  "unit": "ml-u22",
  "title": "Information Geometry: The Fisher Metric and Natural Gradient",
- "minutes": 15,
- "question": "Why should the geometry of a statistical model be measured by the Fisher metric, and what changes in training, inference, and experimental design once you take that geometry seriously?",
- "hook": "Train the same negative-binomial generative model on the same scRNA-seq dataset twice. In one run the mean parameter passes through a log link; in the other through a softplus. Every distribution the model can express is identical in the two runs, and so is the maximum likelihood solution. Yet one run converges quickly and the other crawls, and the run that crawls changes if you rescale a gene by a constant. The loss surface you descend is not a property of the model at all. It is a property of the coordinates you happened to write the model in. Information geometry is the discipline that replaces 'parameters' with 'distributions' as the object being trained, and it changes what you should build.",
+ "minutes": 13,
+ "question": "How does the Fisher metric turn a change in model parameters into a change in predictions, and what does that buy us when we optimize?",
+ "hook": "Suppose two machines each report the probability of a coin landing heads. One raises its prediction from 50% to 51%. The other raises its prediction from 90% to 91%. The two adjustments look identical on the control panel. But the first barely changes the chance of tails, while the second cuts that chance by a tenth. If you were fitting either machine, would you give them the same budget for changing their predictions? Information geometry gives that budget a unit that belongs to the probability model rather than to the controls. It also gives you a way to spend the budget: move in the direction that improves your objective most for a small change in predictions.",
  "sections": [
   {
-   "heading": "Distributions, not parameters, are the thing being trained",
+   "heading": "A ruler that measures changes in predictions",
    "blocks": [
-    {
-     "type": "text",
-     "text": "A parametric family $\\{p(x\\mid\\theta)\\}$ is a manifold whose points are probability distributions, and $\\theta$ is only a coordinate chart on it. A reparameterization is a diffeomorphism of the chart, and it moves the level sets, the conditioning, the whole look of the loss surface, while leaving every point of the manifold fixed. So any training signal that depends on the chart is telling you about your bookkeeping rather than about the model.\n\nTo say which distributions are near each other you need a metric, and the metric must come from the distributions themselves. The Fisher information matrix provides one: $F_{ij}(\\theta) = \\mathbb{E}_{x\\sim p_\\theta}\\left[(\\partial_i \\log p)(\\partial_j \\log p)\\right]$, the covariance of the score. Its grip on the problem becomes visible in one Taylor expansion. Take two nearby parameter values and measure their separation by KL, and the first-order term vanishes because the score has zero mean. What survives is second order:\n\n$$D_{\\mathrm{KL}}(p_\\theta \\,\\|\\, p_{\\theta+d}) = \\tfrac{1}{2}\\, d^\\top F(\\theta)\\, d + o(\\|d\\|^2).$$\n\nRead it back: the Fisher matrix is the quadratic form that KL becomes when you zoom in. A direction $d$ with small $d^\\top F d$ is a direction in which the model's predictions barely change, no matter how large $\\|d\\|$ is in coordinates. A direction with large $d^\\top F d$ is one the data can actually see. This is why the Fisher metric, not the Euclidean metric on $\\theta$, is the natural ruler for training: it weights parameter directions by their statistical consequences.\n\nAnd the choice is close to forced. Chentsov's uniqueness theorem says the Fisher metric is, up to scale, the only Riemannian metric on a statistical manifold that is invariant under coarse-graining of the sample space, that is, under mapping observations through any Markov kernel. Coarse-graining throws away information and cannot create distinguishability; a metric consistent with that fact must shrink in exactly the way the Fisher metric does. So when you train 'in distribution space' you are not picking one attractive geometry among many. You are picking the one geometry compatible with the idea that statistics of the data, not labels of the parameters, carry the meaning."
-    },
     {
      "type": "check",
      "kind": "predict",
-     "prompt": "You reparameterize a model, replacing $\\theta$ with $\\phi = 2\\theta$, and rerun training from the matched starting distribution. Which optimizer follows a different path through distribution space?",
+     "prompt": "Compare each coin prediction before and after its one-point increase. If you judge the change by the average log probability lost on outcomes drawn from the old prediction, which increase costs more?",
      "choices": [
-      "Plain gradient descent with a fixed learning rate follows a different path; natural gradient descent does not.",
-      "Both follow different paths, because the loss values change under reparameterization.",
-      "Neither follows a different path, because the set of distributions is unchanged.",
-      "Natural gradient follows a different path; plain gradient descent does not, because gradients transform covariantly."
+      "The increase from 50% to 51% costs more.",
+      "The increase from 90% to 91% costs more.",
+      "Both increases cost the same on average."
      ],
-     "answer": 0,
+     "answer": 1,
      "feedbackByChoice": [
-      "Right. The plain gradient treats $\\theta$ as a Euclidean vector space, so rescaling changes the direction it picks. The natural gradient applies $F^{-1}$, which transforms inversely to the score and cancels the coordinate change.",
-      "The loss values at corresponding points are identical, because the distributions are. What changes under reparameterization is the geometry the optimizer implicitly assumes.",
-      "The set of distributions is unchanged, but plain gradient descent is not a function of the set of distributions. It is a function of the coordinates, which is exactly the problem.",
-      "The natural gradient is the reparameterization-invariant one; the plain gradient is the one whose path shifts when you rescale."
+      "The fair coin has greater outcome variance, but that does not make a fixed probability change easier to detect.",
+      "At 90%, the loss of probability on tails is large relative to the probability tails started with.",
+      "The increments match in probability coordinates, but their log probability costs depend on the starting distribution."
      ],
-     "misconception": "That the loss surface, rather than the parameterization, is what the optimizer descends."
+     "misconception": "Equal parameter increments imply equal changes in the model's predictions."
+    },
+    {
+     "type": "text",
+     "text": "The cost in the question is KL divergence: the expected extra log loss from using the new prediction on outcomes drawn from the old one. Call the model parameter $\\theta$, its proposed change $\\delta$, and its probability law $p_\\theta$. Write $D_{\\mathrm{KL}}$ for KL divergence. For a small move, the cost is quadratic in the move. Call its matrix $F(\\theta)$, the Fisher information matrix. The superscript $\\top$ denotes transpose.\n\n$$D_{\\mathrm{KL}}(p_\\theta\\|p_{\\theta+\\delta})=\\tfrac12\\delta^\\top F(\\theta)\\delta+o(\\|\\delta\\|^2).$$\n\nThe last term shrinks faster than the squared step size. To see why the quadratic term has this form, start with a finite outcome space and smooth, positive probabilities. Call an outcome $x$. In the Taylor expansion of KL, the linear term cancels because the changes in all outcome probabilities sum to zero. The surviving term is half the sum of each squared probability change divided by the old probability of that outcome. Now express each probability change to first order in $\\delta$. This gives $F(\\theta)$ as the model expectation of the outer product of the **score**, the gradient of the log probability of $x$ with respect to $\\theta$. For a continuous model, the same argument needs conditions that let derivatives pass through the integral, including suitable control of the support.\n\nFor the coin, let $p$ be the probability of heads and $d$ its increment. The heads probability changes by $d$ and the tails probability by $-d$. The coefficient of $d^2/2$ is therefore $1/p+1/(1-p)$. It is 4 at 50% and about 11.11 at 90%. Using $d=0.01$, the quadratic costs are about 0.00020 and 0.00056 nats, respectively. These are local estimates. A step that is small on the control panel may still be too large for the approximation if it changes a rare outcome by a large fraction.\n\nWhen nearby parameters describe a smooth set of distinct distributions with independent tangent directions, that set is a **statistical manifold**. The Fisher matrix supplies a **metric**, an inner product on its tangent directions. Relabeling the coin's control changes the matrix but leaves the squared length of the same tangent direction unchanged. If two controls change the distribution in exactly the same way, some nonzero parameter directions instead have zero length. The matrix in those coordinates is then singular.\n\nChentsov's theorem explains why this ruler is special. Across the interiors of finite probability simplices, the Fisher metric is, up to one common positive scale, the only smooth family of metrics that contracts under all stochastic maps. A stochastic map randomly relabels or merges outcomes using a rule that is fixed independently of the model parameter. The score after such a map is the conditional average of the original score given the reported outcome. Averaging cannot increase its mean square, which explains contraction. The uniqueness statement needs compatibility across outcome spaces; choosing a convenient matrix on one model does not give the same guarantee."
+    },
+    {
+     "type": "experiment",
+     "title": "When contraction forces a valid map, Scandi et al. (2023)",
+     "source": "scandi2023",
+     "question": "If noisy maps contract Fisher length, can contraction also tell us whether a linear map is valid?",
+     "design": "The authors prove a converse for linear maps under interior-point and contraction assumptions. In the classical, probability-preserving case, the proof follows a segment from an interior input with a positive output toward an input whose output would have a negative entry.",
+     "result": "Before the output can acquire a negative entry, a probability must approach zero while changing at nonzero speed. The output Fisher cost then grows without bound while the input cost stays finite. This contradicts contraction, so under the stated assumptions the map must preserve positivity.",
+     "logic": "The test is contraction at every eligible point and in every tangent direction. A check near one convenient distribution cannot certify the map, and the theorem does not require a valid map to shorten every direction strictly."
     }
    ]
   },
   {
-   "heading": "Steepest descent when distance is information",
+   "heading": "Two ways to draw a straight line between coin models",
    "blocks": [
     {
      "type": "text",
-     "text": "The gradient of a scalar is a covector, and turning it into a direction of travel requires a metric to raise the index. Plain gradient descent quietly uses the identity matrix. Using the Fisher metric instead gives the natural gradient,\n\n$$\\tilde{\\nabla} L = F^{-1}\\, \\nabla L,$$\n\nwhich is the steepest-descent direction once 'unit step' is measured by the KL the step induces in distribution space rather than by $\\|\\Delta\\theta\\|$. The effect on the step is easy to read: directions the data cannot resolve, where $F$ is small, are amplified; directions the data pins down, where $F$ is large, are moved conservatively. In a count model for transcriptomics this is exactly the behavior you want. A parameter that mainly affects genes expressed in one rare cell type has tiny Fisher information, and a plain gradient would drag it along at the pace of the bulk genes; the natural gradient lets it converge at its own rate.\n\nThe obstacle is that $F$ has $|\\theta|^2$ entries. K-FAC makes it tractable with two nested approximations. First, the Fisher of a deep network is replaced by a block-diagonal matrix, one block per layer, discarding all inter-layer curvature. Second, each block is assumed to factor as a Kronecker product $\\mathcal{A} \\otimes \\Gamma$, where $\\mathcal{A}$ is the covariance of the layer's input activations and $\\Gamma$ the covariance of its output gradients. Inverting the block then costs two inversions of matrices the size of the layer's width, not one inversion of a squared-width matrix. In practice the factors are tracked by exponential moving averages, and Puiu (2022) exploits a structural gift of that construction: the averaged factors have rapidly decaying eigenspectra, so randomized decompositions cut the inversion cost from cubic to quadratic in layer width, while Brand's online update of a thin SVD under low-rank additions recovers usable inverses at cost linear in layer width, and this update mainly helps fully connected layers. The price is accuracy. His comparison of the two estimation processes shows the online-update error is lower-bounded by the error of a from-scratch randomized decomposition at rank $r + n_{\\text{BS}}$, and that doing nothing between decompositions is strictly worse in the worst case than updating: the approximations form a ladder of cost against accuracy, not a single fix."
-    },
-    {
-     "type": "diagram",
-     "template": "flow",
-     "data": {
-      "steps": [
-       {
-        "label": "Natural gradient",
-        "detail": "Steepest descent in the Fisher metric, requiring a $|\\theta| \\times |\\theta|$ matrix."
-       },
-       {
-        "label": "Block-diagonal",
-        "detail": "K-FAC drops all inter-layer curvature, keeping one Fisher block per layer."
-       },
-       {
-        "label": "Kronecker factors",
-        "detail": "Each block becomes input covariance tensor output gradient covariance, inverted cheaply."
-       },
-       {
-        "label": "Diagonal",
-        "detail": "Keep only per-parameter variances; this is what Adam's second moment estimates."
-       },
-       {
-        "label": "Square root and EMA",
-        "detail": "Adam divides by the root of an exponentially averaged diagonal, an invariant-length compromise."
-       }
-      ]
-     },
-     "caption": "The approximation chain from natural gradient down to Adam.",
-     "alt": "A chain of five steps showing how the natural gradient is progressively approximated: full Fisher matrix, then block-diagonal per layer, then Kronecker-factored blocks, then diagonal, then square root of an exponential moving average, which is Adam."
-    },
-    {
-     "type": "text",
-     "text": "Adam sits at the bottom of that ladder, and Hwang (2024) works out every rung. Adam's second moment estimates a diagonal empirical Fisher. 'Empirical' means the expectation in $F$ is taken over the training data rather than over the model's own distribution $p_\\theta$, because sampling from the model is expensive. Two further moves take you from natural gradient to the update rule. Because the empirical estimate from a minibatch is noisy and can have zero entries, it is averaged with an EMA that, at the standard decay $\\beta_2 = 0.999$, has a roughly 700-step half-life and averages over roughly a thousand steps. But averaging tensor components over a thousand steps means averaging components expressed in the tangent bases of a thousand different points of the manifold, which is only valid in flat space. Hwang's resolution of the square root is that Adam does not average the natural gradient at all: it constructs a Euclidean vector $\\nabla L / \\sqrt{\\hat{f}}$ whose length matches the natural gradient's Fisher-metric length, and averages that. He calls it the invariant natural gradient, and it explains why the exponent in Adam is one half.\n\nThe empirical substitution is where the loss function starts to matter. Estimating an expectation over a continuous density with single drawn samples is a poor estimate; estimating an expectation over a discrete distribution is often fine, because a softmax concentrates its mass on a few outcomes, so the empirical average over the data already covers most of it. From this Hwang draws a design rule that transfers directly to biological count models: the loss should be the negative log-likelihood of a discrete distribution. He even reinterprets label smoothing and knowledge distillation as ways to make the empirical Fisher estimate better, by averaging the log-probability over more of the outcome space than a single hard label allows."
+     "text": "Keep the coin and suppose we want a path from 50% to 80% heads. We can interpolate the probabilities directly. The midpoint is 65%. We can instead interpolate the log odds, the logarithm of the odds of heads against tails. The endpoint odds are 1 and 4, so the midpoint in log odds has odds 2 and probability two thirds. The endpoints agree, yet each rule calls a different path straight.\n\nThe coin has these two descriptions because it is an **exponential family**. In this family, the log probability is linear in chosen features of the outcome, apart from a term that normalizes the probabilities and a fixed term independent of the parameter. Call the features $T(x)$, the coefficients $\\theta$, and the log normalizer $A(\\theta)$. For the coin, the feature is 1 for heads and 0 for tails, and the coefficient is the log odds. Differentiating the normalization gives the mean feature $\\mu=\\nabla A(\\theta)$. Differentiating again gives the feature covariance, which is the Fisher matrix because the score is the feature minus its mean.\n\nThe coefficients $\\theta$ are called natural coordinates, and the feature means $\\mu$ are called mean coordinates. In a regular, minimal exponential family, the interior of the natural parameter domain is open and no nonzero linear combination of the features is constant. The covariance is positive definite there, so the two coordinates can be converted through the gradient of a strictly convex normalizer. In particular, a small change in natural coordinates produces a mean-coordinate change given to first order by the Fisher matrix times that change. This is the pairing behind **dually flat geometry**: one rule for straight paths uses linear interpolation in natural coordinates, and the dual rule uses linear interpolation in mean coordinates. Neither rule claims to give the shortest Fisher-length path. For general exponential families, mean interpolation interpolates feature expectations, not necessarily the full probability laws.\n\nKL records a finite difference that the metric, being local, cannot capture. Let $\\theta'$ be a second natural parameter. Take the log ratio of the two probabilities and average under the first model. The fixed term cancels and the feature becomes its mean under the first model. What remains is the gap between the normalizer at $\\theta'$ and the tangent to the normalizer drawn at $\\theta$.\n\n$$D_{\\mathrm{KL}}(p_\\theta\\|p_{\\theta'})=A(\\theta')-A(\\theta)-\\nabla A(\\theta)^\\top(\\theta'-\\theta).$$\n\nThis tangent gap is the **Bregman divergence** generated by $A$, with the tangent anchored at the first KL model. For the coin, evaluating from 50% to 80% gives about 0.223 nats: average the logarithms of 0.5 divided by 0.8 and 0.5 divided by 0.2 with equal weights. In reverse, the ratios are 0.8 divided by 0.5 and 0.2 divided by 0.5, weighted by 0.8 and 0.2. The result is about 0.193 nats. A local symmetric ruler can come from a finite comparison that depends on which model supplies the outcomes."
     }
    ]
   },
   {
-   "heading": "Two flat coordinate systems in one family",
+   "heading": "The descent direction for a fixed prediction budget",
    "blocks": [
     {
      "type": "text",
-     "text": "Exponential families have a geometry so rigid you can compute with it. Write $\\log p(x \\mid \\theta) = \\langle \\theta, T(x) \\rangle - F(\\theta)$, with $T$ the sufficient statistics and $F$ the log-partition function. Then $F$ is strictly convex, its gradient maps natural parameters $\\theta$ to expectation parameters $\\eta = \\mathbb{E}_\\theta[T(X)]$, and the two maps are each other's inverse through the Legendre transform of $F$. Each coordinate system is flat, in the sense that straight lines in $\\theta$ or in $\\eta$ are well-defined affine subfamilies, but they are different straight lines: mixtures of two distributions are flat in $\\eta$, and the family 'rescale the density by $\\exp(\\langle \\theta', T \\rangle)$' is flat in $\\theta$. Amari calls this dually flat structure, and it is why the two halves of EM behave so differently.\n\nThe bridge between the two flatnesses is a divergence. For any smooth strictly convex $F$, the Bregman divergence\n\n$$D_F(\\theta_1 \\| \\theta_2) = \\langle \\nabla F(\\theta_1),\\, \\theta_1 - \\theta_2 \\rangle - F(\\theta_1) + F(\\theta_2)$$\n\ngeneralizes the geometry: it is asymmetric, convex in its second argument as a function of $\\theta_2$ and convex in its first argument as a function of $\\eta(\\theta_1)$. When $F$ is a log-partition function, $D_F$ is exactly the KL divergence between the two family members. Hayashi (2023) develops the whole framework at this generality, covering probability distributions and quantum states alike, and gets a Pythagorean theorem out of it. Take an exponential subfamily $\\mathcal{E}$ generated by some vectors, and let $\\mathcal{M}$ be the complementary mixture subfamily defined by fixing the expected sufficient statistics associated with $\\mathcal{E}$'s generators — a dual, orthogonal pair. If they intersect at $\\theta^*$, then for any $\\theta \\in \\mathcal{E}$ and $\\theta' \\in \\mathcal{M}$,\n\n$$D_F(\\theta \\| \\theta') = D_F(\\theta \\| \\theta^*) + D_F(\\theta^* \\| \\theta').$$\n\nThis one identity powers alternating minimization. Projecting a distribution onto an exponential subfamily along the mixture geometry (the $e$-projection) is equivalent to matching the expected sufficient statistics, and because $D_F$ is convex in the second argument as a function of natural parameters, that subproblem is convex. The $m$-projection onto a mixture subfamily is convex in its own dual coordinates: the target subfamily is affine in the mixture parameter $\\eta$, and $D_F$ is convex in its first argument as a function of $\\eta$, so minimizing over that subfamily is a convex problem too. What lacks a global-convergence guarantee is the combined alternating iteration, not either projection: EM over an exponential-family model is precisely alternating $e$- and $m$-projections, and it can encounter local minima under insufficient conditions — but not because either half of it is non-convex. Hayashi proves convergence of the general Bregman $em$ iteration, with exponential convergence once the iterate is close to the target, and shows the framework earns its keep on rate-distortion problems: there one must minimize mutual information subject to a cost constraint, the constraint defines a mixture family, and his iteration solves the constrained problem directly, where the classical Arimoto-Blahut approach minimizes a Lagrangian and never tells you how to pick the multiplier."
+     "text": "Suppose four of five observed flips were heads and the model starts at 50%. Maximum likelihood fits the model by minimizing the negative log probability it assigns to the observations. Call the mean negative log likelihood $L$ and its parameter gradient $g$. An ordinary gradient step compares directions of the same Euclidean length in parameter coordinates. A **natural gradient** step compares directions that spend the same local KL budget. The objective still comes from the observations, but the budget comes from the current model.\n\nTo find the direction, minimize the linear prediction of the loss change, $g^\\top\\delta$, while charging for the quadratic prediction change. Let $\\eta$ be a positive step scale. When the Fisher matrix is positive definite, the solution is unique.\n\n$$\\arg\\min_\\delta\\left\\{g^\\top\\delta+\\tfrac{1}{2\\eta}\\delta^\\top F(\\theta)\\delta\\right\\}=-\\eta F(\\theta)^{-1}g.$$\n\nThe derivative of the penalty gives $F(\\theta)\\delta/\\eta$. Setting that derivative plus $g$ to zero gives the stated step. The same direction minimizes the linear loss on a fixed Fisher ellipsoid. The step scale controls how far to move. Under a smooth invertible coordinate change, the tangent direction transforms with the model, but adding a finite step in two different coordinate systems generally lands at different distributions.\n\nFor the coin, the two terms in the probability derivative are the heads fraction times minus the reciprocal of the heads probability and the tails fraction times the reciprocal of the tails probability. At 50%, they sum to $-1.6+0.4=-1.2$. Divide by the Fisher value 4 and use a step scale of 0.1. The probability rises by 0.03. In log odds, the derivative is $0.5-0.8=-0.3$ and the Fisher value is the feature variance, 0.25. The log odds rise by 0.12, giving a probability of about 0.52996. The steps agree to first order. Under the same ordinary gradient scale, the two charts would instead give probabilities of 0.62 and about 0.5075.\n\nNow give the coin two controls whose sum is the log odds. The loss derivative with respect to each control is $-0.3$ at the starting point. The quadratic penalty depends only on the squared sum of the two increments, with the same Fisher coefficient of 0.25. The derivation still asks for the sum to rise by 0.12, but it cannot choose a split. One adaptation is to optimize the sum directly, dropping the direction that never changes a prediction. In a large model, adding a positive multiple of the identity to the Fisher matrix instead makes the solve unique and limits steps in weak directions. This is **damping**. It changes the penalty by charging for movement in parameter coordinates, so it trades some coordinate independence for numerical control."
     },
     {
      "type": "check",
      "kind": "concept",
-     "prompt": "You $e$-project a distribution $p$ onto the exponential family $\\{q_\\lambda : q_\\lambda(x) \\propto \\exp(\\lambda\\, T(x))\\}$. Which statement characterizes the result $q_{\\lambda^*}$?",
+     "prompt": "Two tangent directions have the same predicted loss decrease for the same parameter step length. The first has four times the Fisher squared length of the second. After rescaling both to the same small KL budget, how much predicted decrease does the first give?",
      "choices": [
-      "Its expected sufficient statistic matches that of $p$: $\\mathbb{E}_{q_{\\lambda^*}}[T] = \\mathbb{E}_p[T]$.",
-      "It maximizes the likelihood of a sample drawn from $p$, which must be obtained by rejection sampling.",
-      "It is the member of the family closest to $p$ in the reverse KL divergence $D(q_\\lambda \\| p)$.",
-      "It is the mixture of $p$ with the uniform distribution that minimizes the cost constraint."
+      "It gives one quarter as much predicted decrease.",
+      "It gives one half as much predicted decrease.",
+      "It gives the same amount of predicted decrease."
      ],
-     "answer": 0,
+     "answer": 1,
      "feedbackByChoice": [
-      "Correct. The e-projection is characterized by matching the mixture parameters, which for this family is the expectation of $T$. Convexity of the divergence in the second argument then makes this the global minimizer of $D_F(p \\| q_\\lambda)$.",
-      "No sampling is involved. The e-projection is a statement about expected statistics, not about draws from $p$, and it minimizes the forward divergence over the family.",
-      "The e-projection minimizes $D_F(p \\| q_\\lambda)$, the divergence with $p$ in the first argument. Minimizing the reverse direction is a different, generally non-convex problem.",
-      "Mixing with a uniform distribution is not part of the projection. The Pythagorean structure relates the projection to a mixture subfamily passing through $p$, not to mixtures of $p$ itself."
+      "The budget charges squared step length, so four times the cost calls for halving the step rather than quartering it.",
+      "Halving the first step equalizes the quadratic cost and halves its linear predicted decrease.",
+      "The decreases match only before rescaling to equalize the prediction budget."
      ],
-     "misconception": "Confusing the e-projection's forward-divergence moment matching with a reverse-KL or sampling-based fit."
-    }
-   ]
-  },
-  {
-   "heading": "The geometry inside variational inference",
-   "blocks": [
-    {
-     "type": "text",
-     "text": "Variational inference usually picks its approximating family by convenience, a Gaussian in whatever coordinates the latent came in, and hopes. Frank, Leike and Enßlin (2021) instead let the posterior's own geometry choose the family. Their setting is a generative model: a standard Gaussian prior on latent coordinates $\\xi$, pushed through a generative process to a likelihood. The curvature of the negative log posterior is the natural object, but the actual Hessian is not positive definite, so it cannot define a metric. They replace the likelihood's Hessian with its Fisher information, the expectation of the Hessian over the data distribution, and add the identity from the Gaussian prior. The resulting $\\mathcal{M}(\\xi) = \\mathcal{M}_{d|\\xi}(\\xi) + \\mathbb{1}$ is positive definite everywhere. They are explicit about the price: taking the expectation over possible datasets throws away the curvature information carried by the dataset actually observed, so the metric is a compromise, defensible in their applications but not optimal in principle.\n\nThe one move is to find new coordinates $y = g(\\xi)$ in which this metric becomes the identity, that is, a transformation whose Jacobian satisfies $\\mathcal{M} \\approx (\\partial g / \\partial \\xi)^\\top (\\partial g / \\partial \\xi)$, an approximate isometry to Euclidean space. They build $g$ by a Taylor expansion around a point, and the expansion genuinely stalls at second order: the third derivative of $g$ must be symmetric in its indices for a solution to exist, and for a general model it is not. The error they can compute shrinks in the likelihood-dominated regime, where the data pin the latent down harder than the prior does, and stays order one only where the higher derivatives they dropped are themselves negligible. In the $y$ coordinates they place a unit Gaussian, push it back through $g$, and get a non-Gaussian approximation in the original coordinates whose shape came from the posterior, not from a designer's guess. To first order this reproduces Metric Gaussian Variational Inference, where the covariance is set to the inverse metric at the mean; geoVI is its non-linear extension. The kinship with the natural gradient is structural: both replace the Euclidean structure of the parameter space with the Fisher structure, one to place a variational family, the other to take steps inside it."
+     "misconception": "Loss decrease and local KL cost scale in the same way with step size."
     },
     {
-     "type": "experiment",
-     "title": "Hwang (2024): categorical loss beats L2 for an Adam-trained image model",
-     "source": "hwang2024",
-     "question": "If Adam's second moment is a diagonal empirical Fisher, does the discreteness of the likelihood distribution actually decide whether it works?",
-     "design": "A 100-million-parameter ViT VQ-VAE was trained on ImageNet twice, once with categorical cross-entropy over 256 values per RGB channel and once with the standard L2 loss plus a logit-laplace transformation of the output scale, holding the architecture and all optimizer hyperparameters fixed. FAdam, Hwang's corrected natural-gradient reading of Adam, was compared against AdamW under identical settings, and separately against Adam on a 600M-parameter Conformer for speech recognition on LibriSpeech.",
-     "result": "In their experiments, categorical cross-entropy outperformed L2 with logit-laplace and removed the need for the logit-laplace transformation altogether; FAdam outperformed AdamW on the VQ-VAE and outperformed Adam on the Conformer, reaching a new state-of-the-art word error rate for models of that size on LibriSpeech.",
-     "logic": "The two losses differ in exactly the factor the theory isolates: whether the empirical expectation in the Fisher estimate is a sum over a concentrated discrete distribution or an integral over a continuous density estimated from single samples. The outcome supports the claim that when Adam underperforms on continuous-output tasks, the failure may live in the Fisher estimate rather than in adaptive step sizes. It leaves open how much of the gap comes from the loss geometry itself versus the optimizer, since the loss comparison was not paired with an SGD control at matched budget."
+     "type": "text",
+     "text": "For a network, constructing the full Fisher can cost more than taking the step is worth. K-FAC keeps a separate curvature block for each layer. For a dense layer, the weight score is an outer product of the input activations and the score with respect to the layer's preactivations, the values before its nonlinearity. The layer's Fisher block is therefore an average of products of two small outer-product matrices. K-FAC replaces that average of products with a product of averages, combined as a **Kronecker product**, which pairs every entry of one factor with the whole other factor. The resulting block retains correlations within the layer and can be inverted through the smaller factors. The approximation can miss directions when the two factors are strongly dependent or when layers change predictions together.\n\nMartens et al. (2015) report that K-FAC updates cost several times as much to compute as plain stochastic gradients, but made enough optimization progress per update to beat momentum SGD in wall-clock time in their experiments. That is a trade-off to measure again for your architecture and hardware. Adam, by contrast, rescales coordinates using running second moments of training gradients. Even when the objective is a likelihood, observed training targets need not follow the current model, and inverse root scaling differs from an inverse Fisher solve. The resemblance is adaptive scaling, not a shared prediction budget."
     }
    ]
   }
  ],
  "models": {
-  "process": "Where this meets biological data first is the training of count models for scRNA-seq and multiomics. A negative-binomial likelihood over UMI counts is discrete, so Hwang's analysis predicts its empirical Fisher is comparatively well estimated and Adam's preconditioning is on firmer ground than for continuous-output models. Where geometry stops being optional is parameterization. Whether the mean goes through a log link, a softplus, or an offset by library size, plain gradients trace different paths through distribution space, and the pathological ones concentrate in exactly the sparse, heavy-tailed directions that single-cell data create: a gene expressed in 3 cells out of 10,000 gives a nearly flat, nearly singular Fisher direction. Fisher information also answers an experimental question before any model is trained: for candidate measurements (which guide, which gene, which dose, which cell line), the Fisher of the parameters of interest ranks measurements by how much they resolve the parameters, which is the information-theoretic core of design of experiments applied to screens.",
+  "process": "Reach for a Fisher-based step when similar parameter moves change predictions by very different amounts and the model defines an output distribution you can evaluate or sample. For a conditional model, choose which inputs matter: form the score expectation over that input distribution and over outputs drawn from the current model at each input. That choice determines where a prediction change is expensive.",
   "biases": [
    {
-    "name": "Model correctness",
-    "why": "The Fisher matrix equals the expected Hessian of the log-likelihood only under the model's own distribution. If the model family is misspecified, as every tractable model of a cell is, the Fisher no longer measures the curvature of the population risk, and the natural gradient loses its steepest-descent guarantee in the true distribution space."
+    "name": "The output law sets the ruler",
+    "why": "The likelihood determines which prediction changes count. If the model assigns extreme confidence where the task calls for uncertainty, a well-estimated Fisher can still enforce the wrong priorities."
    },
    {
-    "name": "Empirical estimation",
-    "why": "The expectation over $p_\\theta$ is replaced by an average over observed data. In sparse single-cell data the rare cell types that motivate the model are exactly the ones the average underrepresents, so the Fisher is worst where the biology is most interesting."
+    "name": "Local accuracy",
+    "why": "The loss prediction is linear and the KL prediction is quadratic. Large steps can violate both approximations, especially near changes in support."
    },
    {
-    "name": "Diagonal or block structure",
-    "why": "K-FAC assumes the Fisher couples only parameters within a layer and only through a Kronecker product; Adam keeps variances alone. In a multiomics model whose parameters jointly control shared latent factors, the discarded cross-covariances are not small, and the preconditioner misprices directions that move several modalities together."
-   },
-   {
-    "name": "Averaging across moving bases",
-    "why": "EMA of Fisher components averages tensors from different tangent spaces, strictly valid only in flat geometry. Long averaging windows during fast early training, typical when a generative model is learning cell-type structure, are the regime where this is worst."
+    "name": "Layer separability",
+    "why": "Layerwise K-FAC drops interactions between layers and separates two expectations within each layer. When those approximations fail, it can spend more KL than predicted along directions involving correlated changes."
    }
   ],
   "tools": [
    {
-    "name": "K-FAC and its online variants",
-    "how": "Approximates the natural gradient per layer with Kronecker-factored Fisher blocks; Puiu (2022) shows the exponentially averaged factors have decaying spectra, so randomized decompositions cut the inversion cost from cubic to quadratic in layer width, while Brand's online low-rank update reaches cost linear in width and mainly helps fully connected layers.",
-    "breaks": "The Kronecker and block-diagonal assumptions are uncontrolled approximations, not bounds; the online updates carry error that is provably at least that of a from-scratch decomposition at rank increased by the batch size, and the speedups apply mainly to fully connected layers, not convolutions."
+    "name": "K-FAC",
+    "how": "It preconditions updates with structured layer blocks using smaller activation and score factors.",
+    "breaks": "Factor estimation, inversion, and storage can outweigh the savings from fewer steps, and the layer approximation can be poor even with accurately estimated factors."
    },
    {
-    "name": "FAdam",
-    "how": "Hwang (2024) rereads Adam as a diagonal empirical Fisher method and corrects the momentum combination, bias correction, epsilon, clipping, and weight decay to be consistent with that reading; it worked as a drop-in replacement in his LLM, ASR, and VQ-VAE experiments.",
-    "breaks": "It inherits every approximation in the chain, and its advantage is tied to log-likelihood losses on discrete distributions; on continuous-output objectives the empirical Fisher remains poorly estimated."
-   },
-   {
-    "name": "geoVI / MGVI (NIFTy)",
-    "how": "Frank et al. (2021) build a coordinate transformation that flattens the Fisher-plus-prior metric and place a Gaussian in those coordinates, giving a non-Gaussian posterior approximation with sample generation through numerical inversion of the transformation.",
-    "breaks": "The isometry is a local Taylor approximation whose second-order obstruction they exhibit explicitly; it degrades when the likelihood is weak relative to the prior or the expansion point sits near a saddle of the generative map, and the metric ignores the observed dataset's own curvature."
+    "name": "Adam",
+    "how": "It uses running first and second moments of training gradients to make inexpensive coordinatewise updates.",
+    "breaks": "It cannot represent cross-coordinate prediction costs or enforce a KL budget, and rescaling can change after a reparameterization."
    }
   ],
-  "design": "Concretely, for a count-model VAE on scRNA-seq: state the likelihood as a discrete negative-binomial log-likelihood rather than a continuous surrogate, so the optimizer's Fisher estimate is the defensible one; fix the parameterization once by testing invariance, training the same model under two links and comparing progress in distribution space (held-out log-likelihood per epoch, not parameter distance), because a link whose plain-gradient run lags is telling you the optimizer is fighting the coordinates; if the parameter count allows, use a Kronecker-factored natural gradient on the encoder and decoder weights and measure epochs-to-target against Adam at matched compute; and for experimental design, compute the Fisher of the parameters you care about (perturbation effects, branch points) under candidate measurement subsets and select the subset that maximizes its smallest eigenvalue counting zeros — so a singular, rank-deficient panel scores zero and cannot win — or first require full rank and then maximize the smallest positive eigenvalue; validate by leave-one-measurement-out on existing Perturb-seq data. What tells you the geometry helped is invariance restored and epochs-to-likelihood-target reduced, not a better final loss, which the model class caps."
+  "design": "Fix a probe set of inputs and measure actual old-to-new predictive KL on it. Compare that measurement with the quadratic estimate and track realized loss improvement per second. If an accurate Fisher estimate still underpredicts KL, shorten the step and retest. If only the layer approximation underpredicts it, test a richer curvature block on the layers responsible. Keep a tuned Adam or momentum baseline so a gain per step does not stand in for a gain per unit of compute."
  },
  "ideas": [
   {
-   "title": "A reparameterization-invariance test suite for single-cell generative models",
-   "idea": "Build a benchmark that trains the same negative-binomial latent model under several parameterizations (log link, softplus, softmax over a library-size offset) and scores optimizers by the spread of their distribution-space trajectories and epochs to a held-out likelihood target, including a Kronecker-factored natural-gradient run as the invariant reference.",
-   "test": "On a standard scRNA-seq dataset, Adam's spread across parameterizations should be large and the natural-gradient run's spread should be near zero; the decisive comparison is epochs-to-target and trajectory divergence in KL between successive checkpoints, against Adam as the baseline.",
-   "risk": "At realistic sizes the Kronecker approximation may itself introduce parameterization-dependent error, so the invariance of the reference is only as good as the block structure, and the measured spread may reflect the approximation rather than the theory."
+   "title": "Find where the layer approximation fails",
+   "idea": "Measure the discrepancy between the exact Fisher and the K-FAC block along proposed updates. Use that discrepancy to decide which layer blocks deserve a more accurate estimate.",
+   "test": "On a small image classifier where exact Fisher products are affordable, compare selective correction against ordinary K-FAC at matched compute. Measure predictive KL calibration and time to a fixed training loss.",
+   "risk": "A discrepancy measured on one batch may mostly reflect sampling noise and select the wrong blocks."
   },
   {
-   "title": "Fisher-ranked designs for perturbation screens",
-   "idea": "For a model of perturbation responses (dose-response curves or a sparse regulatory network), compute the Fisher information of the biologically targeted parameters under each candidate measurement, a guide-gene-dose-cell-line triple, and greedily select the screen that maximizes information about the parameters of interest per unit cost.",
-   "test": "On an existing Perturb-seq dataset, hold out subsets of measurements, use the Fisher-selected remainder to fit, and compare recovery of held-out effects against equally sized random or uniformly spread subsets; the method works if selected designs recover held-out perturbation effects with lower error at the same budget.",
-   "risk": "The Fisher is computed under the fitted model, so a wrong model ranks measurements wrongly, and the greedy selection may concentrate on measurements that are informative only for the model's current, possibly wrong, parametrization of the effect."
-  },
-  {
-   "title": "Constrained Bregman em for compressing cell states",
-   "idea": "Apply Hayashi's Bregman-em framework, which minimizes a divergence between a mixture family (a linear constraint set) and an exponential family directly, to the problem of compressing transcriptomic states: minimize the mutual information between raw profiles and a discretized code subject to a fixed distortion budget, without tuning a Lagrange multiplier.",
-   "test": "Compare the information-distortion frontier achieved by direct constrained Bregman em against Arimoto-Blahut run at many multiplier values, on a subsampled single-cell dataset; the method works if it reaches frontier points that the Lagrangian runs miss or reach only after multiplier search.",
-   "risk": "The exponential convergence Hayashi proves holds near the target under his conditions, and away from it the iteration can reach local minima, which on clustered, multi-modal cell-state data is a realistic regime."
+   "title": "Adapt damping using prediction error",
+   "idea": "Increase damping when measured predictive KL consistently exceeds the quadratic prediction, and relax it once the prediction becomes reliable.",
+   "test": "On synthetic classification problems with varied input scales, compare against fixed damping and against step-size backtracking at matched wall-clock time. Track budget violations and loss reduction.",
+   "risk": "Damping may react to errors caused by finite step size, where shortening the step would preserve a better direction."
   }
  ],
  "recap": [
-  "A parametric model is a manifold of distributions; the Fisher metric is, by Chentsov's uniqueness, essentially the only coordinate-free ruler on it, and it is the quadratic form KL becomes locally.",
-  "The natural gradient $F^{-1}\\nabla L$ is steepest descent in distribution space and is reparameterization-invariant; every practical version approximates $F$, and each approximation, block-diagonal, Kronecker, diagonal, empirical, carries a specific failure.",
-  "Adam's second moment is a diagonal empirical Fisher; its square root comes from averaging an invariant Euclidean length rather than tensor components across changing tangent bases, and the estimate is trustworthy mainly for log-likelihoods of discrete distributions.",
-  "Exponential families are dually flat: natural and expectation parameters are linked by Legendre duality, KL is a Bregman divergence, and the Pythagorean theorem for e- and m-projections is what makes EM alternating minimization work.",
-  "In variational inference, flattening the Fisher-plus-prior metric by a coordinate change lets the posterior's own geometry choose the approximating family, though the isometry is a local approximation with a known second-order obstruction."
+  "Fisher length measures the quadratic part of a change in predictive KL.",
+  "In a regular minimal exponential family, the log normalizer links coefficients to feature means and generates KL as a tangent gap.",
+  "The natural gradient chooses a descent direction using a local prediction budget, while the finite step still needs control.",
+  "K-FAC keeps useful correlations at reduced cost, but the quality of its budget depends on the accuracy of its factors and blocks."
  ],
  "quiz": [
   {
    "kind": "recall",
-   "prompt": "What does the word 'empirical' mean in the empirical Fisher used to interpret Adam?",
+   "prompt": "Why does KL between nearby models have no first-order term under the regularity assumptions in the lesson?",
    "choices": [
-    "The expectation over the model distribution $p_\\theta$ is replaced by an average over the observed training data.",
-    "The Fisher matrix is estimated from a smaller random subset of the parameters.",
-    "The diagonal of the Fisher is replaced by the variance of the gradient over one single minibatch only.",
-    "The expectation is taken over the prior distribution of the parameters rather than the likelihood."
+    "The linear term sums probability changes, whose total is zero.",
+    "The linear term averages residuals against the observed training labels.",
+    "The linear term cancels because reversing KL leaves its value unchanged."
    ],
    "answer": 0,
    "feedbackByChoice": [
-    "Correct. Sampling from $p_\\theta$ is expensive, so the expectation is moved to the empirical data distribution, which is what makes the discreteness of the likelihood matter.",
-    "Subsampling parameters is not the step; the approximation acts on which distribution the expectation runs over.",
-    "A single minibatch is part of why the estimate is noisy and gets an EMA, but 'empirical' names the change of expectation distribution.",
-    "The prior plays no role in the Fisher of the likelihood; the substitution is from model distribution to data distribution."
+    "Both distributions have total probability one, so their signed probability changes sum to zero.",
+    "The expansion averages under the old model and does not require observed labels.",
+    "KL can be asymmetric. Cancellation follows from normalization, not from symmetry."
    ],
-   "explanation": "The empirical Fisher averages squared gradients over training samples instead of over samples drawn from the model, which is cheap but makes the estimate's quality depend on how well single samples summarize the likelihood's expectation."
+   "explanation": "Normalization removes the linear contribution and leaves the Fisher quadratic term as the leading cost in regular directions."
   },
   {
    "kind": "apply",
-   "prompt": "A regression head predicts continuous values with a Gaussian likelihood, trained with L2 loss and Adam, and converges worse than the same architecture with a categorical head over discretized values. What does the Fisher-metric reading of Adam predict about this gap?",
+   "prompt": "In a two-parameter model, suppose the Fisher matrix is diagonal with entries 2 and 8. Both loss-gradient components equal 4. What is the natural descent direction before multiplying by the step scale?",
    "choices": [
-    "Single samples estimate the Gaussian Fisher poorly; the concentrated categorical distribution is summarized well.",
-    "Adam's momentum is unstable for continuous losses because gradient norms have heavier tails in regression problems.",
-    "The L2 loss has a smaller gradient magnitude overall, so the learning rate is effectively too small for the Gaussian head.",
-    "The categorical head reduces the parameter count of the output layer, which lowers the effective learning rate per weight."
+    "The direction is minus 2 and minus 0.5.",
+    "The direction is minus 0.5 and minus 2.",
+    "The direction is minus 4 and minus 4."
    ],
    "answer": 0,
    "feedbackByChoice": [
-    "Correct, and this is Hwang's explanation: estimating an integral over a density from one sample is far cruder than estimating a sum over a concentrated discrete distribution, so the preconditioner is mispriced for the Gaussian head.",
-    "Gradient-norm heavy tails are a separate issue; the analysis locates the problem in the Fisher estimate, not the raw gradient.",
-    "The theory is about the ratio of gradient to Fisher, not about gradient magnitude differences between losses.",
-    "The prediction about parameter counts is not part of the mechanism, and discretizing the head does not shrink the weight matrices."
+    "Divide each gradient component by the corresponding Fisher entry, then take the negative.",
+    "This assigns the larger move to the direction with greater prediction cost.",
+    "This is ordinary Euclidean descent and omits the Fisher solve."
    ],
-   "explanation": "Hwang (2024) attributes the discrete-versus-continuous gap to how well the empirical average over data estimates the expectation in the Fisher, and his VQ-VAE experiment supports it."
-  },
-  {
-   "kind": "apply",
-   "prompt": "A negative-binomial model for UMI counts is written once with the mean as $\\mu = \\exp(z)$ and once with $\\mu = \\mathrm{softplus}(z) + 1$. Both runs use the same data and initialization of the induced distributions. Which statement follows from the geometry?",
-   "choices": [
-    "Natural-gradient runs follow the same path in distribution space under both links; plain-gradient runs need not.",
-    "Both optimizers follow the same paths, because the two links express the same family of distributions.",
-    "Plain-gradient runs match, because the gradient transforms covariantly under the change of link.",
-    "Natural-gradient runs differ, because the Fisher matrix itself depends on the parameterization."
-   ],
-   "answer": 0,
-   "feedbackByChoice": [
-    "Correct. The Fisher matrix transforms inversely to the score, so $F^{-1}\\nabla L$ is a coordinate-invariant vector on the statistical manifold; the plain gradient has no such cancellation.",
-    "The family is the same, but plain gradient descent is a function of coordinates, and the two links are different coordinates.",
-    "Covariant transformation of the covector is exactly what the plain gradient lacks as a direction of travel; it needs a metric to raise the index, and it implicitly uses the identity.",
-    "The Fisher matrix's components do change with parameterization, but they change so as to cancel the score's transformation in the natural gradient."
-   ],
-   "explanation": "This invariance is the operational reason to want the natural gradient for count models: link choice becomes a matter of numerical convenience rather than a hidden hyperparameter."
+   "explanation": "A unit move in the second coordinate costs more predictive KL, so the Fisher solve shrinks its update more."
   },
   {
    "kind": "transfer",
-   "prompt": "In an EM algorithm fitting a mixture of Poisson emission distributions over cell types, each M-step fits a member of an exponential family to weighted data. What does the dually flat geometry say this step actually computes?",
+   "prompt": "A weather model returns probabilities for light rain, heavy rain, or dry conditions. An app reports only rain or dry. Which model change becomes invisible to the app's Fisher metric?",
    "choices": [
-    "An e-projection, that is, matching the expected sufficient statistics of the weighted data, convex in the natural parameters.",
-    "An m-projection onto a mixture subfamily, which is convex in the mixture parameters rather than the natural parameters.",
-    "A geodesic interpolation between the current parameter and the maximum-likelihood point in the Euclidean metric.",
-    "A projection that alternates between the two flat coordinate systems within a single M-step."
+    "Move probability from light rain to heavy rain.",
+    "Move probability from dry conditions to heavy rain.",
+    "Move probability from light rain to dry conditions."
    ],
    "answer": 0,
    "feedbackByChoice": [
-    "Correct. Fitting an exponential family by maximum likelihood to fixed weights is the e-projection, characterized by moment matching, and convexity of the Bregman divergence in the second argument makes it a well-posed convex subproblem.",
-    "The m-projection is the other half of EM, and it too is convex — in the mixture coordinates $\\eta$ rather than the natural $\\theta$. What can fail is the combined alternating iteration, not either projection.",
-    "No Euclidean geodesic is involved; the two halves of EM move along the dual flat geodesics of the exponential-family geometry.",
-    "A single M-step is one projection; the alternation between e- and m-projections is across the E and M steps of the algorithm."
+    "This preserves both reported probabilities because the two rain outcomes are merged.",
+    "This raises the reported probability of rain and lowers the probability of dry conditions.",
+    "This lowers the reported probability of rain and raises the probability of dry conditions."
    ],
-   "explanation": "Recognizing the M-step as an e-projection tells you which dual coordinates make each half of an alternating scheme convex — natural parameters for the e-projection, mixture parameters for the m-projection — and that the remaining risk lies in the alternation itself rather than either subproblem, which matters when the geometry is reused beyond EM, as in Hayashi's constrained minimizations."
+   "explanation": "Merging outcomes removes tangent directions that redistribute probability only within a reported category."
   }
  ],
  "reviewItems": [
   {
    "kind": "recall",
    "difficulty": 1,
-   "prompt": "State the local relationship between KL divergence and the Fisher matrix, and say what it implies about a parameter direction with nearly zero Fisher curvature.",
-   "answer": "For a small displacement $d$, $D_{\\mathrm{KL}}(p_\\theta \\| p_{\\theta+d}) = \\tfrac{1}{2} d^\\top F d + o(\\|d\\|^2)$. A direction with nearly zero Fisher curvature barely changes the distribution no matter how large the coordinate displacement, so it is statistically unidentifiable from the data and the natural gradient moves freely along it.",
-   "explanation": "This expansion is the reason the Fisher metric, rather than any parameter-space norm, is the right ruler for training.",
+   "prompt": "In a regular exponential family, what does the derivative of the log normalizer give, and what does differentiating it again give?",
+   "answer": "The first derivative gives the expected feature vector. Its derivative is the feature covariance, which is the Fisher information in natural coordinates.",
+   "explanation": "The score is the feature minus its model mean, so the expected score outer product is that covariance.",
    "id": "ml-118:r1"
   },
   {
    "kind": "apply",
    "difficulty": 2,
-   "prompt": "K-FAC approximates the Fisher as block-diagonal with Kronecker-factored blocks. Name what this discards, and give one biological-model scenario where the discarded part is plausibly large.",
-   "answer": "It discards all Fisher coupling between parameters in different layers, and within a layer all coupling that does not factor as an input-covariance times output-gradient-covariance product. In a multiomics encoder whose shared latent factors feed several modality-specific decoders, parameters in different decoder heads are coupled through the shared latent, so inter-block terms are not small.",
-   "explanation": "The Kronecker structure is an uncontrolled approximation, so its plausibility has to be judged per architecture, not assumed.",
+   "prompt": "A coin family uses log odds as its natural coordinate. Starting at 20% heads and ending at 80%, where is the midpoint in natural coordinates, and why is this pair a poor test for distinguishing the two notions of midpoint?",
+   "answer": "The endpoint odds are 1/4 and 4, so the midpoint log odds is zero and gives 50% heads. Direct probability interpolation also gives 50% here because the endpoint probabilities are complementary.",
+   "explanation": "Two interpolation rules can agree at a particular midpoint without agreeing on the path.",
    "id": "ml-118:r2"
   },
   {
    "kind": "critique",
    "difficulty": 3,
-   "prompt": "A colleague claims: 'Adam is a natural-gradient method, so training with Adam is reparameterization-invariant.' Critique the claim.",
-   "answer": "The claim overreaches. Adam's second moment estimates only a diagonal empirical Fisher, with the expectation moved from the model distribution to the data, and it divides by the square root of an EMA, which Hwang interprets as averaging an invariant length rather than the natural gradient itself. Each approximation breaks exact invariance, so Adam is a loose descendant of the natural gradient whose trajectories can still shift under reparameterization, especially with continuous likelihoods.",
-   "explanation": "The chain from natural gradient to Adam has several rungs, and invariance is lost starting at the diagonal approximation.",
+   "prompt": "A colleague says, 'I used the exact Fisher, so training must produce identical predictions after every update in every smooth invertible parameterization.' What is missing?",
+   "answer": "The exact Fisher gives the same tangent direction under a smooth invertible reparameterization. Adding that direction as a finite coordinate step can produce different destinations, so the claim needs an update rule that also respects the coordinate change at finite step size.",
+   "explanation": "The coordinate transformation acts linearly on tangent vectors at the current point but need not act linearly on finite displacements.",
    "id": "ml-118:r3"
   },
   {
    "kind": "diagnose",
    "difficulty": 3,
-   "prompt": "A negative-binomial scRNA-seq model diverges when its dispersion is parameterized directly as a positive number, but trains stably when parameterized on the log scale. Diagnose this with the Fisher geometry.",
-   "answer": "The two parameterizations describe the same statistical manifold, but the direct parameterization compresses the region where the model's distributions vary strongly into a tiny part of coordinate space, so a fixed Euclidean learning rate takes enormous steps in distribution space near small dispersion, where the Fisher curvature in those coordinates is large. Log parameterization roughly equalizes the Fisher across the range, which is a crude manual approximation to what the natural gradient would do automatically. The principled fix is a Fisher-based preconditioner; the log link is a coordinate patch that happens to flatten the metric.",
-   "explanation": "The diagnosis distinguishes a modeling failure from a coordinate failure, which plain gradient methods cannot see.",
+   "prompt": "A K-FAC update's actual predictive KL remains much larger than the K-FAC estimate as you shorten the step. How would you separate curvature approximation error from a poor local Taylor approximation?",
+   "answer": "On the same probe inputs, compute the exact model Fisher quadratic along the fixed update direction if feasible. If actual KL approaches that quadratic in relative terms as the step shrinks while the K-FAC estimate stays off, the block approximation is the problem.",
+   "explanation": "Shortening the step removes higher-order terms relative to the exact quadratic under regularity, but it does not repair an incorrect quadratic coefficient.",
    "id": "ml-118:r4"
-  },
-  {
-   "kind": "transfer",
-   "difficulty": 2,
-   "prompt": "You want to choose which genes to profile in a small follow-up experiment so that a fitted branching model of cell differentiation is best constrained. How would you use Fisher information, and what must you assume?",
-   "answer": "Compute the Fisher information of the branching parameters under each candidate gene panel, using the model's likelihood for the planned measurement type, and choose the panel maximizing the smallest eigenvalue counting zeros — a rank-deficient panel scores zero and cannot win — or first require full rank and then maximize the smallest positive eigenvalue, so that no parameter direction stays unconstrained. You must assume the fitted model is close enough to correct that its Fisher ranks measurements meaningfully, since the Fisher is computed under the model, not under the true data-generating process.",
-   "explanation": "This is experimental design built on the same metric the lesson used for training, with the model-correctness caveat carried explicitly.",
-   "id": "ml-118:r5"
-  },
-  {
-   "kind": "recall",
-   "difficulty": 2,
-   "prompt": "Why does geoVI use the Fisher information of the likelihood plus the prior's identity, instead of the Hessian of the actual posterior?",
-   "answer": "The posterior Hessian is not positive definite in general, so it cannot serve as a Riemannian metric; replacing the likelihood Hessian with its expectation over the data distribution yields a positive-definite metric everywhere. Frank et al. are explicit that this marginalization discards the curvature information in the actually observed dataset, so the metric is a practical compromise rather than an optimal one.",
-   "explanation": "The choice buys global positive-definiteness at the cost of ignoring the observed data's specific curvature.",
-   "id": "ml-118:r6"
   }
  ],
  "glossary": [
   {
-   "term": "statistical manifold",
-   "definition": "A family of probability distributions treated as a manifold, with the parameters as one possible coordinate chart. Reparameterizations are coordinate changes and leave the manifold itself fixed."
+   "term": "KL divergence",
+   "definition": "The expected extra log loss from using the second distribution when outcomes come from the first. Its value can change when the arguments are swapped."
   },
   {
-   "term": "Fisher information metric",
-   "definition": "The Riemannian metric on a statistical manifold whose components are the covariance of the score, $F_{ij} = \\mathbb{E}[(\\partial_i \\log p)(\\partial_j \\log p)]$. Locally it is the quadratic form that the KL divergence becomes, and by Chentsov's theorem it is the unique metric invariant under coarse-graining of the sample space."
+   "term": "Score",
+   "definition": "The parameter gradient of the log probability of an outcome."
   },
   {
-   "term": "natural gradient",
-   "definition": "The steepest-descent direction of a loss once step size is measured by the KL it induces in distribution space: $\\tilde{\\nabla} L = F^{-1} \\nabla L$. It is invariant under reparameterization."
+   "term": "Statistical manifold and Fisher metric",
+   "definition": "A statistical manifold is a smooth space of probability laws. Its Fisher metric measures tangent lengths using the model's mean squared directional score."
   },
   {
-   "term": "empirical Fisher",
-   "definition": "The Fisher matrix with its expectation taken over the observed data distribution rather than the model's own distribution. Cheap, but poorly estimated when the likelihood is a continuous density and the estimate rests on single samples."
+   "term": "Stochastic map",
+   "definition": "A fixed rule that assigns a distribution over reported outcomes to each original outcome."
   },
   {
-   "term": "K-FAC",
-   "definition": "Kronecker-factored approximate curvature: a tractable natural-gradient method that treats the Fisher as block-diagonal per layer, with each block factored into an input-activation covariance tensor an output-gradient covariance."
+   "term": "Exponential family",
+   "definition": "A probability model whose log probability has a linear feature term, a parameter-dependent normalizer, and a fixed term."
+  },
+  {
+   "term": "Natural coordinates, mean coordinates, and dual flatness",
+   "definition": "The natural coordinates are the feature coefficients and the mean coordinates are the feature expectations. Dual flatness gives each chart its own rule for straight paths."
   },
   {
    "term": "Bregman divergence",
-   "definition": "The asymmetric divergence $D_F(\\theta_1 \\| \\theta_2)$ generated by a smooth strictly convex function $F$. When $F$ is the log-partition function of an exponential family, $D_F$ equals the KL divergence between the corresponding distributions."
+   "definition": "The gap between the value of a convex function at one point and the prediction made there by its tangent at another point."
   },
   {
-   "term": "natural and expectation parameters",
-   "definition": "The two dual coordinate systems of an exponential family: the natural parameters $\\theta$ in the exponent, and the expectation parameters $\\eta = \\nabla F = \\mathbb{E}[T(X)]$, linked in both directions by the Legendre transform."
+   "term": "Natural gradient",
+   "definition": "The loss gradient converted into a tangent direction by solving with the Fisher metric. Its negative is steepest local descent per unit of Fisher length."
   },
   {
-   "term": "e-projection and m-projection",
-   "definition": "Projections onto an exponential or a mixture subfamily along the dual flat geodesics. The e-projection matches expected sufficient statistics; each subproblem is convex in its own dual coordinates (natural for the e-projection, mixture for the m-projection), while the combined alternating iteration can still lack a global-convergence guarantee."
+   "term": "Damping",
+   "definition": "An extra penalty on the update that stabilizes the curvature solve, especially in directions with small estimated curvature."
   },
   {
-   "term": "dually flat geometry",
-   "definition": "The structure of an exponential family in which natural and expectation parameters each define flat affine coordinates, coupled by the Legendre transform and separated by the Bregman divergence, giving a Pythagorean theorem that powers alternating minimization."
+   "term": "K-FAC and Kronecker product",
+   "definition": "K-FAC approximates layer curvature blocks using Kronecker products of smaller matrices. In a Kronecker product, each entry of one matrix scales a copy of the other."
   }
  ],
  "sources": [
   {
-   "id": "hayashi2023",
-   "title": "Hayashi (2023) Bregman Divergence Based Em Algorithm and its Application to Classical and Quantum Rate Distortion Theory. arXiv:2201.02447",
-   "url": "https://arxiv.org/abs/2201.02447",
-   "locator": "Bregman divergence systems, Legendre duality, e/m-projections, Pythagorean theorem, em convergence, rate-distortion application",
+   "id": "scandi2023",
+   "title": "Scandi et al. (2023) Physicality of evolution and statistical contractivity are equivalent notions of maps. arXiv:2310.16107",
+   "url": "https://arxiv.org/abs/2310.16107",
+   "locator": "Local KL expansion, classical uniqueness, and contraction converse",
    "role": "frontier"
   },
   {
-   "id": "hwang2024",
-   "title": "Hwang (2024) FAdam: Adam is a natural gradient optimizer using diagonal empirical Fisher information. arXiv:2405.12807",
-   "url": "https://arxiv.org/abs/2405.12807",
-   "locator": "Adam as diagonal empirical Fisher, discrete vs continuous likelihoods, square-root and EMA analysis, FAdam experiments",
-   "role": "frontier"
+   "id": "suzuki2014",
+   "title": "Suzuki (2014) Information Geometry and Statistical Manifold. arXiv:1410.3369",
+   "url": "https://arxiv.org/abs/1410.3369",
+   "locator": "Amari's statistical manifolds and connections",
+   "role": "review"
   },
   {
-   "id": "puiu2022",
-   "title": "Puiu (2022) Brand New K-FACs: Speeding up K-FAC with Online Decomposition Updates. arXiv:2210.08494",
-   "url": "https://arxiv.org/abs/2210.08494",
-   "locator": "K-FAC Kronecker structure, eigenspectrum decay, online inverse updates and error comparison",
-   "role": "frontier"
+   "id": "martens2014",
+   "title": "Martens (2014) New insights and perspectives on the natural gradient method. arXiv:1412.1193",
+   "url": "https://arxiv.org/abs/1412.1193",
+   "locator": "Natural gradient, damping, and approximate invariance",
+   "role": "review"
   },
   {
-   "id": "frank2021",
-   "title": "Frank et al. (2021) Geometric Variational Inference. arXiv:2105.10470",
-   "url": "https://arxiv.org/abs/2105.10470",
-   "locator": "Fisher-plus-prior metric, approximate isometry and its second-order obstruction, geoVI posterior approximation",
-   "role": "frontier"
+   "id": "martens2015",
+   "title": "Martens et al. (2015) Optimizing Neural Networks with Kronecker-factored Approximate Curvature. arXiv:1503.05671",
+   "url": "https://arxiv.org/abs/1503.05671",
+   "locator": "Layerwise Fisher approximation and optimization costs",
+   "role": "landmark"
   }
  ],
  "meta": {
-  "created": "2026-12-30",
+  "created": "2026-12-31",
   "models": {
    "sources": "opencode/glm-5.3-flash",
-   "draft": "opencode/glm-5.3",
-   "review": "opencode/deepseek-v4.1-flash",
-   "revise": "opencode/glm-5.3",
-   "settled": "opencode/qwen4-max"
+   "draft": "codex/gpt-6.2-sol",
+   "review": "opencode/deepseek-v4.1-flash"
   },
   "usage": {
-   "requests": 8,
-   "in": 135899,
-   "out": 41822,
+   "requests": 6,
+   "in": 35353,
+   "out": 29304,
    "usd": 0,
-   "allowance": 0.1084
+   "allowance": 0.0114
   },
   "evidence": [
    {
-    "id": "hayashi2023",
+    "id": "scandi2023",
     "use": "full text",
     "licence": "cc by"
    },
    {
-    "id": "hwang2024",
-    "use": "full text",
-    "licence": "cc by"
+    "id": "suzuki2014",
+    "use": "abstract",
+    "licence": null
    },
    {
-    "id": "puiu2022",
-    "use": "full text",
-    "licence": "cc by"
+    "id": "martens2014",
+    "use": "abstract",
+    "licence": null
    },
    {
-    "id": "frank2021",
-    "use": "full text",
-    "licence": "cc by"
+    "id": "martens2015",
+    "use": "abstract",
+    "licence": null
    }
   ],
   "review": {
    "model": "opencode/deepseek-v4.1-flash",
-   "verdict": "revise",
-   "summary": "The lesson has a substantive error about convexity of m-projections, an omitted orthogonality condition in the Pythagorean identity, a misattribution of linear K-FAC scaling, a rank-deficiency problem in the Fisher design criterion, and a minor EMA timescale error.",
-   "comments": [
-    {
-     "where": [
-      "sections[2].blocks[0]",
-      "quiz[3].feedbackByChoice[1]",
-      "quiz[3].explanation",
-      "glossary[7]"
-     ],
-     "comment": "The claim that an m-projection lacks a convexity guarantee is false in Hayashi's framework. The m-projection minimizes D_F(θ'||θ0) over a subfamily that is affine in the mixture parameter η(θ'), and D_F is convex in its first argument as a function of η, so that subproblem is convex as well. Alternating EM can encounter local minima under insufficient conditions, but not because the m-projection itself is non-convex.",
-     "fix": "Say that both projection subproblems are convex in their appropriate dual coordinates—e-projection in natural θ and m-projection in mixture η—while the combined alternating iteration can still lack a global-convergence guarantee."
-    },
-    {
-     "where": [
-      "sections[2].blocks[0]"
-     ],
-     "comment": "The Pythagorean identity is asserted for any exponential and mixture subfamily that intersect. Hayashi's theorem requires the pair to be dual/orthogonal: the mixture subfamily must be generated by the moment constraints corresponding to the vectors that generate the exponential subfamily.",
-     "fix": "State that M must be the complementary mixture subfamily defined by the fixed expected sufficient statistics associated with E's generators."
-    },
-    {
-     "where": [
-      "sections[1].blocks[0]",
-      "models.tools[0].how"
-     ],
-     "comment": "The lesson attributes linear-in-width inverse computation to randomized decompositions as well as Brand's online update. In Puiu (2022), randomized K-FAC reduces the cost from cubic to quadratic in layer width; only the Brand-type online low-rank update (and the proposed inverse application) scales linearly, and the update mainly helps fully connected layers.",
-     "fix": "Attribute quadratic scaling to randomized K-FAC decompositions and linear scaling specifically to Brand's online update for fully connected layers."
-    },
-    {
-     "where": [
-      "models.design",
-      "reviewItems[4]"
-     ],
-     "comment": "Maximizing the smallest non-zero eigenvalue can ignore zero eigenvalues and therefore select a singular, rank-deficient design, contradicting the stated aim of leaving no parameter direction unconstrained. A singular Fisher design has minimum eigenvalue zero and should not be rescued by excluding that zero.",
-     "fix": "Maximize the smallest eigenvalue including zeros, or first require full rank and then maximize the smallest positive eigenvalue."
-    },
-    {
-     "where": [
-      "sections[1].blocks[2]"
-     ],
-     "comment": "With standard Adam decay β2 = 0.999, Hwang gives the EMA half-life as about 700 steps; roughly 1000 steps is the effective averaging window, not the half-life.",
-     "fix": "Say that the EMA has a roughly 700-step half-life and averages over roughly 1000 steps."
-    }
-   ]
+   "verdict": "publish",
+   "summary": "The lesson is mathematically and conceptually sound and accurately reflects the cited sources.",
+   "comments": []
   },
   "warnings": [
    "the text says \"guarantee\": is it literally true?"
