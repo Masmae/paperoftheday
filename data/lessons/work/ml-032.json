@@ -1,17 +1,474 @@
 {
  "id": "ml-032",
  "spec": "5f787db79d25",
- "stages": {},
- "attempts": {
-  "sources": 1
+ "stages": {
+  "sources": {
+   "at": "2026-12-31T12:40:48.027Z",
+   "model": "opencode/glm-5.3-flash",
+   "tokens": null,
+   "usage": {
+    "requests": 2,
+    "in": 6181,
+    "out": 550,
+    "usd": 0,
+    "allowance": 0.0012
+   },
+   "out": {
+    "ids": [
+     "tran2021",
+     "amos2023",
+     "kingma2014",
+     "doersch2016"
+    ],
+    "gaps": ""
+   }
+  },
+  "draft": {
+   "at": "2026-12-31T12:43:01.096Z",
+   "model": "codex/gpt-6.2-sol",
+   "tokens": 34890,
+   "usage": {
+    "requests": 1,
+    "in": 28340,
+    "out": 6550,
+    "usd": 0,
+    "allowance": 0
+   },
+   "out": {
+    "question": "How can we fit an approximate posterior without computing the evidence, and how do we tell whether its errors come from the distribution we chose or the way we fit it?",
+    "hook": "A sensor gives a high reading. The room might be warm, or the sensor might be reading too high. Either explanation can account for the reading, so a good inference system should keep track of both. Now imagine that the system gets each explanation right on average but still gives bad advice. The missing piece can be how the explanations move together: the warmer you think the room is, the less error you need to explain the same reading.\n\nVariational inference turns the search for a posterior into an optimization problem. That lets you choose a distribution you can work with and, when readings arrive in volume, train a model to predict it. Those two choices save different kinds of work. They also make different mistakes.",
+    "sections": [
+     {
+      "heading": "A posterior objective that needs only the joint model",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Start with a sensor that reports either high or low. Suppose the room is equally likely to be warm or cool. The sensor reports high with probability 0.8 in a warm room and 0.2 in a cool room. Before we see the reading, the chances of the two ways to get a high report are 0.4 and 0.1. So the chance of high is 0.5. Once we see high, the chance the room is warm is 0.4 divided by 0.5, or 0.8.\n\nCall the observed reading $x$ and the unobserved room state $z$. The room state is a **latent variable**: the model uses it to explain the observation, but the observation doesn't tell us its value. The model, with parameters $\\theta$ held fixed for now, gives the prior $p_\\theta(z)$ and the likelihood $p_\\theta(x\\mid z)$. The prior describes the state before the reading. The likelihood describes what the sensor reports given the state. Their product is the joint probability $p_\\theta(x,z)$.\n\nBayes' rule divides this joint by the **evidence** $p_\\theta(x)$, the probability or density of the observation after summing or integrating over the latent state. The result is the posterior $p_\\theta(z\\mid x)$. We could do that sum over two room states. With many continuous hidden quantities, we may be able to score any particular explanation under the joint without being able to integrate over all explanations.\n\nThe move is to choose a family of normalized distributions we can work with and fit a member $q(z)$ for this reading. KL divergence measures the expected log density ratio under its first argument. In the direction from $q$ to the posterior, it averages the log of $q$ divided by the posterior over draws from $q$. Assume the evidence is positive and finite and that the expectations below are finite. In particular, positive mass from $q$ where the posterior assigns none makes this KL infinite.\n\nSubstitute the joint divided by the evidence for the posterior inside that log ratio. The log evidence is constant with respect to the state, so it comes out of the expectation. Call the remaining expected log joint minus expected log $q$ the **evidence lower bound**, or ELBO, and write it as $\\mathcal L_\\theta(q;x)$. Here $\\mathbb E_q$ averages over the candidate distribution.\n\n$$\\log p_\\theta(x)=\\underbrace{\\mathbb E_q[\\log p_\\theta(x,z)-\\log q(z)]}_{\\mathcal L_\\theta(q;x)}+\\mathrm{KL}\\big(q\\,\\|\\,p_\\theta(\\cdot\\mid x)\\big).$$\n\nKL is nonnegative, so the ELBO is a lower bound. For a fixed model and reading, increasing the ELBO decreases the posterior KL by exactly the same amount. The quantity we optimize uses only the joint and $q$. Its expectation may still require numerical estimation, but it doesn't require the evidence.\n\nTake the initial 50–50 room probabilities as a candidate $q$ after seeing high. The two joint probabilities divided by their candidate probabilities are 0.8 and 0.2. Averaging their natural logs gives an ELBO of about −0.916. The log evidence is about −0.693, so the gap is 0.223 in natural-log units. Now use the exact 80–20 posterior. Both joint-to-candidate ratios become 0.5, and the bound reaches −0.693. With the exact posterior, the ratio is constant because the only difference between the joint and posterior is the evidence.\n\nExpanding the joint gives another useful reading: the ELBO is expected log likelihood minus KL from $q$ to the prior. In the 50–50 candidate, that prior penalty is zero, yet the bound is loose. Matching the prior isn't the goal; the fit term rewards changing the candidate in response to the reading. Maximum likelihood fits $\\theta$ by maximizing the log evidence, while fitting $\\theta$ by an ELBO also depends on how tight a bound the inference procedure can get for each model. In mixture-model EM, the E-step computes posterior responsibilities so the bound is tight at the current model parameters; a restricted variational E-step can leave a gap there."
+       }
+      ]
+     },
+     {
+      "heading": "Independent factors can lose the uncertainty that matters",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Now let the same sensor return a number. Suppose room temperature relative to a baseline is $z_1$ and sensor offset is $z_2$. Give each an independent Gaussian prior with mean zero and variance 1. The sensor adds those two quantities and independent Gaussian noise with mean zero and variance 1. Suppose it reads 3.\n\nThe priors are independent, but once we see the sum, a larger temperature can be offset by a smaller sensor error. **Mean-field inference** fits a candidate that forces the two quantities to be independent: $q(z)=q_1(z_1)q_2(z_2)$, where each factor describes one quantity. This constraint makes some calculations easier. It also rules out the trade-off before we start fitting."
+       },
+       {
+        "type": "check",
+        "kind": "predict",
+        "prompt": "Suppose an independent approximation matched both exact marginal variances in this sensor model. What would happen to its uncertainty about the sum?",
+        "choices": [
+         "It would be too low because the trade-off adds uncertainty to the sum.",
+         "It would be too high because the trade-off cancels uncertainty in the sum.",
+         "It would be exact because the two marginal variances determine the sum variance."
+        ],
+        "answer": 1,
+        "feedbackByChoice": [
+         "One quantity tends to fall as the other rises, which reduces uncertainty about their sum.",
+         "The exact sum variance includes a negative covariance term. Independence drops that term.",
+         "The two marginal variances determine the sum variance only if covariance is zero."
+        ],
+        "misconception": "Accurate marginal variances are enough to recover uncertainty about combinations of latent variables."
+       },
+       {
+        "type": "text",
+        "text": "To see what mean-field fitting actually does, hold one factor fixed and update the other. Call the factor being updated $q_j$, where $j$ identifies either temperature or offset. Write $\\mathbb E_{-j}$ for the expectation over the other factor. As a function of $q_j$, the bound averages the expected log joint minus the log of $q_j$. Exponentiate that expected log joint and normalize it. If the result has a finite, positive normalizer and the factor is free to take that form, the part of the bound that depends on $q_j$ is a constant minus KL to the normalized result. So the best update is\n\n$$q_j(z_j)\\propto\\exp\\!\\left(\\mathbb E_{-j}[\\log p_\\theta(x,z)]\\right).$$\n\nIn this example, the log joint is a sum of prior and sensor squared errors. For temperature, the prior contributes a quadratic centered at zero. Averaging the sensor term over the offset contributes a second quadratic centered at the reading minus the mean offset. The offset variance adds a constant, which disappears when we normalize. The two quadratics have equal weight, so the temperature update has mean halfway between those centers and variance 0.5. Starting with mean offset zero gives a temperature mean of 1.5. The offset update then gives a mean of half of 3 minus 1.5, or 0.75. Alternating these updates is **coordinate ascent**: each exact update improves the bound or leaves it unchanged. In this quadratic example the means converge to 1 and 1, since each must equal half of 3 minus the other and each full sweep shrinks the offset mean's error by a factor of four.\n\nThe exact posterior also has means of 1 and 1. To compare uncertainty, expand the joint's squared errors. The posterior precision matrix, the inverse covariance, has 2 on the diagonal and 1 off it. Inverting gives marginal variances of two-thirds and a covariance of minus one-third. So the exact variance of the sum is two-thirds. The fitted independent factors give variance 1 for that sum, even though they each give too little marginal variance: one-half instead of two-thirds. Asking whether mean-field is overconfident without saying *about what* would miss this failure.\n\nIf the downstream decision needs uncertainty in the sum, change the candidate rather than the sensor model. Put temperature and offset in one block and fit a Gaussian with a free covariance. The same coordinate derivation now averages over no other factors. The update is just the normalized joint as a function of both hidden quantities. Because that joint is quadratic in this case, the Gaussian block can recover the exact posterior, including the variance of the sum. In a more complicated model, a larger block may recover dependence without yielding a closed-form update."
+       }
+      ]
+     },
+     {
+      "heading": "A shared solver saves work and adds a separate error",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Suppose a stream of readings arrives, each with its own temperature and offset under the same model. The best candidate changes with the reading. We could fit fresh factor parameters for every observation. **Amortized inference** instead trains one function, called an encoder, to map a reading to those parameters. It can learn by maximizing the average ELBO of its outputs, without examples of the exact posterior. Training costs are shared across readings; after training, a forward pass replaces the per-reading search.\n\nMean-field and amortization answer separate questions. Mean-field says which distributions the encoder may return. Amortization says how their parameters are obtained. You can fit independent factors locally or predict them with an encoder. You can also predict a covariance if your candidate family allows one.\n\nSuppose the readings in a small test are equally often +3 and −3. Keep the independent factors with variance 0.5, but give the encoder only the magnitude of the reading. The local optima have means of 1 and 1 for +3, and −1 and −1 for −3. The encoder must return the same pair in both cases. Its best compromise under the average quadratic objective is to predict zero for both means. On either reading, the ELBO loss relative to the best independent fit is 3. To get that number, take half the sum of the two squared mean errors and the squared error in their sum: half of 1 plus 1 plus 4. The entropy terms cancel because the variances are unchanged.\n\nCall the best local candidate in the chosen family $q_x^*$ and the encoder output $q_\\phi(\\cdot\\mid x)$, where $\\phi$ denotes the shared encoder parameters. Hold the model fixed. Add and subtract the bound at the best local fit to separate two errors:\n\n$$\\log p_\\theta(x)-\\mathcal L_\\theta(q_\\phi;x)=\\underbrace{\\log p_\\theta(x)-\\mathcal L_\\theta(q_x^*;x)}_{\\text{approximation gap}}+\\underbrace{\\mathcal L_\\theta(q_x^*;x)-\\mathcal L_\\theta(q_\\phi;x)}_{\\text{amortization gap}}.$$\n\nThe approximation gap is what the family cannot express for this reading. The amortization gap is what the encoder leaves on the table within that family. Restoring the sign lets the encoder match both local optima. It removes the loss of 3 without recovering any covariance. That is why changing encoder inputs can be the right fix even when the candidate family stays exactly the same."
+       },
+       {
+        "type": "check",
+        "kind": "concept",
+        "prompt": "You freeze the generative model and refine an encoder output locally, using the same candidate family. The exact ELBO rises by 2. What can you conclude?",
+        "choices": [
+         "The original amortization gap was at least 2 for that observation.",
+         "The original approximation gap was at least 2 for that observation.",
+         "The remaining amortization gap is exactly 2 for that observation."
+        ],
+        "answer": 0,
+        "feedbackByChoice": [
+         "The best local bound is at least as high as the refined bound, so the improvement certifies at least that much missed fit.",
+         "The refinement stayed in the same family, so it says nothing about what the family cannot express.",
+         "The refined candidate may still fall short of the local optimum, so the remaining gap is unknown."
+        ],
+        "misconception": "A local refinement measures the full inference gap or proves that local fitting has finished."
+       },
+       {
+        "type": "text",
+        "text": "This gives a practical test before redesigning an inference system. Freeze the generative model and refine the encoder output on a small held-out batch. Compare bounds in the same family first. Then test whether a family that represents dependence improves the estimates you need. A small refinement gain is informative only if the local solver had a reasonable chance to improve the fit. For harder readings, you can also keep a few refinement steps at inference time. Training the encoder through those steps, so it learns to give a useful starting point for a fixed refinement budget, is one form of semi-amortized inference."
+       },
+       {
+        "type": "experiment",
+        "title": "Predicting a batch of variational fits in Amos (2023)",
+        "source": "amos2023",
+        "question": "How much time can an encoder save when a model repeatedly needs approximate posteriors of comparable quality?",
+        "design": "Amos used a variational autoencoder trained on MNIST, a dataset of handwritten digits. A variational autoencoder pairs a latent-variable model with an encoder for approximate posterior inference. The comparison timed an encoder pass and local optimization from scratch on a batch of 1,024 inference problems, at comparable solution quality.",
+        "result": "The encoder pass took about 0.4 milliseconds, compared with about 8 seconds for the batch of local solves.",
+        "logic": "Matching solution quality makes this a comparison of the time needed to obtain the fits, rather than a comparison between a quick rough answer and a more accurate one. The result applies to that trained model and benchmark. It does not establish the cost of training the encoder, posterior accuracy beyond the fit criterion, or performance on unfamiliar inputs."
+       }
+      ]
+     }
+    ],
+    "models": {
+     "process": "Reach for variational inference when you can evaluate the log joint for a proposed hidden state but cannot integrate over all hidden states, and you need a distribution rather than a single estimate. Amortize when you face many similar inference problems and expect future observations to resemble those used to train the encoder.",
+     "biases": [
+      {
+       "name": "Prior and likelihood",
+       "why": "The prior says which hidden states are plausible before observing data, and the likelihood says how those states produce readings. A likelihood that treats large sensor errors as nearly impossible can produce an overconfident posterior even if inference is exact."
+      },
+      {
+       "name": "Direction of KL",
+       "why": "The ELBO penalizes errors averaged under the candidate. In a restricted family, spreading mass between separated posterior peaks can be costly because the candidate would visit low-density regions, so it may fit one peak and miss another."
+      },
+      {
+       "name": "Encoder inputs and architecture",
+       "why": "The encoder must have access to details that distinguish local optima and enough capacity to use them. An architecture that discards a relevant feature forces different readings to share a solution; a change in the distribution of readings can also make a previously useful encoder unreliable."
+      },
+      {
+       "name": "Feasible optimization",
+       "why": "Exact coordinate updates need tractable expected log joints and normalizers. If those are unavailable, sampling-based gradients can fit a parameterized candidate, but noisy updates make a flat training trace weak evidence that the fit is near its optimum."
+      }
+     ],
+     "tools": [
+      {
+       "name": "Coordinate ascent variational inference",
+       "how": "Fits separate factors in turn by maximizing the ELBO with the other factors held fixed.",
+       "breaks": "An exact update can be intractable, and even converged updates can miss the best joint factor setting or dependence excluded by the factorization."
+      },
+      {
+       "name": "Variational autoencoder",
+       "how": "Kingma and Welling train a generative model and an encoder using a stochastic ELBO. The reparameterization trick expresses a continuous draw as a differentiable transform of fixed-distribution noise so gradients can pass through the draw.",
+       "breaks": "A restrictive candidate can miss posterior structure, and the encoder can return a poor fit even when a good candidate exists. Better gradients alone do not remove either limitation."
+      }
+     ],
+     "design": "Measure held-out ELBO, inference time, and uncertainty in a quantity that drives a decision, such as the sum of two inferred offsets. Use exact fits on small cases when available. If same-family refinement helps, improve encoder inputs or allow a few local updates. If well-optimized independent factors still give the wrong uncertainty, test a joint block. If even the exact posterior disagrees with held-out measurements, revisit the prior or likelihood before making the encoder larger."
+    },
+    "ideas": [
+     {
+      "title": "Refine only when it pays",
+      "idea": "Build a policy that spends local refinement steps on readings for which a cheap first update predicts a large gain. Compare it with giving every reading the same number of updates, a baseline motivated by the semi-amortized models of Kim et al. (2018) discussed by Amos.",
+      "test": "Simulate sensor readings across several noise levels and reserve one noise level for testing. At the same average inference time, compare the ELBO and posterior error against exact fits. Check the worst-fit readings separately.",
+      "risk": "A cheap step may show little gain in a flat region even when a more substantial refinement would help."
+     },
+     {
+      "title": "Choose blocks for the quantity you report",
+      "idea": "With a fixed covariance budget, group latent coordinates by how strongly their covariance affects uncertainty in a particular linear readout. Compare with grouping by posterior correlation alone.",
+      "test": "Generate small linear Gaussian sensor models with known posteriors. Give both grouping rules the same block sizes and compare readout variance error and ELBO against a diagonal fit and the exact posterior on held-out models.",
+      "risk": "Blocks chosen for one readout may improve that readout while worsening uncertainty estimates elsewhere."
+     }
+    ],
+    "glossary": [
+     {
+      "term": "Latent variable",
+      "definition": "An unobserved quantity a model uses to explain observed data."
+     },
+     {
+      "term": "Prior, likelihood, and posterior",
+      "definition": "The prior describes the hidden state before conditioning, and the likelihood describes the observation given that state. The posterior describes the hidden state after conditioning on the observation."
+     },
+     {
+      "term": "Evidence",
+      "definition": "The probability or density the model assigns to the observation after summing or integrating out the latent variables."
+     },
+     {
+      "term": "Variational inference and variational family",
+      "definition": "Variational inference fits an approximate posterior by optimization. The variational family is the set of candidate distributions available to that optimization."
+     },
+     {
+      "term": "KL divergence",
+      "definition": "An asymmetric discrepancy that averages the log ratio of two densities under the distribution in the first argument."
+     },
+     {
+      "term": "Evidence lower bound (ELBO)",
+      "definition": "The expected log joint minus the expected log candidate density, with both expectations taken under the candidate. It equals the log evidence minus KL from the candidate to the posterior."
+     },
+     {
+      "term": "Mean-field inference and coordinate ascent",
+      "definition": "Mean-field inference restricts the candidate to a product of factors. Coordinate ascent can fit those factors by improving one at a time while holding the others fixed."
+     },
+     {
+      "term": "Amortized inference and encoder",
+      "definition": "Amortized inference uses a shared function, the encoder, to predict candidate distribution parameters for each observation."
+     },
+     {
+      "term": "Approximation gap and amortization gap",
+      "definition": "The approximation gap is the shortfall of the best candidate in the family from the log evidence. The amortization gap is the shortfall of the encoder's bound from that best candidate's bound."
+     },
+     {
+      "term": "Semi-amortized inference",
+      "definition": "Inference that combines a learned prediction with access to the local objective, often by training through a fixed number of refinement steps."
+     }
+    ],
+    "sources": [
+     {
+      "id": "tran2021",
+      "locator": "Introduction and Sections 2–3: ELBO, factor updates, and stochastic fitting",
+      "role": "review"
+     },
+     {
+      "id": "amos2023",
+      "locator": "Chapters 1–2 and Figure 4.1: amortization, refinement, and timing",
+      "role": "review"
+     },
+     {
+      "id": "kingma2014",
+      "locator": "Abstract: stochastic variational learning and recognition models",
+      "role": "landmark"
+     }
+    ],
+    "recap": [
+     "For a fixed model and observation, maximizing the ELBO is equivalent to minimizing KL from the candidate to the posterior.",
+     "An independent approximation can understate uncertainty in individual coordinates while overstating uncertainty in their sum.",
+     "Mean-field limits the distributions you can represent; amortization changes how you choose a distribution within that family.",
+     "A same-family local refinement gain gives a lower bound on how much ELBO the encoder left on the table."
+    ],
+    "quiz": [
+     {
+      "kind": "recall",
+      "prompt": "Why can you rank two candidate distributions by posterior KL without knowing the evidence?",
+      "choices": [
+       "The log evidence is the same additive term for both candidates.",
+       "The expected log likelihood is the same term for both candidates.",
+       "The candidate entropy is the same additive term for both candidates."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "For a fixed model and observation, posterior KL equals log evidence minus the candidate's ELBO.",
+       "Changing where the candidate puts mass generally changes its expected log likelihood.",
+       "Even normalized candidates can have different entropies, and the ELBO accounts for them."
+      ],
+      "explanation": "The unknown normalizer does not vary with the candidate, so it cancels in a comparison."
+     },
+     {
+      "kind": "apply",
+      "prompt": "Two models have log evidence −10 and −11 on the same observation. Their best available ELBOs are −14 and −12, respectively. What follows?",
+      "choices": [
+       "Evidence and ELBO both favor the first model.",
+       "Evidence favors the first; ELBO favors the second.",
+       "Evidence favors the second; ELBO favors the first."
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "The evidence favors the first model, but its bound is lower than the second model's bound.",
+       "The first model has better evidence but loses more to its inference gap, reversing the ranking.",
+       "The second model has worse evidence but a tighter bound, so the ranking goes the other way."
+      ],
+      "explanation": "The first bound loses 4 relative to the log evidence; the second loses 1. Maximizing a bound need not pick the maximum-likelihood model."
+     },
+     {
+      "kind": "transfer",
+      "prompt": "In a route model for a delivery, two switches must agree and both agreeing settings have positive posterior mass. Which candidate can give mass to both settings while keeping zero mass on disagreements?",
+      "choices": [
+       "A product of two Bernoulli factors with both probabilities strictly between zero and one.",
+       "A joint categorical distribution with positive probabilities only on the two agreeing settings.",
+       "A product of two identical Bernoulli factors that each favor the more likely agreeing setting."
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "Nondegenerate independent factors assign positive mass to all four settings, including disagreements.",
+       "A joint categorical candidate can place both masses directly without assigning any mass to disagreements.",
+       "Identical probabilities describe identical marginals, not agreement of draws. Making both factors deterministic would keep only one agreeing setting."
+      ],
+      "explanation": "With a hard support constraint, the product family cannot express both valid explanations in a single finite-KL candidate."
+     }
+    ],
+    "reviewItems": [
+     {
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "When is the ELBO equal to the log evidence for an observation?",
+      "answer": "When the candidate equals the exact posterior up to sets of probability zero, so the posterior KL is zero.",
+      "explanation": "Any nonzero posterior KL is exactly the shortfall of the bound."
+     },
+     {
+      "kind": "apply",
+      "difficulty": 2,
+      "prompt": "An exact posterior has latent variances 4 and 9 and covariance 2. An independent candidate matches the two variances. What variance does it give their difference, and what is the exact variance?",
+      "answer": "The independent candidate gives 13. The exact variance is 9 because subtracting the second variable subtracts twice the positive covariance from 13.",
+      "explanation": "Whether dropping a covariance raises or lowers uncertainty depends on the combination of variables you report."
+     },
+     {
+      "kind": "diagnose",
+      "difficulty": 2,
+      "prompt": "An encoder works on complete sensor records. At deployment, some records have missing values, filled with zeros. The same zero can also be a real measurement. What change would you try before enlarging the encoder?",
+      "answer": "Give the encoder a missingness mask and make the local objective reflect which readings were observed. Compare held-out ELBO before and after local refinement on incomplete records to see whether the changed inputs recover the missed fit.",
+      "explanation": "A larger encoder still cannot distinguish two cases if both produce the same input and require different posterior fits."
+     },
+     {
+      "kind": "critique",
+      "difficulty": 3,
+      "prompt": "A researcher sees almost no ELBO improvement after two local refinement steps and concludes that the candidate family is the only source of error. What is missing from the argument?",
+      "answer": "Two steps need not reach the best fit in the family, so a small gain does not rule out a large amortization gap. Use a stronger local solve or an exact optimum on a controlled case before attributing the error to the family.",
+      "explanation": "Refinement certifies gains it achieves, not gains that a better solver might achieve."
+     },
+     {
+      "kind": "transfer",
+      "difficulty": 3,
+      "prompt": "A forecasting model uses one unknown calibration offset shared by an entire set of stations. Why might an encoder that sees only one station's record be the wrong way to infer that offset?",
+      "answer": "The posterior of the shared offset depends on evidence pooled across stations. An encoder that sees only one record cannot distinguish sets with the same record but conflicting evidence elsewhere; give it a pooled summary or fit a shared variational factor using all records.",
+      "explanation": "Match the inputs and scope of inference to the observations that determine the posterior, especially for shared latent quantities."
+     }
+    ]
+   }
+  },
+  "review": {
+   "at": "2026-12-31T12:45:37.994Z",
+   "model": "opencode/deepseek-v4.1-flash",
+   "tokens": 50473,
+   "usage": {
+    "requests": 1,
+    "in": 27718,
+    "out": 22755,
+    "usd": 0,
+    "allowance": 0.0107
+   },
+   "out": {
+    "verdict": "revise",
+    "summary": "The mathematical development, examples, keys, and study attribution appear correct; the remaining errors are unexplained technical terms, principally EM terminology, 'forward pass', 'stochastic ELBO', and 'linear readout'.",
+    "comments": [
+     {
+      "where": [
+       "sections[0].blocks[0]"
+      ],
+      "comment": "Unexplained: 'mixture-model EM', 'E-step', and 'posterior responsibilities' are named without ever introducing the EM method, its steps, or what responsibilities are.",
+      "fix": "Briefly introduce EM for a latent-variable mixture, including the posterior responsibilities computed in its E-step, or remove this contrast."
+     },
+     {
+      "where": [
+       "sections[2].blocks[0]"
+      ],
+      "comment": "Unexplained: 'forward pass' is neural-network/encoder jargon not introduced; the text has described the encoder only as a function.",
+      "fix": "Say that one evaluation of the trained encoder replaces the per-reading optimization."
+     },
+     {
+      "where": [
+       "models.tools[1]"
+      ],
+      "comment": "Unexplained: 'stochastic ELBO' is named without saying that it is an ELBO estimated from random samples of the approximate posterior.",
+      "fix": "Introduce it as a sampled estimate of the ELBO, or say that Kingma and Welling optimize the sampled ELBO using the reparameterization trick."
+     },
+     {
+      "where": [
+       "ideas[1]"
+      ],
+      "comment": "Unexplained: 'linear readout' is technical jargon for a linear combination of latent coordinates and has not been introduced; the term recurs when the test compares readout variance error.",
+      "fix": "Define a readout as a specified linear combination of latent coordinates, preferably in the idea or before its first use."
+     }
+    ]
+   }
+  },
+  "revise": {
+   "at": "2026-12-31T12:46:24.115Z",
+   "model": "codex/gpt-6.2-sol",
+   "tokens": 10305,
+   "usage": {
+    "requests": 1,
+    "in": 8111,
+    "out": 2194,
+    "usd": 0,
+    "allowance": 0
+   },
+   "out": {
+    "changes": [
+     {
+      "where": "sections[0].blocks[0]",
+      "value": "Start with a sensor that reports either high or low. Suppose the room is equally likely to be warm or cool. The sensor reports high with probability 0.8 in a warm room and 0.2 in a cool room. Before we see the reading, the chances of the two ways to get a high report are 0.4 and 0.1. So the chance of high is 0.5. Once we see high, the chance the room is warm is 0.4 divided by 0.5, or 0.8.\n\nCall the observed reading $x$ and the unobserved room state $z$. The room state is a **latent variable**: the model uses it to explain the observation, but the observation doesn't tell us its value. The model, with parameters $\\theta$ held fixed for now, gives the prior $p_\\theta(z)$ and the likelihood $p_\\theta(x\\mid z)$. The prior describes the state before the reading. The likelihood describes what the sensor reports given the state. Their product is the joint probability $p_\\theta(x,z)$.\n\nBayes' rule divides this joint by the **evidence** $p_\\theta(x)$, the probability or density of the observation after summing or integrating over the latent state. The result is the posterior $p_\\theta(z\\mid x)$. We could do that sum over two room states. With many continuous hidden quantities, we may be able to score any particular explanation under the joint without being able to integrate over all explanations.\n\nThe move is to choose a family of normalized distributions we can work with and fit a member $q(z)$ for this reading. KL divergence measures the expected log density ratio under its first argument. In the direction from $q$ to the posterior, it averages the log of $q$ divided by the posterior over draws from $q$. Assume the evidence is positive and finite and that the expectations below are finite. In particular, positive mass from $q$ where the posterior assigns none makes this KL infinite.\n\nSubstitute the joint divided by the evidence for the posterior inside that log ratio. The log evidence is constant with respect to the state, so it comes out of the expectation. Call the remaining expected log joint minus expected log $q$ the **evidence lower bound**, or ELBO, and write it as $\\mathcal L_\\theta(q;x)$. Here $\\mathbb E_q$ averages over the candidate distribution.\n\n$$\\log p_\\theta(x)=\\underbrace{\\mathbb E_q[\\log p_\\theta(x,z)-\\log q(z)]}_{\\mathcal L_\\theta(q;x)}+\\mathrm{KL}\\big(q\\,\\|\\,p_\\theta(\\cdot\\mid x)\\big).$$\n\nKL is nonnegative, so the ELBO is a lower bound. For a fixed model and reading, increasing the ELBO decreases the posterior KL by exactly the same amount. The quantity we optimize uses only the joint and $q$. Its expectation may still require numerical estimation, but it doesn't require the evidence.\n\nTake the initial 50–50 room probabilities as a candidate $q$ after seeing high. The two joint probabilities divided by their candidate probabilities are 0.8 and 0.2. Averaging their natural logs gives an ELBO of about −0.916. The log evidence is about −0.693, so the gap is 0.223 in natural-log units. Now use the exact 80–20 posterior. Both joint-to-candidate ratios become 0.5, and the bound reaches −0.693. With the exact posterior, the ratio is constant because the only difference between the joint and posterior is the evidence.\n\nExpanding the joint gives another useful reading: the ELBO is expected log likelihood minus KL from $q$ to the prior. In the 50–50 candidate, that prior penalty is zero, yet the bound is loose. Matching the prior isn't the goal; the fit term rewards changing the candidate in response to the reading. Maximum likelihood fits $\\theta$ by maximizing the log evidence, while fitting $\\theta$ by an ELBO also depends on how tight a bound the inference procedure can get for each model. A model can assign the reading a higher probability and still have a lower bound if its posterior is harder for the candidate family to match."
+     },
+     {
+      "where": "sections[2].blocks[0]",
+      "value": "Suppose a stream of readings arrives, each with its own temperature and offset under the same model. The best candidate changes with the reading. We could fit fresh factor parameters for every observation. **Amortized inference** instead trains one function, called an encoder, to map a reading to those parameters. It can learn by maximizing the average ELBO of its outputs, without examples of the exact posterior. Training costs are shared across readings; one evaluation of the trained encoder replaces the optimization for each new reading.\n\nMean-field and amortization answer separate questions. Mean-field says which distributions the encoder may return. Amortization says how their parameters are obtained. You can fit independent factors locally or predict them with an encoder. You can also predict a covariance if your candidate family allows one.\n\nSuppose the readings in a small test are equally often +3 and −3. Keep the independent factors with variance 0.5, but give the encoder only the magnitude of the reading. The local optima have means of 1 and 1 for +3, and −1 and −1 for −3. The encoder must return the same pair in both cases. Its best compromise under the average quadratic objective is to predict zero for both means. On either reading, the ELBO loss relative to the best independent fit is 3. To get that number, take half the sum of the two squared mean errors and the squared error in their sum: half of 1 plus 1 plus 4. The entropy terms cancel because the variances are unchanged.\n\nCall the best local candidate in the chosen family $q_x^*$ and the encoder output $q_\\phi(\\cdot\\mid x)$, where $\\phi$ denotes the shared encoder parameters. Hold the model fixed. Add and subtract the bound at the best local fit to separate two errors:\n\n$$\\log p_\\theta(x)-\\mathcal L_\\theta(q_\\phi;x)=\\underbrace{\\log p_\\theta(x)-\\mathcal L_\\theta(q_x^*;x)}_{\\text{approximation gap}}+\\underbrace{\\mathcal L_\\theta(q_x^*;x)-\\mathcal L_\\theta(q_\\phi;x)}_{\\text{amortization gap}}.$$\n\nThe approximation gap is what the family cannot express for this reading. The amortization gap is what the encoder leaves on the table within that family. Restoring the sign lets the encoder match both local optima. It removes the loss of 3 without recovering any covariance. That is why changing encoder inputs can be the right fix even when the candidate family stays exactly the same."
+     },
+     {
+      "where": "sections[2].blocks[3]",
+      "value": {
+       "type": "experiment",
+       "title": "Predicting a batch of variational fits in Amos (2023)",
+       "source": "amos2023",
+       "question": "How much time can an encoder save when a model repeatedly needs approximate posteriors of comparable quality?",
+       "design": "Amos used a variational autoencoder trained on MNIST, a dataset of handwritten digits. A variational autoencoder pairs a latent-variable model with an encoder for approximate posterior inference. The comparison timed evaluating the trained encoder and running local optimization from scratch on a batch of 1,024 inference problems, at comparable solution quality.",
+       "result": "Evaluating the encoder took about 0.4 milliseconds, compared with about 8 seconds for the batch of local solves.",
+       "logic": "Matching solution quality makes this a comparison of the time needed to obtain the fits, rather than a comparison between a quick rough answer and a more accurate one. The result applies to that trained model and benchmark. It does not establish the cost of training the encoder, posterior accuracy beyond the fit criterion, or performance on unfamiliar inputs."
+      }
+     },
+     {
+      "where": "models.tools[1]",
+      "value": {
+       "name": "Variational autoencoder",
+       "how": "Kingma and Welling train a generative model and an encoder by optimizing an estimate of the ELBO from random draws of latent states under the approximate posterior. The reparameterization trick expresses a continuous draw as a differentiable transform of fixed-distribution noise so gradients can pass through the draw.",
+       "breaks": "A restrictive candidate can miss posterior structure, and the encoder can return a poor fit even when a good candidate exists. Better gradients alone do not remove either limitation."
+      }
+     },
+     {
+      "where": "ideas[1]",
+      "value": {
+       "title": "Choose blocks for the quantity you report",
+       "idea": "Pick a quantity to report, such as a weighted sum of latent coordinates. With a fixed covariance budget, group coordinates by how much their covariance contributes to the variance of that sum. Compare with grouping by posterior correlation alone.",
+       "test": "Generate small linear Gaussian sensor models with known posteriors. On held-out models, give both grouping rules the same block sizes and compare their ELBOs and their errors in the variance of the weighted sum. Use the exact posterior as the reference and an independent fit as a baseline.",
+       "risk": "Blocks chosen for one weighted sum may improve its variance estimate while worsening estimates for other sums."
+      }
+     }
+    ]
+   }
+  },
+  "settled": {
+   "at": "2026-12-31T12:46:27.230Z",
+   "model": "opencode/deepseek-v4.1-flash",
+   "tokens": 2701,
+   "usage": {
+    "requests": 1,
+    "in": 2339,
+    "out": 362,
+    "usd": 0,
+    "allowance": 0.0003
+   },
+   "out": {
+    "comments": [
+     {
+      "n": 0,
+      "settled": true,
+      "why": "The EM, E-step, and responsibilities contrast has been removed from the block."
+     },
+     {
+      "n": 1,
+      "settled": true,
+      "why": "It now says one evaluation of the trained encoder replaces optimization, without 'forward pass'."
+     },
+     {
+      "n": 2,
+      "settled": true,
+      "why": "It explains the estimate of the ELBO comes from random latent draws under the approximate posterior."
+     },
+     {
+      "n": 3,
+      "settled": true,
+      "why": "'Linear readout' is gone; the text instead specifies a weighted sum of latent coordinates."
+     }
+    ]
+   }
+  }
  },
- "status": "new",
+ "attempts": {
+  "sources": 1,
+  "draft": 1,
+  "review": 1,
+  "revise": 1,
+  "settled": 1
+ },
+ "status": "published",
  "usage": {
-  "requests": 15,
-  "in": 219685,
-  "out": 50835,
+  "requests": 21,
+  "in": 292374,
+  "out": 83246,
   "usd": 0,
-  "allowance": 0.0248
+  "allowance": 0.037
  },
  "problems": [],
  "published": "2026-12-31"
