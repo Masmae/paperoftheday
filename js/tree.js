@@ -35,6 +35,22 @@ export function buildTree(file, curriculum) {
 export const buildsOn = (tree, id) => { const n = tree.nodes.get(id); return n ? [n.parent, ...n.needs].filter(Boolean) : []; };
 
 /**
+ * The order lessons are written in: first those that build on nothing, then those that build only on
+ * them, and so on, so nothing is written before what it builds on. Within a step, branch by branch,
+ * Biology and AI in turn. The learner's own additions are written on demand, not in this queue.
+ */
+export function writingOrder(tree, extras = new Set()) {
+  const levels = new Map(), level = (id) => {
+    if (!levels.has(id)) levels.set(id, 1 + Math.max(-1, ...buildsOn(tree, id).map(level)));
+    return levels.get(id);
+  };
+  const queue = (track) => [...tree.nodes.values()].filter((n) => n.area.track === track && !extras.has(n.id)).map((n) => n.id).sort((a, b) => level(a) - level(b));
+  const bio = queue("bio"), ml = queue("ml"), out = [];
+  while (bio.length || ml.length) out.push(...bio.splice(0, 1), ...ml.splice(0, 1));
+  return out;
+}
+
+/**
  * What to read next in a track: after lesson `after`, first deeper from it, then onwards through the
  * branches; otherwise from the top. Only written, unread lessons; null when there are none.
  */

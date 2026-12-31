@@ -51,7 +51,7 @@ export const reviewPrompt = (C, evidence, report = "") => `Check the lesson "${C
 - a statement that is false, or contradicts the sources, so that a reader would learn something wrong;
 - a study credited with something it didn't do or find;
 - a question whose keyed answer is wrong, or that has a second right answer;
-- something used before it is explained: a symbol or function in a formula that the text before it never says in words what it stands for, a method, model or technical term named in passing that the lesson hasn't introduced, or an example's values given as if they were part of the method. Start these comments with "Unexplained:". Ordinary words and basic mathematics (a mean, a derivative, a Gaussian) need no explanation.
+- something used before it is explained: a symbol or function in a formula whose meaning the text hasn't said in words before that formula (saying it only afterwards is too late), a method, model or technical term named in passing that the lesson hasn't introduced, or an example's values given as if they were part of the method. Start these comments with "Unexplained:". Ordinary words and basic mathematics (a mean, a derivative, a Gaussian) need no explanation.
 
 Don't comment on style, order, emphasis, missing topics, or wording that is merely imprecise; simplifications normal in a textbook are fine. Most lessons have few errors: an empty list is a good answer. At most 8, false statements first; report an error once, naming every place it appears.
 "reject" is true only when the lesson is wrong at its core, so that correcting pieces of it can't help.

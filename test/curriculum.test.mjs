@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, existsSync } from "node:fs";
-import { withExtras, lessonsOf, writingOrder, redirect, migrate, MIGRATION } from "../js/curriculum.js";
-import { buildTree, buildsOn, nextLesson } from "../js/tree.js";
+import { withExtras, lessonsOf, redirect, migrate, MIGRATION } from "../js/curriculum.js";
+import { buildTree, buildsOn, nextLesson, writingOrder } from "../js/tree.js";
 
 const read = (p) => JSON.parse(readFileSync(new URL(`../${p}`, import.meta.url), "utf8"));
 const cur = read("learn/curriculum.json");
@@ -47,14 +47,12 @@ test("the advanced lessons the learner added stay in their unit", () => {
   }
 });
 
-test("the writing order: the chosen lessons first, then two Biology lessons to one AI lesson, each track in syllabus order", () => {
-  const pilot = read("learn/order.json").ids;
-  assert.ok(pilot.every((id) => all.some((l) => l.id === id)), "every chosen lesson is in the syllabus");
-  const order = writingOrder(cur, pilot);
-  assert.deepEqual(order.slice(0, pilot.length), pilot);
-  assert.equal(order.length, lessonsOf(cur).length);
-  const rest = writingOrder(cur);
-  assert.deepEqual(rest.slice(0, 6), ["bio-001", "bio-002", "ml-001", "bio-003", "bio-004", "ml-002"]);
+test("the writing order: every lesson of the syllabus once, after everything it builds on, both tracks in turn", () => {
+  const tree = buildTree(read("learn/tree.json"), withExtras(cur, extras));
+  const order = writingOrder(tree, new Set(all.filter((l) => l.extra).map((l) => l.id)));
+  assert.deepEqual([...order].sort(), lessonsOf(cur).map((l) => l.id).sort());
+  for (const id of order) for (const x of buildsOn(tree, id)) assert.ok(order.indexOf(x) < order.indexOf(id), `${id} before ${x}`);
+  assert.deepEqual(order.slice(0, 6).map((id) => id.slice(0, 2)), ["bi", "ml", "bi", "ml", "bi", "ml"]);
 });
 
 test("the reading list and textbook chapters point at real lessons; every original biology unit maps to a book", () => {

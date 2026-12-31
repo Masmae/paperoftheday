@@ -1,6 +1,6 @@
 // The syllabus with no DOM: learn/curriculum.json (two tracks of units and lessons, the user's own
-// syllabus, expanded), the advanced lessons added per unit (data/learn/extras.json), the writing
-// order, old links, and the one-time migration of this device's progress. What builds on what: tree.js.
+// syllabus, expanded), the advanced lessons added per unit (data/learn/extras.json), old
+// links, and the one-time migration of this device's progress. What builds on what: tree.js.
 // Shared by the app, the writer (scripts/lessons.mjs) and the tests.
 
 export const TRACKS = { bio: "Biology", ml: "AI" };
@@ -23,21 +23,6 @@ export const unitNumber = (curriculum, unitId) => {
   for (const t of curriculum.tracks) { const i = t.units.findIndex((u) => u.id === unitId); if (i >= 0) return i + 1; }
   return null;
 };
-
-/**
- * The writing order: two biology lessons, then one AI lesson, each track in its own syllabus order
- * (advanced extras are written on demand, not in this queue). `first` ids go to the front.
- */
-export function writingOrder(curriculum, first = []) {
-  const track = (id) => lessonsOf(curriculum).filter((l) => l.track === id && !l.extra).map((l) => l.id);
-  const bio = track("bio"), ml = track("ml");
-  const out = [];
-  while (bio.length || ml.length) {
-    for (let k = 0; k < 2 && bio.length; k++) out.push(bio.shift());
-    if (ml.length) out.push(ml.shift());
-  }
-  return [...first.filter((id) => out.includes(id)), ...out.filter((id) => !first.includes(id))];
-}
 
 /**
  * Where an address of an older version of the app goes now, or null if it's current. `hash` is

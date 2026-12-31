@@ -36,8 +36,8 @@ import { GUIDE } from "./lib/style.mjs";
 import { readFeedback, preferences, reported } from "./lib/feedback.mjs";
 import { evidenceFor } from "./lib/evidence.mjs";
 import { validateChapter, validateLesson, validateReference, validateClub, chapterMinutes, setSourceIds, KINDS, CHAPTER_TEMPLATES } from "../js/schema.js";
-import { lessonMap, writingOrder, unitOf, withExtras } from "../js/curriculum.js";
-import { buildTree, buildsOn } from "../js/tree.js";
+import { lessonMap, unitOf, withExtras } from "../js/curriculum.js";
+import { buildTree, buildsOn, writingOrder } from "../js/tree.js";
 
 const ROOT = new URL("../", import.meta.url);
 const P = (p) => new URL(p, ROOT);
@@ -423,7 +423,7 @@ Each proposal goes deeper than the unit (current research, a harder mechanism or
 // ---------------------------------------------------------------- run
 
 const works = () => { try { return readdirSync(P("data/lessons/work/")).filter((f) => /^(bio|ml)-[a-z0-9-]+\.json$/.test(f)).map((f) => readJSON(`data/lessons/work/${f}`)); } catch { return []; } };
-const waiting = () => writingOrder(cur, readJSON("learn/order.json", { ids: [] }).ids).filter((id) => !existsSync(P(`data/lessons/${id}.json`)) && readJSON(workPath(id), {}).status !== "needs-work");
+const waiting = () => writingOrder(tree, new Set([...specs.values()].filter((l) => l.extra).map((l) => l.id))).filter((id) => !existsSync(P(`data/lessons/${id}.json`)) && readJSON(workPath(id), {}).status !== "needs-work");
 const list = (s) => (s ?? "").split(",").map((x) => x.trim()).filter(Boolean).map((id) => specs.get(id)).filter(Boolean);
 
 /** Percent of the month's allowance a lesson took. */
