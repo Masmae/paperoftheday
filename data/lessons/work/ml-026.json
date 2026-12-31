@@ -22,18 +22,469 @@
     ],
     "gaps": "Self-distillation (BYOL/SimSiam-style non-contrastive, teacher–student SSL) is only touched incidentally (e.g., [13] uses BYOL); no work here gives a focused treatment of the self-distillation family or a principled discussion of what makes a good pretext task beyond the surveys."
    }
+  },
+  "draft": {
+   "at": "2026-12-31T11:33:07.109Z",
+   "model": "opencode/glm-5.3",
+   "tokens": 62255,
+   "usage": {
+    "requests": 1,
+    "in": 38108,
+    "out": 24147,
+    "usd": 0,
+    "allowance": 0.0476
+   },
+   "out": {
+    "question": "What are the four families of self-supervised learning, and what makes a manufactured pretext task teach something rather than nothing?",
+    "hook": "Around 2019-2020, computer vision reached a strange milestone. Networks pre-trained on millions of images without seeing a single label learned features that transferred so well that surveys of the period report downstream accuracies comparable to supervised pre-training, especially when only a small labeled set is available for the final task. Nobody annotated anything. The supervision was manufactured: each image was rotated, cropped, or partially erased, and the network was asked to undo or identify the change. The puzzle is how guessing a rotation angle can teach a network anything about chairs. This lesson builds the answer: a taxonomy of the four families of self-supervised learning, and the design rules that separate a pretext task that teaches from one that wastes compute.",
+    "sections": [
+     {
+      "heading": "A label the data already carries",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Self-supervised learning begins with a swap. Instead of collecting labels for your data, you manufacture a supervised problem whose labels the data already carries. Take an image, rotate it by 90 degrees, and ask a network to name the angle. The angle is a label you created yourself — a **pseudo-label** — so it costs nothing and exists for every image you own. The manufactured problem is called a **pretext task**. Its purpose is not to classify rotations. Its purpose is to force the network, while solving it, to build features that describe images. What you keep at the end is the encoder's weights, not the rotation classifier.\n\nGidaris and Komodakis (2018) built one of the cleanest examples. Rotate each image by one of four angles — 0, 90, 180 or 270 degrees — and train a network on this four-way classification problem. Random guessing scores 25 percent, and beating that by much requires working out which way is up. For a photo of a chair, that means recognizing the legs, the seat and the back, and knowing their upright arrangement. Texture priors like 'sky is usually at the top' carry part of the signal, but the rest has to come from object structure. The authors also found that feeding all four rotated copies of an image through the network at once, rather than one random rotation, improved what the features later transferred."
+       },
+       {
+        "type": "text",
+        "text": "Networks cheat, though, and the early history of pretext tasks is largely a history of blocking the cheats. Doersch, Gupta and Efros (2015) asked a network to predict the relative position of two patches: take the central patch of an image's three-by-three grid, take a second patch from one of the eight surrounding slots, and guess which slot it came from. Spatial reasoning sounds semantic, but the naive version is solvable without objects. The network can continue textures and edges across the touching patch boundary, or exploit chromatic aberration — the colored fringes a lens leaves on bright edges, which tie a patch's content to its position in the original photograph. So the authors added gaps between patches, jittered each patch's position by a few pixels, and shifted or dropped color channels. Each fix removed one specific shortcut. The general rule follows: if a low-capacity model can score well on your pretext task, the task admits a shortcut, and the features learned on it will be as shallow as that shortcut."
+       },
+       {
+        "type": "check",
+        "kind": "concept",
+        "prompt": "In relative-position prediction, what shortcut does inserting a gap between the patches break?",
+        "choices": [
+         "Matching the continuation of textures and edges across the touching patch boundary, which lets a low-level model pair patches without seeing objects.",
+         "Memorizing each image in the dataset, which lets the network recall patch positions instead of reasoning about them.",
+         "Counting the pixels of each patch, which lets the network infer the patch's grid coordinates directly.",
+         "Exploiting colored lens fringes that encode where each patch sat in the original photograph."
+        ],
+        "answer": 0,
+        "feedbackByChoice": [
+         "Correct. With patches touching, boundary continuity alone solves the pairing; the gap removes that evidence and forces the model to look at content.",
+         "Memorization is a general overfitting worry, not the specific shortcut the gap addresses; the gap removes pixel-adjacent evidence.",
+         "Patch size is identical across the grid, so pixel counts carry no position information.",
+         "Chromatic aberration is a real shortcut in this task, but it was defeated by shifting and dropping color channels, not by the gap."
+        ],
+        "misconception": "That a spatial-reasoning pretext task automatically requires spatial understanding; in its naive form it is solvable by boundary statistics."
+       },
+       {
+        "type": "text",
+        "text": "The learned features are then used in one of two ways, and the distinction matters later. **Fine-tuning** takes the pre-trained weights as an initialization and trains all of them on a small labeled dataset for the task you actually care about. **Linear probing** freezes the encoder and fits a single linear layer on top; a good score means that classes the model never trained on are already linearly separable in the learned feature space. A cheap relative, kNN probing, classifies each test point by the labels of its nearest neighbors in feature space, with no training at all. Performance under one of these protocols is the standard evidence that a pretext task taught something."
+       }
+      ]
+     },
+     {
+      "heading": "Four recipes for a target",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Strip away the architectures and every self-supervised method answers the same two questions. First: from an unlabeled input, what target do we manufacture? Second: what stops the network from satisfying that target with a trivial answer — a constant, an identity mapping — that requires no understanding? The four families are four different answers to that pair of questions.\n\nThe **generative** family makes the target the data itself. The denoising autoencoder is the base case: recall that an autoencoder compresses the input into a latent vector and reconstructs it. Corrupt the input with noise, demand the clean original, and the latent vector must retain enough structure to undo the corruption. The corruption and the bottleneck are what block the trivial answer; if the latent dimension is allowed to grow too large, the encoder can pass the input through untouched, learn an identity, and nothing else. Inpainting (Pathak et al., 2016) is the same recipe with a mask: hide a region and reconstruct it, with a reconstruction loss for structure and an adversarial loss for realism. The cost of the whole family is that it works in pixel space. Reconstructing exact texture and sensor noise spends capacity on details a downstream classifier never needed, which is the reason the field moved toward targets defined in feature space."
+       },
+       {
+        "type": "text",
+        "text": "The **contrastive** family makes the target a discrimination problem. In **instance discrimination**, every image is declared to be its own class, and data augmentation manufactures the class members: two random augmentations of the same image must land close together in feature space, while views of different images must stay apart. The first is a **positive pair**; the second pairing gives the **negatives**.\n\nWork a small batch. Take $N = 3$ unlabeled images — a cat, a car and a mug — and generate two augmented views of each, so six views in total. Fix an anchor: one of the cat views. Its positive is the other cat view. Its negatives are the five remaining views, because they come from different images. With $N$ images per batch you get $2N$ views and $2N - 1$ negatives per anchor, which is why SimCLR (Chen et al., 2020) used batches of thousands: more images means more negatives, and the discrimination gets more informative. MoCo (He et al., 2020) got many negatives more cheaply with a queue that stores features of recent mini-batches, produced by a second encoder whose weights are a slow running average of the trained one, so the stored negatives stay roughly consistent with current features.\n\nThe loss is the one you know from softmax contrastive learning, here called InfoNCE. Let $z_i$ be the anchor's embedding, $z_j$ its positive's embedding, let sim be the cosine similarity of two vectors, and let $\\tau$ be a temperature that sharpens or softens the comparison:",
+        "text2": ""
+       },
+       {
+        "type": "text",
+        "text": "$$\\mathcal{L}_{i} = -\\log \\frac{\\exp\\big(\\operatorname{sim}(z_i, z_{j})/\\tau\\big)}{\\sum_{k \\neq i}\\exp\\big(\\operatorname{sim}(z_i, z_k)/\\tau\\big)}$$\n\nRead it back: a softmax over the $2N - 1$ candidate views in the batch, where the network must pick out the one true partner. The temperature matters more than it looks. Make $\\tau$ too small and the loss forgives nothing: two genuinely similar images get punished as hard as a cat beside a car, and the semantic structure the features were supposed to preserve gets broken apart. The temperature balances tolerance for similar samples against separation of different ones."
+       },
+       {
+        "type": "check",
+        "kind": "predict",
+        "prompt": "Now remove every negative. You train a Siamese network with shared weights to minimize only the distance between the two views of each image. What solution does this objective admit that InfoNCE forbids?",
+        "choices": [
+         "It diverges, because with no negatives there is no gradient signal pushing representations apart.",
+         "It memorizes the training images, since nothing constrains the features of unseen data.",
+         "It collapses: mapping every input to the same point makes the loss exactly zero, and nothing in the objective forbids that.",
+         "It learns the same features as the contrastive version, since the two views already carry all the information."
+        ],
+        "answer": 2,
+        "feedbackByChoice": [
+         "The gradient does not diverge; the pull-only loss is perfectly minimized by a degenerate solution, which is the opposite problem.",
+         "Memorization is not needed; a constant map already achieves zero loss without remembering anything.",
+         "Correct. Pulling positives together is satisfied by a constant representation; InfoNCE's negatives spread features apart and forbid exactly this.",
+         "The views carry information, but the objective never requires the network to use it — a constant output is optimal, so nothing forces good features."
+        ],
+        "misconception": "That the augmentation pair alone provides enough signal; without something pushing representations apart, the trivial solution wins."
+       },
+       {
+        "type": "text",
+        "text": "The **self-distillation** family answers the collapse problem differently: it keeps only the pull-positive part and blocks the trivial answer with asymmetry. BYOL (Grill et al., 2020) trains two networks. The online network is an encoder, a projector, and an extra predictor head. The target network has the same encoder and projector but no predictor, and its weights $\\xi$ never receive gradients; they are a slow running average of the online weights $\\theta$,\n\n$$\\xi \\leftarrow \\alpha\\,\\xi + (1-\\alpha)\\,\\theta$$\n\nwith $\\alpha$ near 0.999. The loss is plain mean squared error between the online network's prediction and the target network's output for the other view of the same image. Because the target moves slowly and the online side must predict it through an extra head, the two branches cannot simply agree on a constant and stop. SimSiam (Chen and He, 2020) pushed this further: with a stop-gradient on one branch, even the running average could be dropped. But the margin is thin. BYOL needed a carefully tuned optimizer, and later analysis recommends particular care with the predictor's learning rate and with weight decay. Batch normalization was once suspected to be the ingredient doing the anti-collapse work, and was later replaced with group normalization without collapse. Why asymmetry alone suffices remains unsettled — a genuine open problem.\n\nThe **masked prediction** family hides part of the input and makes the target the hidden part. BERT masks words and predicts them from the rest of the sentence; MAE (He et al., 2021) masks about 70 percent of an image's patches and reconstructs them from what remains. The trivial solution is blocked in the simplest possible way: the information is genuinely not in the input. This is the generative recipe narrowed to the removed part, and it inherits the generative concern about what to predict — MaskFeat (Wei et al., 2022) reconstructs HOG gradient descriptors of the masked patches rather than raw pixels, betting that hand-designed statistics make a target worth less wasted capacity than exact pixels. Masked modeling gets its own lesson later; here it completes the taxonomy."
+       },
+       {
+        "type": "table",
+        "illustrative": true,
+        "columns": [
+         "Family",
+         "Manufactured target",
+         "What blocks the trivial answer",
+         "Examples",
+         "Main cost"
+        ],
+        "rows": [
+         [
+          "Generative",
+          "The data itself, cleaned or completed",
+          "Corruption plus a bottleneck",
+          "Denoising autoencoder, inpainting, colorization",
+          "Capacity spent reconstructing nuisance detail"
+         ],
+         [
+          "Contrastive",
+          "Which views belong together",
+          "Negatives spread features apart",
+          "SimCLR, MoCo, CPC",
+          "Needs many negatives; class collision"
+         ],
+         [
+          "Self-distillation",
+          "The model's own slow-moving output",
+          "Asymmetry: predictor, slow-updating target",
+          "BYOL, SimSiam",
+          "Collapse risk; optimizer-sensitive"
+         ],
+         [
+          "Masked prediction",
+          "The hidden part, from the visible part",
+          "The information is genuinely removed",
+          "BERT, MAE, MaskFeat",
+          "Target may still be low-level nuisance"
+         ]
+        ],
+        "caption": "The four families as answers to the same two questions."
+       }
+      ]
+     },
+     {
+      "heading": "What separates a good pretext task from a wasted one",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Three criteria cover most of the field's hard-won lessons about pretext task design.\n\nFirst, the augmentation is the invariance specification. In contrastive learning the pretext task is the augmentation set: cropping declares that position and scale do not matter; color distortion declares that palette does not. SimCLR's ablations found random cropping plus color distortion to be the strongest combination, precisely because the combination is hard — the model cannot match two crops without learning content that survives both changes. This is a bet about your downstream task. If the downstream task needs what the augmentation destroys — plumage color, for separating bird species — then contrastive pre-training removes exactly the signal you will need. The bet fails in the other direction too: augmentations too weak to challenge the model give it nothing to learn, and the representations stay poor."
+       },
+       {
+        "type": "text",
+        "text": "Second, the negatives must actually be negative. Instance discrimination quietly assumes that different images are semantically different. Two photographs of the same dog are different instances, so the loss pushes their features apart — the **class collision** problem, which the survey literature flags as a real cost to representation quality. Clustering-based methods repair this by redefining the positive: DeepCluster (Caron et al., 2018) iteratively runs k-means on the learned features and uses cluster assignments as pseudo-labels; SwAV (Caron et al., 2020) assigns each view to learned cluster prototypes within the batch and trains each view to predict the other view's assignment."
+       },
+       {
+        "type": "check",
+        "kind": "transfer",
+        "prompt": "You apply instance discrimination to unlabeled video frames, sampling negatives from random frames of the same videos. Many sampled frames show the same scene seconds apart. What happens, and what is the risk?",
+        "choices": [
+         "The near-duplicate frames are pushed apart as negatives even though they are nearly identical — the class collision problem, hurting the learned features.",
+         "The near-duplicate frames are pulled together automatically, because the augmentation pipeline turns them into views of one image.",
+         "The queue of negatives becomes inconsistent and the momentum encoder stops tracking the trained encoder.",
+         "The loss becomes trivially small on those pairs, so they contribute no gradient and training silently ignores whole scenes."
+        ],
+        "answer": 0,
+        "feedbackByChoice": [
+         "Correct. The objective treats different frames as different instances, so visually identical frames are forced apart — exactly the failure that motivates clustering-based positives.",
+         "Augmentation only creates views of the same frame; frames sampled as negatives remain negatives regardless of visual similarity.",
+         "Queue consistency is a real MoCo concern, but it is not caused by near-duplicate frames.",
+         "Identical embeddings would give a large loss under a small temperature, not a small one; the pairs are actively harmful, not inert."
+        ],
+        "misconception": "That any two different data points make a safe negative pair."
+       },
+       {
+        "type": "text",
+        "text": "Third, when several targets are valid, predict a distribution. Colorization (Zhang et al., 2016) asks a network to produce the color channels of a grayscale photo. An apple may be red, green or yellow, but it is never blue: several answers are valid. Forcing a single value makes the network average the valid answers into an unusable middle; the method instead predicts a per-pixel distribution over colors, with a weighted loss that keeps rare colors from being ignored. The rule generalizes: a pseudo-label must be generated carefully, and where the data leaves several options open, the pretext target should say so.\n\nThe last question is how to know any of this worked. A representation is meant for downstream tasks you have not run yet, so the field evaluates with proxies: linear probing, kNN, and fine-tuning at various label budgets. Which proxy deserves trust? Marks, Knott et al. (2025) benchmarked this directly across 26 pre-trained models and eleven out-of-domain datasets."
+       },
+       {
+        "type": "experiment",
+        "title": "Benchmarking SSL evaluation protocols (Marks, Knott et al., 2025)",
+        "source": "marks2025",
+        "question": "Which in-domain evaluation best predicts how a self-supervised representation ranks on out-of-domain tasks — and is the familiar contrastive-versus-generative difference real?",
+        "design": "Take 26 models pre-trained on ImageNet-1k with different SSL methods, on ResNet-50 and ViT-B/16 backbones. Measure in-domain linear probing, kNN, and fine-tuning with 100, 10 and 1 percent of labels, using standardized hyperparameters. Then measure the same protocols on eleven out-of-domain datasets, grouped by categorical shift and by style shift, and correlate the rankings.",
+        "result": "Linear and kNN probing were the best average predictors of out-of-domain ranking (rank correlations r = 0.85 and 0.84); full fine-tuning was the weakest, while 10 percent few-shot fine-tuning best predicted out-of-domain fine-tuning. Correlations dropped for style-shift datasets. Applying normalization to embeddings mattered, especially for models with unscaled features. And the familiar pattern — generative methods probing poorly but fine-tuning well — tracked the backbone: DINO and MoCo v3 each moved across the fine-tuning-versus-probing regression line when switched from ResNet to ViT.",
+        "logic": "It rules out the habit of judging representations by full fine-tuning alone, and it weakens the causal story that the SSL family itself produces the linearly-separable versus fine-tune-friendly difference, since a backbone switch reproduced the pattern within a single method. It leaves open which mechanism inside the backbone causes the gap, and it covers classification protocols only, not detection or segmentation."
+       },
+       {
+        "type": "text",
+        "text": "Three practical consequences follow. Report linear and kNN probing with normalized embeddings as the default evidence; if what you care about is out-of-domain fine-tuning, 10 percent fine-tuning is a better and cheaper proxy than full fine-tuning. Second, normalize features before probing: models with unscaled embeddings are otherwise underrated, sometimes badly. Third, be suspicious of the inherited story that contrastive methods give linearly separable features and generative ones give features that need fine-tuning. Within that benchmark, the gap followed the backbone more than the pretext family, and the family has been getting credit that architecture earned.\n\nWhere the taxonomy goes next: InfoNCE can be read as a lower bound on the mutual information between two views, which is a lesson of its own; masked modeling gets one too; and methods that combine signals across views or modalities form a fourth, on fusion."
+       }
+      ]
+     }
+    ],
+    "models": {
+     "process": "Reach for self-supervised learning when unlabeled data is abundant and labels are the bottleneck. Then choose a family with two tests. Does a corruption exist, cheap to apply to your data type, that only semantics can undo — masking for text and patch-structured images, crops and rotations for photos, future prediction for sequences? And can you afford negatives? If yes, contrastive methods are the robust default. If your data has many near-duplicates, or batches must stay small, self-distillation avoids the false-negative and batch-size problems at the cost of a fragile training recipe. The pretext task itself is the domain-specific part: it must be hard enough to require the structure you want captured, and you must check that no cheap statistic solves it.",
+     "biases": [
+      {
+       "name": "Augmentation defines invariance",
+       "why": "Whatever the pretext task ignores is what the representation discards. If the downstream task needs the discarded signal, transfer degrades; augmentation design is a bet about the downstream task, not a free hyperparameter."
+      },
+      {
+       "name": "No-shortcut assumption",
+       "why": "The model will find the cheapest solution consistent with the loss. If low-level statistics like boundary continuity or lens fringes suffice, learning stops there and the features stay shallow."
+      },
+      {
+       "name": "Distinct-instance assumption",
+       "why": "Contrastive instance discrimination assumes different inputs deserve different representations. Near-duplicates or same-class images violate it, and the loss actively damages those features (class collision)."
+      },
+      {
+       "name": "Anti-collapse asymmetry",
+       "why": "Self-distillation assumes the predictor, slow-updating target and stop-gradient hold collapse off. The margin is thin and sensitive to optimizer settings; mistune it and the network maps everything to one point."
+      },
+      {
+       "name": "Reconstruction is informative",
+       "why": "Generative and masked targets assume that reconstructing the target forces semantic features. Nuisance detail in the target competes for capacity, so what you predict matters as much as the architecture."
+      }
+     ],
+     "tools": [
+      {
+       "name": "SimCLR",
+       "how": "Two augmented views per image, all other views in the batch as negatives, an MLP projection head before the loss; adding the head alone improved ImageNet top-1 accuracy by more than 10 points in the original report.",
+       "breaks": "Needs very large batches for enough negatives, and instance discrimination pushes same-class images apart."
+      },
+      {
+       "name": "MoCo",
+       "how": "A queue of features from recent mini-batches supplies many negatives, produced by a momentum encoder that is a slow average of the trained one.",
+       "breaks": "Queued features can drift out of step with current features, which is why the momentum update must stay slow; the queue is a consistency compromise, not free negatives."
+      },
+      {
+       "name": "BYOL and SimSiam",
+       "how": "No negatives at all: an online network predicts the output of a second, slowly updated copy of itself, with a predictor head and stop-gradient supplying the asymmetry.",
+       "breaks": "Collapse when the asymmetry is mistuned; training needs care with the optimizer, weight decay and the predictor's learning rate."
+      },
+      {
+       "name": "MAE",
+       "how": "Masks about 70 percent of image patches and reconstructs them from the visible remainder, using a ViT backbone.",
+       "breaks": "Judged only by linear probing it looks weaker than it is; its advantage shows under fine-tuning, so evaluating it with the wrong protocol understates the method."
+      }
+     ],
+     "design": "Audit for shortcuts before scaling: train a deliberately shallow or small model on the pretext task; if it scores well, redesign the task. Choose the augmentation set from what your downstream task is invariant to, not from the ImageNet recipe. Set the temperature to balance tolerance for similar samples against separation of different ones — too small a value breaks semantic structure. Evaluate with normalized-feature linear and kNN probing plus 10 percent fine-tuning, and report all of them rather than full fine-tuning alone. When the target is multi-valued, predict a distribution instead of a single value. If instance discrimination pushes apart samples you know are similar, redefine positives via cluster assignments rather than adding more negatives."
+    },
+    "ideas": [
+     {
+      "title": "Shortcut audit by capacity curves",
+      "idea": "Measure pretext accuracy as a function of model capacity. A shortcut should reveal itself as high accuracy at low capacity, while a semantic task should need depth and width. This could turn 'check for shortcuts' from folklore into a measurable pre-training diagnostic.",
+      "test": "Re-implement relative-position prediction with and without the gap, jitter and color-drop fixes; predict the unfixed version is solvable by a shallow CNN while the fixed version needs depth, and compare downstream linear-probe transfer between the two.",
+      "risk": "Shallow models may also capture some genuine structure, so the capacity curve may not separate shortcuts from easy semantics cleanly."
+     },
+     {
+      "title": "Near-duplicate-aware positives",
+      "idea": "Mine positives from embedding-space nearest neighbors rather than raw instances, targeting corpora rich in near-duplicates such as video frames or web image collections, where instance discrimination manufactures false negatives.",
+      "test": "Pre-train on a dataset with known near-duplicate clusters; compare linear-probe accuracy on fine-grained classes against vanilla SimCLR and a SwAV-style clustering baseline. Success means closing part of the class-collision gap.",
+      "risk": "Early in training the embeddings are unreliable neighbors, so mined positives may be wrong exactly when they matter most; a warm-up phase under instance discrimination may be needed."
+     },
+     {
+      "title": "Backbone-controlled family comparison",
+      "idea": "Marks et al. found that much of the contrastive-versus-generative gap follows the backbone in vision. Test whether any family gap survives backbone control in a different domain, such as audio or time-series sensors.",
+      "test": "Pre-train one fixed encoder under four objectives from different families at matched data and compute; evaluate each with probing and few-shot fine-tuning protocols. The question is whether any family difference remains once architecture is held fixed.",
+      "risk": "At small scale, compute and data limitations may swamp family effects, making a null result uninformative rather than negative."
+     }
+    ],
+    "glossary": [
+     {
+      "term": "pretext task",
+      "definition": "A supervised problem manufactured from unlabeled data, such as predicting a rotation or a hidden part, used to force useful features. The target is known because the learner created the transformation."
+     },
+     {
+      "term": "pseudo-label",
+      "definition": "The automatically generated target of a pretext task, for example the rotation angle applied to an image. It requires no human annotation."
+     },
+     {
+      "term": "positive pair",
+      "definition": "Two augmented views of the same data point that the training loss pulls together in feature space."
+     },
+     {
+      "term": "negative pair",
+      "definition": "Views from different data points that a contrastive loss pushes apart in feature space."
+     },
+     {
+      "term": "instance discrimination",
+      "definition": "A contrastive setup that treats every unlabeled sample as its own class and trains the encoder to distinguish it from all other samples."
+     },
+     {
+      "term": "InfoNCE",
+      "definition": "A softmax cross-entropy loss that identifies one positive among many candidates; the standard contrastive objective, controlled by a temperature parameter."
+     },
+     {
+      "term": "temperature",
+      "definition": "The scalar that sharpens or softens the softmax in InfoNCE. Too small a value removes tolerance for genuinely similar samples."
+     },
+     {
+      "term": "mode collapse",
+      "definition": "The degenerate solution in which a network maps all inputs to nearly the same representation, which any objective lacking negatives or asymmetry admits."
+     },
+     {
+      "term": "self-distillation",
+      "definition": "Training a network to predict the output of a second, slowly updated copy of itself, using no negative samples; the asymmetry is what prevents collapse."
+     },
+     {
+      "term": "class collision",
+      "definition": "The failure of instance discrimination when two different instances share a semantic class and are nonetheless pushed apart as negatives, damaging the representation."
+     }
+    ],
+    "sources": [
+     {
+      "id": "albelwi2022",
+      "locator": "Pretext task catalogue, contrastive pipeline, SimCLR/MoCo/BYOL details, class collision, augmentation findings",
+      "role": "review"
+     },
+     {
+      "id": "shurrab2022",
+      "locator": "Predictive/generative/contrastive categorization, rotation, jigsaw, colorization, inpainting details",
+      "role": "review"
+     },
+     {
+      "id": "liu2022b",
+      "locator": "Framework interrelationships, InfoNCE decomposition, BYOL/SimSiam training caveats, autoencoder identity risk",
+      "role": "review"
+     },
+     {
+      "id": "marks2025",
+      "locator": "Evaluation protocol benchmark: probing versus fine-tuning, normalization, backbone-versus-family finding",
+      "role": "frontier"
+     }
+    ],
+    "recap": [
+     "Every self-supervised method manufactures a target from unlabeled data and must also block the trivial solution that target admits: corruption and bottlenecks for generative methods, negatives for contrastive ones, asymmetry for self-distillation, genuine information removal for masked prediction.",
+     "A pretext task teaches only what its hardest unavoidable subproblem requires; low-level shortcuts such as boundary continuation or lens fringes must be designed away with gaps, jitter and channel processing.",
+     "In contrastive learning the augmentation set is the invariance specification for the learned representation, so it is a bet about the downstream task that can fail in both directions.",
+     "Negatives prevent collapse; removing them demands an asymmetry whose anti-collapse mechanism is still not fully explained.",
+     "Judge representations with normalized linear and kNN probing plus few-shot fine-tuning; full fine-tuning ranks methods least reliably, and much of the reported contrastive-versus-generative gap is a backbone effect."
+    ],
+    "quiz": [
+     {
+      "kind": "recall",
+      "prompt": "In contrastive self-supervised learning, what job do negative samples do that positive pairs alone cannot?",
+      "choices": [
+       "They supply the supervision signal, since positive pairs carry no information about the data.",
+       "They spread representations apart in feature space, blocking the constant-output solution a pull-only objective admits.",
+       "They correct the errors that the augmentation pipeline introduces during view generation.",
+       "They reduce the number of gradient updates needed to reach a given downstream accuracy."
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "Positive pairs already carry the pull signal; what negatives add is separation, not the signal itself.",
+       "Correct. Pulling positives together is satisfied by a constant map; negatives are what forbid that collapse.",
+       "Augmentation artifacts are not corrected by negatives; the loss treats views as given.",
+       "Negatives make each step harder, not cheaper; they increase the information each update must resolve."
+      ],
+      "explanation": "A pull-only objective is minimized by mapping everything to one point. Negatives add the repulsive term whose absence would make the pretext task solvable with a constant representation."
+     },
+     {
+      "kind": "apply",
+      "prompt": "A colleague proposes a pretext task: blur the right half of each image and train a network to reconstruct the exact pixels of that half from the left half. Your dataset is mostly close-up textures — grass, sand, fabric. What is the most likely failure?",
+      "choices": [
+       "The target is multi-modal, so the network must average several valid answers into one unusable output.",
+       "The network solves the task with local texture statistics, so pretext accuracy is high but the features stay low-level.",
+       "The batch size cannot be made large enough to supply a useful number of negative pairs.",
+       "The corruption is too strong, destroying the semantic content the network needs to learn from."
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "Multi-modality arises when several targets are valid and incompatible; here the true pixels are a single fixed target, so this is not the failure mode.",
+       "Correct. Texture-only images make the reconstruction solvable by continuing local statistics, the same shortcut class as the unpatched jigsaw task.",
+       "This task is generative, not contrastive, so it needs no negatives and no large batch.",
+       "The corruption is not the problem; the problem is that the data lets a low-capacity model satisfy the target without semantics."
+      ],
+      "explanation": "The rule from relative-position prediction applies: if a low-capacity model can score well, the task admits a shortcut, and on close-up textures local statistics suffice to reconstruct blurred halves."
+     },
+     {
+      "kind": "transfer",
+      "prompt": "You bring instance discrimination to unlabeled audio, sampling negatives from random segments of the same recordings. Many sampled segments contain the same speech sound seconds apart. What is the risk?",
+      "choices": [
+       "The segments are pushed apart as negatives although acoustically similar — the class collision problem, hurting the features.",
+       "The segments are pulled together automatically, because the augmentation turns them into views of one sample.",
+       "The momentum encoder's queue becomes inconsistent and its update diverges from the trained encoder.",
+       "The loss on those pairs becomes negative and training stops making measurable progress."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. Instance discrimination treats every segment as its own class, so acoustically identical segments are forced apart — the same failure that motivates clustering-based positives.",
+       "Augmentation creates views only within one segment; segments sampled as negatives stay negatives regardless of similarity.",
+       "Queue inconsistency is a MoCo-specific maintenance concern, not something caused by similar audio segments.",
+       "A contrastive softmax loss is never negative; similar pairs treated as negatives are harmful, not inert."
+      ],
+      "explanation": "The distinct-instance assumption fails wherever different samples share a class — dogs in images, phonemes in speech — and the loss actively damages the representation for those pairs."
+     },
+     {
+      "kind": "critique",
+      "prompt": "A paper claims its new generative pretext task yields richer features than contrastive pre-training, and offers full fine-tuning accuracy on the pre-training domain as proof. In light of Marks, Knott et al. (2025), what is the weakest part of the claim?",
+      "choices": [
+       "Full in-domain fine-tuning was the least reliable predictor of out-of-domain ranking among the protocols compared, so it settles little about downstream value.",
+       "Generative and contrastive methods cannot be compared at all, because they use loss functions of different functional forms.",
+       "Richness of features cannot be assessed without a human-interpretable annotation of the latent space itself.",
+       "Fine-tuning accuracy is only a valid measure when the backbone is a ResNet rather than a vision transformer."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. In their benchmark, probing protocols and 10 percent fine-tuning predicted out-of-domain ranking better than full fine-tuning did.",
+       "Different loss forms do not prevent comparison; the whole literature compares them under common protocols.",
+       "No human annotation of latent space is standard practice; probing protocols exist precisely to avoid that.",
+       "The study used both ResNet and ViT backbones; fine-tuning was weakly predictive for both, not only one."
+      ],
+      "explanation": "Their 26-model benchmark found full fine-tuning the weakest in-domain proxy, and much of the apparent generative-versus-contrastive gap attributable to backbone rather than family — so a single in-domain fine-tuning number supports neither part of the claim."
+     }
+    ],
+    "reviewItems": [
+     {
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "What is a pseudo-label, and why does it cost nothing to produce?",
+      "answer": "It is the target of a pretext task, generated automatically from the data — for example the rotation angle applied to an image or the identity of a masked patch. It costs nothing because the learner created the transformation, so the correct answer is known without human annotation."
+     },
+     {
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "Why does predicting a 90-degree rotation require object-level features rather than pure texture statistics?",
+      "answer": "To say which way is up for most photographs, the network must recognize the objects in them — a chair's legs, seat and back — and know their canonical arrangement. Texture priors like 'sky is on top' carry part of the signal, but beating chance by much needs object structure."
+     },
+     {
+      "kind": "diagnose",
+      "difficulty": 2,
+      "prompt": "You train a BYOL-style model and it collapses to a constant output. Name the pieces to check first.",
+      "answer": "Check that the predictor head exists on the online branch only, that the target update rate is slow enough, that the stop-gradient (if used) sits on the right branch, and that weight decay and the optimizer settings follow the known-fragile recipe. Removing the asymmetry in any of these places re-admits the constant solution."
+     },
+     {
+      "kind": "diagnose",
+      "difficulty": 2,
+      "prompt": "A linear probe on your pre-trained checkpoint scores far below the number the original paper reported, using their encoder. What is the first thing to check about your probing setup?",
+      "choices": [
+       "Whether the embeddings are normalized (batch normalization before the probe, or z-scoring for kNN), since models with unscaled features are otherwise badly underrated",
+       "Whether the fine-tuning learning rate was too small, which slows convergence of the probe",
+       "Whether the temperature used during pre-training was too large, weakening the contrastive signal",
+       "Whether the downstream dataset has too many classes for a single linear layer to represent"
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Correct. The benchmark study found normalization can significantly change probing accuracy, especially for models with unscaled embeddings.",
+       "The probe trains a linear layer, not the full network; its learning rate is not the usual culprit.",
+       "Pre-training temperature affects the checkpoint, not a discrepancy between two probes of the same checkpoint.",
+       "Class count is the same in both setups, so it cannot explain a discrepancy."
+      ],
+      "explanation": "Normalization of embeddings before probing is a documented, sometimes large, effect; it is the cheapest difference between two probing runs of the same weights."
+     },
+     {
+      "kind": "critique",
+      "difficulty": 3,
+      "prompt": "A colleague argues: 'The more negatives in the contrastive loss, the better the representation, so we should always maximize batch size.' What two grounded objections apply?",
+      "answer": "First, negatives must actually be negative: when many sampled negatives share a class with the anchor (class collision), more negatives actively damage the representation. Second, the temperature must balance tolerance for similar samples against separation of different ones, so the value of extra negatives interacts with other settings rather than scaling monotonically. Large batches also carry a real computational cost."
+     },
+     {
+      "kind": "transfer",
+      "difficulty": 2,
+      "prompt": "For a large unlabeled collection of source-code repositories, propose one pretext task and name one shortcut it might admit.",
+      "answer": "Mask a random identifier in a function and predict it from the surrounding code; the model must infer the variable's role to guess a sensible name. A shortcut: predicting names from purely local patterns, such as loop-index conventions or file-wide naming style, without modeling what the code computes — the analogue of texture continuation, and removable by, for example, masking in ways that break local convention."
+     }
+    ]
+   }
   }
  },
  "attempts": {
   "sources": 1,
-  "draft": 1
+  "draft": 1,
+  "review": 1
  },
  "status": "new",
  "usage": {
-  "requests": 4,
-  "in": 10719,
-  "out": 695,
+  "requests": 5,
+  "in": 48827,
+  "out": 24842,
   "usd": 0,
-  "allowance": 0.002
+  "allowance": 0.0496
  }
 }
