@@ -1,0 +1,537 @@
+{
+ "schema": 2,
+ "kind": "chapter",
+ "id": "ml-134",
+ "version": 1,
+ "track": "ml",
+ "unit": "ml-u24",
+ "title": "Markov Chain Monte Carlo and Hamiltonian Monte Carlo",
+ "minutes": 15,
+ "question": "How can a chain target a posterior known only up to a constant, and how can you tell whether it has explored enough of that posterior to trust your estimates?",
+ "hook": "Ali and colleagues (2017) ran the same Bayesian analysis of tetrapod ribosomal RNA data twice. A trace from one run looked reassuring: it wandered around a steady level, and several common evolutionary trees appeared throughout it. Yet the two runs gave systematically different summaries. Looking at the trees themselves revealed clusters with few transitions between them. The sampler could move around and still fail to explore what mattered. That is the distinction this lesson is about: a rule can preserve exactly the distribution you want without giving you a reliable estimate of it in the time you have.",
+ "sections": [
+  {
+   "heading": "The constant you are allowed to ignore",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Bayes' rule gives the posterior as the prior times the likelihood, divided by the probability of the observed data. That denominator integrates the likelihood against the prior over all parameter values. It is often hard to compute even when the prior and likelihood are easy to evaluate at any one point. Write the unnormalized density as $\\tilde\\pi(x)$ and the normalized posterior as $\\pi(x)=\\tilde\\pi(x)/Z$. The same $Z$ applies at every point. A sampler that needs only ratios of density values can therefore leave it unknown. Once the sampler explores the target well, averages of its draws estimate posterior quantities, such as the probability that a rate exceeds a meaningful threshold."
+    },
+    {
+     "type": "check",
+     "kind": "predict",
+     "prompt": "A chain starts at the unique mode of a continuous posterior and accepts only proposals of strictly higher density. What will its draws show?",
+     "choices": [
+      "They spread across the posterior if the proposals are symmetric.",
+      "They stay at the starting point and miss the posterior spread.",
+      "They fill the region that the proposal can reach in one step."
+     ],
+     "answer": 1,
+     "feedbackByChoice": [
+      "Symmetry gives opposite proposals the same weight, but the greedy rule still rejects every proposal from the mode.",
+      "No point has higher density than the unique mode, so the chain cannot leave its start.",
+      "The proposal determines where the chain tries to go; the acceptance rule prevents it from moving there."
+     ],
+     "misconception": "Finding a peak and sampling the spread around it are different tasks."
+    },
+    {
+     "type": "text",
+     "text": "Markov chain Monte Carlo (MCMC) uses a chain whose next state is drawn by a rule that depends only on its current state. In Metropolis–Hastings, propose $x'$ from a density $q(x'\\mid x)$ and accept it with probability\n\n$$A(x,x')=\\min\\!\\left(1,\\frac{\\tilde\\pi(x')q(x\\mid x')}{\\tilde\\pi(x)q(x'\\mid x)}\\right).$$\n\nOn rejection, stay at $x$ and record it again. Those repeats are part of how the chain spends the right amount of time in each region. A symmetric proposal cancels the two $q$ terms. Otherwise the reverse proposal matters: a candidate that is easy to propose but hard to return from can be rejected even if its density is higher.\n\nTo see why the rule works, multiply the acceptance probability by the posterior density at the starting point and the forward proposal density. For two distinct points, the resulting flow is\n\n$$\\pi(x)q(x'\\mid x)A(x,x')=\\min\\!\\bigl(\\pi(x)q(x'\\mid x),\\pi(x')q(x\\mid x')\\bigr).$$\n\nSwap the points and the minimum stays the same. This equality of flows is detailed balance. Integrating over the starting point shows that one step leaves $\\pi$ unchanged, including the probability of staying put. That makes $\\pi$ stationary. It does not show that a run from an arbitrary start reaches $\\pi$: a chain that never moves preserves every distribution. For the usual convergence guarantee the chain must be able to explore the target support and must not be locked into a periodic cycle. Even then, finite runs do not give independent exact draws from an arbitrary start."
+    },
+    {
+     "type": "text",
+     "text": "Gibbs sampling updates a coordinate or a block by drawing from its exact conditional distribution given the rest. In the Metropolis–Hastings ratio, the target ratio for that update is just the ratio of the two conditional densities. The proposal ratio is its reciprocal, so acceptance is one. But acceptance is not movement on the scale that matters. If two parameters are tightly linked, changing either one while holding the other fixed can allow only a short move. Drawing them together can help when their joint conditional is tractable."
+    },
+    {
+     "type": "text",
+     "text": "Use warm-up to tune the sampler and give it time to move away from its starting point. Discard those iterations and collect draws with the tuning fixed. Discarding warm-up does not establish that the retained draws have forgotten their start."
+    }
+   ]
+  },
+  {
+   "heading": "Random walks starve as dimensions grow",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "For a standard Gaussian in $d$ dimensions, the mode is at the origin, but at large $d$ most draws lie in a shell near radius $\\sqrt d$. The density decreases away from the origin, while the space available at a given radius grows. A sampler has to explore where the probability is, not just where the density is highest.\n\nA Gaussian random-walk proposal adds $\\varepsilon z$ to the current point $x$, where $z$ is a standard Gaussian vector. The change in log density is\n\n$$-\\varepsilon x^\\top z-\\tfrac12\\varepsilon^2\\lVert z\\rVert^2.$$\n\nAt a typical point the first term fluctuates on the scale $\\varepsilon\\sqrt d$, while the second term is negative and on the scale $d\\varepsilon^2$. With a fixed per-coordinate step size, proposals are therefore increasingly likely to be rejected as dimension grows. The log-density change of a typical proposal is not the log of the average acceptance probability: rare, more favorable proposals also count toward that average.\n\nScaling $\\varepsilon$ like $1/\\sqrt d$ keeps both terms on a constant scale in this example. But then each coordinate moves only on the scale $1/\\sqrt d$ per accepted step. A diffusive walk covers distance proportional to the square root of its step count, so moving an order-one distance in a coordinate takes on the order of $d$ steps in this Gaussian example. In a narrow, tilted posterior, a step size that fits across the narrow direction can also make progress along the long direction painfully slow."
+    },
+    {
+     "type": "check",
+     "kind": "concept",
+     "prompt": "You increase the dimension of a standard Gaussian and keep the random-walk proposal's per-coordinate step size fixed. From typical posterior points, what changes?",
+     "choices": [
+      "Acceptance falls because the proposed squared displacement grows with dimension.",
+      "Acceptance stays steady because the proposal remains symmetric in every dimension.",
+      "Acceptance rises because the proposal can move through more coordinates at once."
+     ],
+     "answer": 0,
+     "feedbackByChoice": [
+      "The growing squared-displacement term pushes most proposals toward lower density at large dimension.",
+      "Symmetry cancels the proposal densities, but it does not cancel the change in target density.",
+      "Moving in more coordinates makes the total displacement larger; it does not make the new point more probable."
+     ],
+     "misconception": "Proposal symmetry simplifies the acceptance rule but does not keep acceptance steady."
+    },
+    {
+     "type": "text",
+     "text": "Hamiltonian Monte Carlo (HMC) uses gradients to make a sequence of moves in a coherent direction rather than drawing a new direction at every step. Write the parameters as $x$ and give them a fresh Gaussian momentum $p$ with covariance $M$, the mass matrix. The joint energy is\n\n$$H(x,p)=-\\log\\tilde\\pi(x)+\\tfrac12 p^\\top M^{-1}p.$$\n\nThink of a puck moving over a surface whose height is the negative log density. The gradient changes the puck's momentum, but the momentum carries it forward. It can move uphill by spending kinetic energy, then regain speed downhill. The dynamics conserve total energy, not the height of the surface.\n\nHMC approximates that motion with leapfrog, a numerical update that alternates changes in position and momentum. Leapfrog preserves volume and reverses under a flip of momentum. With that flip the trajectory proposal can be run backward, and the Metropolis rule accepts with probability $\\min(1,\\exp(H_{\\mathrm{start}}-H_{\\mathrm{end}}))$. This corrects the integration error in the ideal algorithm. The joint target is the posterior times the momentum distribution, so keeping only the position gives the desired marginal target. A trajectory costs multiple gradient evaluations, and its step size still needs tuning as dimension and curvature change. The gain is distance traveled per unit of computation, not a guarantee that every trajectory travels far.\n\nOrdinary HMC needs continuous coordinates and usable gradients. For a model with discrete structure, sum over that structure if feasible or use a separate valid update for it. If full gradients are expensive, stochastic-gradient methods use estimates from subsets of the data. Stochastic-gradient Langevin dynamics is one such method, not simply HMC with a cheaper gradient. In its usual unadjusted form, a fixed step size introduces bias; decreasing steps can give asymptotically correct averages under suitable assumptions. Substituting minibatch gradients into an ordinary HMC trajectory does not by itself preserve the posterior."
+    }
+   ]
+  },
+  {
+   "heading": "Reading chains that can lie",
+   "blocks": [
+    {
+     "type": "diagram",
+     "template": "flow",
+     "data": {
+      "steps": [
+       {
+        "label": "Draw fresh momentum",
+        "detail": "Draw Gaussian momentum independently of the current position."
+       },
+       {
+        "label": "Simulate a trajectory",
+        "detail": "Use leapfrog updates to move position and momentum together."
+       },
+       {
+        "label": "Check energy change",
+        "detail": "Apply the Metropolis acceptance rule to the trajectory endpoint."
+       },
+       {
+        "label": "Record the position",
+        "detail": "Keep the new position on acceptance and repeat the old one on rejection."
+       }
+      ]
+     },
+     "caption": "Reversibility and volume preservation let the energy-based correction preserve the joint target.",
+     "alt": "Draw momentum, run leapfrog, accept or reject using the energy change, and record the resulting position."
+    },
+    {
+     "type": "text",
+     "text": "Run independent chains from dispersed plausible starts. R-hat compares variation across chains with variation within them. Splitting each chain helps reveal changes within a run, and rank-based versions make the comparison less dependent on the scale of the draws. Alter and colleagues (2025), drawing on Vehtari and colleagues, recommend at least four chains and R-hat below 1.01 as a screening rule, not a certificate.\n\nEffective sample size (ESS) estimates how many independent draws would give comparable precision for a quantity of interest. Positive dependence across iterations often makes that number smaller than the draw count. Bulk ESS speaks to exploration of the main body of a distribution, while tail ESS helps flag imprecise tail quantiles. Judge precision for the actual estimate you report: a precise mean does not make a rare-event probability precise. A generic ESS cutoff cannot answer both questions.\n\nCheck quantities that combine parameters as well as the parameters themselves. Chains can agree on the separate distributions of two rates while disagreeing on whether the rates rise together. And if all chains miss the same region, neither agreement nor a large ESS computed from the draws tells you how much mass was missed."
+    },
+    {
+     "type": "experiment",
+     "title": "Two runs on the same tree data (Ali et al., 2017)",
+     "source": "ali2017",
+     "question": "Can a steady trace and movement among common trees hide poor exploration?",
+     "design": "Ali and colleagues ran JPrIME twice with identical settings on the DS1 tetrapod 18S ribosomal RNA dataset, for 10 million iterations per run. They inspected traces and projected sampled trees using distances based on differences in the splits those trees contain.",
+     "result": "A trace looked steady, and common tree topologies intermixed within a run. Yet the projection showed two clusters with few transitions. Across runs, the authors reported disagreement both in a scalar trace comparison and in a comparison of tree-split frequencies.",
+     "logic": "Movement among nearby trees did not establish movement between clusters. The scalar comparison showed that joint visualization was not the only way to see disagreement; the tree projection showed what the disagreement looked like. The runs did not establish the true posterior weights of the clusters or rule out other poorly explored regions."
+    }
+   ]
+  },
+  {
+   "heading": "A better coordinate system for the funnel",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Suppose a hierarchical model gives each group a parameter $\\theta_i$ drawn from a Gaussian with mean $\\mu$ and standard deviation $\\tau$. When the data say little about each group, the hierarchy can dominate the shape of the posterior. At large $\\tau$, the deviations $\\theta_i-\\mu$ can spread out. As $\\tau$ approaches zero, all those deviations must squeeze toward zero together. Those shrinking directions form the neck of a funnel. The argument is about the width of the group deviations, not the width of $\\mu$ itself.\n\nA step size that gives useful movement in the wide part can be too coarse in the neck. A divergence flags a trajectory the numerical integrator could not resolve reliably. In the retained run it is a warning about possible missed mass and biased estimates, not proof that the flagged region was never visited. A smaller step size can help; if the required step is tiny throughout the run, changing coordinates can be more effective."
+    },
+    {
+     "type": "check",
+     "kind": "concept",
+     "prompt": "Groups have weak data, and divergent trajectories cluster near small $\\tau$. Which change directly addresses the shrinking scale of the group deviations?",
+     "choices": [
+      "Keep the coordinates and reduce the global integration step size.",
+      "Sample standardized deviations and reconstruct the group parameters.",
+      "Keep the coordinates and change the starting points of the chains."
+     ],
+     "answer": 1,
+     "feedbackByChoice": [
+      "Smaller steps can resolve the neck better, but the deviations still shrink with $\\tau$ in these coordinates.",
+      "Standardizing the deviations moves the dependence on $\\tau$ into the reconstruction instead of the prior scale of the sampled deviations.",
+      "Dispersed starts can reveal problems with exploration but do not change the scale of the deviations."
+     ],
+     "misconception": "Resolving a narrow region numerically is different from rewriting the model in coordinates that open it up."
+    },
+    {
+     "type": "text",
+     "text": "Draw standard Gaussian variables $\\eta_i$ and set $\\theta_i=\\mu+\\tau\\eta_i$. This non-centered parameterization preserves the model for the observations and the original parameters. The prior scale of $\\eta_i$ stays fixed as $\\tau$ changes. That can relieve the funnel when groups are weakly informed, but the likelihood can still create difficult geometry. When group data pin down $\\theta_i$ directly, the centered form can work better: changing $\\mu$ or $\\tau$ in the non-centered form then requires coordinated changes in $\\eta_i$. Compare the two forms by checking divergences and precision per unit of work for the same reported quantities.\n\nFull posterior sampling is worth considering when uncertainty drives a decision and the model is small enough to explore carefully. In a mechanistic model, for example, two rates can trade off to fit the same observations while yielding different predictions under a new condition. A fit that gets the mean response right can still give a poor interval for that prediction. Knight and colleagues (2014) used MCMC for Bayesian classification of RNA sequencing counts when their count model did not give the closed-form posterior calculations they needed.\n\nVariational inference fits a distribution from a chosen family instead of drawing a chain. A common objective, $\\mathrm{KL}(q\\Vert\\pi)$, averages the log density ratio under the approximation $q$. A restrictive family can fit one region well without paying much for omitting another, or can miss the dependence that gives a prediction its wide tails. Underestimation is a risk, not a universal result. Simulate parameters and data from the model and check how often nominal credible intervals cover the simulated parameters or predictions. Also compare the two methods on the same datasets, looking at tail quantiles and interval widths against a well-checked sampling run. Average coverage can hide failures for particular regimes, and model-based calibration does not show that the model fits real data."
+    }
+   ]
+  }
+ ],
+ "models": {
+  "process": "Start with the quantity you need to estimate. If a tail probability, a joint comparison, or a predictive interval matters in a small mechanistic or hierarchical model, budget for a checked posterior run. Use HMC for differentiable continuous parameters, Metropolis–Hastings moves for discrete structure when summing it out is impractical, and Gibbs updates for tractable conditional distributions. A fast approximation can be enough for prediction if it holds up on the quantities the decision uses.",
+  "biases": [
+   {
+    "name": "Parameters without usable gradients",
+    "why": "Ordinary HMC cannot step through discrete parameter values. When possible, sum them out or give them a separate update that preserves the target."
+   },
+   {
+    "name": "Agreement in the wrong region",
+    "why": "Runs can explore nearby states well while rarely moving between distant regions. If all runs omit the same region, comparison alone may not reveal it."
+   },
+   {
+    "name": "Uneven curvature",
+    "why": "A funnel can make a useful global step size hard to find. Non-centering can ease the geometry without changing the model, but it does not guarantee reliable exploration."
+   },
+   {
+    "name": "Precision by cutoff",
+    "why": "An ESS that suffices for a mean can be too small for a tail quantile. Assess the sampling uncertainty of the quantity you will report."
+   },
+   {
+    "name": "Restrictive variational family",
+    "why": "An approximation can miss dependence, tails, or regions of substantial mass. Check calibration and compare relevant quantities with a well-explored reference."
+   }
+  ],
+  "tools": [
+   {
+    "name": "Stan",
+    "how": "Adapts HMC tuning during warm-up and reports R-hat, bulk and tail ESS, and divergent transitions.",
+    "breaks": "It does not sample discrete parameters directly, and its tuning cannot guarantee exploration of a funnel or separated modes."
+   },
+   {
+    "name": "JPrIME",
+    "how": "Runs phylogenetic MCMC, as in the tetrapod analysis reported by Ali and colleagues (2017).",
+    "breaks": "In those runs, movement among common trees did not imply frequent transitions between tree clusters."
+   },
+   {
+    "name": "VMCMC",
+    "how": "Visualizes phylogenetic traces and tree space and lets users compare independent runs.",
+    "breaks": "Its plots and comparisons depend on what was sampled. They cannot display an unvisited cluster."
+   },
+   {
+    "name": "Stochastic-gradient Langevin dynamics",
+    "how": "Uses minibatch gradient estimates and injected noise to make updates without a full data pass at each step.",
+    "breaks": "Unadjusted updates at a fixed step size can target a biased approximation, and minibatch noise is not a convergence diagnostic."
+   }
+  ],
+  "design": "Start dispersed chains and tune during warm-up. Inspect divergences, compare scalar and joint summaries across chains, and judge Monte Carlo precision for your reported quantities. If divergences cluster in a hierarchical neck, compare parameterizations and check whether reducing the step size helps. Keep draws unless storage or downstream costs justify thinning. Audit a variational fit against checked sampling runs or simulated coverage, not against agreement in point estimates alone."
+ },
+ "ideas": [
+  {
+   "title": "Joint disagreement between chains",
+   "idea": "Compare pairs of chains in joint parameter space to flag disagreement that scalar summaries miss.",
+   "test": "Use a known mixture target with overlapping coordinate marginals and compare detection with scalar R-hat at matched computation.",
+   "risk": "Serial dependence can make ordinary independent-sample tests overstate disagreement; calibrate against runs on the same known target."
+  },
+  {
+   "title": "Divergences as a map",
+   "idea": "Plot the starting positions of divergent transitions against group scales and deviations to decide which blocks to non-center.",
+   "test": "Compare centered and selectively non-centered fits of a simulated hierarchy at matched gradient cost, checking divergence rates and error in scale quantiles against a well-checked reference.",
+   "risk": "A flagged starting position need not be the point where integration failed, and zero divergences does not establish accurate quantiles."
+  },
+  {
+   "title": "A calibration audit for variational uncertainty",
+   "idea": "Test whether variational intervals for a mechanistic prediction lose coverage when the observed data identify only a combination of rates.",
+   "test": "Simulate from the model across measurement designs and compare interval coverage and widths with checked posterior sampling on the same datasets.",
+   "risk": "Average coverage can hide failures under weak measurement designs, and neither method corrects a misspecified model."
+  }
+ ],
+ "recap": [
+  "Metropolis–Hastings cancels the unknown normalizer in a ratio, and detailed balance makes the posterior stationary without guaranteeing useful exploration.",
+  "Random walks take small diffusive steps in high dimension; HMC spends gradient evaluations to make longer, coherent proposals.",
+  "Check agreement across chains and precision for the quantities you report, remembering that draws cannot directly reveal a region every chain missed.",
+  "Divergences warn of unreliable trajectories, and non-centering can ease the funnel without changing the model.",
+  "When uncertainty drives a decision, audit a variational fit with simulated coverage and comparisons to a well-checked posterior run."
+ ],
+ "quiz": [
+  {
+   "kind": "recall",
+   "prompt": "What does detailed balance establish by itself?",
+   "choices": [
+    "An arbitrary starting distribution becomes the target after one update.",
+    "The target distribution stays unchanged after a chain update.",
+    "Every region of the target is reachable from every start."
+   ],
+   "answer": 1,
+   "feedbackByChoice": [
+    "Balance accounts for flows when the chain is already distributed as the target, not when it starts elsewhere.",
+    "Matching flows in both directions prevents a net change in the target distribution.",
+    "Balance can hold even between disconnected regions, where both flows are zero."
+   ],
+   "explanation": "Detailed balance gives stationarity. Reaching the target from an arbitrary start requires additional conditions."
+  },
+  {
+   "kind": "apply",
+   "prompt": "A candidate has twice the current state's target density, but the reverse proposal density is one quarter of the forward proposal density. What is the Metropolis–Hastings acceptance probability?",
+   "choices": [
+    "One, using only the increase in target density.",
+    "One quarter, using only the reverse-to-forward proposal ratio.",
+    "One half, multiplying the target and proposal ratios."
+   ],
+   "answer": 2,
+   "feedbackByChoice": [
+    "An uphill move is certain with a symmetric proposal, but here the imbalance in proposal densities matters.",
+    "The proposal ratio accounts for the asymmetry but must be multiplied by the target ratio.",
+    "The target ratio is two and the proposal ratio is one quarter, so the product is one half."
+   ],
+   "explanation": "For an asymmetric proposal, the larger target density can be outweighed by the lower probability density of proposing the reverse move."
+  },
+  {
+   "kind": "apply",
+   "prompt": "HMC ends a trajectory at a position of lower posterior density, but the endpoint has the same total energy as the start. What does the Metropolis correction do?",
+   "choices": [
+    "It accepts, because the total energy did not change.",
+    "It accepts probabilistically, using only the decrease in position density.",
+    "It rejects, because the trajectory moved away from higher density."
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "The position's energy increase is offset by a drop in kinetic energy, so the acceptance probability is one.",
+    "The correction uses the joint energy, not the posterior density of the position alone.",
+    "Moving to a lower-density position is allowed; HMC targets a distribution rather than a peak."
+   ],
+   "explanation": "The acceptance probability depends on the change in total energy, which includes the momentum term."
+  },
+  {
+   "kind": "transfer",
+   "prompt": "A model has continuous rates and a discrete migration graph that is too expensive to sum out. Which update lets one chain explore both?",
+   "choices": [
+    "Update the rates with HMC and keep the initial graph fixed.",
+    "Round the graph entries after an ordinary joint leapfrog trajectory.",
+    "Alternate HMC for the rates with Metropolis moves for the graph."
+   ],
+   "answer": 2,
+   "feedbackByChoice": [
+    "Keeping the graph fixed explores only the posterior conditional on that graph.",
+    "Rounding does not supply a reversible, volume-preserving joint HMC proposal for the original target.",
+    "Each update can preserve its conditional target given the other block, so their composition preserves the joint target."
+   ],
+   "explanation": "Different blocks can use different valid transition rules within the same chain."
+  }
+ ],
+ "reviewItems": [
+  {
+   "kind": "recall",
+   "difficulty": 1,
+   "prompt": "Why does an exact Gibbs update have acceptance probability one?",
+   "answer": "With the remaining parameters fixed, the target ratio is the conditional density ratio. The reverse-to-forward proposal ratio is its reciprocal.",
+   "explanation": "The two factors cancel in the Metropolis–Hastings rule.",
+   "id": "ml-134:r1"
+  },
+  {
+   "kind": "recall",
+   "difficulty": 1,
+   "prompt": "What should you infer from a divergent HMC trajectory?",
+   "answer": "The numerical trajectory was unreliable. Inspect where divergences occur and whether better tuning or different coordinates improve exploration; a divergence alone does not identify how much mass was missed.",
+   "explanation": "A divergence is a warning about integration and possible bias, not a measurement of missing posterior mass.",
+   "id": "ml-134:r2"
+  },
+  {
+   "kind": "apply",
+   "difficulty": 2,
+   "prompt": "You keep only the accepted moves of a Metropolis chain and average those states without weights. What went wrong?",
+   "choices": [
+    "You removed the holding times that help determine posterior occupancy.",
+    "You lost precision, but the remaining draws still target the posterior.",
+    "You changed the tuning, but not the averages over the retained states."
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "States with different rejection rates lose different numbers of visits when repeats are removed.",
+    "Selection by acceptance depends on the current state, unlike retaining draws at a fixed iteration interval.",
+    "Removing repeats after sampling does not tune the sampler; it changes the weights in the average."
+   ],
+   "explanation": "The sequence of accepted moves alone generally has a different stationary distribution from the chain counted at every iteration.",
+   "id": "ml-134:r3"
+  },
+  {
+   "kind": "transfer",
+   "difficulty": 3,
+   "prompt": "A model has well-measured rates for some populations and weak data for the rest. How would you compare centered and non-centered fits?",
+   "answer": "Consider centering the well-measured groups and non-centering the weakly measured ones while preserving the same model. Compare divergences, cross-chain agreement, and precision per unit of computation for the same rate and prediction summaries.",
+   "explanation": "Centering can suit a parameter that the likelihood pins down, while non-centering can help when the group hierarchy sets the scale.",
+   "id": "ml-134:r4"
+  },
+  {
+   "kind": "critique",
+   "difficulty": 2,
+   "prompt": "A colleague says a large bulk ESS makes an estimated extreme quantile trustworthy. What would you look at instead?",
+   "answer": "Check tail exploration and the Monte Carlo precision of that quantile itself, and compare its estimates across dispersed chains. Bulk ESS does not show that the relevant tail was visited often enough.",
+   "explanation": "Precision depends on the quantity estimated. Diagnostics computed from sampled values also cannot rule out a tail region that every chain missed.",
+   "id": "ml-134:r5"
+  },
+  {
+   "kind": "diagnose",
+   "difficulty": 3,
+   "prompt": "Scalar R-hat values are near one, but a joint plot shows that some chains pair high values of two rates while the others pair high values of one with low values of the other. What should you check first?",
+   "choices": [
+    "Compare chain means for each rate without using the pairings.",
+    "Compare chain summaries of the rate pair, including its correlation.",
+    "Pool the chains and check the bulk ESS of each rate."
+   ],
+   "answer": 1,
+   "feedbackByChoice": [
+    "Separate means can match even when the two rates are paired differently.",
+    "The disagreement concerns dependence, so examine joint summaries by chain before pooling.",
+    "Pooling marginal ESS can hide the very disagreement the joint plot exposed."
+   ],
+   "explanation": "Two distributions can have matching marginals but different dependence. Scalar R-hat for the original rates need not detect that difference.",
+   "id": "ml-134:r6"
+  }
+ ],
+ "glossary": [
+  {
+   "term": "Unnormalized density",
+   "definition": "A density specified up to a positive constant. The constant cancels when you take the ratio at two points."
+  },
+  {
+   "term": "Markov chain Monte Carlo and Metropolis–Hastings",
+   "definition": "MCMC estimates quantities with a chain whose next state depends only on its current state. Metropolis–Hastings builds such a chain by accepting candidates according to target and proposal ratios and repeating the state on rejection."
+  },
+  {
+   "term": "Detailed balance and stationarity",
+   "definition": "Detailed balance means that probability flows match in opposite directions between each pair of states. It makes the target stationary, meaning one chain update leaves that distribution unchanged."
+  },
+  {
+   "term": "Gibbs sampling",
+   "definition": "An update that draws a coordinate or block from its conditional distribution given the others. With an exact conditional draw, the Metropolis–Hastings acceptance probability is one."
+  },
+  {
+   "term": "Warm-up",
+   "definition": "The initial iterations used to move away from starting values and, in an adaptive sampler, tune the update rule. They are excluded from posterior estimates."
+  },
+  {
+   "term": "Hamiltonian Monte Carlo",
+   "definition": "A sampler that adds momentum and uses gradients to simulate a trajectory. Leapfrog is its numerical trajectory update; the mass matrix is the covariance of the Gaussian momentum in the convention used here."
+  },
+  {
+   "term": "Divergence and funnel",
+   "definition": "A divergence flags a numerically unreliable HMC trajectory. A funnel is a geometry in which some parameter directions narrow sharply as a scale parameter decreases."
+  },
+  {
+   "term": "R-hat and effective sample size",
+   "definition": "R-hat compares variation across chains with variation within them. Effective sample size estimates how many independent draws would give comparable precision for a quantity; bulk and tail versions screen different parts of the distribution."
+  },
+  {
+   "term": "Variational inference and KL divergence",
+   "definition": "Variational inference fits an approximation from a chosen family. The KL divergence $\\mathrm{KL}(q\\Vert\\pi)$ is the average under $q$ of the log density ratio $\\log(q/\\pi)$."
+  },
+  {
+   "term": "Non-centered parameterization",
+   "definition": "A rewrite that samples standardized group deviations and reconstructs the original parameters from the shared mean and scale. It preserves the model while changing the coordinates explored by the sampler."
+  }
+ ],
+ "sources": [
+  {
+   "id": "ali2017",
+   "title": "Ali et al. (2017) VMCMC: a graphical and statistical analysis tool for Markov chain Monte Carlo traces. BMC bioinformatics",
+   "url": "https://doi.org/10.1186/s12859-017-1505-3",
+   "locator": "DS1 runs and tree-space visualization",
+   "role": "resource"
+  },
+  {
+   "id": "alter2025",
+   "title": "Alter et al. (2025) Navigating the Bayes maze: The psychologist's guide to Bayesian statistics, a hands-on tutorial with R code. International journal of psychology : Journal international de psychologie",
+   "url": "https://doi.org/10.1002/ijop.13271",
+   "locator": "Chain diagnostics and Vehtari et al. recommendations",
+   "role": "textbook"
+  },
+  {
+   "id": "knight2014",
+   "title": "Knight et al. (2014) MCMC implementation of the optimal Bayesian classifier for non-Gaussian models: model-based RNA-Seq classification. BMC bioinformatics",
+   "url": "https://doi.org/10.1186/s12859-014-0401-3",
+   "locator": "Posterior sampling for RNA sequencing count classification",
+   "role": "frontier"
+  }
+ ],
+ "meta": {
+  "created": "2026-12-31",
+  "models": {
+   "sources": "opencode/glm-5.3-flash",
+   "draft": "opencode/glm-5.3",
+   "review": "opencode/deepseek-v4.1-flash",
+   "revise": "opencode/glm-5.3",
+   "format": "codex/gpt-6.2-sol",
+   "settled": "opencode/deepseek-v4.1-flash"
+  },
+  "usage": {
+   "requests": 9,
+   "in": 94008,
+   "out": 71503,
+   "usd": 0,
+   "allowance": 0.0803
+  },
+  "evidence": [
+   {
+    "id": "ali2017",
+    "use": "full text",
+    "licence": "cc by"
+   },
+   {
+    "id": "knight2014",
+    "use": "full text",
+    "licence": "cc by"
+   },
+   {
+    "id": "alter2025",
+    "use": "full text",
+    "licence": "cc by"
+   }
+  ],
+  "review": {
+   "model": "opencode/deepseek-v4.1-flash",
+   "verdict": "revise",
+   "summary": "The lesson is broadly sound, but it contains an inverted mass-matrix prescription, overstates what the Ali et al. diagnostics showed, includes an internally inconsistent R-hat review question, misstates how Sarala et al. sampled model sizes, and introduces several symbols and technical methods before explaining them.",
+   "comments": [
+    {
+     "where": [
+      "sections[1].blocks[2]"
+     ],
+     "comment": "With kinetic energy $\\tfrac12 p^\\top M^{-1}p$ and $p\\sim N(0,M)$, velocities have covariance $M^{-1}$, so setting $M$ equal to the posterior covariance reverses the intended scaling. To equalise differently scaled coordinates, $M$ must be proportional to the inverse posterior covariance (posterior precision).",
+     "fix": "Say that the mass matrix can be set to the inverse of the posterior covariance."
+    },
+    {
+     "where": [
+      "hook",
+      "sections[2].blocks[2]"
+     ],
+     "comment": "Ali et al. report that the DLRModelDensity trace looked stationary and that the top trees intermixed within a chain; they do not report applying Gelman–Rubin, Geweke and ESS diagnostics and finding that all passed. The DS1 example instead relies on tree-space visualisation and cross-chain Mann–Whitney and chi-square tests.",
+     "fix": "Claim only that the displayed scalar trace and within-chain topology trace looked healthy while joint tree-space and cross-chain inspection exposed the problem."
+    },
+    {
+     "where": [
+      "reviewItems[5]"
+     ],
+     "comment": "R-hat is calculated across chains and includes between-chain variance, so visibly different chain means will normally raise R-hat unless within-chain variance is enormous or ESS is very poor; the explanation’s notion of R-hat 'within runs' saying nothing about between-run disagreement is wrong. A scalar parameter whose chain means differ materially does not fit the stated R-hat≈1 premise and is not the Ali et al. signature.",
+     "fix": "Either change the premise so R-hat was properly computed and is high, or specify that only joint/multivariate structure differs while scalar means agree; correct the explanation to say that R-hat compares chains but cannot detect every distributional or multivariate difference."
+    },
+    {
+     "where": [
+      "models.process"
+     ],
+     "comment": "Sarala et al.’s CU-MSDSp implementation explicitly leaves out birth-and-death moves and computes the model posterior from separately pre-converged, per-model chains; it does not move between mixture sizes inside one trans-dimensional chain. The later CU-MSDSp tool card describes this correctly.",
+     "fix": "Say that Sarala et al. use reversible-jump-style model selection by combining posteriors from pre-run models of each size, rather than moving between sizes during sampling."
+    },
+    {
+     "where": [
+      "sections[0].blocks[2]"
+     ],
+     "comment": "Unexplained: $\\pi$ appears in the detailed-balance equation before the text says it is the normalized target density; defining it only in the following 'where' clause is too late.",
+     "fix": "Introduce $\\pi$ as the true normalized posterior density before displaying the balance equation."
+    },
+    {
+     "where": [
+      "sections[1].blocks[2]"
+     ],
+     "comment": "Unexplained: $q$ appears in $H(q,p)$ before the text says that $q$ is the parameter vector; its meaning is given only after the formula.",
+     "fix": "Identify $q$ as the position/parameter vector before writing $H(q,p)$."
+    },
+    {
+     "where": [
+      "sections[3].blocks[1]",
+      "sections[3].blocks[2]",
+      "models.process"
+     ],
+     "comment": "Unexplained: variational inference is already offered as an answer option before being introduced, 'ELBO' is referenced without definition, and $\\mathrm{KL}(q\\Vert p)$ is used without explaining Kullback–Leibler divergence; MAP is later named without explanation. These are technical methods/terms, not ordinary words or basic mathematics.",
+     "fix": "Introduce variational inference and the KL divergence in words, explain or omit the ELBO reference, and identify MAP as maximum a posteriori estimation at first use."
+    },
+    {
+     "where": [
+      "sections[2].blocks[2]"
+     ],
+     "comment": "Unexplained: Robinson–Foulds distances are named as the basis of the tree-space projection without defining what kind of distance they are.",
+     "fix": "Describe Robinson–Foulds distance as a standard distance between tree topologies based on their splits, or call it a split-based tree distance."
+    }
+   ]
+  },
+  "warnings": [
+   "the text says \"guarantee\": is it literally true?",
+   "the text says \"guarantee\": is it literally true?"
+  ]
+ }
+}

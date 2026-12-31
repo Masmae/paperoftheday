@@ -1,16 +1,426 @@
 {
  "id": "ml-094",
  "spec": "77ea426d0329",
- "stages": {},
+ "stages": {
+  "sources": {
+   "at": "2026-12-31T12:00:51.675Z",
+   "model": "opencode/glm-5.3-flash",
+   "tokens": null,
+   "usage": {
+    "requests": 4,
+    "in": 13002,
+    "out": 613,
+    "usd": 0,
+    "allowance": 0.0023
+   },
+   "out": {
+    "ids": [
+     "xie2025",
+     "kimura2024",
+     "baek2025",
+     "cao2020"
+    ],
+    "gaps": "No primary source for Set Transformer with induced points or Perceiver latent cross-attention (original Zaheer/Il Lee/Jaegle papers are absent); bio applications of tissue-as-set-of-spots only partially covered by the MIL pathology works."
+   }
+  },
+  "draft": {
+   "at": "2026-12-31T12:03:00.445Z",
+   "model": "codex/gpt-6.2-sol",
+   "tokens": 38843,
+   "usage": {
+    "requests": 1,
+    "in": 32780,
+    "out": 6063,
+    "usd": 0,
+    "allowance": 0
+   },
+   "out": {
+    "question": "How can a model ignore the order of its inputs without losing the information it needs about their contents and relationships?",
+    "hook": "Suppose two trays hold numbered tiles. One holds 1 and 3. The other holds 0 and 4. Both trays total 4, but the tiles on the second tray are farther apart. If a model sees only the totals, no amount of training can teach it to tell the trays apart. Yet giving the model a list introduces another problem: the answer should stay the same whether you pick up the 1 or the 3 first. The problem is not how to hide the numbering of the slots. It is how to discard the order in which you read the tiles while keeping enough information to answer the question.",
+    "sections": [
+     {
+      "heading": "A sum can preserve more than a total",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Swapping the rows that describe a tray should leave its prediction unchanged. This is **permutation invariance**. If you instead predict something for each tile, swapping the input rows should swap the corresponding outputs. This is **permutation equivariance**. Neither rule says what should happen when you add a tile. In particular, an unordered collection can keep repeated values. Such a collection is a **multiset**."
+       },
+       {
+        "type": "check",
+        "kind": "predict",
+        "prompt": "The trays contain 1 and 3, or 0 and 4. You want to recover the gap between the two tiles. Which second statistic should you keep alongside the total?",
+        "choices": [
+         "Keep the sum of the squared values.",
+         "Keep the square of the summed values.",
+         "Keep the mean of the original values."
+        ],
+        "answer": 0,
+        "feedbackByChoice": [
+         "Squaring before summing retains a second statistic from which the gap can be recovered.",
+         "Squaring after summing gives 16 for both trays, so it cannot recover the gap.",
+         "Both trays contain two tiles, so the mean is the same total divided by two."
+        ],
+        "misconception": "A nonlinear readout can recover distinctions erased by the pooling step."
+       },
+       {
+        "type": "text",
+        "text": "Square each tile before adding. The first tray now gives 10 and the second gives 16. The sum of the squares contains information about the gap: twice that sum minus the square of the original total equals the squared gap. For the first tray, that is 20 minus 16, giving a gap of 2. For the second, it is 32 minus 16, giving a gap of 4.\n\nDeepSets makes the choice of what to add learnable. Call the input collection $X$, one element $x$, and the shared feature map $\\phi$. Call the readout $\\rho$ and the whole prediction $f(X)$. The architecture puts the sum between the two learned maps:\n\n$$f(X)=\\rho\\!\\left(\\sum_{x\\in X}\\phi(x)\\right).$$\n\nEvery element goes through the same feature map. Addition forgets row order, and the readout uses what the sum kept. In the tray example, the feature map returns the value and its square. The readout combines the two totals to measure the gap. So independent encoding does not rule out predictions about relationships. It means the readout must infer those relationships from the pooled features.\n\nThe exact DeepSets theorem of Zaheer and colleagues explains why a sum can suffice. For finite subsets of a countable universe, give the possible elements distinct indices starting at zero. Encode each by two raised to its index. Each subset gives an integer whose binary digits say which elements occurred. The sum uniquely identifies the subset, so a readout can assign it any desired output. The reverse direction is immediate: adding the same terms in a different order leaves the sum unchanged. This construction assumes no repeats and exact arithmetic. It is an existence proof, not a recipe for a one-channel neural network.\n\nFor scalar inputs in a closed, bounded interval and collections of a fixed size $M$, there is a continuous construction. Sum the first $M$ powers. Those totals determine the coefficients of the polynomial whose roots are the input values, including repeats. In the two-tile case, for example, the sum of the tiles gives the linear coefficient after a sign change. Half the difference between the squared total and the sum of squares gives the product, which is the constant coefficient. The pooled vector thus identifies the unordered input. On this compact domain the inverse on the pooled image is continuous, so any continuous invariant target can be approximated by neural feature and readout maps of sufficient capacity. The width matters: as reviewed by Kimura and colleagues, Wagstaff and colleagues show that fewer than $M$ channels cannot give a worst-case universal approximation guarantee for continuous sum decompositions in this fixed-size scalar setting. This does not mean a particular task needs $M$ channels.\n\nChanging the pooling rule changes which distinctions survive. A mean of independently encoded elements treats a collection and a uniformly duplicated copy alike. A coordinatewise max, the rule used by PointNet, ignores repeats even when only one element is copied. To adapt a mean model when multiplicity matters, give the readout both the mean and the count. For example, the bags containing one 1 and one 3, or two of each, have the same raw mean of 2. Adding counts of 2 and 4 lets the readout reconstruct totals of 4 and 8 by multiplication. This restores the corresponding sum on nonempty bags. It does not recover any distinctions that the sum itself loses."
+       }
+      ]
+     },
+     {
+      "heading": "Inducing points let the tiles exchange context",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Suppose each tile now needs an output that depends on the other tiles. You could send the same pooled summary to every tile, but you would have to decide what that summary must preserve. The Set Transformer lets each tile select which information to use. Recall that transformer attention gives each query a weighted average of values, using its scores against the keys to set the weights. In self-attention the input rows supply all three. A tile can therefore form its own summary of the other rows before the model pools anything.\n\nFull self-attention scores every query against every key. Lee and colleagues' Set Transformer reduces that work with learned vectors called **inducing points**. First the inducing points query the input, gathering a small collection of summaries. Then the input rows query those summaries. The second pass returns one contextualized row per input, so the model can use those rows for per-element predictions. For a set-level output, learned readout queries can pool the rows into a fixed number of outputs. This readout is called **pooling by multihead attention**.\n\nSuppose, for example, that two inducing points read the tiles 1 and 3. In one attention head, let the first point put equal weight on both tiles. Its summary is 2. Let the second put one quarter of its weight on the 1 and three quarters on the 3. Its summary is 2.5. Now suppose the row for tile 1 puts equal weight on these summaries, giving 2.25. The row for tile 3 puts all but a quarter of its weight on the second summary, giving 2.375. These are the weighted averages alone, before any residual or feedforward steps. Both rows have access to the same two summaries, yet each can use them differently.\n\nReordering the input reorders the keys and their associated values together. For a fixed query, the weights move with the values, so the weighted average stays the same. Thus the first pass leaves the inducing summaries unchanged. In the second pass the input queries move with their rows, so the outputs move with them. A fixed-query readout then gives an invariant prediction. This argument assumes there are no features or masks tied to arbitrary row slots. A padding mask is fine if it moves with the rows it describes.\n\nIf there are $n$ rows and $m$ inducing points, each pass computes $nm$ query–key scores per head rather than $n^2$. This saves work when $m$ is much smaller than $n$. The trade-off is that cross-row information in the block travels through the inducing summaries. When a task needs many distinct local comparisons, increasing the number of summaries can help, but the architecture does not guarantee that a learned summary will preserve the right comparison."
+       }
+      ]
+     },
+     {
+      "heading": "Perceiver does most of its work after compression",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "When the task needs one answer for a very large input, the network may not need to update a row for every element at every layer. The Perceiver of Jaegle and colleagues uses learned queries to read the input into a fixed bank of **latents**, the vectors that carry the model's working state. Most of the subsequent self-attention runs among the latents. Unlike an induced Set Transformer block, the initial read does not immediately write a contextualized representation back to every input row. Later input reads can use the updated latents as queries.\n\nWith $n$ input rows and $L$ latents, one input read computes $nL$ query–key scores per head. A latent self-attention layer computes $L^2$. For example, 10,000 rows and 100 latents require one million scores for one input read and 10,000 per latent layer. A full self-attention layer over the input would compute 100 million. These are counts of score entries, not measured speedups. Additional reads still scale with input length. Perceiver IO extends the design with output queries that can request specific predictions from the latents.\n\nA cheap read can still miss the element that matters. Suppose one tile has value 1 and all the others have value 0. For one latent query, let the exceptional tile have an exponentiated attention score of 9, while each ordinary tile has a score of 1. With 10 tiles the attention average is 9 divided by 18, or one half. With 100 tiles it is 9 divided by 108, or one twelfth. The exceptional tile wins every individual comparison, yet its contribution shrinks because more ordinary tiles share the weight. More latent layers cannot undo an exact collision in the information the latents received. If the task is to detect any exceptional tile, try a parallel max-pooled feature and test recall as you add ordinary tiles while holding the exceptional tile fixed. If the task needs the exceptional tile's context, test more or better-targeted reads instead."
+       },
+       {
+        "type": "check",
+        "kind": "concept",
+        "prompt": "A Perceiver doubles the number of input rows while keeping its latent count and number of reads fixed. Which attention work doubles?",
+        "choices": [
+         "The input-read scores alone double.",
+         "The latent self-attention scores alone double.",
+         "Both kinds of attention scores double."
+        ],
+        "answer": 0,
+        "feedbackByChoice": [
+         "Each latent scores twice as many input keys, while the number of latent pairs is unchanged.",
+         "Latent self-attention compares the same number of latents regardless of input size.",
+         "Only the input read has an axis whose length equals the number of input rows."
+        ],
+        "misconception": "A longer input makes every Perceiver attention layer more expensive."
+       }
+      ]
+     },
+     {
+      "heading": "Genes, cells, and spots carry different kinds of position",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "A cell can be represented as a set of gene–value pairs. Gene identity belongs to the token; its row number in a file does not. A transformer with bidirectional attention and no row-position features can update each gene token equivariantly, then use a pooled vector or a dedicated cell token for an invariant cell prediction. Geneformer, discussed in the review by Baek and colleagues, instead uses a sequence ranked by expression. A deterministic ranking with consistent tie handling can still give the same sequence after a file shuffle. The modeling choice is to give the network expression rank and, when keeping only the top genes, to discard the rest. Compare against tokens that carry expression values directly. Also distinguish a padding row from a measured zero or a gene outside the assay; these have different meanings.\n\nA patient prediction can take a bag of cell embeddings as input and use one label for the whole bag. This is **multiple-instance learning**. Train against the patient label, rather than assigning that label to every cell. A mean is a reasonable starting point if the signal tracks cell proportions. If a few cells carry the signal, a mean may dilute it; if cell yield differs by collection protocol, a sum may learn the protocol. Split by patient so that cells from the same person never appear on both sides of the evaluation."
+       },
+       {
+        "type": "experiment",
+        "title": "Cao and colleagues (2020): predicting microsatellite instability from bags of slide patches",
+        "source": "cao2020",
+        "question": "Could patch-level predictions be combined into a useful whole-slide predictor of microsatellite instability?",
+        "design": "The team scored individual histology patches, then aggregated patch predictions at the whole-slide level. They developed the model in TCGA-COAD, a cohort of 429 patients, and used transfer learning for the Asian-CRC cohort of 785 patients.",
+        "result": "The area under the ROC curve was 0.8848 on the TCGA-COAD test set and 0.8504 on the Asian-CRC external validation set after transfer learning. The patient counts describe the full cohorts, not the sizes of the test sets.",
+        "logic": "The held-out results show that patch aggregation can support a slide-level prediction. The external result includes adaptation, so it does not establish transfer without adaptation. The study used patches rather than dissociated cells and does not settle which pooling rule to use for a cell bag."
+       },
+       {
+        "type": "text",
+        "text": "A tissue can also be a set of spots, with a location attached to each spot's measurements. Shuffling rows should leave a tissue prediction unchanged. Moving one spot while holding the others fixed can change the prediction because its neighbors change. If slides lack a shared origin and orientation, use relative distances when those are sufficient for the task. Distances also discard direction, so keep orientation information when the tissue has a meaningful anatomical axis. The symmetry concerns how you list the spots; it need not remove where they are."
+       }
+      ]
+     }
+    ],
+    "models": {
+     "process": "Start by asking which reorderings preserve the target and whether the output belongs to the whole collection or to each element. Use DeepSets as a baseline when a compact summary could suffice. Use an attention encoder when elements need different context. Try a Perceiver when input length dominates the cost and most layers can work on a compressed state.",
+     "biases": [
+      {
+       "name": "Row order carries no signal",
+       "why": "If time, location, or anatomical orientation matters, represent it as an input feature or relation. An invariant model cannot infer a distinction you removed from the input."
+      },
+      {
+       "name": "The pool matches the target",
+       "why": "A mean removes uniform multiplicity, while a sum can mistake sample size for signal. Compare bags with changed sampling depth before deciding whether to include count."
+      },
+      {
+       "name": "A small bank retains the needed context",
+       "why": "Too few inducing points or latents can merge distinct patterns. Average accuracy can hide this failure when it chiefly affects large inputs or rare signals."
+      }
+     ],
+     "tools": [
+      {
+       "name": "DeepSets",
+       "how": "It sums independently learned features and predicts from the resulting vector.",
+       "breaks": "Its readout cannot separate inputs that collide in the pooled vector."
+      },
+      {
+       "name": "Set Transformer",
+       "how": "An induced block gathers context into learned summaries and distributes it back to the input rows before an optional attention readout.",
+       "breaks": "A small inducing bank may omit distinctions that full attention could use."
+      },
+      {
+       "name": "Perceiver",
+       "how": "Latent queries read the input, and subsequent self-attention works mainly on the shorter latent array.",
+       "breaks": "A small bank can miss sparse evidence, and repeated reads still incur input-length-dependent work."
+      }
+     ],
+     "design": "Test the symmetry first by permuting valid rows and their masks together, then comparing predictions to numerical tolerance. Match the objective to the supervision: for a binary patient label, apply the classification loss once per bag. Compare sum, mean, and mean with count using the same element encoder and patient split. For attention models, sweep the number of inducing points or latents and report peak memory and error by bag size. Before adding capacity, test whether changing bag size alone or adding irrelevant elements is enough to reproduce the failure."
+    },
+    "ideas": [
+     {
+      "title": "When should count reach the readout?",
+      "idea": "Test a readout that can use count during training but is penalized when its prediction changes under resampling that preserves the target.",
+      "test": "Generate bags with separate labels for a true total and for a proportion. Shift bag sizes between training and testing. Compare with sum, mean, and mean with unrestricted count at matched feature width.",
+      "risk": "If the resampling rule changes a true total while treating the label as fixed, the penalty suppresses useful information."
+     },
+     {
+      "title": "A second read for sparse evidence",
+      "idea": "Use the first latent state to form queries for a second read, then test whether the updated queries recover weak signals among many distractors.",
+      "test": "Build point bags whose positive label requires a rare nearby pair rather than a single unusual point. Compare one larger latent read, two smaller reads at matched score count, and a max-pooled baseline. Measure recall versus bag size at a fixed false-positive rate.",
+      "risk": "The first read may provide too little context to guide the second, while a larger one-shot read may already be sufficient."
+     }
+    ],
+    "glossary": [
+     {
+      "term": "Permutation invariance",
+      "definition": "Reordering the input elements leaves the output unchanged."
+     },
+     {
+      "term": "Permutation equivariance",
+      "definition": "Reordering the input elements reorders their corresponding outputs in the same way."
+     },
+     {
+      "term": "Multiset",
+      "definition": "An unordered collection that retains the number of occurrences of each element."
+     },
+     {
+      "term": "Pooling",
+      "definition": "Combining multiple element representations into a summary. Sum, mean, and coordinatewise max preserve different information."
+     },
+     {
+      "term": "DeepSets",
+      "definition": "A set model that independently applies a shared feature map to each element, sums the features, and predicts from the sum."
+     },
+     {
+      "term": "Set Transformer",
+      "definition": "An attention model that updates unordered input rows equivariantly and can use attention to make a set-level prediction."
+     },
+     {
+      "term": "Inducing point",
+      "definition": "A learned query that summarizes the input in an induced Set Transformer block. Input rows then query the resulting summaries."
+     },
+     {
+      "term": "Pooling by multihead attention",
+      "definition": "A Set Transformer readout in which learned queries attend to input representations and return a fixed number of summaries."
+     },
+     {
+      "term": "Perceiver latent",
+      "definition": "A working vector in a fixed-size bank that reads input through cross-attention and exchanges information with other latents."
+     },
+     {
+      "term": "Multiple-instance learning",
+      "definition": "Training from labels for whole collections of instances without requiring a label for each instance."
+     }
+    ],
+    "sources": [
+     {
+      "id": "xie2025",
+      "locator": "DeepSets decomposition and permutation equivariance",
+      "role": "review"
+     },
+     {
+      "id": "kimura2024",
+      "locator": "Pooling, width limits, Set Transformer, and Perceiver variants",
+      "role": "review"
+     },
+     {
+      "id": "baek2025",
+      "locator": "Gene tokenization, expression ranking, and cell embeddings",
+      "role": "review"
+     },
+     {
+      "id": "cao2020",
+      "locator": "Patch aggregation and internal and external MSI results",
+      "role": "landmark"
+     }
+    ],
+    "recap": [
+     "Permutation invariance removes row order, while the pooling rule determines which other distinctions survive.",
+     "A nonlinear readout can infer relationships from summed features, but it cannot recover information that never reaches it.",
+     "An induced Set Transformer block gathers into a small bank and writes back to the input rows, whereas a Perceiver can continue processing in its latent bank.",
+     "Gene identity and spot coordinates can carry information even when row position should carry none."
+    ],
+    "quiz": [
+     {
+      "kind": "recall",
+      "prompt": "Why does a fixed query return the same attention output after the input rows are shuffled?",
+      "choices": [
+       "The query assigns equal scores to all input keys.",
+       "The scores and their matching values move together.",
+       "The softmax sorts attention weights before averaging."
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "The scores can differ. Invariance does not require uniform attention.",
+       "Pairing is preserved, so the output sums the same weighted values in a different order.",
+       "Softmax normalizes scores in place. It does not sort the weights."
+      ],
+      "explanation": "A simultaneous permutation of keys and values preserves the association between each value and its normalized weight."
+     },
+     {
+      "kind": "apply",
+      "prompt": "An archive contains a finite bag of receipts. Each receipt has a signed amount, and the target is the net amount. Which architecture gives the target exactly for every bag?",
+      "choices": [
+       "Sum the signed amounts with an identity readout.",
+       "Max-pool the signed amounts with a learned readout.",
+       "Average the signed amounts with a learned readout."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Net amount is additive, so the sum directly gives the target.",
+       "Receipts below the maximum still contribute to the net amount.",
+       "Bags with the same mean can have different sizes and different net amounts."
+      ],
+      "explanation": "The task is additive, so it needs neither contextual features nor a nonlinear readout."
+     },
+     {
+      "kind": "transfer",
+      "prompt": "A robot receives an unordered scan of floor markings and must detect a pattern pointing toward the door. Scan row order and global map orientation vary. Which input preserves the needed geometry without relying on either?",
+      "choices": [
+       "Marking types alone, pooled over every scan row.",
+       "Pairwise marking distances, omitting the door location.",
+       "Marking coordinates expressed in a door-aligned frame."
+      ],
+      "answer": 2,
+      "feedbackByChoice": [
+       "Types alone do not encode where the markings point relative to the door.",
+       "Distances among markings preserve shape but do not locate the door.",
+       "Door-relative coordinates keep direction while freeing the model from the global frame and arbitrary row order."
+      ],
+      "explanation": "A reference frame tied to the door retains the task-relevant relation when the scan rotates."
+     }
+    ],
+    "reviewItems": [
+     {
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "A detector outputs one score per input point. How should the scores change if the point rows are shuffled?",
+      "answer": "The scores should follow their corresponding points, so they should undergo the same permutation as the input rows.",
+      "explanation": "This is equivariance because each prediction belongs to a particular point."
+     },
+     {
+      "kind": "apply",
+      "difficulty": 2,
+      "prompt": "A max-pooled model maps each observation independently before pooling. Which edit must leave its pooled vector unchanged?",
+      "choices": [
+       "Replacing one observation with the set mean.",
+       "Adding one exact copy of an existing observation.",
+       "Removing one observation from the largest group."
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "The mean may map to new channel values or replace an observation that supplied a maximum.",
+       "The copy repeats the same features and cannot change any channel maximum.",
+       "Group size does not determine which row supplies a channel maximum."
+      ],
+      "explanation": "A coordinatewise maximum depends on which feature values occur, not how many times each occurs."
+     },
+     {
+      "kind": "diagnose",
+      "difficulty": 2,
+      "prompt": "A patient classifier performs well when cells are split randomly into train and test, but poorly on unseen patients. What should you change first in the evaluation?",
+      "answer": "Split whole patients before fitting or tuning, so no cells from a test patient appear in training. If deployment is at a new site, also hold out a site.",
+      "explanation": "A cell-level split can reward learning patient-specific or site-specific signals instead of generalizing to new patients."
+     },
+     {
+      "kind": "critique",
+      "difficulty": 3,
+      "prompt": "A team argues that the exact countable-domain DeepSets theorem guarantees that a one-channel sum of floating-point features can learn any finite-set task. What is wrong with the argument?",
+      "answer": "The theorem gives an exact sum code and an unrestricted readout. It does not guarantee that finite precision can keep the codes distinct or that a neural readout can learn their decoding.",
+      "explanation": "An exact existence construction does not supply numerical stability or a learnability guarantee."
+     },
+     {
+      "kind": "transfer",
+      "difficulty": 3,
+      "prompt": "You need both a scene label and one prediction per scan point. How could you adapt a Perceiver that currently emits only a scene label?",
+      "answer": "Keep a scene readout and add an output query for each point, using its features or coordinates. If the point queries move with the input points, their predictions move with them.",
+      "explanation": "Perceiver IO separates reading inputs into latents from querying the latents for different outputs. The point-specific queries preserve which prediction belongs to which point."
+     }
+    ]
+   }
+  },
+  "review": {
+   "at": "2026-12-31T12:06:04.619Z",
+   "model": "opencode/deepseek-v4.1-flash",
+   "tokens": 57788,
+   "usage": {
+    "requests": 1,
+    "in": 32688,
+    "out": 25100,
+    "usd": 0,
+    "allowance": 0.012
+   },
+   "out": {
+    "verdict": "revise",
+    "summary": "The substantive explanations and keyed answers are correct, but several technical terms are used before the lesson introduces them.",
+    "comments": [
+     {
+      "where": [
+       "sections[0].blocks[1]",
+       "sections[0].blocks[2]"
+      ],
+      "comment": "Unexplained: “pooling” and “readout” are used in the check feedback/misconception before either is introduced; readout is only named for ρ in the following block, and pooling is not defined until the glossary.",
+      "fix": "Introduce combining/pooling and the output/readout map in words before the check, or replace those words in the check with neutral descriptions such as “combining step” and “prediction map.”"
+     },
+     {
+      "where": [
+       "sections[0].blocks[2]"
+      ],
+      "comment": "Unexplained: “channels” appears in the statement that fewer than M channels cannot guarantee universality, but the lesson has not said that channels are the dimensions of the feature/pooled vector.",
+      "fix": "Say explicitly that the pooled feature vector has M coordinates (channels) before using “channels.”"
+     },
+     {
+      "where": [
+       "sections[1].blocks[0]"
+      ],
+      "comment": "Unexplained: the inducing-point example invokes “one attention head” and “residual or feedforward steps” without having introduced attention heads, residual connections, or feedforward layers.",
+      "fix": "Say “one attention computation” and “before additional transformer components,” or define heads, residual connections, and feedforward layers before the example."
+     },
+     {
+      "where": [
+       "sections[1].blocks[0]",
+       "sections[3].blocks[0]",
+       "models.design"
+      ],
+      "comment": "Unexplained: padding masks, padding rows, and row masks are invoked without explaining that a mask marks dummy or valid rows.",
+      "fix": "Define a mask/padding row before its first use as an indicator of which input rows are valid or padded, then use the term consistently."
+     },
+     {
+      "where": [
+       "sections[3].blocks[0]"
+      ],
+      "comment": "Unexplained: the gene section uses “token” and “bidirectional attention” without prior definition; earlier sections discussed rows and self-attention but neither these terms nor their intended meaning here.",
+      "fix": "Introduce a token as the input representation for a gene/value pair and explain that bidirectional means every gene token can attend to every other, or replace the terms with those descriptions."
+     },
+     {
+      "where": [
+       "sections[2].blocks[0]",
+       "quiz[0]"
+      ],
+      "comment": "Unexplained: the term “softmax” appears in the quiz before the lesson has said that attention scores are turned into weights by softmax normalization; the Perceiver example only mentions exponentiated scores.",
+      "fix": "When attention weighting is first described, state that scores are normalized into weights with a softmax, so the later exponentiated-score example and quiz can rely on it."
+     }
+    ]
+   }
+  }
+ },
  "attempts": {
-  "sources": 0
+  "sources": 1,
+  "draft": 1,
+  "review": 1,
+  "revise": 1
  },
  "status": "new",
  "usage": {
-  "requests": 1,
-  "in": 340,
-  "out": 37,
+  "requests": 7,
+  "in": 78810,
+  "out": 31813,
   "usd": 0,
-  "allowance": 0.0001
+  "allowance": 0.0144
  }
 }
