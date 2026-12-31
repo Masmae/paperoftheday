@@ -1,9 +1,476 @@
 {
  "id": "ml-067",
  "spec": "c8be839f7880",
- "stages": {},
- "attempts": {
-  "sources": 1
+ "stages": {
+  "sources": {
+   "at": "2026-12-31T11:30:01.481Z",
+   "model": "opencode/glm-5.3-flash",
+   "tokens": null,
+   "usage": {
+    "requests": 4,
+    "in": 12532,
+    "out": 738,
+    "usd": 0,
+    "allowance": 0.0022
+   },
+   "out": {
+    "ids": [
+     "guo2025",
+     "liu2026",
+     "marks2025",
+     "van2020"
+    ],
+    "gaps": "Nothing substantial; omics-specific coverage of forgetting itself is thin (forgetting works are general/vision), but probe-vs-fine-tune, forgetting, and embedding evaluation are each covered."
+   }
+  },
+  "draft": {
+   "at": "2026-12-31T11:32:10.700Z",
+   "model": "opencode/glm-5.3",
+   "tokens": 54176,
+   "usage": {
+    "requests": 1,
+    "in": 38001,
+    "out": 16175,
+    "usd": 0,
+    "allowance": 0.037
+   },
+   "out": {
+    "question": "When should you freeze a pre-trained model and read it out, when should you retrain it, and what breaks when you retrain sequentially?",
+    "hook": "Take a network that has just learned, one pair at a time, to tell handwritten 0s from 1s, then 2s from 3s, and so on through all ten digits. Methods like elastic weight consolidation were built for exactly this: they estimate which parameters matter for the old tasks and penalize changes to them. On this benchmark, split MNIST, they succeed — until you change one thing about the test. Instead of telling the network which pair a digit came from, you ask it to name the digit among all ten at once. Same weights, same training order, same data. The protection methods collapse, and the only survivor is one that generates its own memories of the old classes. That collapse, and what it reveals about where networks store knowledge, is the heart of this lesson — together with the quieter decision you face every time you pick up a pre-trained model: freeze it and read out, or open it and retrain.",
+    "sections": [
+     {
+      "heading": "Freeze the encoder or let it move",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Start with what you actually hold after pre-training: an encoder, call it $f$, that turns any input $x$ into a vector $z = f(x)$, the embedding. Downstream you have some labeled data, pairs $(x_i, y_i)$, and two ways to use them.\n\nThe first way freezes $f$ and trains only a small classifier on top of the embeddings, usually a single linear layer — a logistic regression, which picks a straight boundary so that the two classes land on the correct sides, scored by cross-entropy. For two classes the probe solves\n\n$$\\min_{w,\\,b} \\; -\\sum_i \\log \\sigma\\big(y_i\\,(w^{\\top} z_i + b)\\big), \\quad z_i = f(x_i),$$\n\nwhere $w$ and $b$ are the only things trained and $\\sigma$ is the logistic function. This is **linear probing**. Because $z_i$ never changes, the probe measures exactly one property of the pre-trained model: whether your classes are linearly separable in its embedding space.\n\nThe second way, **full fine-tuning**, updates $f$ itself along with a new head. It no longer measures the representation; it measures the weights as a starting point, which mixes representation quality with optimizer behavior, learning rate, and how much data you have."
+       },
+       {
+        "type": "text",
+        "text": "A tiny example shows the difference. Suppose the embeddings of four inputs land at $(1,1)$ and $(-1,-1)$ for class A, and at $(1,-1)$ and $(-1,1)$ for class B. Class is the sign of the product of the two coordinates. No straight line separates these four points — this is the XOR pattern — so a probe is stuck: the best it can do is get three of four right. Fine-tuning is not stuck, because it can move the encoder itself, for instance folding the plane so the two A points come together. The probe's failure is informative: it says the task's boundary is curved in this embedding, and the pre-training objective never had a reason to flatten it.\n\nThis is the trade in its purest form. Probing is cheap, needs few labels, and leaves the pre-trained model untouched — nothing is at risk. Fine-tuning can fix a curved boundary, but it spends more data, can distort the representation, and, as the next sections show, can destroy what the model knew before."
+       },
+       {
+        "type": "text",
+        "text": "Which number should you trust when choosing between two pre-trained models? Marks et al. (2025) asked this systematically: 26 models pre-trained on ImageNet with different self-supervised methods, evaluated in-domain (on ImageNet) by linear probing, k-nearest-neighbor probing, and fine-tuning with 100%, 10%, or 1% of labels, then evaluated out-of-domain on eleven other datasets.\n\nThree findings matter for practice. First, in-domain linear probing and kNN probing were, on average, the best predictors of out-of-domain ranking across metrics (rank correlations of about 0.85 and 0.84), and the two probes agreed almost perfectly (0.99) once embeddings were normalized. Second, if your downstream plan is to fine-tune, the best in-domain predictor of that ranking was not full fine-tuning but 10%-label fine-tuning — full in-domain fine-tuning was the least stable protocol, correlating with itself across seeds at only about 0.79 and with out-of-domain fine-tuning at 0.73 for categorical shifts and 0.61 for style shifts. Third, the common story that generative pre-training methods (masked autoencoding) learn features that are strong but need fine-tuning, while contrastive methods learn linearly separable features, was mostly a backbone confound in their data: switching the same method from a ResNet to a ViT backbone moved it across the regression line. They also cite work by Kumar et al. finding that under large distribution shifts fine-tuning can end up worse than linear probing, because fine-tuning fits spurious in-domain features.\n\nOne caution runs through all of this: these correlations predict rankings, not absolute accuracies. A protocol can rank models correctly while every model does worse on your data than on the pre-training data."
+       },
+       {
+        "type": "check",
+        "kind": "concept",
+        "prompt": "You will fine-tune candidate pre-trained models on a small downstream dataset (a few thousand labeled examples, out-of-domain). According to Marks et al. (2025), which in-domain measurement best predicts how the models will rank after that fine-tuning?",
+        "choices": [
+         "Linear probing accuracy on the pre-training dataset",
+         "Full fine-tuning accuracy on the pre-training dataset",
+         "Fine-tuning with about 10% of the pre-training labels",
+         "kNN probing accuracy on the pre-training dataset"
+        ],
+        "answer": 2,
+        "feedbackByChoice": [
+         "Close, and the best predictor of out-of-domain probing-style metrics, but not the best predictor of out-of-domain fine-tuning rankings.",
+         "This was the least stable protocol: it correlates with itself across seeds at only about 0.79 and predicts out-of-domain fine-tuning weakly.",
+         "Correct: the few-shot fine-tuning regime matched the small downstream data regime and best predicted out-of-domain fine-tuning rankings.",
+         "Nearly interchangeable with linear probing after normalization, but a slightly weaker average predictor, and not specific to the fine-tuning use case."
+        ],
+        "misconception": "That the most expensive, most similar-looking protocol (full fine-tuning) must be the most informative one."
+       }
+      ]
+     },
+     {
+      "heading": "One change to the test and the protection fails",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Now the failure that motivates the rest of the lesson. Train a network on task 1 (digits 0 vs 1), then task 2 (2 vs 3), and so on. When the second task's gradients flow, they know nothing about the first task. The weights are shared, so anything task 2 finds convenient — including weights that were critical for task 1 — gets moved. This is **catastrophic forgetting**, and it is an ordering problem, not a capacity problem: van de Ven et al. (2020) note that the same networks learn all the tasks easily when the data is interleaved.\n\nHow hard the problem is depends on a detail of the test, not the training. In **task-incremental learning**, the network is told at test time which task the input belongs to, so it only ever chooses within one pair. In **class-incremental learning**, there is a single head over all classes and no task identity: after all five episodes the network must name the digit among ten, having never seen a 0 and a 2 in the same batch. (A third variant, domain-incremental learning, changes the input distribution per task but keeps one output meaning, as in pixel-permuted MNIST.)\n\nThe standard protections — elastic weight consolidation (EWC) and synaptic intelligence (SI) — keep an importance estimate for every parameter and penalize changing the important ones. On split MNIST with task identity, they and nearly every other method prevent forgetting almost completely."
+       },
+       {
+        "type": "check",
+        "kind": "predict",
+        "prompt": "Same networks, same training order, but now class-incremental: one head over all ten digits, no task identity at test time. What do you expect happens to EWC and SI?",
+        "choices": [
+         "They still work: the important parameters for old tasks are protected, so old knowledge survives regardless of the head.",
+         "They fail: keeping parameters near their old values cannot preserve features for classes that were never observed together, and the shared head's calibration drifts toward recent classes.",
+         "They fail only because the network is too small for a 10-way classifier.",
+         "All methods, including replay, fail equally in this scenario."
+        ],
+        "answer": 1,
+        "feedbackByChoice": [
+         "This is the intuition the experiment refutes: parameter protection turned out not to be the right currency in this scenario.",
+         "Correct, and this is what van de Ven et al. observed: both collapsed in the class-incremental scenario while generative replay kept working.",
+         "Capacity is not the issue; the same networks solve all tasks when the data is interleaved.",
+         "Generative replay learned all ten digits in this scenario, so the difficulty is method-dependent, not universal."
+        ],
+        "misconception": "That protecting parameters is the same thing as protecting behavior."
+       },
+       {
+        "type": "experiment",
+        "title": "van de Ven et al. (2020): split MNIST under two scenarios",
+        "source": "van2020",
+        "question": "Does protecting important parameters prevent forgetting when the network must distinguish classes it never saw together?",
+        "design": "The authors trained similar-sized networks on split MNIST in two protocols: task-incremental (task identity given at test) and class-incremental (a single 10-way head, no task identity). Methods compared: naive sequential fine-tuning, EWC, SI, learning without forgetting (which replays current-task inputs relabeled by the old model), context-dependent gating, and generative replay using a separately trained VAE generator. A jointly trained network on all data served as the upper bound.",
+        "result": "In the task-incremental scenario every compared method prevented forgetting. In the class-incremental scenario EWC and SI failed dramatically, and only generative replay learned all ten digits without storing any data.",
+        "logic": "The only change between the two runs is what the test demands, so the collapse isolates the scenario as the cause: parameter-space protection is insufficient when all information about old classes must survive without knowing what future classes look like. It rules out the story that EWC and SI are general solutions to forgetting. What it leaves open is why replay — which stores memories differently — succeeds, and whether it scales."
+       }
+      ]
+     },
+     {
+      "heading": "Replay: keeping memory in the function space",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "The difference between the failing and surviving methods is where they keep the memory of old tasks. EWC-style methods keep it in the parameter space. Their loss for the new task adds a penalty of the form\n\n$$L(\\theta) \\;=\\; L_{\\text{new}}(\\theta) \\;+\\; \\lambda \\sum_j F_j\\,\\big(\\theta_j - \\theta_j^{*}\\big)^2,$$\n\nwhere $\\theta_j^{*}$ is a parameter's value after the old tasks, $F_j$ is its measured importance for them, and $\\lambda$ sets the stiffness. In the class-incremental setting this asks too much of one mechanism: the new task's optimum may lie far from $\\theta^{*}$, and the single head must stay calibrated for classes that never appear alongside the current ones.\n\n**Generative replay** keeps the memory in the function space instead: as input–output behavior. Train a generator (the authors used a VAE, a model trained to compress inputs into a latent code and regenerate them) on the old classes. While learning a new task, sample fake old-class inputs from the generator, label them with the old model's predicted probabilities over all classes (soft targets, so an ambiguous fake is not confidently mislabeled), and mix them into every minibatch. The classifier keeps seeing old-class behavior, so the boundary never drifts away from it."
+       },
+       {
+        "type": "text",
+        "text": "What is surprising is how little replay it takes. In the authors' runs each minibatch held 128 current samples and 128 replayed samples — but even a single replayed sample per 128 current ones beat every non-replay method in the class-incremental scenario. And a generator whose hidden layers were cut to just 10 units produced visibly poor samples while only moderately hurting performance. A control experiment explains the thrift: when the authors re-initialized the network before each new task, so it had to re-learn old classes rather than merely retain them, the small and low-quality replays were no longer enough. Not forgetting is much cheaper than learning. Keep that asymmetry — it is the reason a weak generator suffices.\n\nScaling is the honest catch. On 100 permuted-MNIST tasks, standard pixel-level replay degraded after roughly 15 tasks. On split CIFAR-100 (ten episodes of natural-image classes) it failed even with task identity, and in the class-incremental scenario every method without stored data performed poorly. Generating realistic pixels for many classes is simply a hard generative problem. The fix the authors propose is to stop replaying pixels: freeze pre-trained convolutional layers, and replay internal representations at a hidden layer, where early layers have already disentangled the input. In their ablations this internal replay was the most influential single modification, and on class-incremental CIFAR-100 the full method beat EWC, SI and learning without forgetting — still below the joint-training upper bound, but it was, in their data, the best result without storing data.\n\nNotice the shape of that fix. Freezing early layers is exactly the probing move from the first section: it bets that the pre-trained front of the network already holds the needed features and only the back must adapt. Continual learning forced that bet, and it paid."
+       },
+       {
+        "type": "table",
+        "illustrative": true,
+        "columns": [
+         "Regime",
+         "What trains",
+         "What it assumes",
+         "Main risk"
+        ],
+        "rows": [
+         [
+          "Linear probing",
+          "One linear layer on frozen embeddings",
+          "Classes are linearly separable in the embedding",
+          "Fails silently on curved boundaries; says nothing about fine-tuned performance"
+         ],
+         [
+          "Partial fine-tuning",
+          "Top layers; early layers frozen",
+          "Early layers already hold transferable features",
+          "Less than the needed shift if early features are wrong for the domain"
+         ],
+         [
+          "Full fine-tuning",
+          "Everything",
+          "Enough downstream data to relearn without distorting",
+          "Catastrophic forgetting; overfitting spurious features under shift"
+         ],
+         [
+          "Full fine-tuning + replay",
+          "Everything, with generated old-task samples mixed in",
+          "A generator (or stored data) can approximate old-task behavior",
+          "Generator quality on complex inputs; replay distribution drift"
+         ]
+        ]
+       }
+      ]
+     },
+     {
+      "heading": "Do the embeddings actually help? The omics benchmark",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "The focus of this lesson includes evaluating foundation-model embeddings on downstream omics tasks, so let us look at a field where that question was put to a large-scale test. Single-cell biology has its own foundation models — transformers such as scGPT and Geneformer pre-trained on tens of millions of cells, with genes playing the role of tokens. Downstream tasks include annotating cell types, correcting batch effects between experiments, integrating RNA with chromatin-accessibility measurements, and predicting gene-expression changes under perturbations.\n\nLiu et al. (2026) built an evaluation pipeline (scEval) and ran ten-to-eleven open-source single-cell foundation models on 8 tasks over 29 datasets, in both zero-shot settings (use the frozen embeddings directly) and fine-tuned settings, against strong task-specific baselines. Their top three models overall, weighing performance and usability, were scGPT, Geneformer and CellFM."
+       },
+       {
+        "type": "text",
+        "text": "The first finding tempers enthusiasm: the foundation models did not consistently beat task-specific methods. For batch-effect correction, the dedicated methods Harmony and ResPAN were best overall (scGPT beat Harmony on only 2 of 11 datasets), and only those two scored better than the raw uncorrected data on average. For multi-omic integration, scGLUE won. For perturbation prediction, GEARS beat the foundation models, especially on differentially expressed genes. A foundation model's breadth is not a guarantee on any single task.\n\nThe second finding maps directly onto this lesson's regimes. For cell-type annotation, fine-tuning beat zero-shot use of the frozen embeddings for both scGPT and Geneformer (Wilcoxon tests, p = 1.9e-3 in their data). But full fine-tuning was not necessary: freezing the front layers of scGPT gave accuracy comparable to or slightly better than full fine-tuning, with five frozen layers the best in their sweep. For a gene-centric task (predicting gene functions), freezing the entire pre-trained model barely changed scGPT's accuracy — the task-specific head did the work on embeddings that already carried the needed structure. So the right amount of movement depends on whether the task lives in the cell embeddings, the gene embeddings, or neither.\n\nThe third finding is a warning about proxies. Across models, the authors found no statistically significant correlation between downstream performance and pre-training data scale, tissue diversity, or parameter count (all p > 0.05). Pre-training did help scGPT itself — training from scratch was worse, especially across datasets — but more pre-training data did not reliably mean a better model across models. And one result shows how far probing accuracy is from the whole story: for inferring gene co-expression networks evaluated against Reactome pathways, the traditional method scWGCNA overlapped 913 of 1943 pathways, while every foundation model overlapped at most 8. Embeddings that classify cells well can carry almost no pathway-level structure."
+       },
+       {
+        "type": "check",
+        "kind": "apply",
+        "prompt": "Your downstream task is cell-type annotation on a new scRNA-seq dataset, and labels are scarce. Following the evidence above, which setup do you try first?",
+        "choices": [
+         "Zero-shot: use the frozen embeddings with a nearest-neighbor lookup against a reference",
+         "Freeze most of the model and fine-tune the top layers plus a new head",
+         "Fine-tune all parameters from the pre-trained weights",
+         "Discard pre-training and train a small network from scratch on the labeled data"
+        ],
+        "answer": 1,
+        "feedbackByChoice": [
+         "Cheapest, and sometimes usable, but fine-tuning significantly beat zero-shot for annotation in the scEval data for both scGPT and Geneformer.",
+         "Correct: fine-tuning beat zero-shot for this task, yet full fine-tuning was unnecessary — freezing the front layers matched or slightly beat it, which also protects the scarce labels from overfitting.",
+         "Not needed here: freezing the front layers was comparable or slightly better than full fine-tuning in their sweep, and full fine-tuning risks more with few labels.",
+         "Training from scratch was consistently worse than using pre-trained weights for scGPT in their evaluation."
+        ],
+        "misconception": "That the choice is binary between fully frozen and fully fine-tuned."
+       }
+      ]
+     }
+    ],
+    "models": {
+     "process": "Reach for this framework whenever you adapt a pre-trained model and must decide how much of it to move. Start by asking where the task lives: if the pre-training objective plausibly made the needed distinction linear in the embedding (a classification close to what the model was trained to distinguish), probe first — it is cheap, safe, and needs few labels. If the domain or the boundary shape differs, fine-tune, but consider freezing early layers, which often matches full fine-tuning at lower data cost and lower risk. If you will fine-tune sequentially on several tasks or datasets, plan for forgetting before it happens: decide what memory mechanism (stored data, generated replay, or regularization) will keep earlier behavior alive. When selecting among pre-trained models, use few-shot fine-tuning (about 10% of labels) as your predictor if the downstream plan is fine-tuning, and probing if the plan is frozen embeddings.",
+     "biases": [
+      {
+       "name": "Linear separability",
+       "why": "Probing assumes the downstream classes are linearly separable in the embedding. When the boundary is curved (the XOR pattern) or the domain shift is large, the probe underestimates the model; conversely, a high probing score guarantees nothing about fine-tuned performance under shift."
+      },
+      {
+       "name": "Interleaved data at test time",
+       "why": "The finding that forgetting is an ordering problem assumes you could have trained on all tasks jointly. If old data is unavailable (privacy, scale), you cannot fall back on joint training and must choose a memory mechanism."
+      },
+      {
+       "name": "Task identity availability",
+       "why": "Task-incremental results quietly assume the test tells you which task an input belongs to. Methods that look solved under that assumption, including gating and much of EWC/SI's success, can fail without it in class-incremental settings."
+      },
+      {
+       "name": "Generator quality at scale",
+       "why": "Generative replay assumes a generator can approximate old-task behavior well enough. On natural images or many tasks, pixel-level generation degrades; internal replay assumes early frozen layers already hold good features."
+      },
+      {
+       "name": "Benchmark-as-proxy",
+       "why": "Ranking correlations from evaluation protocols assume your downstream task resembles the ones measured. Pre-training scale, parameter count and probing accuracy were all unreliable proxies for single-cell downstream performance in the scEval data."
+      }
+     ],
+     "tools": [
+      {
+       "name": "Linear and kNN probing with normalization",
+       "how": "Standard protocols for measuring representation quality: a linear layer (or nearest-neighbor vote) on frozen, normalized embeddings; batch normalization before the probe head matters for models with unscaled features.",
+       "breaks": "Predicts rankings, not absolute performance, and predicts probing-style use better than fine-tuned use; style shifts weaken the correlation more than categorical shifts."
+      },
+      {
+       "name": "Elastic weight consolidation / synaptic intelligence",
+       "how": "Regularization-based continual learning: importance-weighted penalties keep parameters near old-task optima while learning new tasks.",
+       "breaks": "Failed dramatically in class-incremental split MNIST in van de Ven et al.'s comparison; memory in parameter space struggles when all old-class information must survive unseen future classes."
+      },
+      {
+       "name": "Generative and internal replay (van de Ven et al. 2020)",
+       "how": "A VAE generates old-class samples labeled with soft targets, mixed into each minibatch; the brain-inspired variant freezes pre-trained early layers and replays hidden representations instead of pixels.",
+       "breaks": "Pixel-level replay degraded after about 15 tasks on permuted MNIST and failed on split CIFAR-100; internal replay depends on pre-trained early layers and may not fit domains without such layers."
+      },
+      {
+       "name": "scGPT / Geneformer fine-tuning (as evaluated by scEval)",
+       "how": "Transformer foundation models for single-cell data, pre-trained on tens of millions of cells and fine-tuned per task, with optional layer freezing; scGPT supports zero-shot use of cell embeddings too.",
+       "breaks": "Did not consistently beat task-specific methods (Harmony, scGLUE, GEARS won their tasks); gene-network inference from their embeddings overlapped at most 8 of 1943 pathways versus 913 for scWGCNA."
+      }
+     ],
+     "design": "Design the adaptation, not just the model. First run the cheapest protocols: extract frozen embeddings, try kNN and a linear probe, and a 10%-label fine-tuning sweep — these rank candidates before you spend a full budget. Then pick the movement level: probe if the boundary is plausibly linear, freeze-and-fine-tune the top stack as the default for moderate shift (it matched or beat full fine-tuning for cell-type annotation in the scEval data), and reserve full fine-tuning for large domain shift with ample labels. If training sequentially, instrument for forgetting from the start: hold out a small evaluation set from every earlier task and measure it after each new one, because average-accuracy-over-tasks is what forgetting destroys. Measure the memory mechanism against its assumption: replay needs a generator check (sample quality where you can inspect it), regularization needs the task-identity question answered. And never let one metric stand in for the deployment task: the gene-network result (913 vs at most 8 pathways) shows a model can classify well while carrying almost none of the structure another task needs."
+    },
+    "ideas": [
+     {
+      "title": "A replay protocol for sequential fine-tuning of one foundation model",
+      "idea": "Teams fine-tune the same single-cell or language model on dataset after dataset (new study, new lab, new year), and each fine-tune quietly damages earlier ones. Build an internal-replay recipe for this: freeze the early layers, cache hidden representations of earlier datasets, and mix replayed representations with soft targets into each new fine-tune — van de Ven et al.'s mechanism, applied where 'classes' are datasets.",
+      "test": "Take two or three sequentially arriving datasets from the scEval benchmark suite. Compare full fine-tuning, frozen-layer fine-tuning, and frozen-layer fine-tuning with internal replay, measuring accuracy on every earlier dataset after each step. The baseline to beat is full fine-tuning's forgetting curve; success is earlier-task accuracy preserved within a few points of joint training.",
+      "risk": "Internal replay relied on pre-trained convolutional layers for natural images; for transformer models over genes or tokens it is unconfirmed that hidden-layer statistics are stable enough across datasets to replay meaningfully."
+     },
+     {
+      "title": "Does the few-shot-fine-tuning predictor transfer to omics?",
+      "idea": "Marks et al. found 10%-label fine-tuning best predicts out-of-domain fine-tuning rankings for vision models. Test whether the same holds for single-cell foundation models, where pre-training scale and parameter count predicted nothing in the scEval data — a cheap validated predictor would change how the field picks models.",
+      "test": "Using the scEval pipeline with its model set (scGPT, Geneformer, CellFM, UCE, SCimilarity and others), compute in-domain-ish few-shot fine-tuning accuracy on a held-out pre-training-adjacent dataset and correlate rank with fine-tuned accuracy across the 29 benchmark datasets. Compare against linear-probing rank correlation as the baseline.",
+      "risk": "Vision correlations were computed over 26 models sharing one backbone family; with roughly ten heterogeneous single-cell models, rank correlations may be too noisy to reach significance."
+     },
+     {
+      "title": "Freezing depth as a diagnostic of where task knowledge lives",
+      "idea": "The scEval sweep found five frozen layers best for cell-type annotation, and van de Ven et al. found early-layer freezing enables internal replay. Use the freezing curve itself — accuracy as a function of number of frozen layers — as a measurement instrument: the depth at which performance drops tells you where the task-relevant adaptation must happen, and predicts which tasks will survive sequential fine-tuning.",
+      "test": "For several tasks (cell-type annotation, perturbation prediction, gene-function prediction), sweep frozen-layer depth on one model and record both accuracy and forgetting of a previously fine-tuned task. The hypothesis to falsify: the depth that maximizes accuracy also minimizes forgetting, because both are governed by how much of the representation must move.",
+      "risk": "The curve may be flat for most tasks (as scEval found metrics 'close and high' across freezing depths), leaving no signal to interpret."
+     }
+    ],
+    "glossary": [
+     {
+      "term": "Linear probing",
+      "definition": "Training only a linear classifier on top of frozen pre-trained embeddings. It measures whether the downstream classes are linearly separable in the embedding space."
+     },
+     {
+      "term": "Full fine-tuning",
+      "definition": "Updating all parameters of a pre-trained model, plus a new task head, on downstream data. It adapts the representation itself but risks distortion, overfitting, and forgetting."
+     },
+     {
+      "term": "Catastrophic forgetting",
+      "definition": "The rapid loss of previously learned task performance when a network is trained sequentially on a new task, caused by shared parameters being moved by gradients that know nothing about the old task."
+     },
+     {
+      "term": "Task-incremental learning",
+      "definition": "A continual-learning setup where the test reveals which task an input belongs to, so each task can have its own output head. Much easier than class-incremental learning."
+     },
+     {
+      "term": "Class-incremental learning",
+      "definition": "A continual-learning setup with a single head over all classes and no task identity at test time; the network must distinguish classes it never observed together during training."
+     },
+     {
+      "term": "Generative replay",
+      "definition": "Combating forgetting by generating samples of old tasks with a learned generative model, labeling them (often with soft targets), and interleaving them with new-task training data."
+     },
+     {
+      "term": "Internal replay",
+      "definition": "Replaying hidden-layer representations rather than raw inputs, with early layers frozen and pre-trained; it sidesteps the difficulty of generating realistic high-dimensional inputs."
+     },
+     {
+      "term": "Zero-shot use",
+      "definition": "Applying a pre-trained model to a downstream task with no task-specific training, typically by reading out frozen embeddings (for example with nearest-neighbor lookup)."
+     },
+     {
+      "term": "Few-shot fine-tuning",
+      "definition": "Fine-tuning with a small fraction (e.g. 10% or 1%) of the labels. In Marks et al.'s data, the 10% version was the best in-domain predictor of out-of-domain fine-tuning rankings."
+     },
+     {
+      "term": "Foundation model",
+      "definition": "A large model pre-trained on broad data (often self-supervised) that is adapted to many downstream tasks; in single-cell biology, examples include scGPT and Geneformer, pre-trained on tens of millions of cells."
+     }
+    ],
+    "sources": [
+     {
+      "id": "marks2025",
+      "locator": "Correlations of probing and fine-tuning protocols with out-of-domain performance; normalization; backbone confound",
+      "role": "landmark"
+     },
+     {
+      "id": "van2020",
+      "locator": "Split MNIST and CIFAR-100 continual-learning comparisons; generative and internal replay results",
+      "role": "landmark"
+     },
+     {
+      "id": "liu2026",
+      "locator": "scEval benchmark: foundation models vs task-specific methods, zero-shot vs fine-tuning, layer freezing, pre-training correlations",
+      "role": "frontier"
+     },
+     {
+      "id": "guo2025",
+      "locator": "Background on foundation models in bioinformatics and fine-tuning for downstream tasks",
+      "role": "review"
+     }
+    ],
+    "recap": [
+     "Linear probing measures one thing — linear separability in the frozen embedding — while full fine-tuning measures the weights as a starting point and mixes representation quality with optimization and data effects.",
+     "When choosing among pre-trained models for fine-tuning, few-shot fine-tuning (about 10% of labels) predicted out-of-domain fine-tuning rankings best in Marks et al.'s vision benchmark; probing protocols best predicted frozen-embedding use.",
+     "Catastrophic forgetting is an ordering problem, not a capacity problem, and its severity depends on the test scenario: parameter-protection methods like EWC and SI handled task-incremental split MNIST but failed in the class-incremental scenario, where only replay survived.",
+     "Replay needs far less than expected because retaining knowledge is much cheaper than learning it — a few low-quality generated samples per batch sufficed — but pixel-level replay fails to scale, which is why frozen early layers plus replay of hidden representations works instead.",
+     "On single-cell benchmarks, foundation models did not consistently beat task-specific methods, fine-tuning beat zero-shot for cell-type annotation, frozen-layer fine-tuning matched full fine-tuning, and neither pre-training scale nor parameter count predicted downstream performance."
+    ],
+    "quiz": [
+     {
+      "kind": "recall",
+      "prompt": "In Marks et al. (2025), which in-domain protocol was, on average, the best predictor of how models rank on out-of-domain metrics overall?",
+      "choices": [
+       "Full fine-tuning on the complete pre-training dataset",
+       "Linear probing (with normalized embeddings)",
+       "Fine-tuning with 1% of the labels",
+       "kNN probing without normalization"
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "Full fine-tuning was the least stable protocol, correlating with itself across seeds at only about 0.79.",
+       "Correct: linear probing averaged about 0.85 rank correlation with out-of-domain metrics, slightly ahead of kNN probing.",
+       "The 1% variant was noisier than the 10% variant; it was the 10% few-shot version that best predicted out-of-domain fine-tuning specifically.",
+       "Without normalization, probing accuracy drops for models with unscaled features; the normalized versions are the strong predictors."
+      ],
+      "explanation": "Linear and kNN probing with normalized embeddings were the best average predictors of out-of-domain rankings, while the 10%-label few-shot fine-tuning was the best predictor specifically of out-of-domain fine-tuning."
+     },
+     {
+      "kind": "apply",
+      "prompt": "A pre-trained encoder embeds four labeled points at (1,1) and (-1,-1) for class A, and (1,-1) and (-1,1) for class B. You fit a linear probe and it plateaus at 75% accuracy. What is the most likely diagnosis?",
+      "choices": [
+       "The probe's learning rate is too small for the data size",
+       "The classes are linearly separable but the probe needs more epochs",
+       "The class boundary is curved (an XOR pattern) in this embedding, which no linear probe can capture",
+       "The embedding dimension is too high for four points"
+      ],
+      "answer": 2,
+      "feedbackByChoice": [
+       "A convex logistic regression on four points converges regardless of a small learning rate; the plateau is structural.",
+       "These four points are not linearly separable — any line misclassifies at least one — so no amount of probing epochs helps.",
+       "Correct: no straight line separates these points, so the best any probe can do is three of four; the encoder itself must move.",
+       "Dimensionality is not the obstacle here; the geometry of the four points in the plane is."
+      ],
+      "explanation": "This is the XOR configuration: linearly inseparable in the embedding, so the probe is structurally capped at 75% while fine-tuning, which moves the encoder, can reshape the space."
+     },
+     {
+      "kind": "transfer",
+      "prompt": "A robot-learning team trains one policy network on manipulation skills sequentially (pouring, then stacking, then cutting), with a single output head over all skills and no skill identity at test time. Analogous methods to which family should they consider first, based on the split MNIST evidence?",
+      "choices": [
+       "Importance-weighted parameter regularization (EWC/SI analogs)",
+       "Generative or internal replay of earlier skills' data or representations",
+       "Training a separate small network per skill and ensembling them",
+       "Relying on the network's capacity, since interleaved training would solve it"
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "This family succeeded in the task-incremental scenario but failed in the class-incremental scenario, which is what the single-head setup matches.",
+       "Correct: this setup is the class-incremental scenario, and replay was the only family that solved it without stored data in van de Ven et al.'s comparison.",
+       "Ensembling avoids interference but gives up the single adaptive policy and grows with the number of skills; it also sidesteps rather than solves the continual problem.",
+       "Capacity is not the issue — the same networks learn all tasks when data is interleaved — but sequential exposure without a memory mechanism still causes forgetting."
+      ],
+      "explanation": "A single head over all sequentially learned behaviors with no task identity is class-incremental learning, where parameter-space protection failed and replay kept old behavior alive."
+     },
+     {
+      "kind": "recall",
+      "prompt": "Which statement best matches the scEval findings of Liu et al. (2026) on single-cell foundation models?",
+      "choices": [
+       "Foundation models beat task-specific methods on most of the eight tasks",
+       "Foundation models never beat task-specific methods on any task",
+       "Foundation models did not consistently excel across tasks, with dedicated methods like Harmony, scGLUE and GEARS winning their home tasks",
+       "Performance correlated significantly with pre-training dataset scale across models"
+      ],
+      "answer": 2,
+      "feedbackByChoice": [
+       "The opposite held on several tasks: Harmony (batch correction), scGLUE (multi-omic integration) and GEARS (perturbation prediction) beat the foundation models there.",
+       "They did win or match on some tasks, for example cell-type annotation, so a blanket 'never' is wrong.",
+       "Correct: the models were strong on annotation but task-specific baselines won batch correction, multi-omic integration and perturbation prediction.",
+       "The correlations of performance with pre-training scale, tissue diversity and parameter count were not statistically significant (p > 0.05) in their analysis."
+      ],
+      "explanation": "scEval's central result was that single-cell foundation models are not uniformly superior; their advantage is task-dependent, and simple proxies like pre-training scale did not predict downstream performance."
+     }
+    ],
+    "reviewItems": [
+     {
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "Define linear probing and state exactly what property of a pre-trained model it measures.",
+      "answer": "Linear probing trains only a linear classifier on frozen embeddings. It measures whether the downstream classes are linearly separable in the pre-trained embedding space, and nothing else."
+     },
+     {
+      "kind": "apply",
+      "difficulty": 2,
+      "prompt": "Two candidate models have nearly identical in-domain full fine-tuning accuracy but very different out-of-domain fine-tuning accuracy. Which protocol would have flagged this difference cheaply beforehand, according to Marks et al.?",
+      "answer": "In their data, models with almost the same in-domain fine-tuning accuracy could differ a lot out-of-domain, while probing and few-shot fine-tuning rankings were more predictive. A 10%-label few-shot fine-tuning, or a normalized linear probe, would have flagged the difference at a fraction of the cost."
+     },
+     {
+      "kind": "transfer",
+      "difficulty": 2,
+      "prompt": "A protein-language model scores highly on linear probing for secondary-structure prediction. A collaborator wants to fine-tune it on a distantly related task with a large domain shift. Is the probing score a safe guarantee? Why or why not?",
+      "answer": "Not a guarantee. Probing accuracy says the secondary-structure classes are linearly separable in the embedding; it does not say the representation will survive or transfer under a large domain shift, where fine-tuning can even fit spurious features and end up worse than probing, as work cited by Marks et al. found. A few-shot fine-tuning probe on the new domain is the better predictor."
+     },
+     {
+      "kind": "diagnose",
+      "difficulty": 3,
+      "prompt": "A team fine-tunes a foundation model on dataset B and notices its accuracy on the previously mastered dataset A has collapsed from 92% to 40%. Diagnose the likely cause and prescribe two remedies with different assumptions.",
+      "answer": "This is catastrophic forgetting: fine-tuning on B moved shared parameters with gradients that carried no signal about A. Remedy one, replay: interleave A-like samples (stored or generated, ideally with soft labels) into B's training, assuming such samples can be obtained or approximated. Remedy two, partial freezing or regularization: freeze early layers (or add an EWC-style importance penalty) so A-critical features cannot drift, assuming A's needs are concentrated in the frozen part or well captured by importance weights — an assumption that failed in class-incremental settings."
+     },
+     {
+      "kind": "critique",
+      "difficulty": 3,
+      "prompt": "A paper claims: 'Our single-cell foundation model was pre-trained on 30 million cells, more than any competitor, so it will annotate cell types better.' Evaluate this claim with evidence.",
+      "answer": "The inference is unsupported. In Liu et al.'s scEval analysis, correlations between downstream performance and pre-training data scale, tissue diversity, and parameter count were not statistically significant across models. Pre-training helped scGPT relative to training from scratch, but more pre-training data across models did not reliably mean better annotation; the claim needs direct evaluation on annotation benchmarks."
+     },
+     {
+      "kind": "recall",
+      "difficulty": 2,
+      "prompt": "Why did generative replay work with so few and such low-quality samples in the split MNIST experiments?",
+      "choices": [
+       "Because the VAE generator was secretly high-capacity despite its small hidden layers",
+       "Because retaining already-learned behavior is much cheaper than learning it from scratch, as the network-reinitialization control showed",
+       "Because MNIST digits are linearly separable in the VAE latent space",
+       "Because the replayed samples were labeled with hard one-hot targets"
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "The 10-unit VAE produced visibly poor samples; quality was genuinely low and still mostly sufficed.",
+       "Correct: when the authors re-initialized the network before each task so old classes had to be re-learned, the small low-quality replays stopped being enough — showing retention is the cheap part.",
+       "Linear separability of digits in latent space is not the mechanism at issue and was not the finding.",
+       "The replayed samples used soft targets — predicted probabilities over all classes — precisely to avoid confidently mislabeling ambiguous samples."
+      ],
+      "explanation": "The re-initialization control separated learning from retaining: keeping behavior alive needs far less evidence than acquiring it, which is why one replayed sample per 128 current ones still beat all non-replay methods in the class-incremental scenario."
+     }
+    ]
+   }
+  }
  },
- "status": "new"
+ "attempts": {
+  "sources": 1,
+  "draft": 1,
+  "review": 1
+ },
+ "status": "new",
+ "usage": {
+  "requests": 5,
+  "in": 50533,
+  "out": 16913,
+  "usd": 0,
+  "allowance": 0.0392
+ }
 }

@@ -1,0 +1,543 @@
+{
+ "schema": 2,
+ "kind": "chapter",
+ "id": "ml-139",
+ "version": 1,
+ "track": "ml",
+ "unit": "ml-u24",
+ "title": "Information Theory for Model Builders: Compression, Mutual Information, and the Bottleneck",
+ "minutes": 15,
+ "question": "What does it mean to price models, representations and measurements in bits, and how far can you trust the price?",
+ "hook": "In 2020, one team measured a VGG-16 not by its accuracy but in bits: they attached two critic networks for each of its 16 layers, one for each estimation direction, 32 in all, and tracked the information each layer carried. By the end of training, every layer's information about the label settled near $\\log_2 10 \\approx 3.32$ bits: the entire content of a CIFAR-10 label, in three and a third bits. The previous year, Jetka et al. asked a single cell the same kind of question: how many bits does one cell's NF-κB trajectory carry about the TNF-α dose that caused it? About 1.3. A convolutional network and a cell, priced in one currency. This lesson builds that currency: what a bit-count means, what you can prove with it, where it silently breaks, and how to spend it when you build models.",
+ "sections": [
+  {
+   "heading": "A loss is a length of code",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Suppose you must transmit tomorrow's weather over a wire, one symbol per day, as cheaply as possible. The weather takes four values: sunny with probability 1/2, cloudy 1/4, rain 1/8, snow 1/8. A sensible code gives sunny 1 bit (\"0\"), cloudy 2 (\"10\"), rain 3 (\"110\") and snow 3 (\"111\"). The average message costs $\\tfrac{1}{2}(1) + \\tfrac{1}{4}(2) + \\tfrac{1}{8}(3) + \\tfrac{1}{8}(3) = 1.75$ bits, and no prefix-free code does better on average. This optimum is the entropy of the distribution, $H(p) = -\\sum_x p(x)\\log_2 p(x)$, measured in bits because the logarithm is base 2.\n\nNow build the code for the wrong probabilities. Call the true distribution $p$ and the code designer's belief $q$. The average length you actually pay is the cross-entropy:\n\n$$H(p, q) \\;=\\; -\\sum_x p(x)\\,\\log_2 q(x)$$\n\nIf $q$ says all four outcomes are equally likely, every symbol gets a 2-bit code and the true weather costs 2 bits per day. The waste, 0.25 bits here, is the KL divergence from $p$ to $q$ (you know it as the expected log-ratio; in base 2 it is measured in bits).\n\nThis is why a training loss can be read as a storage cost. Maximum likelihood picks the $q$ that minimizes the average of $-\\log q(x)$ over the data, which is the same as minimizing KL from the data distribution to the model. Divide the log-loss by $\\ln 2$ and you get bits per example: the length of the code the model would need to store data it has just seen. Two models on a validation set are two codebooks, and the better one is cheaper per example. Everything else in this lesson is a way of spending or measuring these bits."
+    },
+    {
+     "type": "check",
+     "kind": "concept",
+     "prompt": "A model $q$ puts probability 1/4 on each of four outcomes; the true distribution is (1/2, 1/4, 1/8, 1/8). Compared with the best possible code, how many extra bits per example does this model pay?",
+     "choices": [
+      "0 bits: with four symbols, any code averages 2 bits",
+      "0.25 bits: a 2-bit code against a 1.75 optimum",
+      "2 bits: the model must use fixed-length codes",
+      "1 bit: half the probability mass is mispriced"
+     ],
+     "answer": 1,
+     "feedbackByChoice": [
+      "The best prefix-free code averages 1.75 bits here, so a 2-bit average does carry a cost.",
+      "Correct: $H(p,q)=2$ and $H(p)=1.75$, and the gap of 0.25 bits is exactly the KL divergence from $p$ to $q$.",
+      "Fixed-length codes are not forced; variable-length codes match the probabilities and average 1.75 bits.",
+      "The waste depends on the log-ratios across all symbols, not on the mass of the largest one; here it sums to 0.25 bits."
+     ],
+     "misconception": "Treating the model's loss as an abstract number rather than a code length with an optimum to compare against."
+    }
+   ]
+  },
+  {
+   "heading": "Mutual information and the bottleneck",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Mutual information counts the bits two variables share. For variables $X$ and $Y$ with joint distribution $p(x,y)$ and marginals $p(x)$, $p(y)$:\n\n$$I(X;Y) \\;=\\; \\sum_{x,y} p(x,y)\\,\\log_2 \\frac{p(x,y)}{p(x)\\,p(y)}$$\n\nRead it as: how many bits learning $Y$ saves you about $X$, on average. It is symmetric, it equals the KL divergence between the joint and the product of the marginals, and it is zero exactly when the two are independent.\n\nTake a small case with numbers. Let $X$ be uniform on {1, 2, 3, 4}, so $X$ carries 2 bits. Let $Y$ be the label \"which half\": $Y=a$ when $X$ is 1 or 2, $Y=b$ when $X$ is 3 or 4, with no noise. Knowing $Y$ pins $X$ down to two values, so $H(X \\mid Y) = 1$ and $I(X;Y) = H(X) - H(X \\mid Y) = 2 - 1 = 1$ bit. Half of the input's bits are worthless for predicting $Y$. A representation $T$ is sufficient if it keeps all the relevant bits, formally $I(T;Y) = I(X;Y)$, and minimal sufficient if no sufficient representation is coarser. Here that is the half-indicator itself: one bit in, one bit of label information out, nothing wasted.\n\nExact minimal statistics almost never exist, so the information bottleneck relaxes the demand. Allow a stochastic encoder $P(T \\mid X)$ and trade off the two informations:\n\n$$\\min_{P(T\\mid X)}\\; I(X;T) \\;-\\; \\beta\\, I(Y;T)$$\n\nThe first term is the rate: what the representation costs. The second is what it preserves about the target. In our example the half-indicator solves it for any reasonable $\\beta$, with $I(X;T)=1$ and $I(Y;T)=1$."
+    },
+    {
+     "type": "diagram",
+     "template": "flow",
+     "data": {
+      "steps": [
+       {
+        "label": "Input X",
+        "detail": "Carries 2 bits in the example, only 1 of them about Y."
+       },
+       {
+        "label": "Encoder P(T|X)",
+        "detail": "Any stochastic map; it pays I(X;T) bits of rate."
+       },
+       {
+        "label": "Bottleneck T",
+        "detail": "Keeps I(Y;T) bits about the target and drops the rest."
+       },
+       {
+        "label": "Decoder P(Y|T)",
+        "detail": "Reads T back into a prediction of Y."
+       }
+      ]
+     },
+     "caption": "The information bottleneck as a channel: rate is paid at the encoder, relevance is earned at the decoder.",
+     "alt": "A flow from input X through an encoder to a bottleneck T and on to a decoder producing Y; the encoder is charged I(X;T) bits and the decoder recovers I(Y;T) bits."
+    },
+    {
+     "type": "check",
+     "kind": "predict",
+     "prompt": "In the objective $\\min\\, I(X;T) - \\beta\\, I(Y;T)$, what do you expect the optimal representation to do as $\\beta$ shrinks toward zero?",
+     "choices": [
+      "Keep shrinking until it discards all information about both X and Y",
+      "Settle on the identity T = X, since with no compression pressure any representation is fine",
+      "Keep exactly one bit about Y at every β",
+      "Oscillate between competing solutions during optimization"
+     ],
+     "answer": 0,
+     "feedbackByChoice": [
+      "Correct: at β = 0 you pay only for rate, so the cheapest T is a constant, independent of X and of Y.",
+      "The identity is the most expensive choice in rate; with β = 0 the objective is pure cost, so T shrinks instead.",
+      "Holding a bit about Y has a rate cost that nothing offsets when β is small enough; the optimizer will not pay it.",
+      "The objective is well-behaved; the change with β is structural, not an optimization artifact."
+     ],
+     "misconception": "Assuming compression always preserves the label information, no matter how weak the incentive."
+    },
+    {
+     "type": "text",
+     "text": "The prediction is right, and it is sharper than an intuition. Wu and colleagues (surveyed in Geiger et al. 2020) showed there is a threshold $\\beta_0$, computable from the joint of $X$ and $Y$, below which the trivial representation is exactly optimal. Sweeping $\\beta$ therefore buys nothing until you cross a cliff, and the useful values sit above it. There is a second caveat from Rodríguez Gálvez et al.: when $Y$ is a noise-free function of $X$, as in clean classification data, sweeping $\\beta$ does not reach every optimal $(I(X;T), I(Y;T))$ pair; reweighting both terms with a strictly convex function does. So $\\beta$ is not a dial that continuously buys accuracy.\n\nOne inequality governs the whole setup. If $T$ is computed from $X$ alone, then $Y$, $X$, $T$ form a Markov chain in that order: given $X$, the label says nothing more about $T$. The chain rule then gives a two-line derivation of the data-processing inequality. Expand $I(X,Y;T)$ both ways; the term $I(Y;T \\mid X)$ is zero by the Markov property:\n\n$$I(X;T) \\;=\\; I(X, Y; T) \\;=\\; I(Y;T) + I(X;T \\mid Y) \\;\\ge\\; I(Y;T)$$\n\nThe last step uses that a mutual information is never negative. Because the chain $Y{-}X{-}T$ reads the same backwards, the same argument gives $I(Y;T) \\le I(X;Y)$: no transformation of the input can know more about the target than the input does. The layers of a feedforward network form exactly such a chain, so information about the input, and about the label, can only shrink with depth. Hold your estimators to that later.\n\nThis is also the cleanest way to see what a β-VAE is. Recall that a VAE encodes each input $x$ into a latent code $z$ through an approximate posterior $q(z\\mid x)$, places a prior $p(z)$ over the latent, and maximizes the ELBO: a reconstruction term minus $\\mathrm{KL}(q(z\\mid x)\\,\\|\\,p(z))$. In bits, that KL term is the rate: how many bits per example the latent code spends describing $x$. The reconstruction term is the distortion. β-VAE multiplies the rate, and sweeping β traces a rate-distortion curve: pay fewer bits, accept a blurrier reconstruction. So \"how big should my latent be\" is really \"how many bits should it carry\". A 32-dimensional latent under a strong KL penalty can transmit fewer bits than a 16-dimensional one under a weak penalty; the dimension is not the budget, the bits are."
+    }
+   ]
+  },
+  {
+   "heading": "Measuring bits in a deep net is hard, and the compression story is contested",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Before measuring anything in a deep network, face an obstruction. For a deterministic layer $h = f(x)$ with continuous input, $I(X;h)$ is infinite for the usual activations, an analysis several groups converged on (see Jónsson et al. 2020). \"The bits in layer 12\" is undefined until you inject noise or choose a discretization, and then the number belongs as much to that choice as to the network.\n\nJónsson et al. (2020) tried the classic estimators on a VGG-16 trained on CIFAR-10. Binning the activations and counting: the estimates violated the data-processing inequality across layers and collapsed toward zero in the last layers, while the network classified at over 90% against a 10% chance level. A method that assumes the activations are Gaussian mixtures did no better, and summing per-channel entropy estimates only yields an upper bound, because two channels can carry the same information twice."
+    },
+    {
+     "type": "check",
+     "kind": "concept",
+     "prompt": "A team bins each activation of a CNN's last layer into 256 values per unit, estimates $I(X;h) \\approx 0$ bits, and the same network scores 92% on a 10-class task (chance 10%). What is the most likely explanation?",
+     "choices": [
+      "The estimator is measuring the binned variables, and the binning destroyed the information the network uses",
+      "The network truly carries no input information, and the 92% comes from labels leaking into the inputs",
+      "The true mutual information is infinite, and infinite values display as zero",
+      "This is the compression phase, exactly as the bottleneck hypothesis predicts"
+     ],
+     "answer": 0,
+     "feedbackByChoice": [
+      "Correct: the estimate describes the coarsened, binned layer. Jónsson et al. saw exactly this pattern, with DPI violations as the tell.",
+      "Label leakage would be a data problem worth checking, but a 92%-accurate network must be reading its input; the estimate is what is broken.",
+      "An infinite quantity does not round to zero; a broken or over-coarse estimator produces small finite numbers.",
+      "A genuine compression of irrelevant input information would still leave enough label information for 92% accuracy, so near-zero overall input information does not fit."
+     ],
+     "misconception": "Trusting a mutual-information estimate without asking what discretization it measured."
+    },
+    {
+     "type": "text",
+     "text": "What worked is a bound. The Donsker–Varadhan dual representation of the KL divergence says that for any function $T$, the quantity $\\mathbb{E}_{p(x,y)}[T] - \\log\\, \\mathbb{E}_{p(x)p(y)}[e^{T}]$ is a lower bound on $I(X;Y)$, tight for the right $T$. MINE (mutual information neural estimation) parameterizes $T$ with a small network and maximizes it by gradient ascent, sampling the product of marginals by shuffling one variable against the other. The bound stays finite even when the true MI is infinite; in that case it estimates the divergence between the joint and the product of marginals, a well-defined number that is no longer literally bits. Jónsson et al. used two critic networks per layer, one for each estimation direction, 32 in all, each trained for 1000 epochs per measurement point. With these, the DPI held approximately, and $I(h_i;Y)$ climbed to its ceiling of $\\log_2 10 \\approx 3.32$ bits.\n\nTheir information plane showed $I(X;h_i)$ falling from the first epochs in the upper layers: the compression phase that the bottleneck hypothesis of deep learning, from Tishby and colleagues, made famous. Treat that story as contested. Saxe et al. found compression unnecessary for generalization in deep linear networks, and others found the apparent MI decrease mostly mirrors an ordinary geometric shrinking of the activations. There are also generalization bounds of the form \"gap at most the square root of the mutual information between training data and learned parameters\" (Xu and Raginsky), but they hinge on the stochastic map from the training sample to the learned parameters, which is hard to characterize, and they say little about a given run. Compression can be real under a stated measurement without being the mechanism of generalization.\n\nThe objective itself, though, works in practice even where the theory wobbles. The variational information bottleneck (VIB) parameterizes the encoder and decoder with networks and penalizes a variational upper bound on $I(X;Z)$; in effect it is a stochastic layer plus a KL penalty, the same family as a β-VAE's rate term. Jónsson et al. trained VGG-16 on CIFAR-10 for 10,000 epochs: with VIB the test accuracy stabilized at about 94.1% against a reported baseline of 93.25%, with a MINE-based regularizer at 93.9% and much lower variance across epochs, while the unregularized network needed early stopping to avoid overfitting. A control on a smaller network showed that injecting plain Gaussian noise at each layer did not reproduce the benefit: the information penalty, not just the noise, is doing the work."
+    }
+   ]
+  },
+  {
+   "heading": "Bits as an experiment: how much can a cell tell about its signal",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Bits become most useful when the question is a measurement. Jetka et al. (2019) analyzed cell signaling this way. A pathway is a channel: the input $x$ is a stimulus level, one of $m$ TNF-α concentrations; the output $Y$ is the cell's stochastic response, a whole trajectory of a transcription factor's activity. Two doses are separable exactly to the extent that their response distributions $P(Y \\mid x_i)$ do not overlap. Once you choose how often each dose is presented (the input distribution $P(X)$), the mutual information scores the channel, and $2^{I}$ is the average number of input values the response can resolve. Maximizing over $P(X)$ gives the information capacity $C^*$, which does not depend on the experimental frequencies and is therefore the less arbitrary number to report.\n\nTheir estimation problem is the mirror image of the deep-net one: the input is discrete and finite, the output high-dimensional and continuous. That inversion suggests the trick. Do not estimate the densities $P(Y \\mid x)$ at all; estimate the posterior over inputs $P(x \\mid Y = y)$, which is a classification problem with a finite, discrete target. Their method, SLEMI, fits a multinomial logistic regression whose log-odds are linear in the response, then averages $\\log_2 \\hat{P}(x \\mid y) / P(x)$ over the data to get the MI, and uses an alternating-maximization scheme instead of gradient search for the capacity. Crucially, discreteness, not a small alphabet, is the requirement: SLEMI scales to inputs with many levels. The same fitted posterior yields the probability of correct discrimination between two doses $x_i$ and $x_j$: with the two equally likely, a response $y$ is best assigned to the likelier dose, so $\\mathrm{PCD}_{i,j} = \\mathbb{E}_y[\\max(P(x_i \\mid y),\\, P(x_j \\mid y))]$, running from 0.5 (pure guessing) to 1 (perfect)."
+    },
+    {
+     "type": "experiment",
+     "title": "Jetka et al. 2019: how many TNF-α doses can one cell tell apart?",
+     "source": "jetka2019",
+     "question": "How much information about the TNF-α dose does a single cell's NF-κB dynamics carry, and which doses does it actually resolve?",
+     "design": "Cells received 5-minute pulses of TNF-α at ten concentrations from 0 to 100 ng/ml, and single-cell NF-κB activity was recorded by live confocal imaging. SLEMI computed the information capacity twice: from single time points, and from the whole response trajectory up to each time. Probabilities of correct discrimination were computed for every dose pair.",
+     "result": "A single time point at the response peak, around 20 minutes, carries about 1 bit; a second, smaller peak of about 0.3 bits appears around 90 minutes at the highest doses. Full trajectories reach about 1.3 bits. PCD between 0 and 100 ng/ml is close to 1; between 0 and 0.01 ng/ml about 0.75. Doses above 1 ng/ml are nearly indistinguishable from single time points (PCD near 0.5) but well separated by their trajectories.",
+     "logic": "The gap between 1 and 1.3 bits is what signaling dynamics add, and the PCDs locate it: dynamics mostly sharpen discrimination among the high doses. The experiment also validates the estimation move, since classifying doses from high-dimensional trajectories replaced density estimation and scaled where binning and nearest-neighbour methods struggle. What it leaves open is whether the cell uses those bits downstream."
+    },
+    {
+     "type": "text",
+     "text": "Two lessons generalize beyond cells. First, a single number in bits does not say which inputs are resolved; the pairwise discrimination probabilities do. Always ask for them. Second, the same arithmetic prices a gene panel. Compute $I(\\text{dose}; g)$ for each gene alone, then for pairs and larger sets: joint information grows sub-additively when genes are redundant, so build a panel greedily on marginal bits, adding the gene that raises the joint information most, and judge a panel by its bits against the channel's capacity. The same reading applies to your own models: take the rate term of a VAE, or the KL of any approximate posterior, divide by $\\ln 2$ and by the number of observed variables, and you have bits per variable. That is a ceiling on what the latent can possibly tell the decoder about the data, and it is evidence you can report."
+    },
+    {
+     "type": "text",
+     "text": "One more caution belongs with the reporting: a measured mutual information is a property of the channel together with the input distribution, not of the channel alone. If 90% of cells receive the lowest dose, the measured MI drops, because it weights the overlap of the response distributions by how often each input occurs; the channel itself, and its capacity, are untouched. So whenever two experiments are to be compared, report the capacity, or state $P(X)$ beside the number. Capacity and per-dose response distributions are the quantities that survive a change of dosing scheme; the raw MI does not."
+    }
+   ]
+  }
+ ],
+ "models": {
+  "process": "Reach for bits when you must compare things built on different scales (a layer, a latent, a gene panel, a measurement channel) or design a representation under a budget. Convert every log-loss and every KL to bits by dividing by $\\ln 2$, then ask what the number buys per example. The framework fits two situations best: a discrete input with a high-dimensional output, where classification-based estimators are reliable; and rate control inside a model, where a KL penalty literally prices the code. It fits poorly when the joint of input and target is itself the unknown you are chasing.",
+  "biases": [
+   {
+    "name": "The joint must be known or estimable",
+    "why": "The bottleneck's optimality presumes $P(X,Y)$. From $n$ samples, even the discrete-case MI estimation error grows like $|X| \\log n / n$, where $|X|$ is the number of possible input values (Shamir et al., via Shwartz Ziv et al. 2024), and the continuous high-dimensional case is far worse. A misestimated joint makes your 'optimal' bottleneck optimal for the wrong problem."
+   },
+   {
+    "name": "The DPI needs the Markov chain",
+    "why": "The inequality assumes $T$ is computed from $X$ alone. An auxiliary label loss or a skip connection built only from earlier activations still leaves the representation a function of $X$, so the chain and the inequality hold. The chain breaks only if the representation is fed an extra variable carrying information about $Y$ — genuine leakage or side input — in which case $T$ can honestly carry more about $Y$ than your $X$ does."
+   },
+   {
+    "name": "Input-to-hidden MI of a deterministic continuous layer is infinite",
+    "why": "For a deterministic layer $h = f(x)$ of a continuous input, with the usual continuous-valued activations, $I(X;h)$ is infinite, so any layerwise bit reading of the input measures your noise or binning, not the network. This is a claim about $I(X;h)$: $I(h;Y)$ can be finite when $Y$ is discrete, and finite lower bounds such as MINE are a separate, legitimate case. A number reported without its noise level or bin width is uninterpretable, and estimates that violate the DPI across layers are a reliable symptom of a broken estimator."
+   },
+   {
+    "name": "MI depends on the input distribution",
+    "why": "Skewed input frequencies lower the mutual information without changing the channel. Report the capacity, or state $P(X)$ with the number; otherwise comparisons across experiments are meaningless."
+   }
+  ],
+  "tools": [
+   {
+    "name": "MINE",
+    "how": "Trains a critic network on the Donsker–Varadhan lower bound, with shuffling to sample the product of marginals; gives a finite lower-bound estimate even for high-dimensional continuous variables.",
+    "breaks": "The estimate is biased low by the critic's capacity and is noisy: Jónsson et al. saw MINE estimates collapse to zero during training unless the learning rate was lowered, and each measurement needed 1000 epochs of critic training."
+   },
+   {
+    "name": "VIB (variational information bottleneck)",
+    "how": "Parameterizes encoder and decoder with networks and penalizes a variational upper bound on $I(X;Z)$; in practice a stochastic layer plus a KL penalty, the same family as a β-VAE rate term.",
+    "breaks": "The bound is loose, and when $Y$ is a deterministic function of $X$ the β-sweep does not reach the whole optimal frontier (Rodríguez Gálvez et al.). Benefits also depend on the objective, not just the injected noise."
+   },
+   {
+    "name": "SLEMI",
+    "how": "Estimates the discrete posterior $P(x \\mid y)$ with logistic regression and averages the log-ratio against the prior; handles a discrete input with many levels and scales to high-dimensional outputs, also yielding pairwise discrimination probabilities.",
+    "breaks": "It requires a discrete (finite-valued) input and assumes roughly linear log-odds; it says nothing about continuous inputs, and its accuracy still depends on enough cells per dose."
+   },
+   {
+    "name": "Conditional entropy bottleneck",
+    "how": "Rewrites the IB cost using the chain rule $I(X;Z) = I(Y;Z) + I(X;Z \\mid Y)$ and penalizes the superfluous term $I(X;Z \\mid Y)$ directly (Fischer; surveyed in Geiger et al. 2020).",
+    "breaks": "The functional is equivalent to the IB, but the variational bounds are not, and they are generally unordered (Geiger and Fischer): which bound is tighter depends on the restrictions you impose."
+   }
+  ],
+  "design": "Read every loss in bits: nats divided by $\\ln 2$. To size a latent, sweep β and plot rate (bits per example) against distortion; choose the knee of that curve, and remember the budget is bits, not dimensions, since a KL-constrained Gaussian latent carries fewer bits than its dimension suggests. To build a gene panel, compute joint information greedily on marginal bits and compare the joint against the sum of singles to expose redundancy; compare the panel's bits to the measured capacity as a ceiling. Whenever you report a mutual information, report the estimator, the noise or binning it measured, and a DPI check across your chain of estimates; Jónsson et al. used DPI violations to catch broken estimators, and the same check costs you nothing."
+ },
+ "ideas": [
+  {
+   "title": "DPI-certified mutual information estimators",
+   "idea": "Train MINE critics for a chain of layers under a monotonicity constraint or penalty enforcing $I(X;h_1) \\ge I(X;h_2) \\ge \\dots$, so the estimates cannot violate the data-processing inequality.",
+   "test": "On synthetic channels with known MI, compare bias and DPI violations of the constrained estimator against unconstrained MINE; then apply both to a trained CNN and check which yields layerwise estimates consistent with the network's accuracy.",
+   "risk": "The constraint may force a monotone but jointly wrong solution, hiding bias instead of removing it; known-MI test cases must stress non-uniform monotone profiles."
+  },
+  {
+   "title": "Layerwise β schedules for bottleneck regularization",
+   "idea": "Adapt the IB penalty per layer (as Ngyuen and Choi propose for per-layer optimization, surveyed in Geiger et al. 2020), using MINE estimates to set each layer's β rather than one global value.",
+   "test": "Train a CNN on CIFAR-10 for very long schedules with per-layer β versus uniform VIB and dropout; measure test-accuracy stability across epochs, the known failure mode of long training.",
+   "risk": "MINE estimates are noisy per layer, so the schedule may chase measurement noise; the estimate quality must be verified before trusting the schedule."
+  },
+  {
+   "title": "Marginal-bit gene panel selection",
+   "idea": "Select measurement panels greedily by the marginal bits each candidate gene adds to the joint information about a stimulus, using a small classifier in the SLEMI style as the information estimator.",
+   "test": "On published single-cell signaling datasets with known stimulus levels, compare panels chosen by marginal bits against top-variance and random panels at fixed size, scoring each by held-out joint information.",
+   "risk": "Classifiers overfit when cells per dose are few, inflating apparent information; the comparison must be cross-validated, and redundancy may make the greedy path far from optimal."
+  }
+ ],
+ "recap": [
+  "A log-loss divided by $\\ln 2$ is a code length in bits per example; maximum likelihood is choosing the cheapest code for the data, and the waste over entropy is the KL divergence.",
+  "The information bottleneck minimizes $I(X;T) - \\beta I(Y;T)$: pay few bits of rate, keep many bits of relevance, and expect a cliff, since below a threshold $\\beta_0$ the trivial representation is exactly optimal.",
+  "If $T$ is computed from $X$ alone, the data-processing inequality bounds $I(Y;T)$ by both $I(X;Y)$ and $I(X;T)$; estimates that violate it across a layer chain are broken.",
+  "For a continuous input and the usual continuous-valued activations, a deterministic layer's $I(X;h)$ is infinite, so any reported input bit-count belongs to the noise or binning you added; state it. Mutual information with a discrete target, such as $I(h;Y)$, can be finite, and finite lower-bound estimates like MINE are a separate case.",
+  "Mutual information depends on the input distribution, capacity does not; report capacity or the input frequencies, and read $C$ bits as $2^{C}$ resolvable inputs on average."
+ ],
+ "quiz": [
+  {
+   "kind": "recall",
+   "prompt": "A representation $T$ is computed from $X$ alone, and a target $Y$ is correlated with $X$. Which of these is impossible?",
+   "choices": [
+    "$I(Y;T) = 1.2 \\cdot I(X;Y)$",
+    "$I(Y;T) < I(X;T)$",
+    "$I(Y;T) = I(X;Y)$",
+    "$I(X;T) = 0$ together with $I(Y;T) = 0$"
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Correct: the data-processing inequality forbids any function of $X$ alone from carrying more about $Y$ than $X$ itself does.",
+    "This is the typical case; the inequality only sets upper limits on what $T$ can carry.",
+    "This happens when $T$ is sufficient, keeping every bit of relevance.",
+    "This is the trivial representation, which the bottleneck objective actually selects below the threshold $\\beta_0$."
+   ],
+   "explanation": "The Markov chain $Y{-}X{-}T$ forces $I(Y;T) \\le I(X;Y)$ and $I(Y;T) \\le I(X;T)$; exceeding the input's information about the target is the one forbidden case."
+  },
+  {
+   "kind": "apply",
+   "prompt": "Data follow $p = (1/2, 1/4, 1/4)$ over three outcomes. A model believes $q = (1/4, 1/4, 1/2)$. What is the cross-entropy $H(p,q)$ in bits?",
+   "choices": [
+    "1.75 bits",
+    "1.5 bits",
+    "0.25 bits",
+    "2.25 bits"
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Correct: $\\tfrac{1}{2}(2) + \\tfrac{1}{4}(2) + \\tfrac{1}{4}(1) = 1.75$ bits, the average length of the code built for $q$ under data from $p$.",
+    "1.5 bits is the entropy $H(p)$, the best achievable length; the wrong code pays more.",
+    "0.25 bits is the KL divergence, the excess over the entropy, not the total length.",
+    "2.25 bits would require mispricing all three symbols more than this $q$ does."
+   ],
+   "explanation": "Cross-entropy sums $-p \\log_2 q$: the model's code lengths (2, 2, 1) weighted by the true probabilities (1/2, 1/4, 1/4), giving 1.75 bits."
+  },
+  {
+   "kind": "transfer",
+   "prompt": "For two genes measured in single cells you find $I(\\text{dose}; g_1) = 0.7$ bits, $I(\\text{dose}; g_2) = 0.6$ bits, and $I(\\text{dose}; (g_1, g_2)) = 0.8$ bits. What follows?",
+   "choices": [
+    "The two genes carry largely overlapping information about dose, since the pair adds only 0.1 bit over $g_1$ alone",
+    "The genes are independent information channels, since the joint information exceeds each gene's own",
+    "The joint estimate must be biased low, because mutual information is additive across variables",
+    "The second gene is useless, since a single gene already reaches 0.7 bits"
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Correct: independent channels would push the joint toward the sum; adding only 0.1 bit means the genes mostly report the same bits about the dose.",
+    "Exceeding each single gene shows only that the pair is at least as informative as either; the small gain is what reveals dependence.",
+    "Mutual information is sub-additive in general; a joint value below the sum is expected under redundancy, not evidence of bias.",
+    "The pair reaches 0.8 bits against 0.7 for $g_1$ alone, so $g_2$ does add measurable, if partly redundant, information."
+   ],
+   "explanation": "Joint information grows sub-additively when variables are redundant; a marginal gain of 0.1 bit on top of 0.7 marks the two genes as mostly overlapping channels about the dose."
+  },
+  {
+   "kind": "apply",
+   "prompt": "A paper reports: \"our ReLU network's layer 9 carries 4.1 bits about the input, measured by binning activations into 64 bins per unit.\" Before trusting the number, what must you ask first?",
+   "choices": [
+    "How the binning was chosen, since the number describes the binned network",
+    "Whether the network was trained to convergence before the measurement",
+    "Whether 4.1 bits exceeds the log of the number of classes",
+    "Whether the mutual information used natural logarithms instead of base 2"
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Correct: a deterministic layer of a continuous-input network has undefined or infinite MI, so the estimate is a property of the binning; Jónsson et al. caught exactly such estimators by their DPI violations.",
+    "Convergence affects what is measured but not whether the measurement tool is valid; the binning is the first-order concern.",
+    "The comparison to class information is beside the point: this claim is about input information, and 4.1 bits can be consistent with any accuracy.",
+    "A log-base error changes the number by a factor of $\\ln 2$ but not its validity; the discretization is what decides whether the number means anything."
+   ],
+   "explanation": "For deterministic continuous maps the true layer MI is not finite, so any finite estimate reflects the discretization; the bin width, and DPI consistency across layers, are the first things to check."
+  }
+ ],
+ "reviewItems": [
+  {
+   "kind": "recall",
+   "difficulty": 1,
+   "prompt": "A signaling channel's mutual information came out at 1.3 bits. What does $2^{1.3} \\approx 2.5$ mean?",
+   "answer": "It is the average number of input values the response can resolve: the cell's output distinguishes roughly two to three stimulus levels, in the sense captured by the input-weighted overlap of the response distributions.",
+   "explanation": "$2^{I}$ converts a bit-count into an equivalent number of resolvable inputs under the chosen input distribution; 1.3 bits corresponds to about 2.5 distinguishable dose levels on average.",
+   "id": "ml-139:r1"
+  },
+  {
+   "kind": "recall",
+   "difficulty": 1,
+   "prompt": "State the data-processing inequality for the chain $Y{-}X{-}T$, where $T$ is computed from $X$ alone.",
+   "answer": "$I(Y;T) \\le I(X;Y)$ and $I(Y;T) \\le I(X;T)$: no transformation of $X$ alone can carry more information about $Y$ than $X$ itself does.",
+   "explanation": "Given the Markov chain $Y{-}X{-}T$, information about $Y$ can only shrink as it passes through $X$ into $T$; both inequalities follow from expanding $I(X,Y;T)$ and discarding the nonnegative remainder.",
+   "id": "ml-139:r2"
+  },
+  {
+   "kind": "apply",
+   "difficulty": 2,
+   "prompt": "Why can MINE return a finite number when the true mutual information is infinite?",
+   "answer": "MINE optimizes the Donsker–Varadhan lower bound with a finite critic function, and that bound is finite even when the MI is not. In that case the number estimates a divergence between the joint distribution and the product of the marginals, which is well defined but is no longer literally a bit count.",
+   "explanation": "A finite critic cannot saturate the Donsker–Varadhan variational formula, so the bound stays finite; the resulting number is a well-defined divergence but no longer measures bits of the underlying MI.",
+   "id": "ml-139:r3"
+  },
+  {
+   "kind": "critique",
+   "difficulty": 3,
+   "prompt": "A team claims their classifier generalizes because its layers compress the input, citing decreasing binned mutual-information estimates across training. Give two objections.",
+   "answer": "First, the measurement is suspect: a deterministic layer of a continuous-input network has undefined or infinite MI, so the estimates describe the binning, and estimators of this kind have been caught violating the data-processing inequality. Second, even genuine observed compression does not establish the mechanism: Saxe et al. found compression unnecessary for generalization in deep linear networks, and others traced the apparent decrease to geometric shrinking of activations.",
+   "id": "ml-139:r4",
+   "explanation": "A finite binned estimate of a deterministic continuous layer describes the discretization, not the network, and such estimators have shown DPI violations; and even granting genuine compression, Saxe et al. showed deep linear networks generalize without it, with other work attributing the apparent decrease to geometric shrinking, so compression-under-a-measurement is not established as the mechanism of generalization."
+  },
+  {
+   "kind": "diagnose",
+   "difficulty": 2,
+   "prompt": "When is estimating $P(X \\mid Y)$ by classification easier than estimating $P(Y \\mid X)$ by density estimation?",
+   "choices": [
+    "When X is discrete with finite values and Y is high-dimensional",
+    "When X is high-dimensional and continuous and Y is discrete",
+    "When both variables are discrete with small alphabets",
+    "When X and Y have the same dimension"
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Correct: the posterior over a discrete input is a classification target, which sidesteps density estimation in the high-dimensional output space; this is the SLEMI move, and it scales to inputs with many levels.",
+    "Here the useful direction is reversed: estimating the discrete $P(Y \\mid X)$ by classification is the easy side.",
+    "With both discrete and small, direct counting works and neither direction is hard.",
+    "Matching dimensions say nothing about which conditional is easier to estimate; discreteness of the target is what matters."
+   ],
+   "explanation": "The trick is to make the estimation target discrete; that means flipping to $P(X \\mid Y)$ when the input is the discrete variable, whatever its number of levels.",
+   "id": "ml-139:r5"
+  },
+  {
+   "kind": "apply",
+   "difficulty": 3,
+   "prompt": "You must choose a panel of genes to measure so that cells' responses discriminate a drug dose. How would you choose the panel using information, and what would you compare it against?",
+   "answer": "Compute the joint information $I(\\text{dose}; \\text{panel})$ with a classifier-based estimator, build the panel greedily by adding the gene with the largest marginal bit gain, and stop when the gain falls below a threshold or the panel's bits approach the channel's measured capacity. Compare against top-variance and random panels at the same size, scoring all by held-out joint information, and check the joint against the sum of singles to expose redundancy.",
+   "explanation": "Greedy selection on marginal bits exploits the sub-additivity of joint information; the meaningful ceiling is the measured channel capacity, and top-variance and random panels of the same size are the baselines that show the bits were chosen, not the variances.",
+   "id": "ml-139:r6"
+  }
+ ],
+ "glossary": [
+  {
+   "term": "Entropy",
+   "definition": "The average length, in bits, of the shortest prefix-free code for a random variable's outcomes; $H(p) = -\\sum_x p(x)\\log_2 p(x)$."
+  },
+  {
+   "term": "Cross-entropy",
+   "definition": "The average code length paid when the data follow one distribution but the code was built for another; it equals entropy plus the KL divergence between the two."
+  },
+  {
+   "term": "Mutual information",
+   "definition": "The bits two variables share: how much knowing one saves you about the other. It is the KL divergence between the joint distribution and the product of the marginals, and it is zero exactly at independence."
+  },
+  {
+   "term": "Data-processing inequality",
+   "definition": "If $T$ is computed from $X$ alone, then $I(Y;T)$ is bounded by both $I(X;Y)$ and $I(X;T)$: no processing of a signal can create information about something else."
+  },
+  {
+   "term": "Information bottleneck",
+   "definition": "The problem of finding a compressed representation $T$ of $X$ that keeps as much information as possible about a relevance variable $Y$, by minimizing $I(X;T) - \\beta\\, I(Y;T)$."
+  },
+  {
+   "term": "Minimal sufficient statistic",
+   "definition": "The coarsest representation of $X$ that still preserves all of $X$'s information about $Y$; the ideal endpoint of compression with no loss of relevance."
+  },
+  {
+   "term": "Information capacity",
+   "definition": "The mutual information of a channel maximized over the input distribution; it is a property of the channel alone, and $2^{C}$ is the average number of inputs it can resolve at best."
+  },
+  {
+   "term": "Probability of correct discrimination",
+   "definition": "For two equally likely inputs, the fraction of responses that can be correctly assigned to the input that most likely produced them; it runs from 0.5 (guessing) to 1 (perfect)."
+  },
+  {
+   "term": "MINE",
+   "definition": "Mutual information neural estimation: a critic network trained on the Donsker–Varadhan lower bound, yielding a (biased, noisy) lower-bound estimate of mutual information for high-dimensional variables."
+  },
+  {
+   "term": "Variational information bottleneck (VIB)",
+   "definition": "A neural implementation of the bottleneck that penalizes a variational upper bound on $I(X;Z)$; in practice a stochastic layer plus a KL penalty, closely related to the β-VAE rate term."
+  }
+ ],
+ "sources": [
+  {
+   "id": "geiger2020",
+   "title": "Geiger et al. (2020) Information Bottleneck: Theory and Applications in Deep Learning. Entropy (Basel, Switzerland)",
+   "url": "https://doi.org/10.3390/e22121408",
+   "locator": "IB functional and survey of deep-learning results: β threshold, deterministic-case Pareto frontier, conditional entropy bottleneck",
+   "role": "review"
+  },
+  {
+   "id": "shwartz2024",
+   "title": "Shwartz Ziv et al. (2024) To Compress or Not to Compress-Self-Supervised Learning and Information Theory: A Review. Entropy (Basel, Switzerland)",
+   "url": "https://doi.org/10.3390/e26030252",
+   "locator": "Compression-phase hypothesis, Saxe et al. counterexample, MI generalization bounds, estimation difficulties",
+   "role": "review"
+  },
+  {
+   "id": "jonsson2020",
+   "title": "Jónsson et al. (2020) Convergence Behavior of DNNs with Mutual-Information-Based Regularization. Entropy (Basel, Switzerland)",
+   "url": "https://doi.org/10.3390/e22070727",
+   "locator": "VGG-16 information plane with MINE; binning and KDE failures; MINE and VIB regularization results",
+   "role": "frontier"
+  },
+  {
+   "id": "jetka2019",
+   "title": "Jetka et al. (2019) Information-theoretic analysis of multivariate single-cell signaling responses. PLoS computational biology",
+   "url": "https://doi.org/10.1371/journal.pcbi.1007132",
+   "locator": "SLEMI estimation via P(X|Y); NF-κB capacity and discrimination probabilities",
+   "role": "frontier"
+  }
+ ],
+ "meta": {
+  "created": "2026-12-31",
+  "models": {
+   "sources": "opencode/glm-5.3-flash",
+   "draft": "opencode/glm-5.3",
+   "review": "opencode/deepseek-v4.1-flash",
+   "revise": "opencode/glm-5.3",
+   "format": "opencode/glm-5.3",
+   "settled": "opencode/qwen4-max"
+  },
+  "usage": {
+   "requests": 9,
+   "in": 99705,
+   "out": 76438,
+   "usd": 0,
+   "allowance": 0.133
+  },
+  "evidence": [
+   {
+    "id": "geiger2020",
+    "use": "full text",
+    "licence": "cc by"
+   },
+   {
+    "id": "shwartz2024",
+    "use": "full text",
+    "licence": "cc by"
+   },
+   {
+    "id": "jonsson2020",
+    "use": "full text",
+    "licence": "cc by"
+   },
+   {
+    "id": "jetka2019",
+    "use": "full text",
+    "licence": "cc by"
+   }
+  ],
+  "review": {
+   "model": "opencode/deepseek-v4.1-flash",
+   "verdict": "revise",
+   "summary": "The lesson has several factual overstatements and source mismatches, plus a few symbols or technical terms used before being explained, but its core account is not fundamentally unsound.",
+   "comments": [
+    {
+     "where": [
+      "models.biases[1]"
+     ],
+     "comment": "An auxiliary label loss or a skip connection from earlier activations still leaves the representation as a function of X, so the Markov chain and DPI are not broken; only feeding the representation an extra variable carrying label information can do that.",
+     "fix": "Limit the examples to genuine leakage or side input available to the representation, and note that training losses or residual connections built only from X preserve the chain."
+    },
+    {
+     "where": [
+      "models.biases[2]",
+      "recap[3]"
+     ],
+     "comment": "The assertion that deterministic maps of continuous variables carry infinite MI, and that any reported layerwise count reflects only noise or binning, is too broad: the source limits infinity to I(X;h) for common continuous-valued activations; I(h;Y) can be finite when Y is discrete, and quantized or discrete maps also have finite MI.",
+     "fix": "Qualify the statement as applying to the input-to-hidden MI I(X;h) for usual continuous-valued activations; finite mutual information with a discrete target and finite lower bounds such as MINE are separate cases."
+    },
+    {
+     "where": [
+      "hook"
+     ],
+     "comment": "Jetka et al. is a 2019 study, so calling it the same year as the 2020 Jónsson work is false.",
+     "fix": "Say \"The previous year\" or identify the study as Jetka et al. (2019)."
+    },
+    {
+     "where": [
+      "sections[3].blocks[0]",
+      "models.tools[2]"
+     ],
+     "comment": "SLEMI was designed to handle a large number of discrete input values, not only a small or few-valued input; discreteness is the key requirement.",
+     "fix": "Replace \"small\" and \"few values\" with a finite/discrete input, noting that SLEMI scales to many input levels."
+    },
+    {
+     "where": [
+      "hook"
+     ],
+     "comment": "Jónsson et al. used 32 critic networks for 16 hidden layers, namely two per layer—one for each estimation direction—not one per layer.",
+     "fix": "Say \"two critic networks per layer, one for each direction, 32 in total.\""
+    },
+    {
+     "where": [
+      "sections[1].blocks[3]"
+     ],
+     "comment": "Unexplained: z, q(z|x), and p(z) appear in the VAE ELBO formula before the text says what they denote.",
+     "fix": "Before the formula, state that z is the latent code, q(z|x) its approximate posterior, and p(z) the prior."
+    },
+    {
+     "where": [
+      "models.biases[0]"
+     ],
+     "comment": "Unexplained: the symbol |X| appears in the error-rate expression without saying that it denotes the cardinality of X's discrete support.",
+     "fix": "Write \"where |X| is the number of possible input values\" or denote the alphabet cardinality explicitly."
+    },
+    {
+     "where": [
+      "sections[2].blocks[2]"
+     ],
+     "comment": "Unexplained: a \"Markov operator\" is named as the obstacle to applying the Xu–Raginsky bound but is never identified or described.",
+     "fix": "State that it is the stochastic map from the training sample to the learned parameters, or remove the unexplained term."
+    }
+   ]
+  },
+  "warnings": []
+ }
+}
