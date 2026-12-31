@@ -26,8 +26,8 @@ import { createHash } from "node:crypto";
 import { redact, Refused } from "./lib/papers.mjs";
 import { openLedger, Budget } from "./lib/ledger.mjs";
 import { ask } from "./lib/ask.mjs";
-import { LEARNER, ML_LEARNER, PURPOSE, BIO_DEPTH, ML_DEPTH, MATH, bookLine } from "./lib/guide.mjs";
-import { applyPatches, readReview, reviewPrompt, settledPrompt, unsettled } from "./lib/review.mjs";
+import { LEARNER, ML_LEARNER, PURPOSE, BIO_DEPTH, ML_DEPTH, ML_GENERAL, MATH, bookLine } from "./lib/guide.mjs";
+import { applyPatches, pieces, readReview, reviewPrompt, settledPrompt, unsettled } from "./lib/review.mjs";
 import { findSources } from "./lib/find.mjs";
 import { addToCatalog } from "./lib/catalog.mjs";
 import { provider } from "./lib/provider.mjs";
@@ -35,6 +35,7 @@ import { planDay, SPARE } from "./lib/pace.mjs";
 import { GUIDE } from "./lib/style.mjs";
 import { readFeedback, preferences, reported } from "./lib/feedback.mjs";
 import { evidenceFor } from "./lib/evidence.mjs";
+import { biologyIn } from "./lib/general.mjs";
 import { validateChapter, validateLesson, validateReference, validateClub, chapterMinutes, setSourceIds, KINDS, CHAPTER_TEMPLATES } from "../js/schema.js";
 import { lessonMap, unitOf, withExtras } from "../js/curriculum.js";
 import { buildTree, buildsOn, writingOrder } from "../js/tree.js";
@@ -121,6 +122,9 @@ if (args.includes("--reindex")) { reindex(); process.exit(0); }
 
 // ---------------------------------------------------------------- prompts
 
+/** An AI lesson that belongs in a general machine-learning book: no biology in it (lib/general.mjs checks). */
+const isGeneral = (spec) => spec.track === "ml" && !spec.applied;
+
 const specText = (spec) => {
   const u = spec.unit, t = spec.track;
   const titles = (ids) => ids.map((id) => specs.get(id).title).join("; ") || "none";
@@ -164,7 +168,7 @@ BLOCKS:
 
 const modelsBrief = (t) => t === "bio"
   ? `"WHAT THIS MEANS FOR MODELS" (models): this is the heart for this learner, and it must be specific to this biology, not generic ML advice. process: the data-generating process: which molecules or cells are measured, by which assays, where noise and bias enter (sampling, capture, batch, cell composition, timing), and what is invisible to measurement. biases: assumptions or inductive biases a model of this biology should encode (and why). tools: named current tools or model families that handle this, how, and precisely where they break. design: what you would do differently if building a model or tool for this.`
-  : `"USING AND CHANGING THIS METHOD" (models): process: when to reach for this method: what kind of data or problem it fits, and which property of the problem makes it matter. biases: the assumptions the method makes, and what happens when each fails. tools: named models or tools that use it, how, and where they break. design: concrete guidance for building with it: which piece to change for which problem, and what to measure to know it helps. Stay with the method in general; biological data only if the lesson's own focus is about it.`;
+  : `"USING AND CHANGING THIS METHOD" (models): process: when to reach for this method: what kind of data or problem it fits, and which property of the problem makes it matter. biases: the assumptions the method makes, and what happens when each fails. tools: named models or tools that use it, how, and where they break. design: concrete guidance for building with it: which piece to change for which problem, and what to measure to know it helps.`;
 
 const draftPrompt = (spec, evidence) => `You are writing one lesson of a premium course for a researcher, from the reliable sources given below. Read them, take what serves the lesson's focus, and explain it as the best teacher in the field would: correct, clear, unhurried.
 
@@ -172,7 +176,7 @@ ${spec.track === "bio" ? LEARNER : ML_LEARNER}
 
 ${PURPOSE}
 
-${spec.track === "bio" ? BIO_DEPTH : ML_DEPTH}
+${spec.track === "bio" ? BIO_DEPTH : ML_DEPTH}${isGeneral(spec) ? `\n${ML_GENERAL}` : ""}
 
 ${specText(spec)}
 
@@ -235,6 +239,7 @@ const OVERCLAIM = /\b(proves?|proven|guarantees?|undeniabl\w*|certainly)\b/i;
 function problemsOf(C) {
   const v = validateChapter(C, { curriculum: cur, sources: CATALOG });
   const texts = (C.sections ?? []).flatMap((s) => s.blocks ?? []).filter((b) => b.type === "text").map((b) => b.text);
+  if (isGeneral(specs.get(C.id))) for (const b of biologyIn(pieces(C)).slice(0, 12)) v.errors.push(`${b.where}: mentions ${b.words.join(", ")}: this is a general machine-learning lesson without biology; rewrite the piece with an everyday or plain numerical example`);
   const hedges = texts.filter((t) => OVERCLAIM.test(t)).map((t) => `the text says "${t.match(OVERCLAIM)[0]}": is it literally true?`);
   return { errors: v.errors, warnings: [...v.warnings, ...hedges] };
 }
@@ -331,12 +336,14 @@ async function writeLesson(spec) {
   const w = loadWork(spec.id, spec.id, digest({ id: spec.id, title: spec.title, focus: spec.focus, v: 6 }));
   const prev = readJSON(`data/lessons/${spec.id}.json`, null);     // written anew: the version goes up
   const src = await stage(w, "sources", async () => {
-    const found = await findSources(specText(spec), spec.track, small(spec));
+    const found = await findSources(specText(spec), isGeneral(spec) ? "general" : spec.track, small(spec));
     const candidates = new Map(found.picks.map((x, i) => [String(i), x]));
     const e = await evidenceFor([...candidates.keys()], candidates);
-    // At most four, full texts only: a lesson is a summary of works that were really read.
-    const read = e.used.filter((x) => x.use === "full text").slice(0, 4).map((x) => candidates.get(x.id));
-    if (read.length < 2) throw new Error(`only ${read.length} open full texts were found (${found.gaps || "too little open literature"})`);
+    // At most four, full texts first. The classic papers of machine learning are rarely under an open
+    // licence, so a general AI lesson may rest on their abstracts and on what every textbook teaches.
+    const usable = [...e.used.filter((x) => x.use === "full text"), ...(isGeneral(spec) ? e.used.filter((x) => x.use === "abstract") : [])];
+    const read = usable.slice(0, 4).map((x) => candidates.get(x.id));
+    if (read.length < 2) throw new Error(`only ${read.length} readable sources were found (${found.gaps || "too little open literature"})`);
     // Several lessons may be written at once, each by its own process: read, add and write the catalogue in one go.
     const file = readJSON("learn/sources.json"), all = new Map(file.sources.map((s) => [s.id, s]));
     const ids = read.map((x) => addToCatalog(all, x));
@@ -346,7 +353,7 @@ async function writeLesson(spec) {
   CATALOG = catalog(); setSourceIds(CATALOG.keys());
   const evidence = await evidenceFor(src.out.ids, CATALOG);
   console.log(`  sources: ${src.out.ids.map((id) => CATALOG.get(id)?.title).join(" | ")}${src.out.gaps ? `\n  not covered: ${src.out.gaps}` : ""}`);
-  if (evidence.used.filter((x) => x.use === "full text").length < 2) throw new Error("the sources' full texts can't be fetched right now");
+  if (evidence.used.filter((x) => x.use === "full text" || (isGeneral(spec) && x.use === "abstract")).length < 2) throw new Error("the sources' texts can't be fetched right now");
   const draft = await stage(w, "draft", () => ask(`${spec.id} draft`, draftPrompt(spec, evidence.text), WRITERS, { maxTokens: 60000, effort: PROVIDER.effort ?? "high", session: session(spec.id), needs: ["question", "hook", "sections", "models", "ideas", "glossary", "sources", "recap", "quiz", "reviewItems"] }));
   const r = await reviewAndRevise(spec, w, draft.out, evidence, prev);
   return r.why ? hold(w, r.why) : finish(w, r, evidence.used);
@@ -423,7 +430,7 @@ Each proposal goes deeper than the unit (current research, a harder mechanism or
 // ---------------------------------------------------------------- run
 
 const works = () => { try { return readdirSync(P("data/lessons/work/")).filter((f) => /^(bio|ml)-[a-z0-9-]+\.json$/.test(f)).map((f) => readJSON(`data/lessons/work/${f}`)); } catch { return []; } };
-const waiting = () => writingOrder(tree, new Set([...specs.values()].filter((l) => l.extra).map((l) => l.id))).filter((id) => !existsSync(P(`data/lessons/${id}.json`)) && readJSON(workPath(id), {}).status !== "needs-work");
+const waiting = () => writingOrder(tree, new Set([...specs.values()].filter((l) => l.extra).map((l) => l.id))).sort((a, b) => !!specs.get(a).applied - !!specs.get(b).applied).filter((id) => !existsSync(P(`data/lessons/${id}.json`)) && readJSON(workPath(id), {}).status !== "needs-work");
 const list = (s) => (s ?? "").split(",").map((x) => x.trim()).filter(Boolean).map((id) => specs.get(id)).filter(Boolean);
 
 /** Percent of the month's allowance a lesson took. */

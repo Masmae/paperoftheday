@@ -1,0 +1,400 @@
+{
+ "id": "ml-105",
+ "spec": "15430f4bbfd6",
+ "stages": {
+  "sources": {
+   "at": "2026-12-31T12:19:56.450Z",
+   "model": "opencode/glm-5.3-flash",
+   "tokens": null,
+   "usage": {
+    "requests": 4,
+    "in": 12817,
+    "out": 710,
+    "usd": 0,
+    "allowance": 0.0023
+   },
+   "out": {
+    "ids": [
+     "eisty2025",
+     "reimann2022",
+     "herzen2021",
+     "abdelfattah2024"
+    ],
+    "gaps": "The scanpy pp/tl/pl module convention specifically, and explicit deprecation policy in library APIs, are only touched lightly; no source is the scanpy paper itself."
+   }
+  },
+  "draft": {
+   "at": "2026-12-31T12:21:42.936Z",
+   "model": "codex/gpt-6.2-sol",
+   "tokens": 34056,
+   "usage": {
+    "requests": 1,
+    "in": 28933,
+    "out": 5123,
+    "usd": 0,
+    "allowance": 0
+   },
+   "out": {
+    "question": "How do you design a scientific library so that the easiest way to use it also preserves the meaning of the analysis?",
+    "hook": "Two researchers run the same analysis on four measurements. Both hold back the last two measurements to see how well their model handles new data. Both subtract an average before training. One subtracts the average of the first two measurements. The other subtracts the average of all four. Neither program crashes. Both produce a neat results table. But only the first researcher gets to ask how the model would have done before the last two measurements arrived. If your library offers a single convenient call called `center(data)`, the second analysis can be easier to write than the first. The interface has quietly made a scientific choice.",
+    "sections": [
+     {
+      "heading": "Verbs that show where learning happens",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Suppose the first two measurements are 2 and 4. They are the training data: the observations your procedure is allowed to learn from. The last two are 8 and 10. They are the holdout: observations you set aside to evaluate the procedure. You want to center the measurements, which means subtracting a reference mean. You could estimate that mean separately for each batch, estimate it once from all the data, or estimate it from training and reuse it. The same verb could hide any of those choices."
+       },
+       {
+        "type": "check",
+        "kind": "predict",
+        "prompt": "If 8 is the first new measurement, what centered value would a procedure trained only on 2 and 4 produce for it?",
+        "choices": [
+         "It produces 5 by subtracting the training mean.",
+         "It produces 2 by subtracting the combined mean.",
+         "It produces −1 by subtracting the holdout mean."
+        ],
+        "answer": 0,
+        "feedbackByChoice": [
+         "The training mean is 3, so the new value becomes 8 minus 3.",
+         "The combined mean is 6, but computing it uses measurements the procedure has not yet seen.",
+         "The holdout mean is 9, but using it fits a new reference instead of applying the training reference."
+        ],
+        "misconception": "Treating centering as a fixed operation even though its reference must be learned from an allowed set of observations."
+       },
+       {
+        "type": "text",
+        "text": "Give the two operations different names. In the scikit-learn estimator convention, `fit` learns and stores something from data. A transformer is an estimator that applies what it learned through `transform`. For our centerer, call the stored mean $m$ and the training measurements $x_1$ through $x_n$, where $n$ is the number of training measurements. Call a measurement to be centered $z$ and its centered value $c(z)$. The two verbs separate the calculation that estimates the reference from the calculation that uses it:\n\n$$\\operatorname{fit}:\\quad m=\\frac{x_1+\\cdots+x_n}{n},\\qquad \\operatorname{transform}:\\quad c(z)=z-m.$$\n\nFitting on 2 and 4 stores 3. Transforming 8 and 10 then returns 5 and 7. If you fit on all four measurements first, you store 6 instead. Even the training value 2 now becomes −4 instead of −1. The held-back observations changed what the model sees during training. That is **data leakage**: information reserved for evaluation influenced the fitted procedure.\n\nThe naming convention pays off when you compose steps. An **estimator** is an object with a `fit` operation; depending on its job, it can then transform inputs or make predictions with `predict`. A **pipeline** fits a sequence of steps and reuses that fitted sequence on new data. Put the centerer inside a scikit-learn pipeline and pass the whole pipeline to your evaluation routine. Each split can then fit its own centerer on its training rows. Passing an already centered array to the same routine is too late if you computed the mean from all the rows. In a notebook, show the separate calls first so the reader can inspect the stored mean. In the pipeline, preserve that same distinction without asking the caller to manage it by hand.\n\nModule names answer a different question: where should I look? Scanpy groups operations under `pp` for preprocessing, `tl` for analysis tools and `pl` for plotting. This is a useful map of a workflow, but it does not tell you which calls learn state or alter their inputs. Use the namespace to help people find a step and the verb to tell them what happens when they call it."
+       }
+      ]
+     },
+     {
+      "heading": "Defaults that leave the inputs and assumptions visible",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Return to the notebook. Suppose you give the original training array `[2, 4]` a second name so you can plot it beside the centered data. Assigning a second name does not copy a Python array. If the centerer writes `[-1, 1]` into the original storage, both names now show `[-1, 1]`. Your plot has lost the comparison you meant to make. This is **in-place mutation**: a call changes an object the caller already holds. It may also change what another part of the program sees when that part shares the same storage.\n\nA useful default is to return a separate result and leave the input alone. Then you can inspect `[2, 4]` and `[-1, 1]` side by side. This promise is about observable behavior, so sharing storage is fine only if later writes cannot make one result unexpectedly change the other. The promise costs memory when an independent result needs its own buffer. If that cost matters, offer a separate operation such as `center_inplace` or an explicit output buffer. Say what can share storage and reject unsafe overlap. The estimator storing a mean during `fit` is a different change: the caller asked the estimator to learn, not to rewrite the measurements.\n\nSome defaults change the experiment rather than the memory cost. Suppose you add an evaluation helper that holds out two measurements at random. One possible split trains on 2 and 10 and holds out 4 and 8. The training mean is now 6, so the held-out 8 becomes 2 rather than 5. That split might make sense if the units are independent and their order carries no information. If these measurements arrive in time order and the task is forecasting, training on 10 to evaluate a prediction for 8 answers the wrong question. A fixed seed would faithfully repeat the wrong experiment."
+       },
+       {
+        "type": "check",
+        "kind": "concept",
+        "prompt": "Your evaluation helper must serve both independent observations and chronological forecasts. Which design makes the two evaluation questions easiest to keep separate?",
+        "choices": [
+         "Shuffle by default and expose the seed for reruns.",
+         "Preserve row order and always hold out the last rows.",
+         "Offer a named split strategy and validate its requirements."
+        ],
+        "answer": 2,
+        "feedbackByChoice": [
+         "A seed can reproduce a shuffled split, but shuffling can train on observations from the forecast's future.",
+         "Holding out the last rows fits the time example, but those rows need not form a suitable holdout in every dataset.",
+         "Naming the strategy makes the evaluation choice visible, and validation can catch violations such as unsorted timestamps."
+        ],
+        "misconception": "Confusing a reproducible default with a scientifically appropriate default."
+       },
+       {
+        "type": "text",
+        "text": "For a general helper, require the caller to choose a split strategy when the library cannot infer one safely. For a forecasting helper, a chronological split can be a sensible default if the time axis is explicit and validated. If a user passes unsorted observations, an error such as “Chronological split requires increasing timestamps; row 3 precedes row 2. Sort by time or choose a different split strategy” gives them a way forward. Silently sorting can hide a data preparation problem, especially if other arrays must be reordered with the observations.\n\nWhere the library does draw at random, take a seed or a random generator explicitly instead of depending on random calls made elsewhere in the program. A **random seed** is a value used to initialize a stream of draws. If you accept a caller-owned generator, say that drawing from it advances its state. For a recorded analysis, save the split strategy and its settings along with the seed and software versions. Save the selected row identifiers when the exact membership matters. As Eisty et al. discuss, even a repeatable sequence of random draws does not guarantee identical results across platforms or parallel execution orders."
+       }
+      ]
+     },
+     {
+      "heading": "A migration that preserves the analysis",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Imagine you maintain an older centerer. Its `center(values, copy=False)` call changes `values` and returns the same array. You want new users to start with an operation that leaves their input alone. It is tempting to keep the existing call and quietly stop it from writing to the input. Consider a notebook that calls it on `[2, 4]` and ignores the return value because the next line reads `values` directly. Before your change, that line reads `[-1, 1]`. Afterward it reads `[2, 4]`. The notebook still runs, but its analysis has changed.\n\nStart by adding an explicit replacement, `center_inplace(values)`. In a release that warns about the old spelling, preserve its old behavior and point callers to the replacement. Tell them which version will remove the old spelling, and give them a migration window that follows your published policy. This is **deprecation**: a supported interface is marked for retirement before it goes away. A warning should point to the user's call site. The changelog should show both ways to migrate: use the explicit mutating operation to preserve the old behavior, or bind the returned result and update subsequent steps to use it if you intend to preserve the original input.\n\nTeach the new path with two versions of the same example. In the tutorial, show the four measurements, split them, fit the mean, and verify that 8 turns into 5. Then show how to put that same centerer inside the evaluation pipeline. A reference entry can tell readers which inputs the call accepts, what it returns, and what it changes. A tutorial does a different job: it gives readers a complete task they can run and a result they can compare with their own. Keep the old-to-new example in a migration guide so readers do not learn the retiring call by copying the first notebook they find."
+       },
+       {
+        "type": "experiment",
+        "title": "Reimann and Kniesel-Wünsche (2022) count which parts of scikit-learn appear in Kaggle programs",
+        "source": "reimann2022",
+        "question": "How much of the public interface could a smaller entry point omit while retaining the functionality used in the sampled programs?",
+        "design": "The authors counted public interface elements in scikit-learn 0.24.2. They examined 92,402 programs from Kaggle competitions and counted calls and argument values in the 41,867 programs that used scikit-learn.",
+        "result": "In that sample, 21% of public classes and 47% of public functions had no observed use. For 57% of public parameters, the authors found no use or no variation in value by their counting rule.",
+        "logic": "The counts show that the public surface was larger than the surface these programs exercised. That gives maintainers a way to nominate items for a smaller front door without removing them from the underlying library. The study did not measure whether a smaller interface helped users make fewer mistakes, and competition programs can miss rare workflows and extension code."
+       },
+       {
+        "type": "text",
+        "text": "Use those counts to decide what to investigate, not what to delete. A rarely called operation may be exactly the one an extension author needs, or may make a family of methods easier to predict. Reimann and Kniesel-Wünsche proposed a task-oriented wrapper that exposes a simpler interface while delegating work to the existing library. That approach preserves the specialist route, but now someone must keep both interfaces aligned. Before taking on that cost, see whether a focused tutorial and better errors solve the same problems. Watch whether readers finish with a valid analysis, not just a running notebook."
+       }
+      ]
+     }
+    ],
+    "models": {
+     "process": "Design an explicit interface whenever a call can change which observations inform a result, which data another step sees, or whether a run can be repeated. Start from one notebook and one repeatable evaluation for the same task. Make both use the same operations, with the notebook exposing intermediate results and the evaluation managing their order.",
+     "biases": [
+      {
+       "name": "A shared protocol assumes shared meaning",
+       "why": "Two objects can both implement `predict` without accepting the same inputs or making predictions on the same scale. Document those differences and reject unsupported combinations."
+      },
+      {
+       "name": "A default assumes a common setting",
+       "why": "Shuffling assumes the evaluation does not depend on chronology or group membership. If the library cannot infer that, ask for the strategy instead of guessing."
+      },
+      {
+       "name": "Independent outputs can cost memory",
+       "why": "On large arrays, copying can make a workflow infeasible. Provide an explicit memory-saving path with clear ownership rules instead of making mutation depend on array layout."
+      }
+     ],
+     "tools": [
+      {
+       "name": "Scanpy",
+       "how": "Its `pp`, `tl`, and `pl` namespaces organize calls by workflow stage.",
+       "breaks": "Those namespaces help readers find a call but do not by themselves describe its side effects or return value."
+      },
+      {
+       "name": "scikit-learn",
+       "how": "Its estimator verbs separate fitting from application, and pipelines let evaluation refit preprocessing within each split.",
+       "breaks": "The pipeline cannot undo preprocessing performed before its input arrives or correct a split that asks the wrong scientific question."
+      },
+      {
+       "name": "Darts",
+       "how": "Herzen et al. use a common `fit` and `predict` interface for forecasters and distinguish inputs available only in the past from inputs known into the forecast horizon.",
+       "breaks": "The argument names express availability, but the caller still has to ensure that the supplied future values were genuinely known when the forecast would have been made."
+      }
+     ],
+     "design": "If users keep passing options that have no effect together, change the configuration rather than adding another note. Reimann and Kniesel-Wünsche illustrate this with an SVC, a support vector classifier whose kernel controls how it compares inputs. A polynomial kernel uses a degree; a linear kernel does not. An interface with `Kernel.linear()` and `Kernel.poly(degree=3)` gives the degree only to the variant that consumes it. Keep a path for expert extensions. Compare the new and old interfaces on valid configurations and on conflicting ones, measuring silent misconfiguration and the time users need to recover from a mistake."
+    },
+    "ideas": [
+     {
+      "title": "Measure leakage before measuring speed",
+      "idea": "Compare a tutorial that starts with preprocessing the whole dataset against one that starts with a split and a pipeline.",
+      "test": "Assign researchers unfamiliar with your library to one tutorial. Give them an evaluation task and inspect which rows reach preprocessing during fitting. Compare leakage rates and time to the first valid result.",
+      "risk": "Participants may copy the tutorial without understanding why it works. Give them a second task with a different split strategy."
+     },
+     {
+      "title": "Find out which preview prevents a bad run",
+      "idea": "Build a preview that reports which rows a step will fit on and which input buffers it may overwrite before it runs.",
+      "test": "Compare the preview with a signature and a reference page on notebook tasks containing shared arrays or chronological holdouts. Count problems caught before execution and time spent inspecting correct calls.",
+      "risk": "A preview that guesses about user-defined steps can create false confidence. Show which effects the library cannot determine."
+     }
+    ],
+    "glossary": [
+     {
+      "term": "Centering",
+      "definition": "Subtracting a reference mean from each measurement."
+     },
+     {
+      "term": "Holdout",
+      "definition": "Observations set aside to evaluate a procedure rather than fit it."
+     },
+     {
+      "term": "Estimator",
+      "definition": "An object that learns from data through a `fit` operation."
+     },
+     {
+      "term": "Transformer",
+      "definition": "An estimator that provides `transform` to apply a transformation to inputs."
+     },
+     {
+      "term": "Pipeline",
+      "definition": "A sequence of steps managed as a unit so it can be fit and then reused on new data."
+     },
+     {
+      "term": "Data leakage",
+      "definition": "Use of information that should be unavailable during fitting or prediction, which changes the question an evaluation answers."
+     },
+     {
+      "term": "In-place mutation",
+      "definition": "A change to an existing object that can also be seen through other references to the same storage."
+     },
+     {
+      "term": "Random seed",
+      "definition": "A value used to initialize a stream of random draws."
+     },
+     {
+      "term": "Deprecation",
+      "definition": "Advance notice that a supported interface is scheduled to change or disappear, with time for callers to migrate."
+     }
+    ],
+    "sources": [
+     {
+      "id": "eisty2025",
+      "locator": "Modularity, documentation, reproducibility and changelogs",
+      "role": "resource"
+     },
+     {
+      "id": "reimann2022",
+      "locator": "Kaggle usage counts, estimator conventions and proposed wrappers",
+      "role": "frontier"
+     },
+     {
+      "id": "herzen2021",
+      "locator": "Unified forecasting verbs and covariate availability",
+      "role": "resource"
+     }
+    ],
+    "recap": [
+     "Use the same verb for the same operation, and separate learning from application so callers can see where evaluation boundaries belong.",
+     "Leave caller-owned inputs unchanged by default and make memory-saving writes explicit.",
+     "Expose the choices that define an evaluation; a seed makes a draw repeatable, not appropriate.",
+     "Treat a change in scientific behavior as a migration even when the old code still runs."
+    ],
+    "quiz": [
+     {
+      "kind": "recall",
+      "prompt": "What makes a deprecation warning useful for an analysis that still runs today?",
+      "choices": [
+       "It identifies the retiring behavior and gives a replacement and timeline.",
+       "It lists the new capabilities and links to an introductory tutorial.",
+       "It announces the new behavior after switching callers to that behavior."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "A replacement and timeline let callers preserve their intent before the old behavior disappears.",
+       "A tutorial may teach the new interface without showing which old call needs to change or when.",
+       "By then callers may already be getting different results; the warning no longer gives advance notice."
+      ],
+      "explanation": "A deprecation gives users time to migrate while the old behavior is still available."
+     },
+     {
+      "kind": "apply",
+      "prompt": "A classifier has an `epsilon` setting used only by an optional stopping rule. Users keep setting it while using a different rule. Which redesign most directly prevents that mistake?",
+      "choices": [
+       "Keep `epsilon` in the signature and document the rule that uses it.",
+       "Put `epsilon` on the configuration for the rule that uses it.",
+       "Expose `epsilon` on the fitted object so users can inspect its value."
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "That explains the dependency but still lets callers create an ineffective setting.",
+       "The setting can only be supplied through the rule that consumes it.",
+       "Inspection after fitting may reveal the setting, but it does not prevent the invalid combination."
+      ],
+      "explanation": "Place a dependent option on the configuration that gives it meaning."
+     },
+     {
+      "kind": "transfer",
+      "prompt": "A video classifier is evaluated on new cameras. Each camera contributes many similar clips. What should an evaluation helper let the caller specify?",
+      "choices": [
+       "A clip-level split stratified by the action shown in each clip.",
+       "A clip-level split balanced by the duration of each source video.",
+       "A camera-level split that keeps each camera in one partition."
+      ],
+      "answer": 2,
+      "feedbackByChoice": [
+       "Matching action frequencies does not stop the same camera from appearing in training and evaluation.",
+       "Balancing duration does not keep the model from seeing footage from evaluation cameras during training.",
+       "Leaving whole cameras out tests performance on cameras absent from training."
+      ],
+      "explanation": "The split should hold out the unit the model must generalize to, which here is the camera rather than an individual clip."
+     }
+    ],
+    "reviewItems": [
+     {
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "What different questions do a module name and a method verb answer?",
+      "answer": "The module name tells users where in the workflow to look for an operation. The verb tells them what the operation does when called, such as learning state or applying it.",
+      "explanation": "A library can group operations well and still leave their behavior unclear."
+     },
+     {
+      "kind": "apply",
+      "difficulty": 2,
+      "prompt": "A sampler accepts either a seed or an existing random generator. What difference should its documentation explain?",
+      "answer": "Explain when a seed starts a fresh stream and that using the supplied generator advances its state. Give callers enough information to predict what happens on a second call.",
+      "explanation": "An integer setting and an object carrying mutable state can have different repeat-call behavior."
+     },
+     {
+      "kind": "diagnose",
+      "difficulty": 2,
+      "prompt": "A plotting step edits axis labels on a caller-owned data object. Subsequent exports then acquire the plot's display labels. Where should the interface change?",
+      "answer": "Make the display labels local to the plot by default. If users also need to rename labels on the data object, offer that as a separate explicit operation.",
+      "explanation": "Rendering and changing metadata are different operations, even if the plotting code can perform both."
+     },
+     {
+      "kind": "critique",
+      "difficulty": 3,
+      "prompt": "A maintainer says an option can be removed because they found no calls to it in public notebooks. What would that evidence justify?",
+      "answer": "It justifies investigating whether the option can be omitted from introductory examples or a simpler entry point. It does not establish that private pipelines, extensions, or rare workflows can do without it.",
+      "explanation": "Observed use can help prioritize the interface, but the sample does not define the full set of supported users."
+     }
+    ]
+   }
+  },
+  "review": {
+   "at": "2026-12-31T12:24:20.608Z",
+   "model": "opencode/deepseek-v4.1-flash",
+   "tokens": 51547,
+   "usage": {
+    "requests": 1,
+    "in": 29310,
+    "out": 22237,
+    "usd": 0,
+    "allowance": 0.0106
+   },
+   "out": {
+    "verdict": "revise",
+    "summary": "The scientific claims, study summaries, and keyed answers are otherwise sound; the only real error is that a central technical term is used before it is explained.",
+    "comments": [
+     {
+      "where": [
+       "sections[0].blocks[2]"
+      ],
+      "comment": "Unexplained: `estimator`—and consequently `transformer`, which is defined in terms of it—is used in “the scikit-learn estimator convention” and “A transformer is an estimator” before the lesson explains that an estimator is an object with a `fit` operation; that explanation appears only after the fit/transform formula.",
+      "fix": "Move the definitions of estimator and transformer ahead of their first use, before introducing the convention and the formula."
+     }
+    ]
+   }
+  },
+  "revise": {
+   "at": "2026-12-31T12:24:33.805Z",
+   "model": "codex/gpt-6.2-sol",
+   "tokens": 7286,
+   "usage": {
+    "requests": 1,
+    "in": 6739,
+    "out": 547,
+    "usd": 0,
+    "allowance": 0
+   },
+   "out": {
+    "changes": [
+     {
+      "where": "sections[0].blocks[2]",
+      "value": "Give the two operations different names. An **estimator** is an object with a `fit` operation that learns from data and stores what it learns. A **transformer** is an estimator with a `transform` operation that applies a transformation to inputs. The scikit-learn convention gives these names to the two operations our centerer needs: learn a mean with `fit`, then subtract it with `transform`. Call the stored mean $m$ and the training measurements $x_1$ through $x_n$, where $n$ is the number of training measurements. Call a measurement to be centered $z$ and its centered value $c(z)$. The two verbs separate the calculation that estimates the reference from the calculation that uses it:\n\n$$\\operatorname{fit}:\\quad m=\\frac{x_1+\\cdots+x_n}{n},\\qquad \\operatorname{transform}:\\quad c(z)=z-m.$$\n\nFitting on 2 and 4 stores 3. Transforming 8 and 10 then returns 5 and 7. If you fit on all four measurements first, you store 6 instead. Even the training value 2 now becomes −4 instead of −1. The held-back observations changed what the model sees during training. That is **data leakage**: information reserved for evaluation influenced the fitted procedure.\n\nThe naming convention pays off when you compose steps. The centerer uses `transform` to prepare measurements, while a model that makes predictions uses `predict`. A **pipeline** fits a sequence of steps and reuses that fitted sequence on new data. Put the centerer inside a scikit-learn pipeline and pass the whole pipeline to your evaluation routine. Each split can then fit its own centerer on its training rows. Passing an already centered array to the same routine is too late if you computed the mean from all the rows. In a notebook, show the separate calls first so the reader can inspect the stored mean. In the pipeline, preserve that same distinction without asking the caller to manage it by hand.\n\nModule names answer a different question: where should I look? Scanpy groups operations under `pp` for preprocessing, `tl` for analysis tools and `pl` for plotting. This is a useful map of a workflow, but it does not tell you which calls learn state or alter their inputs. Use the namespace to help people find a step and the verb to tell them what happens when they call it."
+     }
+    ]
+   }
+  },
+  "settled": {
+   "at": "2026-12-31T12:24:35.353Z",
+   "model": "opencode/deepseek-v4.1-flash",
+   "tokens": 863,
+   "usage": {
+    "requests": 1,
+    "in": 776,
+    "out": 87,
+    "usd": 0,
+    "allowance": 0.0001
+   },
+   "out": {
+    "comments": [
+     {
+      "n": 0,
+      "settled": true,
+      "why": "Estimator and transformer are now explicitly defined before the convention and formula use them."
+     }
+    ]
+   }
+  }
+ },
+ "attempts": {
+  "sources": 1,
+  "draft": 1,
+  "review": 1,
+  "revise": 1,
+  "settled": 1
+ },
+ "status": "published",
+ "usage": {
+  "requests": 8,
+  "in": 78575,
+  "out": 28704,
+  "usd": 0,
+  "allowance": 0.013
+ },
+ "problems": [],
+ "published": "2026-12-31"
+}

@@ -1,0 +1,519 @@
+{
+ "id": "ml-103",
+ "spec": "931280274f5e",
+ "stages": {
+  "sources": {
+   "at": "2026-12-31T12:14:09.350Z",
+   "model": "opencode/glm-5.3-flash",
+   "tokens": null,
+   "usage": {
+    "requests": 4,
+    "in": 9729,
+    "out": 549,
+    "usd": 0,
+    "allowance": 0.0017
+   },
+   "out": {
+    "ids": [
+     "wolf2018",
+     "deconinck2026",
+     "lun2018"
+    ],
+    "gaps": "No work directly covers MuData multimodal representation, backed/lazy out-of-core AnnData modes, or the squidpy/scvi-tools ecosystem fit as design lessons"
+   }
+  },
+  "draft": {
+   "at": "2026-12-31T12:16:42.687Z",
+   "model": "codex/gpt-6.2-sol",
+   "tokens": 27211,
+   "usage": {
+    "requests": 1,
+    "in": 20643,
+    "out": 6568,
+    "usd": 0,
+    "allowance": 0
+   },
+   "out": {
+    "question": "How do you build a single-cell tool that keeps measurements attached to the right cells, reads them efficiently, and hands its results to the next tool without changing their meaning?",
+    "hook": "Suppose a colleague sends you a table of measurements for three cells, along with a table that says which sample each cell came from. You sort the measurements by the amount of RNA detected. The two tables still have three rows, and every value still looks plausible. But unless you sort the sample labels in the same way, your model will train on the wrong labels without raising an error. Now add a map of which cells are neighbors. Sorting that map means moving its rows and its columns together. AnnData was designed to make these moves one operation. Once you understand what it keeps aligned, you can decide what to store together, what to read from disk, and what another tool needs to know to use the result.",
+    "sections": [
+     {
+      "heading": "A slice moves everything attached to a cell",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Suppose cells `a`, `b`, and `c` have RNA counts for three features, `g1`, `g2`, and `g3`. In that feature order, their rows are `[0, 4, 0]`, `[2, 0, 0]`, and `[0, 5, 3]`. Give the cells sample labels `S1`, `S1`, and `S2`. Now ask for cells `c`, `a`, in that order, and features `g2`, `g1`. The new rows should be `[5, 0]` and `[4, 0]`. The sample labels should be `S2`, `S1`. Keeping the original labels in their original order would be a bug even if the output had the expected shape.\n\nAnnData stores the measurement matrix in `X`, with observations such as cells in rows and variables such as measured features in columns. The `obs` table holds one row of annotations per cell, including its identifier and sample label. The `var` table holds one row per feature. If `X` holds transformed expression, `layers['counts']` can hold the original counts. Every layer uses exactly the same cells and features in the same order, so the count layer follows both parts of the slice.\n\nSome annotations follow only one axis. `obsm` holds arrays such as a two-coordinate map, with one row per cell. `varm` holds arrays with one row per feature. If you use principal component analysis (PCA), which finds directions of high variance, the cell scores can go in `obsm` and the feature loadings in `varm`. A slice selects the corresponding scores and loadings; it does not refit PCA on the smaller dataset.\n\nA neighbor graph records which cell pairs are linked and can give each link a weight. Its matrix belongs in `obsp` because both axes index cells. Suppose the links `a`–`b`, `a`–`c`, and `b`–`c` have weights 0.8, 0.2, and 0.6."
+       },
+       {
+        "type": "check",
+        "kind": "predict",
+        "prompt": "After selecting cells `c`, `a` and features `g2`, `g1`, what should happen to the neighbor graph?",
+        "choices": [
+         "Keep the original graph and use only its first two rows to describe the selected cells.",
+         "Select `c`, `a` on both graph axes and retain the original link weight of 0.2.",
+         "Rebuild the graph from the two selected features and assign the resulting link weight."
+        ],
+        "answer": 1,
+        "feedbackByChoice": [
+         "The first two rows refer to `a` and `b`, and leaving all columns would still include the removed cell.",
+         "Both graph axes follow cell identity, so the surviving link connects `c` to `a` with its original weight.",
+         "Rebuilding might be useful for a later analysis, but a slice does not rerun the graph algorithm."
+        ],
+        "misconception": "A graph follows only one axis, or slicing recomputes results rather than selecting them."
+       },
+       {
+        "type": "text",
+        "text": "The graph and the count matrix follow the same rule: apply the selection wherever that axis appears. Write $X$ for the original measurement matrix and $X'$ for the sliced one. Let $i$ and $j$ be row and column positions in the result. Let $r_i$ be the original row at new position $i$, and $s_j$ the original column at new position $j$. To fill a new entry, look up both original positions:\n\n$$X'_{ij}=X_{r_i,s_j}$$\n\nAt the first output position, the selected row is `c` and the selected column is `g2`, so the value is 5. For the graph, use the cell selection on both sides instead. The first row and second column then refer to the link from `c` to `a`, which weighs 0.2. This is the alignment invariant: wherever an axis appears, a given position refers to the same entity. Shapes alone cannot tell you whether that invariant held when an external array was attached.\n\n`uns` holds information with no declared axis, such as the settings used to build the graph. AnnData cannot infer that a list of three numbers in `uns` is ordered by cell. Put cell-aligned data in a slot that follows cells. Keep settings in `uns`, and distinguish a graph built on the original cells from one fitted again after filtering. The inherited graph loses edges to removed cells and may answer a different question from a freshly fitted graph.\n\nIn ordinary in-memory AnnData use, a slice initially returns a *view*, which refers back to the parent and can defer copying the selected data. Assigning an annotation to a view can materialize a separate object. Do not use that behavior as a general rule for how every mutation will behave. If a function promises to change only its subset, make an explicit copy before editing. If it promises to update the original, write to the original deliberately. Copying buys predictable ownership at the cost of memory."
+       }
+      ]
+     },
+     {
+      "heading": "The same counts favor different ways of reading",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Return to the three count rows. There are four nonzero entries. A sparse matrix can leave the other five entries unstored and treat them as zeros. The order of the stored entries determines which requests are cheap.\n\nCompressed sparse row, or CSR, packs entries from the same row together. For our matrix, the stored values are `[4, 2, 5, 3]`. Their zero-based column positions are `[1, 0, 1, 2]`, and the row boundaries are `[0, 1, 2, 4]`. Cell `c` is the third row, so its entries start at offset 2 and stop before offset 4. That single span gives counts 5 and 3 for `g2` and `g3`. Compressed sparse column, or CSC, groups entries by feature instead. Its column boundaries are `[0, 1, 3, 4]`. For `g2`, offsets 1 through 2 hold counts 4 and 5, with row positions 0 and 2 identifying `a` and `c`.\n\nIf a model repeatedly reads batches of cells, start by testing CSR. If a routine repeatedly fetches individual genes across all cells, test CSC. A single pass that accumulates statistics for every gene can still work well with CSR: each stored entry already carries its feature index. Measure the whole operation before paying to convert or store a second layout. Also ask whether the operation preserves zeros. The mean of `g1` is two-thirds, so subtracting that mean turns both zeros in its column into negative values. A sparse input does not make an explicitly centered output sparse."
+       },
+       {
+        "type": "experiment",
+        "title": "Lun et al. (2018): the cost of reading the same count matrix in three forms",
+        "source": "lun2018",
+        "question": "What does a tool gain and give up when it reads counts from a sparse or disk-backed matrix instead of a dense matrix in memory?",
+        "design": "The authors used the same mouse brain dataset in three representations: an ordinary dense matrix, a sparse matrix, and a disk-backed matrix stored in HDF5, a format for storing arrays in files. They timed row and column access through their R matrix interface, beachmat. The dataset contained 3,005 cells and 19,972 genes, with 18% of entries nonzero.",
+        "result": "Dense access was fastest, sparse access came next, and disk-backed access was slowest in this comparison. The paper reported about 480 MB for the dense matrix and 130 MB for the sparse matrix. The disk-backed object had the smallest memory footprint; its file occupied 16–20 MB.",
+        "logic": "Holding the counts fixed separates the cost of representation from the data being analyzed. The comparison shows why low memory use does not imply fast access. It does not establish the same speed ranking for a different operation, file layout, or Python implementation."
+       },
+       {
+        "type": "text",
+        "text": "AnnData's H5AD format stores an annotated dataset in an HDF5 file. Open an H5AD in backed mode when you want to read sections of `X` without loading the whole matrix. Backing does not make every slot disk-resident, and common backed H5AD workflows do not automatically persist edits to annotations. Write a new file explicitly when you need those changes saved.\n\nLazy evaluation answers a different question: *when does work happen?* A lazy array can record a slice or a supported transformation and carry it out only when a result is requested. Backing says where the input lives; laziness says when the read or computation happens. Either can help with large inputs, but neither prevents a downstream routine from requesting the full dense matrix. On disk, reading consecutive batches can also reuse blocks the file has already fetched, whereas scattered requests may fetch many blocks for few useful values. Test the access pattern your users will actually run."
+       }
+      ]
+     },
+     {
+      "heading": "A missing assay needs its own representation",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Suppose you measure one protein in the same dataset, but only for `b` and `c`. The protein table arrives in the order `c`, `b`, with measurements 0 and 5. It cannot go in a layer: a layer must share both the RNA cell axis and the RNA feature axis. You could build a larger matrix and fill the holes with zeros, but then `a`, whose protein was never measured, would look like `c`, whose measured value is zero.\n\nMuData holds separate AnnData objects for different measurement types, or modalities. The RNA object keeps its three cells and three features. The protein object keeps its two cells and one feature. MuData relates the local observation axes to a shared axis by cell identity. In shared order `a`, `b`, `c`, the corresponding protein positions are absent, second, and first. This mapping assumes the identifiers really name the same cells across assays. Match on stable identifiers that include the sample when a barcode can recur, and verify the mapping after changing membership in a modality."
+       },
+       {
+        "type": "check",
+        "kind": "concept",
+        "prompt": "A protein routine returns scores 7 and 9 in its local cell order `c`, `b`. What belongs on the shared axis `a`, `b`, `c`?",
+        "choices": [
+         "Store 7 and 9 for `a` and `b`, and mark `c` as missing.",
+         "Store 0 for `a`, 9 for `b`, and 7 for `c`.",
+         "Mark `a` as missing, store 9 for `b`, and store 7 for `c`."
+        ],
+        "answer": 2,
+        "feedbackByChoice": [
+         "A local row position does not identify the same cell on the shared axis.",
+         "The scores are matched correctly, but zero invents a score for an unmeasured cell.",
+         "The scores follow cell identifiers, and the cell outside the protein assay stays missing."
+        ],
+        "misconception": "A modality can be joined by row number or completed with an ordinary zero."
+       },
+       {
+        "type": "text",
+        "text": "The distinction changes the training objective. Suppose a model predicts protein values 1, 4, and 3 for `a`, `b`, and `c`. A squared-error objective on measured cells assigns an error of 1 to `b` because the prediction is 4 and the target is 5. It assigns an error of 9 to `c` because the prediction is 3 and the target is 0. The sum is 10. If you fill `a` with zero and train on it as well, the sum becomes 11. The extra term pushes the model to predict less protein for `a`, although there was no measurement to support that update.\n\nTo adapt a model that expects complete data, use modality membership to include a cell in the protein loss only when it has a protein target. Keep the measured zero for `c`. If you average the loss, divide by the number of measured targets, which is two here. This change removes fabricated targets; it does not correct for who was measured. If the protein assay covered only one sample, performance on its measured cells would not establish performance on the others."
+       }
+      ]
+     },
+     {
+      "heading": "A file transfers values; a convention transfers meaning",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "The shared scverse container lets tools hand off results slot by slot. Scanpy provides preprocessing and graph-based analysis. A count model in scvi-tools, such as SCVI, can use a declared count layer and a batch column from `obs`. Its learned cell coordinates can go in `obsm` for downstream analysis. Squidpy analyzes spatial relationships and can use cell coordinates from `obsm` to build a spatial neighbor graph in `obsp`. The expression graph and the spatial graph may have identical shapes. Store them under distinct keys because they answer different questions.\n\nAnnData can check a layer's dimensions, but it cannot tell whether that layer contains raw counts. If you pass log-transformed expression to a model whose observation distribution describes counts, the arrays may still fit while the statistical interpretation fails. Declare the input slot, units or transformation, and required metadata in the tool's interface. Write results under documented keys and record which inputs and settings produced them.\n\nCrossing into Seurat, an R toolkit, adds a structural translation. Seurat puts features in rows and cells in columns, opposite to AnnData. In the count example, an exported entry of 5 should still resolve to feature `g2` and cell `c`, even though those identifiers now live on opposite axes. Feature loadings also move: AnnData's `varm` is separate, while Seurat can store loadings with a dimensionality reduction. Some structures, such as AnnData's feature-by-feature graphs, have no direct Seurat slot. A successful file read cannot tell you whether those structures survived.\n\nDeconinck et al. (2026) built anndataR to read and write H5AD directly in R and map slots to and from Seurat. Their tests check slots individually across languages. Follow that lead with an intentionally small test file: use distinct values, permute identifiers, and specify which slots must survive. Compare values by identifier after the round trip, and report any fields you could not map. The same tests can exercise larger or disk-backed workflows later without making correctness depend on a large benchmark."
+       }
+      ]
+     }
+    ],
+    "models": {
+     "process": "Use AnnData when your measurements share a cell axis and a feature axis. Use a layer for a second representation of those same measurements, such as counts alongside transformed expression. Move to MuData when assays need different feature axes or cover different cells. Choose the matrix layout after identifying the reads that dominate your workload.",
+     "biases": [
+      {
+       "name": "Stable identity",
+       "why": "Aligned slots assume that each position refers to the intended cell or feature. A shuffled external array can have the correct shape and still attach every result to the wrong entity."
+      },
+      {
+       "name": "Meaningful zeros",
+       "why": "Sparse storage interprets unstored entries as zeros. Use assay membership or an explicit missingness indicator when an entry was not measured."
+      },
+      {
+       "name": "Explicit ownership",
+       "why": "A view lets you defer copying, but mutation and materialization can defeat the expected memory savings. Make the choice to mutate or copy part of the public interface."
+      },
+      {
+       "name": "Declared semantics",
+       "why": "Containers preserve alignment, not the meaning of values or graph edges. A valid key and shape do not establish that the payload satisfies a method's assumptions."
+      }
+     ],
+     "tools": [
+      {
+       "name": "Scanpy",
+       "how": "It uses AnnData to carry preprocessing results, cell coordinates, and neighbor graphs between analysis steps.",
+       "breaks": "A graph inherited after slicing is a graph restricted to retained cells. Rebuild it if the method requires nearest neighbors within the new subset."
+      },
+      {
+       "name": "scvi-tools",
+       "how": "For SCVI, setup declares the count matrix or layer and can register an `obs` column as batch metadata.",
+       "breaks": "Passing a transformed matrix where the model expects counts breaks the interpretation of its observation distribution."
+      },
+      {
+       "name": "Squidpy",
+       "how": "It uses spatial coordinates stored per observation to construct and analyze spatial neighbor graphs.",
+       "breaks": "Coordinates from separate samples may use the same local origin. A graph that ignores sample boundaries can introduce links between physically unrelated cells."
+      },
+      {
+       "name": "Seurat via anndataR",
+       "how": "anndataR reads H5AD in R and provides configurable mappings between AnnData and Seurat.",
+       "breaks": "A slot without an equivalent destination needs an explicit alternate representation or a reported omission."
+      }
+     ],
+     "design": "Keep AnnData or MuData at your public boundary and give the numerical routine only the matrix blocks and metadata it needs. State whether the tool mutates the input, which layouts it supports, and when it copies or densifies data. Test a reordered subset, a missing modality, and a conversion round trip with distinct sentinel values. When changing layout or batch order, compare outputs by identifier and measure peak memory and elapsed time, including conversion and file reads."
+    },
+    "ideas": [
+     {
+      "title": "Choose a layout from actual reads",
+      "idea": "Build a small planner that chooses between keeping the existing layout, converting CSR to CSC or vice versa, and grouping disk reads.",
+      "test": "Replay cell-batch and gene-query traces on the same count matrices. Compare with fixed CSR and fixed CSC, including the cost of conversion. Check equality of results and compare elapsed time and peak memory.",
+      "risk": "The initial requests may be unrepresentative, so the planner can pay for a conversion that subsequent reads never repay."
+     },
+     {
+      "title": "Audit meaning across a round trip",
+      "idea": "Build an H5AD-to-Seurat checker that distinguishes identity or value corruption from a deliberately unmapped slot.",
+      "test": "Use small fixtures with shuffled identifiers, count layers, spatial coordinates, and distinct graphs. Inject one transposition, key swap, or omission at a time. Compare detections and false alarms against a checker that verifies only shapes and slot names.",
+      "risk": "Some legitimate conversions change storage types or names, so exact object equality can flag changes that preserve scientific meaning."
+     }
+    ],
+    "glossary": [
+     {
+      "term": "AnnData slots",
+      "definition": "`X` holds the cell-by-feature matrix, `layers` holds alternatives on both axes, and `obs` and `var` hold tables for the individual axes. `obsm` and `varm` hold arrays aligned to one axis, `obsp` holds cell-pair arrays, and `uns` holds information with no declared axis."
+     },
+     {
+      "term": "Alignment invariant",
+      "definition": "At any position on a declared axis, all aligned data refer to the same entity. Selecting or reordering that axis moves every attached value accordingly."
+     },
+     {
+      "term": "View and copy",
+      "definition": "A view refers back to an existing object and can defer making independent data. A copy creates a separate object for later edits."
+     },
+     {
+      "term": "Neighbor graph",
+      "definition": "A representation of links between observations, optionally with a numerical weight for each link."
+     },
+     {
+      "term": "PCA scores and loadings",
+      "definition": "Principal component analysis finds directions of high variance. Scores are observation coordinates along those directions, and loadings describe the directions in feature coordinates."
+     },
+     {
+      "term": "Sparse matrix, CSR, and CSC",
+      "definition": "A sparse matrix can omit zeros from storage. CSR groups stored values by row, and CSC groups them by column."
+     },
+     {
+      "term": "H5AD and HDF5",
+      "definition": "HDF5 is a format for storing arrays and related data in files. H5AD uses it to store an AnnData object and its annotations."
+     },
+     {
+      "term": "Backed mode and lazy evaluation",
+      "definition": "Backed mode keeps matrix data on disk and fetches requested parts. Lazy evaluation defers a supported read or computation until its result is requested."
+     },
+     {
+      "term": "Modality and MuData",
+      "definition": "A modality is a type of measurement, such as RNA or protein abundance. MuData holds separate AnnData objects for those modalities and maps their local axes to shared axes."
+     }
+    ],
+    "sources": [
+     {
+      "id": "wolf2018",
+      "locator": "AnnData design, backing, and shared graph workflows",
+      "role": "landmark"
+     },
+     {
+      "id": "lun2018",
+      "locator": "Sparse layout and mouse brain matrix access benchmark",
+      "role": "landmark"
+     },
+     {
+      "id": "deconinck2026",
+      "locator": "MuData context, Seurat mappings, and cross-language tests",
+      "role": "frontier"
+     }
+    ],
+    "recap": [
+     "Place each result in the slot that declares which axes it follows.",
+     "Choose sparse layout for the dominant reads and check whether downstream operations preserve sparsity.",
+     "Backing controls where data live, while lazy evaluation controls when supported work runs.",
+     "Keep missing assays distinct from measured zeros in both the container and the training objective.",
+     "Verify interoperability by comparing values and meanings by identifier, not by checking only that the destination opens."
+    ],
+    "quiz": [
+     {
+      "kind": "recall",
+      "prompt": "Why can CSR retrieve the stored entries of one row without searching every feature?",
+      "choices": [
+       "It stores each row's column indices in a shared feature lookup table.",
+       "It stores adjacent offsets that bound the row's contiguous segment of entries.",
+       "It stores one row total that lets it infer the positions of omitted zeros."
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "Column indices identify features within a row; they do not locate that row's segment.",
+       "The row's start and stop offsets locate its entries directly in the stored arrays.",
+       "Many different rows share the same total, so a total cannot recover entry positions."
+      ],
+      "explanation": "CSR groups the stored values by row, and the offset array identifies where each group starts and ends."
+     },
+     {
+      "kind": "apply",
+      "prompt": "A collaborator gives you a second RNA count matrix for the same cells and genes, but its feature columns are reversed. What should you do before adding it as a layer?",
+      "choices": [
+       "Replace the parent feature identifiers with those from the new matrix.",
+       "Attach the matrix directly and keep its column order in `uns`.",
+       "Match feature identifiers and reorder the matrix to the parent axis."
+      ],
+      "answer": 2,
+      "feedbackByChoice": [
+       "Changing the parent identifiers would mislabel the original matrix and other aligned slots.",
+       "Slicing does not consult an order recorded in `uns`; it assumes layers share the parent order.",
+       "Reordering by identity makes a layer column refer to the same feature as its parent column."
+      ],
+      "explanation": "A layer has no independent feature order, even if the incoming matrix already has the expected shape."
+     },
+     {
+      "kind": "transfer",
+      "prompt": "A new count model learns a vector per feature and reports calibration curves for the whole fit. Which storage choice lets the vectors follow feature filters without implying that the curves were refitted?",
+      "choices": [
+       "Put the feature vectors in `varm` and keep the original fit's calibration curves in `uns`.",
+       "Put the feature vectors in `obsm` and keep the original fit's calibration curves in `uns`.",
+       "Put the feature vectors in `uns` and keep the original fit's calibration curves in `varm`."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "`varm` follows feature selection, while `uns` can record a whole-fit result with its provenance.",
+       "`obsm` follows cells, so the vectors would be aligned to the wrong axis.",
+       "`uns` would not follow features, and `varm` would wrongly imply that each curve row belongs to a feature."
+      ],
+      "explanation": "Store by the axis an output actually describes, and record the scope of outputs that describe the original fit."
+     }
+    ],
+    "reviewItems": [
+     {
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "Why can counts and log-transformed expression share one AnnData object as separate matrices?",
+      "answer": "They describe the same cells and features in the same order, so one can live in `X` and the other in a layer.",
+      "explanation": "The transformation changes the values but does not change the identity of either axis."
+     },
+     {
+      "kind": "apply",
+      "difficulty": 2,
+      "prompt": "A routine streams all the rows of a CSR matrix once and needs every gene's total count. How can it compute those totals without converting the matrix to CSC?",
+      "answer": "Keep one running total per gene and add each stored value to the total selected by its column index. Implicit zeros contribute nothing.",
+      "explanation": "Repeatedly retrieving individual columns and accumulating column statistics in one row scan have different access costs."
+     },
+     {
+      "kind": "diagnose",
+      "difficulty": 2,
+      "prompt": "You update sample labels on a backed object and see the new labels in the session. Reopening the original file shows the old labels. What likely happened?",
+      "answer": "The annotation edit changed the in-session object without persisting the annotation to the H5AD. Write the updated dataset explicitly and verify the reopened output.",
+      "explanation": "Disk-backed access to a matrix does not promise automatic persistence for changes in other slots."
+     },
+     {
+      "kind": "critique",
+      "difficulty": 3,
+      "prompt": "A benchmark starts timing after converting a large CSR matrix to CSC, then concludes CSC is cheaper for a single gene-query job. What evidence is missing?",
+      "answer": "Measure the job end to end from the layout users start with, including conversion time and peak memory. The faster query may not repay the one-time conversion cost.",
+      "explanation": "A layout's cost depends on how often the workflow can reuse it."
+     },
+     {
+      "kind": "transfer",
+      "difficulty": 3,
+      "prompt": "Two samples reuse the same cell barcodes. Their RNA and protein files contain different numbers of cells. What identity test should pass before you train a paired model?",
+      "answer": "Match assays on a verified sample-and-barcode identifier, and check that each paired record refers to the same cell. Keep cells without a verified match unpaired.",
+      "explanation": "A name match on a reused barcode can create a false pair even when each assay is internally aligned."
+     }
+    ]
+   }
+  },
+  "review": {
+   "at": "2026-12-31T12:18:55.795Z",
+   "model": "opencode/deepseek-v4.1-flash",
+   "tokens": 43664,
+   "usage": {
+    "requests": 1,
+    "in": 21941,
+    "out": 21723,
+    "usd": 0,
+    "allowance": 0.0098
+   },
+   "out": {
+    "verdict": "revise",
+    "summary": "No substantive false statement or wrong keyed answer was found, but several technical terms are used without prior explanation.",
+    "comments": [
+     {
+      "where": [
+       "sections[0].blocks[0]",
+       "sections[3].blocks[0]"
+      ],
+      "comment": "Unexplained: PCA scores and feature loadings are named before the lesson states what either represents; their definition appears only later in the glossary, which is too late.",
+      "fix": "Before first using the terms, say that scores give each cell's coordinates along the principal directions and loadings give each feature's contribution to those directions."
+     },
+     {
+      "where": [
+       "quiz[2]"
+      ],
+      "comment": "Unexplained: \"calibration curves\" is a statistical diagnostic term used in the scenario without saying what those curves are or why they describe the whole fit rather than individual features.",
+      "fix": "Call them whole-fit diagnostic curves and briefly indicate that they are reported for the fit as a whole."
+     },
+     {
+      "where": [
+       "models.design"
+      ],
+      "comment": "Unexplained: \"sentinel values\" is software-testing jargon used without explanation.",
+      "fix": "Say \"distinctive marker values\" or briefly define a sentinel value as an intentionally unique value used to detect corruption or misplacement."
+     },
+     {
+      "where": [
+       "ideas[1]"
+      ],
+      "comment": "Unexplained: \"fixtures\" is testing jargon not introduced in the lesson.",
+      "fix": "Say \"small reproducible test datasets\" instead."
+     },
+     {
+      "where": [
+       "ideas[0]"
+      ],
+      "comment": "Unexplained: \"traces\" in the context of replaying cell-batch and gene-query access is performance-engineering jargon.",
+      "fix": "Say \"recorded request sequences\" or \"access patterns\"."
+     }
+    ]
+   }
+  },
+  "revise": {
+   "at": "2026-12-31T12:19:30.985Z",
+   "model": "codex/gpt-6.2-sol",
+   "tokens": 9735,
+   "usage": {
+    "requests": 1,
+    "in": 8102,
+    "out": 1633,
+    "usd": 0,
+    "allowance": 0
+   },
+   "out": {
+    "changes": [
+     {
+      "where": "sections[0].blocks[0]",
+      "value": "Suppose cells `a`, `b`, and `c` have RNA counts for three features, `g1`, `g2`, and `g3`. In that feature order, their rows are `[0, 4, 0]`, `[2, 0, 0]`, and `[0, 5, 3]`. Give the cells sample labels `S1`, `S1`, and `S2`. Now ask for cells `c`, `a`, in that order, and features `g2`, `g1`. The new rows should be `[5, 0]` and `[4, 0]`. The sample labels should be `S2`, `S1`. Keeping the original labels in their original order would be a bug even if the output had the expected shape.\n\nAnnData stores the measurement matrix in `X`, with observations such as cells in rows and variables such as measured features in columns. The `obs` table holds one row of annotations per cell, including its identifier and sample label. The `var` table holds one row per feature. If `X` holds transformed expression, `layers['counts']` can hold the original counts. Every layer uses exactly the same cells and features in the same order, so the count layer follows both parts of the slice.\n\nSome annotations follow only one axis. `obsm` holds arrays with one row per cell, and `varm` holds arrays with one row per feature. Principal component analysis (PCA) finds directions of high variance. It gives each cell coordinates along those directions and describes how each feature contributes to them. The cell coordinates, called scores, can go in `obsm`, and the feature contributions, called loadings, can go in `varm`. A slice selects the corresponding rows without refitting PCA.\n\nA neighbor graph records which cell pairs are linked and can give each link a weight. Its matrix belongs in `obsp` because both axes index cells. Suppose the links `a`–`b`, `a`–`c`, and `b`–`c` have weights 0.8, 0.2, and 0.6."
+     },
+     {
+      "where": "sections[3].blocks[0]",
+      "value": "The shared scverse container lets tools hand off results slot by slot. Scanpy provides preprocessing and graph-based analysis. A count model in scvi-tools, such as SCVI, can use a declared count layer and a batch column from `obs`. Its learned cell coordinates can go in `obsm` for downstream analysis. Squidpy analyzes spatial relationships and can use cell coordinates from `obsm` to build a spatial neighbor graph in `obsp`. The expression graph and the spatial graph may have identical shapes. Store them under distinct keys because they answer different questions.\n\nAnnData can check a layer's dimensions, but it cannot tell whether that layer contains raw counts. If you pass log-transformed expression to a model whose observation distribution describes counts, the arrays may still fit while the statistical interpretation fails. Declare the input slot, units or transformation, and required metadata in the tool's interface. Write results under documented keys and record which inputs and settings produced them.\n\nCrossing into Seurat, an R toolkit, adds a structural translation. Seurat puts features in rows and cells in columns, opposite to AnnData. An exported count of 5 should still resolve to feature `g2` and cell `c`. The contributions of each feature to the PCA directions are its loadings. AnnData stores them in `varm`, while Seurat can store them with the PCA result. Some structures, such as AnnData's feature-by-feature graphs, have no direct Seurat slot. A successful file read cannot tell you whether those structures survived.\n\nDeconinck et al. (2026) built anndataR to read and write H5AD directly in R and map slots to and from Seurat. Their tests check slots individually across languages. Follow that lead with an intentionally small test file: use distinct values, permute identifiers, and specify which slots must survive. Compare values by identifier after the round trip, and report any fields you could not map. The same tests can exercise larger or disk-backed workflows later without making correctness depend on a large benchmark."
+     },
+     {
+      "where": "models.design",
+      "value": "Keep AnnData or MuData at your public boundary and give the numerical routine only the matrix blocks and metadata it needs. State whether the tool mutates the input, which layouts it supports, and when it copies or densifies data. Test a reordered subset, a missing modality, and a conversion round trip with distinctive marker values that make misplaced entries easy to spot. When changing layout or batch order, compare outputs by identifier and measure peak memory and elapsed time, including conversion and file reads."
+     },
+     {
+      "where": "ideas[0]",
+      "value": {
+       "title": "Choose a layout from actual reads",
+       "idea": "Build a small planner that chooses between keeping the existing layout, converting CSR to CSC or vice versa, and grouping disk reads.",
+       "test": "Replay recorded sequences of cell-batch and gene requests on the same count matrices. Compare with fixed CSR and fixed CSC, including the cost of conversion. Check equality of results and compare elapsed time and peak memory.",
+       "risk": "The initial requests may be unrepresentative, so the planner can pay for a conversion that subsequent reads never repay."
+      }
+     },
+     {
+      "where": "ideas[1]",
+      "value": {
+       "title": "Audit meaning across a round trip",
+       "idea": "Build an H5AD-to-Seurat checker that distinguishes identity or value corruption from a deliberately unmapped slot.",
+       "test": "Use small reproducible test datasets with shuffled identifiers, count layers, spatial coordinates, and distinct graphs. Inject one transposition, key swap, or omission at a time. Compare detections and false alarms against a checker that verifies only shapes and slot names.",
+       "risk": "Some legitimate conversions change storage types or names, so exact object equality can flag changes that preserve scientific meaning."
+      }
+     },
+     {
+      "where": "quiz[2]",
+      "value": {
+       "kind": "transfer",
+       "prompt": "A new count model learns a vector per feature and reports whole-fit diagnostic curves. The curves summarize the fit as a whole, not individual features. Which storage choice lets the vectors follow feature filters without implying that the curves were refitted?",
+       "choices": [
+        "Put the feature vectors in `varm` and the original fit's diagnostic curves in `uns`.",
+        "Put the feature vectors in `obsm` and the original fit's diagnostic curves in `uns`.",
+        "Put the feature vectors in `uns` and the original fit's diagnostic curves in `varm`."
+       ],
+       "answer": 0,
+       "feedbackByChoice": [
+        "`varm` follows feature selection, while `uns` can record curves for the original fit along with how they were produced.",
+        "`uns` is appropriate for the curves, but `obsm` follows cells rather than features.",
+        "`uns` would not follow features, and `varm` would wrongly treat each row of the diagnostic output as belonging to a feature."
+       ],
+       "explanation": "Store by the axis an output actually describes, and record the scope of outputs that describe the original fit."
+      }
+     }
+    ]
+   }
+  },
+  "settled": {
+   "at": "2026-12-31T12:19:34.422Z",
+   "model": "opencode/deepseek-v4.1-flash",
+   "tokens": 2344,
+   "usage": {
+    "requests": 1,
+    "in": 1951,
+    "out": 393,
+    "usd": 0,
+    "allowance": 0.0003
+   },
+   "out": {
+    "comments": [
+     {
+      "n": 0,
+      "settled": true,
+      "why": "PCA scores and loadings are defined where first introduced, before later glossary."
+     },
+     {
+      "n": 1,
+      "settled": true,
+      "why": "Now calls them whole-fit diagnostic curves and states they summarize the fit as a whole."
+     },
+     {
+      "n": 2,
+      "settled": true,
+      "why": "Replaced jargon with distinctive marker values that make misplaced entries easy to spot."
+     },
+     {
+      "n": 3,
+      "settled": true,
+      "why": "Replaced fixtures with small reproducible test datasets."
+     },
+     {
+      "n": 4,
+      "settled": true,
+      "why": "Replaced traces with recorded sequences of cell-batch and gene requests."
+     }
+    ]
+   }
+  }
+ },
+ "attempts": {
+  "sources": 1,
+  "draft": 1,
+  "review": 1,
+  "revise": 1,
+  "settled": 1
+ },
+ "status": "published",
+ "usage": {
+  "requests": 8,
+  "in": 62366,
+  "out": 30866,
+  "usd": 0,
+  "allowance": 0.0118
+ },
+ "problems": [],
+ "published": "2026-12-31"
+}

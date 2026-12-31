@@ -1,0 +1,401 @@
+{
+ "schema": 2,
+ "kind": "chapter",
+ "id": "ml-085",
+ "version": 1,
+ "track": "ml",
+ "unit": "ml-u18",
+ "title": "Sequence-to-Function Models",
+ "minutes": 14,
+ "question": "How do supervised models turn DNA into tracks of molecular activity, and what can those tracks tell us about a variant or a cell type the model has never seen?",
+ "hook": "Take a stretch of DNA around the start of a human gene. In one cell type, an experiment finds that the gene is actively transcribed. In another, the same stretch of DNA sits next to a nearly silent gene. A model can take that one sequence and predict both measurements. It can even estimate how a naturally occurring change in one DNA letter would affect each prediction. But give it the same sequence and ask about a third cell type, one absent from training, and the original model has no output for it. The puzzle is what the model learned from DNA and what it learned from knowing which experiment it was trained to predict.",
+ "sections": [
+  {
+   "heading": "One DNA window, many measured tracks",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Suppose two labs measure where a gene starts being transcribed in two cell types. They use CAGE, an assay that counts the capped starts of RNA molecules. Both labs place their reads on the same reference genome and sum the signal in successive intervals, or *bins*. The result for each lab is a *track*: a row of measured values laid out along the genome. A chromatin accessibility track uses the same layout, but its values report how exposed the DNA is to the assay rather than where transcription starts.\n\nSuppose, for example, that three consecutive bins have CAGE signals of 2, 10, and 2 in cell type A, and 2, 2, and 2 in cell type B. The middle bin contains the gene's transcription start site, the position where the RNA begins. The model sees one DNA window and predicts six values. The two measurements of the middle bin are different labels for the same sequence. They do not conflict because the output for A is distinct from the output for B.\n\nKelley et al. (2018) trained Basenji this way on 4,229 tracks. Its shared network turned a roughly 131 kb DNA window into a row of feature vectors, one per 128 bp bin. An output *head* mapped those features to the values for the measured tracks. Sharing features lets an abundant assay help the model recognize sequence patterns that are also useful in a sparser assay. Track-specific weights let those patterns matter differently across assays and cell types.\n\nBasenji used a Poisson loss on normalized read coverage. Maximum likelihood fits a model by assigning high likelihood to the observations. Here the useful part of the Poisson objective is what it asks the positive prediction to represent. For a fixed sequence and output bin, let $Y$ be the measured signal on a fixed track and let $\\mu$ be the predicted mean. Write $\\mathbb{E}$ for an average over measurements under those fixed conditions and $\\log$ for the natural logarithm. Ignoring terms that do not depend on the prediction, the expected loss is:\n\n$$\\mathbb{E}[\\mu-Y\\log\\mu]=\\mu-\\mathbb{E}[Y]\\log\\mu.$$\n\nThe first term penalizes a large prediction; the second rewards it when the expected signal is large. The slope with respect to $\\mu$ is $1-\\mathbb{E}[Y]/\\mu$, so for a positive expected signal the loss is minimized at that mean. If the middle bin in A gives 8 and 12 in two equally likely repeats, the best single prediction under that toy distribution is 10. The loss still targets the mean when normalized coverage is not literally Poisson. It does not make Poisson error bars valid. If you need uncertainty across donors, you need a model and data that account for donor variation."
+    }
+   ]
+  },
+  {
+   "heading": "What the transcription start site can see",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Now suppose the middle bin's signal of 10 depends on an *enhancer*, a stretch of DNA that helps increase transcription, 35 kb away. The model receives a window wide enough to contain both the enhancer and the start site. What matters next is whether information can travel between them. The set of input positions that can change a particular output is its *receptive field*."
+    },
+    {
+     "type": "check",
+     "kind": "predict",
+     "prompt": "Two windows differ only at the enhancer 35 kb away. The start-site output can use positions at most 20 kb away. What will happen to that output?",
+     "choices": [
+      "It will change if the enhancer is contained in the input window.",
+      "It will change if the model predicts accessibility at the enhancer.",
+      "It will stay fixed because the changed positions cannot reach it."
+     ],
+     "answer": 2,
+     "feedbackByChoice": [
+      "The input window says what the model receives. The receptive field says which of those positions can affect this output.",
+      "The enhancer's local output could change without any connection to the start-site output.",
+      "The two inputs agree at every position the start-site output can use."
+     ],
+     "misconception": "An input window and the receptive field of an individual output are the same thing."
+    },
+    {
+     "type": "text",
+     "text": "A convolution applies the same local pattern detector at successive positions. Basenji first used convolutions to read local DNA and pooling to combine neighboring feature values into one value per feature in each bin. The input positions a convolution filter samples are its *filter taps*. In a *dilated convolution*, the taps are spaced apart, so the filter skips positions between them. With 128 bp bins, for example, a tap 16 bins away reads a feature 2,048 bp away. Stacking layers with different spacings lets information travel farther without making each filter wide. It still takes a chain of layers to connect distant positions.\n\nEnformer kept the local feature extraction and used self-attention to connect the bins. Self-attention lets each bin form a weighted sum of other bins, with weights that depend on their features and positions. A start-site bin can therefore draw directly on a bin near the enhancer. Enformer could use sequence up to about 100 kb away, compared with about 20 kb for the Basenji2 comparator. Having a path makes distal influence possible. It does not mean the model assigns the right influence to every enhancer.\n\nIn Avsec et al. (2021), mean correlation for CAGE expression at human protein-coding gene start sites rose from 0.81 with Basenji2 to 0.85 with Enformer. Restricting Enformer's attention to a range like Basenji2's reduced performance. That comparison matters because it tests access to distant information within the attention architecture. It is stronger evidence for the value of reach than the headline comparison alone. An attention weight, however, is a feature-mixing weight, not a measurement of what would happen if you suppressed the enhancer."
+    }
+   ]
+  },
+  {
+   "heading": "An allele score compares two predictions",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Now suppose the enhancer overlaps a naturally occurring variant. Its *alleles* are the alternative versions of the DNA at that site. Run the reference and alternative versions through the same model, keeping the rest of the sequence, the window placement, and the output track fixed. For a question about transcription initiation, read the CAGE output at the gene's start site. For a question about local accessibility, read the accessibility track around the variant. The readout is part of the question you are asking.\n\nSay the alternative allele takes the predicted start-site signal in A from 10 to 6. Using alternative minus reference, the score is −4 in the units of the CAGE track. In B, suppose the prediction stays at 2 for both alleles. The score is 0. The model predicts a decrease in A and no change in B, for that sequence background. Specify your sign convention: Avsec et al. (2021) used reference minus alternative for their variant features. Also specify which bins you combine. If an allele shifts initiation from one bin to the next, summing the two can hide the shift even when the position-specific predictions show it.\n\nThe comparison is controlled inside the model. It does not control the real system. For example, an expression quantitative trait locus, or *eQTL*, is a variant associated with expression differences across people. Nearby variants can be inherited together, a pattern called *linkage disequilibrium*. A measured association can therefore belong to a variant that tags the causal allele. Fine-mapping uses the population data to identify more plausible causal candidates, but those candidates remain statistical labels. A reporter assay can compare alleles more directly in a test construct, but that construct does not reproduce the full native chromosome context.\n\nReference accuracy cannot tell you how well the model responds to an allele change. Imagine a second predictor that gets A's reference value of 10 exactly right but also predicts 10 for the alternative. The two models tie on the reference and disagree on the entire effect. In a benchmark using fine-mapped GTEx eQTLs, Avsec et al. (2026) reported that AlphaGenome improved the tissue-weighted mean rank correlation with estimated effect sizes from 0.39 for Borzoi, another sequence-to-track model, to 0.49. Accuracy still declined with distance to the target gene. Choose validation data that measure the effect you want, then report where the score works rather than assuming that a bigger model removes the need to stratify."
+    },
+    {
+     "type": "check",
+     "kind": "concept",
+     "prompt": "A model's alternative-minus-reference score is negative in a CAGE track. Which claim does that score support on its own?",
+     "choices": [
+      "The alternative lowers the model's predicted initiation signal in that track.",
+      "The alternative lowers steady-state RNA abundance in the matched tissue.",
+      "The alternative is the causal allele underlying the population association."
+     ],
+     "answer": 0,
+     "feedbackByChoice": [
+      "The sign describes the change in the selected model output when the sequence is substituted.",
+      "CAGE measures initiation-related signal. Steady-state abundance also reflects processes after initiation.",
+      "A model score can help prioritize candidates, but it does not resolve the population association on its own."
+     ],
+     "misconception": "A predicted change in one assay identifies the real molecular or population-level effect."
+    }
+   ]
+  },
+  {
+   "heading": "A new locus is not a new cell type",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Return to the example with signals of 10 in A and 2 in B. Suppose the shared network predicts 6 in both. On these two outputs, it misses by 4 each time and loses the entire A-minus-B difference of 8. The same model could still score well across the genome if it predicts most shared peaks well. This is a failure of specificity *within* trained outputs. It can happen even when the test chromosomes are completely separate from the training chromosomes."
+    },
+    {
+     "type": "experiment",
+     "title": "Accessibility at cell-type-specific peaks — Kathail et al. (2024)",
+     "source": "kathail2024",
+     "question": "Do strong accessibility predictions carry over to peaks that open in only a few cell types?",
+     "design": "The authors grouped held-out loci by the number of cell types in which the experimental accessibility data showed a peak. They compared Enformer's predicted and measured peak heights within each group. For five representative tracks from DNase-seq, a chromatin-accessibility assay, they also checked agreement between replicates with the same genetic background.",
+     "result": "Enformer's median Pearson correlation fell from 0.76 in the least specific group to 0.10 in the most specific group. Replicate agreement declined only slightly in the five tracks examined. Stratifying by distance to a transcription start site did not remove the specificity gap.",
+     "logic": "The model already had outputs for these tracks. The comparison exposes a weakness that genome-wide scores and a holdout of DNA intervals can miss. The replicate check and distance stratification make noise and distance alone poor explanations in these data. They do not identify a single cause or test prediction for a cell type without any labeled examples from that cell type."
+    },
+    {
+     "type": "text",
+     "text": "When you have labels for A and B, one adaptation is to keep the track loss and add a term for the measured difference between them. Use matched assays on a comparable scale. Square the error between the predicted A-minus-B contrast and the measured contrast, and add it to the original loss with a tunable weight. In the example, the shared prediction of 6 gives a contrast of 0 and an added squared error of 64 before weighting. Predictions of 9 and 3 give a contrast of 6 and an added error of 4. The new term explicitly rewards getting the difference right. Keep the original loss because a contrast alone cannot distinguish 10 and 2 from 110 and 102. If the contrast mostly reflects batch or sequencing depth, the new term rewards the wrong difference.\n\nA cell type absent from training poses a different problem. There is no fitted output for that cell type, and nothing in a shared DNA sequence says which cell environment to assume. Adding more sequence or more network capacity cannot supply that missing input. To make a prediction without fitting a new head, you could condition a shared output on a measured description of the cell state, such as a profile of which regulatory proteins it expresses. That assumes the description captures the differences that matter and that the model can transfer the relationship learned from other cell types. Test by holding out entire cell types, not just loci. If you fit the head using a small labeled sample from the new cell type, evaluate that as adaptation with new data, not as prediction without labels."
+    }
+   ]
+  }
+ ],
+ "models": {
+  "process": "Use a sequence-to-function model when you have coordinate-aligned molecular assays and want to estimate how local DNA helps explain their signal. Choose the assay, cell context, and readout region before selecting a trained model version. If the task concerns an allele effect, validate on allele effects independently of the reference-track benchmark.",
+  "biases": [
+   {
+    "name": "A finite window",
+    "why": "The model assumes the relevant sequence information is available to the output. Regulation outside the receptive field cannot affect the prediction, so a small score can reflect missing context."
+   },
+   {
+    "name": "Reference sequence as a proxy",
+    "why": "Training often aligns measurements from different donors to the same reference genome. If donor sequence or state strongly changes the assay signal, the model can learn an average profile while missing individual responses."
+   },
+   {
+    "name": "Shared features across tracks",
+    "why": "Sharing helps when assays and cell types reuse sequence features. A limited shared network can favor common patterns and make distinct outputs too similar."
+   },
+   {
+    "name": "Assay resolution",
+    "why": "A binned label can supervise total signal without telling the model where inside the bin the signal falls. Use a finer target if position within the bin determines the answer."
+   }
+  ],
+  "tools": [
+   {
+    "name": "Basenji",
+    "how": "Kelley et al. (2018) used pooling to combine neighboring DNA feature values into 128 bp bins. Dilated convolutions sampled bins at spaced input positions, called filter taps, and a shared Poisson objective fit coverage across tracks.",
+    "breaks": "A long input does not help an individual output if the relevant sequence lies beyond its convolutional receptive field."
+   },
+   {
+    "name": "Enformer",
+    "how": "Avsec et al. (2021) used pooling to combine neighboring sequence feature values into bins, then used attention across bins to improve long-range track prediction.",
+    "breaks": "Its fixed output set supplies no prediction for a new assay or cell type. Even trained accessibility tracks can miss cell-type-specific peaks."
+   },
+   {
+    "name": "AlphaGenome",
+    "how": "Avsec et al. (2026) combined a 1 Mb input with coarse long-range processing and finer local representations, predicting some outputs at single-base resolution.",
+    "breaks": "More context and finer output do not eliminate the loss of eQTL performance with distance or the difficulty of predicting cell-type-specific expression deviations."
+   }
+  ],
+  "design": "Pick output resolution from the measurement you need to preserve, then size the context for plausible distal inputs. Keep overlapping windows on the same side of a locus split. Report held-out track accuracy by peak specificity and distance, and check agreement between replicates in the same strata. If specificity suffers, compare a larger shared network or a separate head with a contrast-weighted loss on the same loci. Score sign and magnitude separately on independent allele-effect data before choosing a model for variant interpretation."
+ },
+ "ideas": [
+  {
+   "title": "Predict the difference between matched cell types",
+   "idea": "Test whether a paired accessibility contrast loss corrects the over-correlated outputs documented by Kathail et al. (2024).",
+   "test": "Use their primary immune cell data from ATAC-seq, a chromatin-accessibility assay. Compare the same architecture with and without the contrast term on held-out chromosomes. Measure contrast error and false peaks at cell-type-specific loci, and check whether ubiquitous peak accuracy falls.",
+   "risk": "Differences in depth or sample preparation can dominate the observed contrasts unless the tracks are made comparable."
+  },
+  {
+   "title": "Condition on a measured cell profile",
+   "idea": "Replace fixed track heads for one accessibility assay with an output that takes both DNA features and a measured cell expression profile.",
+   "test": "Hold out an entire cell type with matched RNA and accessibility data, as well as test loci. Compare with copying the nearest measured cell type and with fitting a head using a small labeled sample. Evaluate the held-out cell's specific peaks separately.",
+   "risk": "RNA abundance can be a poor proxy for regulatory protein activity, especially when the held-out state differs from every training state."
+  }
+ ],
+ "recap": [
+  "A sequence-to-function model estimates assay-specific tracks, with distinct outputs allowing the same DNA to have different predicted activities across measured cell types.",
+  "An output can use a distal feature only if the sequence is in the input and the architecture lets it reach that output.",
+  "A signed allele score is a difference in a specified model readout, so validate it separately from reference-track accuracy.",
+  "Predicting a held-out locus for a trained track and predicting a track for an unseen cell type require different tests."
+ ],
+ "quiz": [
+  {
+   "kind": "recall",
+   "prompt": "Why can a shared sequence model predict different signals for the same bin on two trained tracks?",
+   "choices": [
+    "Each track receives a different normalized version of the DNA sequence.",
+    "Track-specific output weights map the shared features to different values.",
+    "The count loss assigns a different DNA window to each measured track."
+   ],
+   "answer": 1,
+   "feedbackByChoice": [
+    "Assay normalization acts on the measured signal; both tracks can receive the same sequence.",
+    "The shared features are the same, but the learned mapping to the output depends on the track.",
+    "The loss fits the assay labels at their aligned bins; it does not choose different DNA windows."
+   ],
+   "explanation": "The assay and cell identity are represented by the choice of output, not by a change to the input DNA."
+  },
+  {
+   "kind": "apply",
+   "prompt": "A variant moves predicted initiation from one bin to its neighbor, with total signal unchanged. Which readout best captures the predicted change?",
+   "choices": [
+    "Compare the total predicted signal across the two bins for each allele.",
+    "Compare the average predicted signal across both bins for each allele.",
+    "Compare the signed changes in the two bins before combining them."
+   ],
+   "answer": 2,
+   "feedbackByChoice": [
+    "The loss in one bin cancels the gain in the other when you sum them.",
+    "Averaging rescales the sum and preserves the same cancellation.",
+    "Keeping the bins separate reveals a decrease at the old position and an increase at the new one."
+   ],
+   "explanation": "A spatial change can disappear when the readout collapses positions before comparing the alleles."
+  },
+  {
+   "kind": "transfer",
+   "prompt": "A plant model takes DNA and a tissue expression profile to predict accessibility. Which split tests transfer to an untrained tissue at new loci?",
+   "choices": [
+    "Hold out the tissue's accessibility labels and the test genomic intervals.",
+    "Hold out genomic intervals while training on tracks from every tissue.",
+    "Hold out one donor while training on intervals from the same tissue."
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "The model cannot fit accessibility labels from the target tissue or memorize outcomes at the test loci.",
+    "This tests new loci but lets the model learn from the target tissue's accessibility labels.",
+    "This tests a new donor in a known tissue and may reuse the evaluated loci."
+   ],
+   "explanation": "A transfer claim needs a split that withholds the axes on which the model is meant to generalize."
+  }
+ ],
+ "reviewItems": [
+  {
+   "kind": "recall",
+   "difficulty": 1,
+   "prompt": "What does a Poisson mean loss target if assay coverage varies across repeats at fixed sequence, bin, and track?",
+   "answer": "It targets the conditional mean coverage. Recovering that mean does not establish that the dispersion of the measurements is Poisson.",
+   "explanation": "The expected loss depends on the measurement distribution through its mean.",
+   "id": "ml-085:r1"
+  },
+  {
+   "kind": "apply",
+   "difficulty": 2,
+   "prompt": "A predictor shows the same A-minus-B difference as the assay at every locus, but predicts both tracks far too high. Which part of training detects this?",
+   "answer": "The original track loss detects the errors in absolute signal. A contrast-only loss is unchanged when both predictions move up by the same amount.",
+   "explanation": "Matching differences does not constrain a shift shared by both outputs.",
+   "id": "ml-085:r2"
+  },
+  {
+   "kind": "diagnose",
+   "difficulty": 2,
+   "prompt": "A wider model improves genome-wide correlation on ATAC-seq tracks but barely changes performance in peaks open in only one cell type. What evaluation would help locate the gain?",
+   "answer": "Report accuracy separately at ubiquitous and cell-type-specific peaks, and check the predicted contrasts across trained cell types. The improvement may come from shared signal without a gain in specificity.",
+   "explanation": "A global correlation can rise because the model improved on a large or high-variance subset.",
+   "id": "ml-085:r3"
+  },
+  {
+   "kind": "critique",
+   "difficulty": 3,
+   "prompt": "A paper claims a variant has no effect on expression because the predicted CAGE score at one start site is zero. Name two distinct gaps in that claim.",
+   "answer": "The result tests one modeled output in one context and can miss an effect at another start site or outside the model's receptive field. Even an accurate CAGE prediction does not rule out effects on steady-state RNA through processes after initiation.",
+   "explanation": "The conclusion exceeds both the model's coverage and the biological scope of the assay.",
+   "id": "ml-085:r4"
+  }
+ ],
+ "glossary": [
+  {
+   "term": "Track and bin",
+   "definition": "A track records an assay signal along genomic coordinates. A bin is an interval over which that signal is reported."
+  },
+  {
+   "term": "CAGE and transcription start site",
+   "definition": "CAGE measures the capped starts of RNA molecules. A transcription start site is the genomic position where transcription begins."
+  },
+  {
+   "term": "Chromatin accessibility, DNase-seq, and ATAC-seq",
+   "definition": "Chromatin accessibility describes how exposed a region of DNA is in its cellular context. DNase-seq and ATAC-seq are assays that measure chromatin accessibility."
+  },
+  {
+   "term": "Output head",
+   "definition": "The part of a model that turns learned features into predictions for particular targets."
+  },
+  {
+   "term": "Enhancer",
+   "definition": "A DNA region that can increase transcription of a target gene in a given context."
+  },
+  {
+   "term": "Receptive field",
+   "definition": "The input positions that can influence a particular output."
+  },
+  {
+   "term": "Pooling, convolution, filter taps, and dilation",
+   "definition": "Pooling combines neighboring feature values, while a convolution applies the same pattern detector at successive positions. Filter taps are the input positions the detector samples; a dilated convolution spaces them apart to cover a wider interval with the same number of taps."
+  },
+  {
+   "term": "Self-attention",
+   "definition": "A layer that updates each position by weighting and combining features from positions in the same sequence."
+  },
+  {
+   "term": "Allele and allele-effect score",
+   "definition": "An allele is one version of the DNA at a site. A model's allele-effect score compares a chosen output between two versions."
+  },
+  {
+   "term": "eQTL, linkage disequilibrium, and fine-mapping",
+   "definition": "An eQTL is a locus associated with expression variation. Linkage disequilibrium is the tendency for alleles at different sites to occur together, and fine-mapping uses association and linkage patterns to narrow the set of plausible causal variants."
+  }
+ ],
+ "sources": [
+  {
+   "id": "kelley2018",
+   "title": "Kelley et al. (2018) Sequential regulatory activity prediction across chromosomes with convolutional neural networks. Genome research",
+   "url": "https://doi.org/10.1101/gr.227819.117",
+   "locator": "Basenji architecture, coverage loss, reference-genome assumption",
+   "role": "landmark"
+  },
+  {
+   "id": "avsec2021",
+   "title": "Avsec et al. (2021) Effective gene expression prediction from sequence by integrating long-range interactions. Nature methods",
+   "url": "https://doi.org/10.1038/s41592-021-01252-x",
+   "locator": "Enformer context ablations, CAGE benchmark, variant scoring",
+   "role": "landmark"
+  },
+  {
+   "id": "kathail2024",
+   "title": "Kathail et al. (2024) Current genomic deep learning models display decreased performance in cell type-specific accessible regions. Genome biology",
+   "url": "https://doi.org/10.1186/s13059-024-03335-2",
+   "locator": "Accessibility specificity bins and replicate controls",
+   "role": "frontier"
+  },
+  {
+   "id": "avsec2026",
+   "title": "Avsec et al. (2026) Advancing regulatory variant effect prediction with AlphaGenome. Nature",
+   "url": "https://doi.org/10.1038/s41586-025-10014-0",
+   "locator": "AlphaGenome resolution, context, and eQTL benchmarks",
+   "role": "frontier"
+  }
+ ],
+ "meta": {
+  "created": "2026-12-31",
+  "models": {
+   "sources": "opencode/glm-5.3-flash",
+   "draft": "codex/gpt-6.2-sol",
+   "review": "opencode/deepseek-v4.1-flash",
+   "revise": "codex/gpt-6.2-sol",
+   "settled": "opencode/deepseek-v4.1-flash"
+  },
+  "usage": {
+   "requests": 9,
+   "in": 88339,
+   "out": 29389,
+   "usd": 0,
+   "allowance": 0.0132
+  },
+  "evidence": [
+   {
+    "id": "avsec2021",
+    "use": "full text",
+    "licence": "cc by"
+   },
+   {
+    "id": "kelley2018",
+    "use": "full text",
+    "licence": "cc by"
+   },
+   {
+    "id": "avsec2026",
+    "use": "full text",
+    "licence": "cc by"
+   },
+   {
+    "id": "kathail2024",
+    "use": "full text",
+    "licence": "cc by"
+   }
+  ],
+  "review": {
+   "model": "opencode/deepseek-v4.1-flash",
+   "verdict": "revise",
+   "summary": "The scientific claims and attributions appear accurate, but several technical terms and assay names are used without the required introduction.",
+   "comments": [
+    {
+     "where": [
+      "sections[1].blocks[2]",
+      "models.tools[0]",
+      "models.tools[1]"
+     ],
+     "comment": "Unexplained: 'pooling' and 'filter taps' are named as CNN/signal-processing components without being introduced; saying pooling compresses into bins and dilation skips positions does not tell the reader what pooling does or what filter taps are. Define pooling as aggregating local features and filter taps as the input positions sampled by a convolution filter.",
+     "fix": "State that pooling aggregates neighboring feature values and that dilated-convolution filter taps are the input positions the filter samples, which can be spaced apart."
+    },
+    {
+     "where": [
+      "sections[3].blocks[1]"
+     ],
+     "comment": "Unexplained: 'isogenic' is an unexplained genetics term; readers cannot know it means genetically identical or matched replicates, which is important to why the replicate check is a control. Describe the replicates as coming from a matched genetic background.",
+     "fix": "Say 'genetically matched replicate data' or 'replicates with the same genetic background' instead of 'isogenic' on first use."
+    },
+    {
+     "where": [
+      "sections[3].blocks[1]"
+     ],
+     "comment": "Unexplained: 'zero-shot prediction' is machine-learning jargon and has not been introduced, so readers may not know it means prediction for a new cell type with no labeled examples from that cell type. State that meaning explicitly.",
+     "fix": "Replace 'zero-shot prediction for a new cell type' with 'prediction for a cell type without any labeled examples from that cell type'."
+    },
+    {
+     "where": [
+      "sections[3].blocks[1]",
+      "ideas[0]"
+     ],
+     "comment": "Unexplained: DNase and ATAC-seq are used as assay names in passing without saying that they are chromatin-accessibility assays or introducing the abbreviations, even though CAGE is explicitly introduced. Identify them on first mention as DNase-seq and ATAC-seq chromatin-accessibility assays.",
+     "fix": "Introduce DNase-seq and ATAC-seq where they first appear and note that both measure chromatin accessibility."
+    },
+    {
+     "where": [
+      "models.process"
+     ],
+     "comment": "Unexplained: 'checkpoint' is model-training jargon not introduced elsewhere; choosing a checkpoint before a task presupposes that the reader knows it is a saved set of trained model weights. Say 'a trained model version'.",
+     "fix": "Replace 'before picking a checkpoint' with 'before selecting a trained model version'."
+    }
+   ]
+  },
+  "warnings": []
+ }
+}

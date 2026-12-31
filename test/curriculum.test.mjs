@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, existsSync } from "node:fs";
 import { withExtras, lessonsOf, redirect, migrate, MIGRATION } from "../js/curriculum.js";
 import { buildTree, buildsOn, nextLesson, writingOrder } from "../js/tree.js";
+import { biologyIn } from "../scripts/lib/general.mjs";
 
 const read = (p) => JSON.parse(readFileSync(new URL(`../${p}`, import.meta.url), "utf8"));
 const cur = read("learn/curriculum.json");
@@ -14,14 +15,14 @@ const ids = new Set(all.map((l) => l.id));
 // The learner's original syllabus: 110 Biology and 89 AI lessons (bio-001…bio-110, ml-001…ml-089).
 const ORIGINAL = [...Array.from({ length: 110 }, (_, i) => `bio-${String(i + 1).padStart(3, "0")}`), ...Array.from({ length: 89 }, (_, i) => `ml-${String(i + 1).padStart(3, "0")}`)];
 
-test("every lesson of the original syllabus is kept, with its title and focus, in its original unit", () => {
+test("every lesson of the original syllabus is kept, in its original unit; Biology and applied AI with their title and focus", () => {
   const orig = read("learn/archive/manifest.json").entries.filter((e) => !e.added);
   assert.equal(orig.length, 199);
   for (const id of ORIGINAL) {
     const l = all.find((x) => x.id === id), o = orig.find((x) => x.id === id);
     assert.ok(l, `missing ${id}`);
-    assert.equal(l.title, o.title, id);
-    assert.equal(l.focus, o.focus, id);
+    // General AI lessons lost their biological clauses in December 2026, at the learner's request.
+    if (l.track === "bio" || l.applied) { assert.equal(l.title, o.title, id); assert.equal(l.focus, o.focus, id); }
     assert.equal(l.unit.id, o.unit, id);
     assert.ok(!l.added, `${id} is an original, not an addition`);
   }
@@ -37,6 +38,18 @@ test("additions are flagged and have a focus; ids are unique; both tracks keep t
   assert.deepEqual(cur.tracks.map((t) => t.id), ["bio", "ml"]);
   const bioUnits = cur.tracks[0].units.map((u) => u.id).filter((u) => !cur.tracks[0].units.find((x) => x.id === u).added);
   assert.deepEqual(bioUnits, Array.from({ length: 22 }, (_, i) => `bio-u${String(i + 1).padStart(2, "0")}`), "original units in order");
+});
+
+test("the AI track is a general book: no biology in a title or focus, except in the lessons marked applied, which have branches of their own", () => {
+  const ai = lessonsOf(cur).filter((l) => l.track === "ml");
+  assert.deepEqual(ai.filter((l) => !l.applied).flatMap((l) => biologyIn([[l.id, `${l.title}. ${l.focus}`]])), []);
+  const branch = (id) => read("learn/tree.json").areas.find((a) => a.lessons.some((x) => x.trim().split(" ")[0] === id)).title;
+  for (const l of ai.filter((x) => x.applied)) assert.match(branch(l.id), /biolog/i, l.id);
+});
+
+test("biology in a lesson is found wherever it is, and ordinary words are left alone", () => {
+  assert.deepEqual(biologyIn([["hook", "Two cells come back from an RNA sequencing run."], ["quiz[0]", "A single-cell atlas"]]).map((x) => x.where), ["hook", "quiz[0]"]);
+  assert.deepEqual(biologyIn([["hook", "An LSTM cell, a grid of cells, a regular expression, a genetic algorithm, a speech transcript, economics."], ["sources[0]", "A DNA paper"]]), []);
 });
 
 test("the advanced lessons the learner added stay in their unit", () => {

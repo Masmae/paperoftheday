@@ -2,6 +2,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mayUseFullText, mainText, arxivText } from "../scripts/lib/evidence.mjs";
 import { applyPatches, readReview, settledPrompt, unsettled } from "../scripts/lib/review.mjs";
+import { arxivEntries } from "../scripts/lib/find.mjs";
+
+test("arXiv's search answer: id without its version, title and authors; an entry without an id is dropped", () => {
+  const xml = `<feed><title>query</title><entry><id>http://arxiv.org/abs/1706.03762v7</id><published>2017-06-12T17:57:34Z</published><title>Attention Is All\n  You Need</title><summary> The dominant &lt;models&gt; </summary><author><name>Ashish Vaswani</name></author><author><name>Noam Shazeer</name></author></entry><entry><title>x</title></entry></feed>`;
+  assert.deepEqual(arxivEntries(xml), [{ url: "https://arxiv.org/abs/1706.03762", title: "Attention Is All You Need", year: 2017, firstAuthor: "Vaswani", authors: 2, venue: "arXiv:1706.03762", abstract: "The dominant <models>" }]);
+});
 import { findSources } from "../scripts/lib/find.mjs";
 import { chapter } from "./fixtures/chapter.mjs";
 
