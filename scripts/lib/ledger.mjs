@@ -96,10 +96,11 @@ export function openLedger(task, { dir = DIR, now = new Date(), budget = budgetU
       if (pool !== "paper" && poolSpent() + estimate > cap) throw new Budget(`the lessons' share of the month's AI budget is used: ${money(poolSpent())} of ${money(cap)} (${money(reserve)} kept for the daily paper), and ${model} could cost up to ${money(estimate)}`);
     },
     /** Counts one call; `usd` is 0 for the free-tier key and OpenCode Go (`go`). */
-    record(model, usd, { free = false, go = false, usage = null } = {}) {
+    record(model, usd, { free = false, go = false, usage = null, list = null } = {}) {
       const m = (mine.models[model] ??= { calls: 0, free: 0, usd: 0, in: 0, out: 0 });
       // OpenCode Go reports what each request took from the plan (usage.opencode).
       if (go) { m.allowance = (m.allowance ?? 0) + Number(usage?.opencode?.allowance ?? 0); m.list = (m.list ?? 0) + Number(usage?.opencode?.list_cost ?? 0); }
+      if (list != null) m.list = (m.list ?? 0) + list;     // the ChatGPT plan: what the call would have cost by the token
       m.calls++; if (free) m.free++;
       m.usd += usd; m.in += usage?.prompt_tokens ?? 0; m.out += Math.max(0, (usage?.total_tokens ?? 0) - (usage?.prompt_tokens ?? 0));
       mine.calls++; mine.usd += usd; if (go) mine.go++;

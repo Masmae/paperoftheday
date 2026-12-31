@@ -311,7 +311,7 @@ async function showLesson(ctx, data, spec, C, intro = null) {
 }
 /** Who wrote and who checked a lesson, without letting an AI's reading pass for a person's. */
 export function provenance(meta = {}) {
-  const name = (m) => String(m ?? "").replace(/^opencode\//, "");
+  const name = (m) => String(m ?? "").replace(/^(opencode|codex)\//, "");
   const writer = name(meta.models?.draft), checker = name((meta.review ?? meta.recheck ?? meta.critique)?.model);
   // Lessons since December 30, 2026 are written from open full texts and reviewed once as a whole.
   if (meta.review && !meta.critique) return [`Written by AI (${writer}) from the open sources listed above and general background knowledge. Another AI (${checker}) checked it once for errors${meta.review.comments?.length ? ", and those it found were corrected" : ""}. No person has reviewed it.`,

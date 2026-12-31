@@ -14,6 +14,7 @@ import { jatsSections, htmlSections } from "./listen.mjs";
 import { jatsFigures, jatsLicense, biorxivImage, pmcImage, arxivFigures, arxivLicense, licenseFrom, chooseFigure, figureRecord } from "./figure.mjs";
 import { currentLedger, costOf, worstCase, Budget } from "./ledger.mjs";
 import { mayContinue } from "./pace.mjs";
+import { codex } from "./codex.mjs";
 
 // Gemini through its OpenAI-compatible endpoint, with a key from Google AI Studio (GEMINI_API_KEY).
 // That key is paid: every call to it is priced and guarded by the cost ledger (ledger.mjs). An
@@ -138,7 +139,7 @@ async function goGuard() {
     await sleep(5000);
     try { meters = await goUsage({ fresh: true }); } catch (e2) { throw e2 instanceof Refused ? e2 : new Budget(`OpenCode Go's usage is unknown (${redact(e2.message)})`); }
   }
-  if (!mayContinue(meters)) throw new Budget(`OpenCode Go's allowance is nearly used: ${meters.map((m) => `${m.name} ${m.used}%`).join(", ")}`);
+  if (!mayContinue(meters, Number(process.env.OPENCODE_STOP || 90))) throw new Budget(`OpenCode Go's allowance is nearly used: ${meters.map((m) => `${m.name} ${m.used}%`).join(", ")}`);
 }
 
 /**
@@ -148,6 +149,11 @@ async function goGuard() {
  * Throws Budget when the paid call would exceed the month's budget, else the API's own message.
  */
 export async function chat(model, messages, opts = {}) {
+  if (model.startsWith("codex/")) {
+    const r = await codex(model.slice("codex/".length), messages.map((m) => m.content).join("\n\n"), opts);
+    currentLedger().record(model, 0, { usage: r.usage, list: r.list });
+    return { ...r, usd: 0, free: false };
+  }
   const { name, routes } = routesFor(model);
   if (!routes.length) throw new Error(`${FREE_KEY_NAME} isn't set${freeTier(name) ? "" : ` (and ${name} isn't on the free tier)`}`);
   let firstError = null;

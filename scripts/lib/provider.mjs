@@ -1,6 +1,7 @@
 // Who writes and who checks the lessons, and how much each may use: LESSON_PROVIDER (a repository
-// variable) is "go" (OpenCode Go, the default) or "gemini" (Gemini's paid API, inside the cost
-// ledger's budget). writers write the lesson, reviewers look for errors (another company's model where
+// variable) is "go" (OpenCode Go, the default), "gemini" (Gemini's paid API, inside the cost
+// ledger's budget) or "gpt" (only on the owner's computer: GPT on their ChatGPT plan writes, and
+// OpenCode Go does the small steps: sources and the review). writers write the lesson, reviewers look for errors (another company's model where
 // the provider has one, so it doesn't share the writer's blind spots), correctors fix them, confirmers
 // say whether that settled them (a strong model with a small question), helpers find sources. perLesson: a first guess, in
 // percent of the month, until lessons are measured; maxPerLesson: a run starts no further step of a
@@ -16,6 +17,12 @@ export const PROVIDERS = {
     meters: goUsage,
     // Measured: "allowance" is in dollars of a $60 month (Kimi counts at list price, GLM at 30% of it).
     percent: (u) => (100 * (u?.allowance ?? 0)) / 60,
+  },
+  gpt: {
+    label: "OpenCode Go", writers: [`codex/${process.env.GPT_WRITER || "gpt-6.2-sol"}`], reviewers: ["opencode/deepseek-v4.1-flash"],
+    correctors: [`codex/${process.env.GPT_WRITER || "gpt-6.2-sol"}`], confirmers: ["opencode/deepseek-v4.1-flash"], helpers: ["opencode/glm-5.3-flash"], perLesson: 0.05, maxPerLesson: 1,
+    meters: goUsage, percent: (u) => (100 * (u?.allowance ?? 0)) / 60,
+    effort: "medium",
   },
   gemini: {
     label: "Gemini", writers: ["gemini-3.8-flash", "gemini-3.6-flash"], reviewers: ["gemini-helium"],
