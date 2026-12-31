@@ -40,11 +40,11 @@ test("additions are flagged and have a focus; ids are unique; both tracks keep t
   assert.deepEqual(bioUnits, Array.from({ length: 22 }, (_, i) => `bio-u${String(i + 1).padStart(2, "0")}`), "original units in order");
 });
 
-test("the AI track is a general book: no biology in a title or focus, except in the lessons marked applied, which have branches of their own", () => {
+test("the AI track is a general book: no biology in a title or focus, except in the lessons marked applied, which come last, among the special topics", () => {
   const ai = lessonsOf(cur).filter((l) => l.track === "ml");
   assert.deepEqual(ai.filter((l) => !l.applied).flatMap((l) => biologyIn([[l.id, `${l.title}. ${l.focus}`]])), []);
-  const branch = (id) => read("learn/tree.json").areas.find((a) => a.lessons.some((x) => x.trim().split(" ")[0] === id)).title;
-  for (const l of ai.filter((x) => x.applied)) assert.match(branch(l.id), /biolog/i, l.id);
+  const part = (id) => read("learn/tree.json").areas.find((a) => a.lessons.some((x) => x.trim().split(" ")[0] === id)).part;
+  for (const l of ai.filter((x) => x.applied)) assert.equal(part(l.id), "Special topics", l.id);
 });
 
 test("biology in a lesson is found wherever it is, and ordinary words are left alone", () => {
@@ -82,24 +82,27 @@ test("Methods notes exist and link to lessons of the syllabus", () => {
   }
 });
 
-test("the tree has every lesson once, in its own track, each one level at most below the line before it, and no circles", () => {
+test("the book has every lesson once, in its own track, after everything it builds on, and each part in one piece", () => {
   const file = read("learn/tree.json"), tree = buildTree(file, withExtras(cur, extras));
   const lines = file.areas.flatMap((a) => a.lessons.map((x) => x.trim().split(" ")[0]));
-  assert.deepEqual([...lines].sort(), lessonsOf(cur).map((l) => l.id).sort());
-  assert.equal(tree.nodes.size, all.length, "the learner's own additions are in it too");
+  assert.deepEqual([...lines].sort(), all.map((l) => l.id).sort(), "the learner's own additions are in it too");
+  const parts = tree.areas.map((a) => `${a.track} ${a.part}`).filter((p, i, list) => p !== list[i - 1]);
+  assert.equal(new Set(parts).size, parts.length);
   for (const a of tree.areas) a.nodes.forEach((n, i) => {
     assert.ok(n.id.startsWith(a.track), n.id);
     assert.ok(n.depth <= (a.nodes[i - 1]?.depth ?? -1) + 1 && n.depth % 1 === 0, `${n.id} is indented wrongly`);
   });
-  const done = new Set(), visit = (id, path) => {
-    assert.ok(!path.includes(id), `circle: ${[...path, id].join(" → ")}`);
-    if (!done.has(id)) for (const x of buildsOn(tree, id)) { assert.ok(tree.nodes.has(x), `${id} needs ${x}`); visit(x, [...path, id]); }
-    done.add(id);
-  };
-  for (const id of tree.nodes.keys()) visit(id, []);
+  const order = [...tree.nodes.keys()];
+  for (const id of order) for (const x of buildsOn(tree, id)) assert.ok(order.indexOf(x) >= 0 && order.indexOf(x) < order.indexOf(id), `${id} builds on ${x}, which comes later`);
 });
 
-test("next lesson: deeper from where you are, then on through the branches, then from the top; only written, unread ones", () => {
+test("a lesson the learner adds follows the last lesson of its unit until it has a place", () => {
+  const more = { units: { "bio-u01": [...extras.units["bio-u01"], { id: "bio-u01-x99", title: "New", focus: "f" }] } };
+  const nodes = [...buildTree(read("learn/tree.json"), withExtras(cur, more)).nodes.keys()];
+  assert.equal(nodes[nodes.indexOf("bio-u01-x99") - 1], "bio-006");
+});
+
+test("next lesson: the next one in reading order, then from the top; only written, unread ones", () => {
   const tree = buildTree({ areas: [{ track: "ml", lessons: ["ml-032", "  ml-033", "    ml-034", "  ml-137", "ml-134"] }] }, cur);
   const written = new Set(["ml-032", "ml-034", "ml-137", "ml-134"]);
   assert.equal(nextLesson(tree, "ml", written, new Set()), "ml-032");

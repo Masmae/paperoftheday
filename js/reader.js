@@ -14,7 +14,7 @@ import { readingEstimate, summaryParts } from "./text.js";
 import { topicTags, paperConcepts, matchLessons, paperText } from "./topics.js";
 import { citation, bibtex, ris, citeKey } from "./cite.js";
 import { loadCourse, loadClub } from "./coursedata.js";
-import { unitNumber, TRACKS } from "./curriculum.js";
+import { TRACKS } from "./curriculum.js";
 import { mathText as m, speakable } from "./math.js";
 
 const paperLink = (p) => (p.doi ? `https://doi.org/${p.doi}` : p.url);
@@ -301,7 +301,7 @@ function understand(ctx, p, href) {
     const lessonLink = (l, concept) => {
       const spec = course.specs.get(l.id), ready = course.written.lessons.has(l.id);
       return h("a", { class: "hook-row", href: `#/learn/lesson/${l.id}` },
-        h("span", { class: "k" }, `${TRACKS[spec?.track] ?? ""} · Unit ${unitNumber(cur, spec?.unit.id) ?? ""} · ${ready ? "ready" : "planned"}`), h("span", { class: "t" }, m(spec?.title ?? l.title)), h("span", { class: "m" }, icon("next")));
+        h("span", { class: "k" }, `${TRACKS[spec?.track] ?? ""} · ${course.tree.nodes.get(l.id)?.area.title ?? ""} · ${ready ? "ready" : "planned"}`), h("span", { class: "t" }, m(spec?.title ?? l.title)), h("span", { class: "m" }, icon("next")));
     };
     box.replaceChildren(
       h("h3", { class: "hook-head", id: "und-h" }, "Understand this paper"),

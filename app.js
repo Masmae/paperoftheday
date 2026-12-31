@@ -168,7 +168,7 @@ async function showToday(ctx) {
     const read = readSet(), first = lastTrack();
     const line = (l, t, label) => cont.replaceChildren(h("a", { class: "continue", href: `#/learn/lesson/${l.id}` },
       h("span", { class: "k" }, label), h("span", { class: "t" }, mathText(l.title)),
-      h("span", { class: "m" }, `${l.unit.title}${written.lessons.has(l.id) ? ` · ${lx.lessons[l.id]?.minutes ?? 10} min` : " · being written"}`), icon("next")));
+      h("span", { class: "m" }, `${tree.nodes.get(l.id)?.area.title ?? l.unit.title}${written.lessons.has(l.id) ? ` · ${lx.lessons[l.id]?.minutes ?? 10} min` : " · being written"}`), icon("next")));
     for (const t of [first, first === "bio" ? "ml" : "bio"]) {
       const l = specs.get(nextLesson(tree, t, written.lessons, read, lastLesson(t)));
       if (l) return line(l, t, `Continue ${TRACKS[t]}`);

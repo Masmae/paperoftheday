@@ -430,7 +430,7 @@ Each proposal goes deeper than the unit (current research, a harder mechanism or
 // ---------------------------------------------------------------- run
 
 const works = () => { try { return readdirSync(P("data/lessons/work/")).filter((f) => /^(bio|ml)-[a-z0-9-]+\.json$/.test(f)).map((f) => readJSON(`data/lessons/work/${f}`)); } catch { return []; } };
-const waiting = () => writingOrder(tree, new Set([...specs.values()].filter((l) => l.extra).map((l) => l.id))).sort((a, b) => !!specs.get(a).applied - !!specs.get(b).applied).filter((id) => !existsSync(P(`data/lessons/${id}.json`)) && readJSON(workPath(id), {}).status !== "needs-work");
+const waiting = () => writingOrder(tree, new Set([...specs.values()].filter((l) => l.extra).map((l) => l.id))).filter((id) => !existsSync(P(`data/lessons/${id}.json`)) && readJSON(workPath(id), {}).status !== "needs-work");
 const list = (s) => (s ?? "").split(",").map((x) => x.trim()).filter(Boolean).map((id) => specs.get(id)).filter(Boolean);
 
 /** Percent of the month's allowance a lesson took. */
