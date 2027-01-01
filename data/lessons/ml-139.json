@@ -2,289 +2,289 @@
  "schema": 2,
  "kind": "chapter",
  "id": "ml-139",
- "version": 2,
+ "version": 3,
  "track": "ml",
  "unit": "ml-u24",
  "title": "Information Theory for Model Builders: Compression, Mutual Information, and the Bottleneck",
  "minutes": 15,
- "question": "How can you use bits to decide what a model should predict, what its representation should keep, and whether it has actually compressed anything?",
- "hook": "Suppose a camera sends two things about a sign: which way its arrow points and whether its background is bright or dark. Each takes one bit. You can send only one. If the receiver is trying to recreate the image, the background might be the better choice because it changes more pixels. If the receiver needs directions, the arrow is the only useful bit. The same budget gives you two different encoders. Information theory helps you separate the price of sending a message from the price of throwing something away. It also tells you when a claim about how many bits a neural network keeps is really a claim about how you measured it.",
+ "question": "How can you use bits to decide what a model should predict, what its representation can discard, and whether it actually discarded anything?",
+ "hook": "Information theory gives model builders a common unit for two decisions: how much probability to assign to the data, and how much of the data to keep in a representation. Both decisions can be measured in bits. The difficult part is deciding what a bit should buy. You will see why fitting a likelihood amounts to shortening a description, how to trade a shorter representation against worse reconstruction, and how that trade changes when you care about a separate prediction target. You will also learn why a measured drop in information during training can say as much about the measurement as it does about the network.",
  "sections": [
   {
-   "heading": "A probability model sets the price of a message",
+   "heading": "Probabilities set the cost of describing data",
    "blocks": [
     {
      "type": "text",
-     "text": "Start with the arrow alone. Suppose it points right on three quarters of signs and left on one quarter. You could send one bit for every arrow. But if you encode a long sequence, you can spend less by giving common sequences shorter descriptions. A probability model tells the encoder which sequences deserve those short descriptions.\n\nLet $x$ be one outcome, $p$ its true distribution and $q$ the distribution shared by the sender and receiver. The ideal cost of describing $x$ under the model is $-\\log_2 q(x)$ bits. A sequence coder can approach these costs on average across a long message, even though it cannot send a fraction of a bit for an isolated arrow. The average cost under the true distribution is the **cross-entropy**, written $H(p,q)$. If you use the true distribution itself, the average cost is the **entropy**, written $H(p)$. Recall that KL divergence measures the expected log probability ratio under the first distribution. Here it measures how many extra bits you pay for using the wrong distribution:\n\n$$H(p,q)=H(p)+D_{\\mathrm{KL}}(p\\|q).$$\n\nTo see the split, add and subtract the true log probability inside the expected cost. For the arrow, a matched coder spends about 0.415 bits on a right arrow and 2 bits on a left arrow. Weight those costs by how often each arrow occurs and you get about 0.811 bits per arrow. The uniform model spends 1 bit per arrow, so it pays about 0.189 extra bits for mismatch. If the model assigns zero probability to a possible outcome, the ideal cost of that outcome is infinite.\n\nMaximum likelihood chooses the model that gives the observed data the highest probability. Because taking the negative base-two logarithm reverses that ranking, maximum likelihood also chooses the shortest ideal description of the data under the fitted model. That comparison assumes the receiver already has the model. If you have to transmit the model too, count those bits separately. If you want to know how well the model compresses future data, measure the cost on held-out data rather than on the data used to fit it.\n\nNow suppose the receiver already knows something about the message. Let $X$ be the message and $Z$ the side information. The average saving from replacing a matched marginal code for $X$ with a matched conditional code given $Z$ is the **mutual information** $I(X;Z)$. For discrete messages with finite entropy, it is $H(X)-H(X\\mid Z)$, where $H(X\\mid Z)$ is the average entropy after the receiver sees $Z$. Equivalently, it is the KL divergence from the joint distribution to the product of the marginals. That second definition also works for continuous variables, where the difference of entropies may not be defined."
+     "text": "A probability model tells a coder which outcomes deserve short descriptions. If the model assigns probability $q(x)$ to outcome $x$, its ideal description length is $-\\log_2 q(x)$ bits. Halving the assigned probability adds one bit. A single codeword needs a whole number of bits, but a coder that describes a long sequence together can approach the ideal cost per outcome, provided both sides know the model.\n\nSuppose, for example, that a coin comes up heads three quarters of the time. A model that calls it fair spends one ideal bit on either outcome. A model that knows the bias spends about 0.415 bits on heads and two bits on tails. Weight those costs by how often they occur: three quarters of 0.415 plus one quarter of two gives about 0.811 bits per toss. Tails gets more expensive, but heads comes up often enough to more than pay for it.\n\nCall the true distribution $p$ and the coding model $q$. Write $H(p,q)$ for cross-entropy, the average cost when outcomes follow $p$ but the coder uses $q$. Entropy, written $H(p)$, is the cost when the coder uses $p$ itself. The KL divergence $D_{\\mathrm{KL}}(p\\|q)$ is the average log probability ratio under $p$; it is nonnegative. With base-two logs and a model that assigns positive probability wherever the source does, splitting the log cost into its matched cost and its excess gives:\n\n$$H(p,q)=H(p)+D_{\\mathrm{KL}}(p\\|q).$$\n\nThe fair model spends about 0.189 extra bits per toss. Maximum likelihood chooses parameters that maximize the probability of the observed data. Taking minus the base-two log turns that same choice into minimizing the training description length under the model. To judge compression on new data, measure the cost on held-out outcomes. A model that memorizes the training set may be cheap to use there and expensive elsewhere. And if the receiver needs a copy of the fitted model, the cost of sending it is separate from the data likelihood.\n\nMutual information is the saving you can get from knowing another variable. Call the outcome to be described $Y$ and the side information $Z$. If both sides know $Z$, the best average cost for discrete $Y$ drops from its entropy $H(Y)$ to its conditional entropy $H(Y\\mid Z)$, the entropy averaged over the possible values of $Z$. Their difference is the mutual information $I(Y;Z)$. Equivalently, it is the KL divergence from the joint distribution to the product of the marginals. That second definition also works when the variables are continuous, where a log density is not by itself a cost in bits for a finite-precision observation."
     }
    ]
   },
   {
-   "heading": "The cost of a mistake determines which bit survives",
+   "heading": "A shorter representation needs a rule for what may change",
    "blocks": [
     {
      "type": "text",
-     "text": "Return to the full sign. For this example, make the arrow and background independent fair bits, so each of the four signs is equally likely. Suppose changing the arrow costs 2 distortion units and changing the background costs 8. Compare two encoders: one sends the arrow and one sends the background. In either case, the receiver fills in the missing bit with a fixed guess."
+     "text": "Lossless coding leaves no choice about what to keep. Lossy coding starts by specifying which errors are acceptable. Call the source symbol $X$, its reconstruction $\\hat X$, and the cost of an error $d(X,\\hat X)$. This cost is the distortion. Given an average distortion budget $D$, the rate-distortion function $R(D)$ gives the smallest asymptotic rate in bits per symbol for a source of independent, identically distributed symbols, when long blocks are allowed and distortion is averaged across symbols. To find it, vary the conditional law that produces the reconstruction from the source:\n\n$$R(D)=\\min_{p(\\hat x\\mid x):\\,\\mathbb E[d(X,\\hat X)]\\le D} I(X;\\hat X).$$\n\nFor example, let $X$ be a fair bit and let distortion be one for a wrong reconstruction and zero otherwise. If errors are allowed on a quarter of the bits, consider a reconstruction law that flips each bit with probability one quarter. The reconstruction is still fair, and given the reconstruction, the original bit is wrong with probability one quarter. The remaining uncertainty is 0.811 bits, so the mutual information is about 0.189 bits. Could another law use less? Given the reconstruction and the error indicator, you know the original bit. The remaining uncertainty is therefore at most the entropy of the error indicator, which is at most 0.811 bits at this error budget. The symmetric law reaches that limit. The rate is a long-block limit, not a claim that a coder can send each reconstructed bit separately for a fraction of a bit.\n\nA variational autoencoder, or VAE, learns a distribution over latent representations for each input and a decoder that predicts the input from a sampled representation. Call the encoder distribution $q(z\\mid x)$, its average over inputs $q_Z$, and the reference prior $r$. The usual VAE maximizes the evidence lower bound, or ELBO, which rewards reconstruction log likelihood and charges a KL cost to the prior. In the beta-VAE convention used here, the loss is reconstruction cost plus $\\beta$ times that KL cost. Reconstruction cost means expected negative decoder log likelihood, so the decoder likelihood defines which errors the loss cares about.\n\nThe KL cost is an upper bound on the information the representation keeps, not a direct measurement of it. To see why, split the encoder-to-prior log ratio at the average encoder distribution. Take expectations over data and encoder draws, with all information quantities below computed under that joint law:\n\n$$\\mathbb E_X D_{\\mathrm{KL}}(q(\\cdot\\mid X)\\|r)=I(X;Z)+D_{\\mathrm{KL}}(q_Z\\|r).$$\n\nThe first term charges for what the latent $Z$ tells you about the input. The second charges for a mismatch between the distribution of latents and the prior. A restricted encoder and decoder may miss points on the theoretical frontier, and a fixed prior may charge extra even for an encoder on a good frontier. Sweep the KL weight and plot held-out reconstruction cost against held-out KL rather than reading the weight as a rate. If the KL is nearly zero, check whether the decoder has learned to predict without using the latent."
+    }
+   ]
+  },
+  {
+   "heading": "The prediction target decides which bits are worth keeping",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Reconstructing the input can spend bits on features a predictor will never use. Suppose, for example, that the input $X$ consists of two independent fair bits, $A$ and $B$, and the target $Y$ is $A$. A reconstruction loss that counts both errors equally has no reason to prefer one bit to the other."
     },
     {
      "type": "check",
      "kind": "predict",
-     "prompt": "Which encoder gives lower average reconstruction distortion?",
+     "prompt": "One encoder outputs only the first bit; another outputs only the second. Both preserve one bit of the input. How much information about the target does each preserve?",
      "choices": [
-      "Send the arrow, since background errors cost less on average.",
-      "Send the background, since the remaining errors cost less.",
-      "Either encoder, since both guess a fair bit incorrectly half the time."
+      "The first preserves one bit; the second preserves zero.",
+      "The first preserves one bit; the second preserves one.",
+      "The first preserves half a bit; the second preserves half."
      ],
-     "answer": 1,
+     "answer": 0,
      "feedbackByChoice": [
-      "Sending the arrow leaves the more expensive background errors, which cost 8 units half the time.",
-      "Sending the background leaves arrow errors, which cost 2 units half the time.",
-      "The error probabilities are equal, but the cost of each error is different."
+      "The first output determines the target, while the second is independent of it.",
+      "The second output tells you one bit about the input, but that bit is independent of the target.",
+      "The target is fully determined by one output; averaging the two input coordinates does not measure target information."
      ],
-     "misconception": "A bit budget alone determines which feature a reconstruction model should preserve."
+     "misconception": "Equal input rates imply equal predictive value."
     },
     {
      "type": "text",
-     "text": "Sending the arrow gives an average distortion of 4 units. Sending the background gives 1 unit. Both encoders share exactly 1 bit with the input. Their rates are equal, but the same bit budget buys different reconstruction quality.\n\n**Rate–distortion theory** asks for the lowest rate compatible with a chosen average distortion. Let $X$ be the source symbol, $\\hat X$ its reconstruction and $d(X,\\hat X)$ the penalty for that pair. Write $D$ for the allowed average penalty and $R(D)$ for the smallest asymptotic rate in bits per symbol. The conditional reconstruction rule $p(\\hat x\\mid x)$ gives the probability of each reconstruction $\\hat x$ for a given source symbol $x$. For independent draws from a fixed finite source, with distortion averaged across symbols and arbitrarily long blocks allowed, the result is:\n\n$$R(D)=\\min_{p(\\hat x\\mid x):\\;\\mathbb E[d(X,\\hat X)]\\le D} I(X;\\hat X).$$\n\nWhy does mutual information set the price? A message of a given length cannot make the reconstruction share more bits with the input block than the message contains. Conversely, for long blocks you can share a list of candidate reconstructions. A randomly drawn candidate looks jointly typical with a typical input block with probability roughly two to the negative of the block length times the mutual information per symbol. Once the list is large enough to find a match with high probability, you send its index. The index costs about that mutual information per symbol. Our background-only rule therefore gives an achievable point at 1 bit and 1 distortion unit. Comparing the two simple encoders does not establish the whole curve.\n\nA VAE uses a stochastic encoder and a probabilistic decoder. Its usual loss is the negative ELBO, which adds expected reconstruction log loss to an encoder KL penalty. A **beta-VAE** multiplies the KL penalty by a weight $\\beta$, using the convention that a larger weight makes rate more expensive. The decoder likelihood sets the distortion: for example, a Gaussian decoder with fixed variance makes its log loss proportional to squared error, up to an additive constant.\n\nWhy call the encoder penalty a rate? Let $q(z\\mid x)$ be the encoder distribution at input $x$, $q(z)$ its average over inputs and $r(z)$ the prior used in the penalty. Insert the average encoder distribution into the log ratio and split the expectation:\n\n$$\\mathbb E_X D_{\\mathrm{KL}}(q(Z\\mid X)\\|r(Z))=I(X;Z)+D_{\\mathrm{KL}}(q(Z)\\|r(Z)).$$\n\nThe first term pays for what the latent variable tells you about the input. The second pays for mismatch between the average encoder distribution and the prior. For example, a latent variable that copies the fair background bit contains 1 bit about the sign. If the prior assigns probability 0.9 to bright and 0.1 to dark, the penalty is about 1.74 bits. The extra 0.74 bits buy no information about the sign. A better-matched prior can remove that surcharge without changing the encoder. The beta-VAE thus trains with a rate upper bound and a chosen distortion. Its loss does not certify an optimal rate–distortion point or the length of an actual file."
+     "text": "Keeping either bit leaves one input bit unknown. But keeping $A$ leaves zero uncertainty about $Y$, while keeping $B$ leaves the full one bit of target uncertainty. Keeping both costs two bits and predicts no better than keeping $A$. The information bottleneck formalizes that preference. Let $\\lambda$ be a positive weight that sets how much retained target information is worth relative to the input rate. Choose an encoder to minimize:\n\n$$I(X;Z)-\\lambda I(Y;Z).$$\n\nAn encoder that sees only $X$ cannot create information about $Y$. The assumption is that once $X$ is given, sampling $Z$ does not use $Y$. Under that assumption, adding $Z$ to $X$ contributes no further target information. If you count the information in the pair in the other order, you first count what $Z$ tells you and then what $X$ still tells you given $Z$. Call the latter conditional mutual information $I(Y;X\\mid Z)$. For finite target information, the two counts give:\n\n$$I(Y;X)-I(Y;Z)=I(Y;X\\mid Z)\\ge 0.$$\n\nThis is the data-processing inequality in the form you need here. Equality means the representation keeps everything in $X$ that helps predict $Y$. Processing can still make that information easier for a restricted predictor to use. If the encoder also gets a side input that tells it about the target beyond $X$, the argument no longer applies with $X$ alone.\n\nTo adapt a beta-VAE for the two-bit prediction problem, keep the stochastic encoder and the prior penalty, but replace the input decoder with a probabilistic predictor of $Y$ from $Z$. The best possible target log loss is now $H(Y\\mid Z)$, which is $H(Y)-I(Y;Z)$. Since $H(Y)$ is fixed, minimizing that loss rewards target information. A restricted predictor pays an extra conditional KL cost when it cannot match the true target probabilities given $Z$. Together with the upper bound on the input rate, this gives the trainable surrogate used by the deep variational information bottleneck. On the example, a rate budget of one bit permits zero target log loss by keeping $A$. If a later task needs $B$, that same encoder cannot serve it. You would have to change the target or add a loss that preserves the missing bit."
+    },
+    {
+     "type": "experiment",
+     "title": "Using paired views to select what to keep in Abdelaleem et al. (2023)",
+     "source": "abdelaleem2023",
+     "question": "Can a second view help an encoder retain digit identity rather than the details specific to one image?",
+     "design": "The authors built two noisy views from the 70,000 MNIST images and paired them within digit labels so that the shared signal was digit identity. Their deep variational symmetric information bottleneck trained separate encoders without giving them labels. Its objective charged each encoder for its rate and rewarded both reconstruction and information shared across the two representations. The authors then trained a linear classifier on the learned representations using labels.",
+     "result": "On the view with added background noise, the best reported test accuracy for the method was 97.8% with the linear classifier. In a separate comparison at a fixed latent size of 64, the method outperformed the beta-VAE at every tested training size, from 256 to roughly 56,000 examples.",
+     "logic": "The held-out classifier shows that the paired-view method made digit identity easier to use under this pairing scheme. The comparison tests the full method, including its access to a second view. It does not isolate the effect of compression or establish that arbitrary pairs share the features a downstream task needs."
     }
    ]
   },
   {
-   "heading": "Predicting a target changes what counts as distortion",
+   "heading": "An information estimate depends on what you can observe",
    "blocks": [
     {
      "type": "text",
-     "text": "Suppose the sign receiver needs directions rather than a reconstructed image. Let $Y$ be the correct direction and $Z$ the encoder output. The **information bottleneck** asks for low input information $I(X;Z)$ and high target information $I(Y;Z)$. One objective minimizes $I(X;Z)-\\lambda I(Y;Z)$, where $\\lambda$ sets the value of retaining target information.\n\nThe encoder sees the sign $X$ and has no extra access to the target $Y$. In probability terms, once you know $X$, knowing $Y$ tells you nothing more about the encoder output. This is the Markov condition $Y\\to X\\to Z$. Under that condition, the **data-processing inequality** says that processing the sign cannot add information about the direction. The chain rule shows exactly where the lost information goes. Write $I(Y;X\\mid Z)$ for the information about $Y$ still available in $X$ after observing $Z$:\n\n$$I(Y;X)-I(Y;Z)=I(Y;X\\mid Z)\\ge 0.$$\n\nExpand the information between $Y$ and the pair $(X,Z)$ in both orders. Starting with $X$ leaves no extra information from $Z$, by the Markov condition. Starting with $Z$ leaves whatever target information is still in $X$. If the encoder also reads a map unavailable in $X$, this argument no longer applies to $X$ alone.\n\nThe lost information is also the average KL divergence from the target distribution given the full sign to the target distribution given the representation. This follows by writing conditional mutual information as an expected log ratio and using the Markov condition in its numerator. So two inputs can share a representation without loss if they give the same predictions for the target, even when they look different. In the sign example, sending the arrow gives 1 bit about the input and 1 bit about the target. Sending the background gives the same input rate and zero bits about the target. In fact, retaining the full target bit requires at least 1 input bit: applying data processing to $Z\\to X\\to Y$ gives that lower limit.\n\nTo adapt a beta-VAE when reconstruction spends bits on expensive but irrelevant detail, keep the encoder and replace the image decoder with a predictor of $Y$ from $Z$. Expected target log loss is the true conditional entropy of $Y$ given $Z$ plus the predictor's average conditional KL error. Since target entropy is fixed, minimizing that log loss rewards target information and penalizes predictor mismatch. Together with the encoder rate upper bound, it gives a trainable **deep variational information bottleneck**. If the predictor is too weak, high log loss can mean that it failed to read useful information, rather than that the encoder discarded it."
-    }
-   ]
-  },
-  {
-   "heading": "A compression claim depends on what you measure",
-   "blocks": [
-    {
-     "type": "text",
-     "text": "Training with a bottleneck is different from claiming that ordinary deep networks spontaneously compress. Shwartz-Ziv and LeCun's 2023 review discusses the hypothesis that networks first fit their targets and then discard input information. The review reports that Saxe et al. (2019) found that generalization in deep linear networks did not require such a compression phase. That limits the general claim without ruling out compression as a useful design choice.\n\nMeasurement matters even before you collect data. For a deterministic layer with a nonatomic output distribution, every exact output value has probability zero under the marginal. Yet given an input, its exact output occurs with certainty. The joint distribution is concentrated on the graph of the layer map, which has zero probability under the product of the marginals, so the mutual information is infinite. Binning or adding noise makes a different measurement. A falling estimate may show that activations move closer at the chosen resolution. It need not show that the exact layer loses information.\n\nHigh-dimensional estimation adds a separate difficulty. Imagine that two views share the same uniform 20-bit string. Their mutual information is 20 bits, but independently paired views match only about once in a million pairs. An estimator that learns to distinguish true pairs from independent pairs must account for exactly those rare matches. Histograms need enough data to cover the growing space of outcomes. A neural estimator can use structure to generalize across outcomes, but its answer then depends on whether the structure it assumes is right. For example, InfoNCE uses the familiar softmax contrastive loss to pick a true pair among candidates. With independent marginal negatives and 1,024 total candidates, its population lower bound can report at most 10 bits because the candidate index has only 10 bits of entropy. This cap does not prevent the loss from learning useful features. It prevents you from reading the bound as an accurate estimate of 20 bits."
+     "text": "The bottleneck as a training objective is separate from the claim that ordinary deep networks spontaneously compress after an initial fitting phase. Shwartz-Ziv and LeCun’s 2023 review describes evidence on both sides. It reports that Saxe et al. found compression was unnecessary for generalization in their deep linear networks. That result limits the general claim; it does not tell you whether a deliberately imposed bottleneck will help your model.\n\nConsider a deterministic layer whose output distribution assigns zero probability to every single point. Its exact input-output mutual information is infinite. Under the joint distribution, each input is paired with its exact output, so the pair lies on the graph of the layer. Under independent draws, matching the exact output for any given input has probability zero, so the graph has probability zero. Binning the activations or adding noise makes it possible to ask a different question: how much information survives at the stated resolution or noise level? For example, if $X$ is uniform on the unit interval and the layer outputs $X/2$, the layer remains invertible. A fixed grid of four equal bins over the unit interval gives two bits for $X$ and one bit for $X/2$, even though the exact output has lost nothing.\n\nFinite samples create another problem even when the true information is finite. Suppose two views share the same vector of 20 independent fair bits. A matched pair shares 20 bits, but two independent draws match in all coordinates only once in about a million pairs. An estimator that has to learn the joint-to-independent probability ratio from samples may see no independent matches at all. A flexible estimator can then distinguish the observed samples without accurately estimating the ratio that determines the bit count. Known structure changes the problem: if the coordinates are known to be independent, you can estimate the contribution of each bit separately instead of waiting for whole-vector matches. High dimension is especially troublesome when you cannot justify such a simplification.\n\nWhen auditing a representation, state the noise or resolution, rerun the measurement at nearby settings, and calibrate the estimator on a case with known information. Measure held-out target log loss alongside it. A lower information estimate with no change in target loss can be worth investigating, but it does not identify what was discarded."
     },
     {
      "type": "check",
      "kind": "concept",
-     "prompt": "Multiplying every activation by 0.01 lowers a fixed-bin estimate of input information. What can you conclude from this change alone?",
+     "prompt": "A histogram estimate drops after you multiply a deterministic layer's outputs by a nonzero constant. What can you conclude from the drop alone?",
      "choices": [
-      "The exact representation retains less information because its variance fell.",
-      "The binned representation may retain less information at that resolution.",
-      "The exact representation retains more information because its values cluster."
+      "The fixed bins can register compression even though the rescaling is invertible.",
+      "The exact information must fall because the output covers a smaller range.",
+      "The target information must fall whenever the histogram estimate falls."
      ],
-     "answer": 1,
+     "answer": 0,
      "feedbackByChoice": [
-      "Scaling by a nonzero constant is invertible, so the exact change in variance does not imply a loss of information.",
-      "Fixed bins may now merge values that were distinct before. That changes the measured representation.",
-      "Clustering at a chosen scale does not add information, and invertible scaling preserves exact mutual information."
+      "Fixed bins can merge previously distinct values even though the exact values can still be recovered.",
+      "An invertible rescaling preserves exact mutual information regardless of the range it occupies.",
+      "The histogram does not establish that any predictive feature was lost under the invertible map."
      ],
-     "misconception": "An estimate for quantized activations measures the mutual information of the unquantized layer."
-    },
-    {
-     "type": "experiment",
-     "title": "Using paired views to retain shared content in Abdelaleem et al. (2023)",
-     "source": "abdelaleem2023",
-     "question": "When two views share the information needed downstream, does rewarding agreement between their compressed representations help more than reconstructing one view alone?",
-     "design": "The researchers constructed a two-view Noisy MNIST dataset of 70,000 examples. One view used rotated and scaled digits and the other added background noise. They shuffled pairs within digit labels so that digit identity was the only shared information. They compared a beta-VAE with a deep variational symmetric information bottleneck, which compresses each view and rewards information shared between the two latent variables while also reconstructing each view. The representation losses did not receive labels. A linear classifier trained afterward measured how accessible digit identity was in the noisy-background representation.",
-     "result": "In a separate sample-size comparison using 64-dimensional representations and 60 training epochs, the symmetric bottleneck gave higher test classification accuracy than the beta-VAE at every tested training size, from 256 to roughly 56,000 examples.",
-     "logic": "The pairing made digit identity predictable across views while leaving view-specific details unreliable. The result shows that access to paired views and an objective designed to use them can outperform single-view reconstruction under these conditions. It does not isolate the effect of the information estimator or establish that the method will ignore a nuisance shared by both views."
+     "misconception": "A drop in a finite-resolution estimate proves exact information loss."
     }
    ]
   }
  ],
  "models": {
-  "process": "Use held-out cross-entropy when your goal is a good probability model for future messages. Use rate–distortion when you can say which reconstruction errors matter. Use a supervised or paired-view bottleneck when a representation serves a known downstream purpose and keeping every predictable detail of the input would waste capacity.",
+  "process": "Use rate-distortion when a downstream user can tolerate some reconstruction errors and you can specify which ones. Use an information bottleneck when you can name a target and expect the input to contain details that do not help predict it. If you only want to know whether a trained model uses its representation, start with held-out prediction and interventions on the latent before trying to estimate exact mutual information.",
   "biases": [
    {
-    "name": "Distortion defines relevance",
-    "why": "A reconstruction likelihood rewards features that lower its log loss. If those features differ from what the user of the representation needs, a tighter rate budget can make downstream performance worse."
+    "name": "The loss defines relevance",
+    "why": "A reconstruction likelihood rewards the details it scores. A target bottleneck instead favors what predicts the chosen target under the training distribution, including shortcuts that may fail under shift."
    },
    {
-    "name": "The prior defines the surcharge",
-    "why": "A simple prior makes the KL penalty convenient to compute. If it poorly matches the average encoder distribution, changing the prior can lower the measured rate while leaving input information unchanged."
+    "name": "The prior can overcharge",
+    "why": "The KL cost includes aggregate prior mismatch. A simpler prior makes the penalty easy to compute, but it can penalize a useful representation for its shape rather than its information."
    },
    {
-    "name": "The decoder defines access",
-    "why": "The target log-loss bound is tight only when the predictor matches the true conditional distribution given the representation. Weak probes can mistake inaccessible information for absent information."
+    "name": "A small latent is not a rate limit",
+    "why": "A real-valued coordinate need not contain only a few bits. A stochastic encoder or an explicit quantizer gives the rate a defined meaning; changing its noise or resolution changes what fits through it."
    },
    {
-    "name": "Shared does not mean useful",
-    "why": "Pairing supplies a proxy for relevance only when the useful features are shared across views. A shared overlay can dominate agreement, and a useful feature visible in only one view can be discarded."
+    "name": "The decoder may hide useful information",
+    "why": "A restricted decoder can miss predictive structure in the representation. A probe is an auxiliary predictor trained on frozen representations to test what information they expose. If a more expressive probe predicts better on held-out data, it shows that the original decoder missed information the encoder kept."
    }
   ],
   "tools": [
    {
     "name": "Beta-VAE",
-    "how": "It trades reconstruction log loss against an encoder KL penalty.",
-    "breaks": "A strong decoder may predict inputs without using the latent variable, especially when the KL penalty makes using it expensive."
+    "how": "Sweeps a weight on the encoder-to-prior KL to trade reconstruction quality against a rate upper bound.",
+    "breaks": "A strong decoder may ignore the latent, and a mismatched prior can make the bound a poor estimate of the information retained."
    },
    {
-    "name": "Deep variational information bottleneck",
-    "how": "It pairs the encoder KL penalty with target prediction instead of input reconstruction.",
-    "breaks": "A narrow training target can make the encoder discard features that a later task needs."
+    "name": "Deep Variational Information Bottleneck",
+    "how": "Combines a stochastic encoder's KL cost with the held-out task's training counterpart, target negative log likelihood.",
+    "breaks": "A capacity-limited predictor can miss useful structure, and a target that rewards shortcuts can lead the encoder to preserve them."
    },
    {
-    "name": "Deep variational symmetric information bottleneck",
-    "how": "It uses separate encoders for paired views and rewards shared latent information alongside reconstruction.",
-    "breaks": "A shared nuisance can earn the same reward as a desired feature, and the latent dependence estimate can be unreliable."
+    "name": "Deep Variational Symmetric Information Bottleneck",
+    "how": "Learns separate representations for paired views and rewards information shared between them alongside reconstruction.",
+    "breaks": "A nuisance shared by both views can earn the same reward as a feature you wanted to keep."
    }
   ],
-  "design": "Sweep the rate weight and plot held-out distortion against the encoder KL in bits per input. Also plot target log loss if the representation serves a prediction task. To diagnose a high KL, freeze the encoder and fit a richer prior on training latents. If held-out KL falls while distortion stays fixed, the original prior was charging for mismatch. If the goal is storage, implement the coder and report actual file size. If the goal is a claim about layer compression, specify the quantization or noise channel before measuring and check whether the conclusion survives a change in resolution."
+  "design": "Start by sweeping the rate weight with the encoder and decoder families held fixed. Compare models at matched held-out KL and report both task log loss and reconstruction error when each matters. If substantial KL buys little improvement, compare the fixed prior with a fitted reference on held-out encoder draws to see how much of the penalty is prior mismatch. If the wrong features survive, change the distortion or prediction target before increasing the penalty. If the goal is file compression, build and measure the actual coder, including any model information the receiver needs."
  },
  "ideas": [
   {
-   "title": "Test whether shared shortcuts buy the first bits",
-   "idea": "Extend the paired-view setup of Abdelaleem et al. by adding a shared corner pattern that predicts the digit during training but is randomized at test time.",
-   "test": "At matched encoder KL, compare cross-view training with and without randomizing the pattern independently across the training views. Measure held-out digit log loss and how accurately a separate probe predicts the pattern.",
-   "risk": "If the pattern is too subtle to learn, both methods may ignore it. Include a positive control where a predictor can read the pattern directly."
+   "title": "Separate prior mismatch from useful rate",
+   "idea": "Train identical stochastic encoders and decoders with either a single Gaussian prior or a learned mixture prior on synthetic clusters.",
+   "test": "First freeze each encoder and compare both reference costs on the same held-out draws. Then retrain and compare distortion at matched estimated input information, using known mixture structure to check the estimate.",
+   "risk": "A mixture reference can reduce the reported KL without changing what the representation retains."
   },
   {
-   "title": "Calibrate a dependence estimator before trusting a layer plot",
-   "idea": "Following the measurement questions raised by Shwartz-Ziv and LeCun, build paired vectors from copied fair bits plus independently sampled distractor features. The number of copied bits gives the exact mutual information.",
-   "test": "Vary the copied-bit count, distractor dimension and number of contrastive candidates separately. Compare held-out InfoNCE bounds with the known information and with a predictor that knows which coordinates carry the copied bits.",
-   "risk": "Success on copied coordinates may not transfer to nonlinear representations. Repeat with invertible mixing, which preserves the true information while changing what the network that scores pairs for InfoNCE must learn."
+   "title": "Find when paired views preserve the wrong feature",
+   "idea": "Following the paired-view setup of Abdelaleem et al. (2023), pair digit images by class and add a shared background pattern whose prevalence can be varied independently.",
+   "test": "Compare the paired-view bottleneck against a single-view beta-VAE at matched KL. Fit the same kinds of probes to each model’s frozen representations to predict digit and background labels, then measure digit accuracy on pairs with independently drawn backgrounds.",
+   "risk": "A probe that fails to predict the background does not show that the representation is independent of it."
   }
  ],
  "recap": [
-  "Held-out negative log likelihood in base two measures ideal coding cost under the model.",
-  "Rate–distortion depends on the chosen penalty, and a beta-VAE's measured rate includes prior mismatch.",
-  "An input-only encoder cannot gain target information, but it can discard input detail that leaves target predictions unchanged.",
-  "A mutual information estimate is interpretable only for a specified channel, distribution and estimation procedure."
+  "Maximum likelihood minimizes the ideal training data description cost under a shared model.",
+  "The beta-VAE's KL penalty charges for input information and for aggregate prior mismatch.",
+  "A representation can keep all available target information while discarding details needed for reconstruction.",
+  "An information estimate at a particular resolution is not a measurement of exact information in a continuous deterministic layer."
  ],
  "quiz": [
   {
    "kind": "recall",
-   "prompt": "When a discrete source and a coding model differ, what separates the model's expected log loss from the source entropy?",
+   "prompt": "What does cross-entropy measure when a fixed coding model describes new observations?",
    "choices": [
-    "The KL divergence from the coding model to the source.",
-    "The KL divergence from the source to the coding model.",
-    "The difference between the entropies of source and model."
-   ],
-   "answer": 1,
-   "feedbackByChoice": [
-    "That direction averages the log ratio over model draws, not over messages the source actually sends.",
-    "The expected excess cost averages the true-to-model log ratio over source draws.",
-    "The model entropy averages over model draws, whereas the expected coding cost averages over source draws."
-   ],
-   "explanation": "The distribution that generates the messages is the distribution that weights the coding mistakes."
-  },
-  {
-   "kind": "apply",
-   "prompt": "A frozen stochastic encoder uses 3 bits of average KL with one prior and 2 bits with another, on the same input distribution. What has changed?",
-   "choices": [
-    "The encoder carries one fewer bit about its input.",
-    "The reconstruction now requires one fewer bit of distortion.",
-    "The average latent distribution pays one fewer mismatch bit."
-   ],
-   "answer": 2,
-   "feedbackByChoice": [
-    "The encoder conditionals and input distribution are fixed, so the input–latent mutual information is fixed.",
-    "Changing the reference prior does not change reconstruction under the frozen encoder and decoder.",
-    "The mutual information term is fixed, so the difference comes from the KL between the average latent distribution and the prior."
-   ],
-   "explanation": "The variational rate can improve even when the encoder has learned nothing new and forgotten nothing."
-  },
-  {
-   "kind": "transfer",
-   "prompt": "A forecast representation is sufficient for tomorrow's average temperature. What would justify reusing it without predictive loss for tomorrow's peak wind?",
-   "choices": [
-    "Peak wind has the same conditional distribution with the representation as with the full input.",
-    "Peak wind has the same marginal entropy as average temperature on the training data.",
-    "Peak wind is correlated with average temperature under the same training distribution."
+    "Expected code cost under source draws using the model's probabilities.",
+    "Expected code cost under model draws using the source probabilities.",
+    "Expected excess code cost after subtracting the source's entropy."
    ],
    "answer": 0,
    "feedbackByChoice": [
-    "Matching the full-input conditional distribution means the representation lost no information about the new target.",
-    "Matching marginal entropies says nothing about whether the same input features predict those targets.",
-    "Correlation does not rule out extra wind information in input features that temperature prediction discarded."
+    "The source supplies the draws and the model sets their description lengths.",
+    "This swaps the distribution that sets the costs with the one that supplies observations.",
+    "Subtracting entropy gives the mismatch cost rather than the full cross-entropy."
    ],
-   "explanation": "Sufficiency is a claim about a particular target and joint distribution, not a property a representation has for every task."
+   "explanation": "Cross-entropy averages the model's negative log probability over observations from the source."
+  },
+  {
+   "kind": "apply",
+   "prompt": "You freeze an encoder and replace its reference prior with the exact aggregate encoder distribution. What happens to the expected KL cost?",
+   "choices": [
+    "It becomes zero because the prior matches the marginal latent distribution.",
+    "It becomes the input-latent mutual information because the mismatch vanishes.",
+    "It becomes the reconstruction cost because the decoder receives the same latents."
+   ],
+   "answer": 1,
+   "feedbackByChoice": [
+    "Matching the marginal does not force each input's conditional distribution to match the prior.",
+    "The prior mismatch is zero, so only the input information term remains.",
+    "The decoder sees the same latents, but its reconstruction cost is a separate quantity."
+   ],
+   "explanation": "The reference swap changes the mismatch component without changing the joint distribution of inputs and latents."
+  },
+  {
+   "kind": "transfer",
+   "prompt": "A weather predictor's encoder sees current readings and a forecast that contains target information beyond those readings. Its latent is more informative about tomorrow's weather than the readings alone. Which interpretation is sound?",
+   "choices": [
+    "Data processing is violated because the latent is downstream of the readings.",
+    "Data processing uses both inputs because the forecast supplies extra information.",
+    "Data processing applies only when the latent has more coordinates than the readings."
+   ],
+   "answer": 1,
+   "feedbackByChoice": [
+    "Being downstream of the readings is insufficient when the encoder also has an informative side input.",
+    "The pair of inputs, rather than the readings alone, screens the latent from the target.",
+    "The inequality depends on conditional independence, not on the number of coordinates."
+   ],
+   "explanation": "The relevant ceiling is the mutual information between the target and everything the encoder sees."
   }
  ],
  "reviewItems": [
   {
    "kind": "recall",
    "difficulty": 1,
-   "prompt": "What two costs make up the average encoder KL penalty in a beta-VAE?",
-   "answer": "It equals input–latent mutual information plus the KL divergence from the average encoder distribution to the prior.",
-   "explanation": "The first term is about the encoder's dependence on its input. The second is about the choice of reference distribution.",
+   "prompt": "What does equality in the data-processing inequality say about a representation and its target?",
+   "answer": "Given the representation, the input provides no further information about the target. The representation is sufficient for predicting that target under the stated joint distribution.",
+   "explanation": "The difference between input-target and representation-target information is the conditional information left in the input.",
    "id": "ml-139:r1"
   },
   {
    "kind": "apply",
    "difficulty": 2,
-   "prompt": "Two encoders preserve the same information about a label. One carries 2 bits about the input and the other carries 5 bits. Which does the exact bottleneck prefer, and why?",
-   "answer": "It prefers the 2-bit encoder. The target reward is equal, and the 2-bit encoder pays less for input information.",
-   "explanation": "With target information held fixed, the exact bottleneck ranks representations by their input information.",
+   "prompt": "For a fair bit with distortion equal to the probability of a wrong reconstruction, why does an error budget of one half allow zero rate?",
+   "answer": "The decoder can always output zero without receiving anything. It is wrong only on the ones, which occur half the time.",
+   "explanation": "Once the allowed distortion includes the error of a constant reconstruction, sending source information is unnecessary.",
    "id": "ml-139:r2"
   },
   {
    "kind": "diagnose",
    "difficulty": 2,
-   "prompt": "A frozen representation has poor held-out target log loss under a linear predictor but much better loss under a nonlinear predictor. What does that tell you about the first measurement?",
-   "answer": "The first predictor left useful target information unread. Its log loss included predictor mismatch and cannot be treated as the representation's true conditional entropy.",
-   "explanation": "Changing only the predictor cannot change the representation's mutual information with the target.",
+   "prompt": "A beta-VAE's held-out KL is nearly zero, and replacing sampled latents with fresh draws from the prior barely affects reconstruction. What does this suggest?",
+   "answer": "The encoder is conveying little input information, and the decoder appears able to predict about as well without the encoded latent. That is consistent with latent collapse.",
+   "explanation": "The KL upper bounds input information, and the intervention checks whether the decoder depends on the input-specific latent.",
    "id": "ml-139:r3"
   },
   {
    "kind": "critique",
    "difficulty": 3,
-   "prompt": "A 256-candidate InfoNCE bound stays near 8 bits as known shared information rises from 12 to 20 bits. Does the result show that the encoder stopped retaining information?",
-   "answer": "No. The bound has an 8-bit ceiling with 256 candidates, so the plateau can be caused by the measurement. A larger candidate set or a calibrated alternative is needed to distinguish the explanations.",
-   "explanation": "Saturation of a lower bound does not establish saturation of the quantity it bounds.",
+   "prompt": "A paper measures less input information late in training with a single histogram scheme and concludes that compression caused better test accuracy. What is missing?",
+   "answer": "The estimate may depend on scale relative to the histogram bins, so it needs checks across resolutions or an explicit noise model. Even a verified drop would not establish causality without a comparison that changes compression and tests its effect on held-out accuracy.",
+   "explanation": "A change in the measurement and a causal effect on generalization are separate claims.",
    "id": "ml-139:r4"
   },
   {
    "kind": "transfer",
    "difficulty": 3,
-   "prompt": "A model compresses weather maps for an alert system that cares about threshold crossings, while its current distortion is pixelwise squared error. What would you change and measure?",
-   "answer": "Add or substitute a loss for predicting threshold crossings, then compare held-out alert performance at matched rate. Check performance near the threshold, where a small map error can change the decision.",
-   "explanation": "Squared error prices map deviations by size, which need not reflect their effect on the alert.",
+   "prompt": "A shelf-image encoder predicts product category well, but a new task needs to read price tags. What would you change and how would you tell whether it helped?",
+   "answer": "Add a price-tag prediction loss or give tag regions extra weight in reconstruction, since category alone need not reward preserving them. Measure held-out tag performance and category performance at comparable rates.",
+   "explanation": "Changing the relevance criterion tests whether the same rate budget can be allocated to details the new task needs.",
    "id": "ml-139:r5"
   }
  ],
  "glossary": [
   {
-   "term": "Entropy",
-   "definition": "For a discrete source, the average ideal description length when the coder uses the true probabilities. Conditional entropy averages that length when the receiver also knows another variable."
+   "term": "Entropy and conditional entropy",
+   "definition": "Entropy is the ideal average description cost under the true distribution for discrete outcomes. Conditional entropy averages that cost when the decoder also knows a conditioning variable."
   },
   {
    "term": "Cross-entropy",
-   "definition": "The average ideal description length under a model's probabilities when outcomes follow the actual data distribution."
+   "definition": "Cross-entropy is the average negative log probability assigned by a model to outcomes drawn from the source."
   },
   {
    "term": "KL divergence",
-   "definition": "The expected log ratio of two distributions under the first distribution. In bits, it is the extra ideal coding cost of using the second distribution in place of the first."
+   "definition": "KL divergence is the expected log ratio of a distribution to a reference, averaged under the first distribution. For discrete coding it is the extra ideal cost of using the reference."
   },
   {
    "term": "Mutual information",
-   "definition": "The KL divergence from a joint distribution to the product of its marginals. For finite discrete entropy, it is the average saving in description length from knowing the other variable."
+   "definition": "Mutual information is the KL divergence from a joint distribution to the product of its marginals. For discrete outcomes it is the ideal description cost saved by knowing the other variable."
   },
   {
-   "term": "Rate–distortion theory",
-   "definition": "The study of the minimum number of bits needed to describe a source when the reconstruction may incur a specified average error cost. A conditional reconstruction rule gives the probability of each possible reconstruction for a given input."
+   "term": "Distortion and rate-distortion function",
+   "definition": "Distortion assigns a cost to a reconstruction error. The rate-distortion function gives the minimum asymptotic coding rate at an allowed average distortion."
   },
   {
-   "term": "Beta-VAE",
-   "definition": "A variational autoencoder with a separate weight on the encoder KL term. In the convention used here, increasing beta raises the price of the rate upper bound."
+   "term": "Variational autoencoder, beta-VAE, and aggregate encoder distribution",
+   "definition": "A variational autoencoder trains a stochastic encoder and a probabilistic decoder by balancing reconstruction against a KL cost to a prior, and a beta-VAE changes the weight on that cost. The aggregate encoder distribution is the distribution of latents obtained by drawing an input and then drawing a latent from its encoder distribution."
+  },
+  {
+   "term": "Probe",
+   "definition": "A probe is an auxiliary predictor trained on frozen representations to test what information it can use to make a prediction."
   },
   {
    "term": "Information bottleneck",
-   "definition": "An objective that rewards information a representation keeps about a target while charging for information it keeps about the input."
+   "definition": "The information bottleneck trades information retained about a target against information retained about the input."
   },
   {
-   "term": "Markov condition and data-processing inequality",
-   "definition": "When an encoder sees only its input, its output is conditionally independent of the target given that input. The inequality says its output cannot contain more target information than the input already had."
+   "term": "Conditional mutual information",
+   "definition": "Conditional mutual information measures dependence left between two variables once a third is known, averaged over the third variable."
   },
   {
-   "term": "Deep variational information bottleneck",
-   "definition": "A neural implementation of the bottleneck that uses an encoder KL penalty and a target predictor's log loss as trainable substitutes for the information terms."
-  },
-  {
-   "term": "InfoNCE",
-   "definition": "A contrastive objective that scores how well a model picks a true pair among alternatives. Under the standard sampling assumptions, its population value after conversion from loss gives a lower bound on mutual information."
+   "term": "Data-processing inequality",
+   "definition": "Processing a variable without additional access to the target cannot increase its mutual information with that target."
   }
  ],
  "sources": [
@@ -292,33 +292,33 @@
    "id": "chodrow2017",
    "title": "Chodrow (2017) Divergence, Entropy, Information: An Opinionated Introduction to Information Theory. arXiv:1708.07459",
    "url": "https://arxiv.org/abs/1708.07459",
-   "locator": "Entropy, divergence, mutual information and data processing",
+   "locator": "Entropy, divergence, and data processing",
    "role": "resource"
   },
   {
    "id": "goldfeld2020",
    "title": "Goldfeld et al. (2020) The Information Bottleneck Problem and Its Applications in Machine Learning. arXiv:2004.14941",
    "url": "https://arxiv.org/abs/2004.14941",
-   "locator": "Information bottleneck and its role in deep learning",
+   "locator": "Bottleneck formulation and scope",
    "role": "review"
   },
   {
    "id": "shwartz2023",
    "title": "Shwartz-Ziv et al. (2023) To Compress or Not to Compress- Self-Supervised Learning and Information Theory: A Review. arXiv:2304.09355",
    "url": "https://arxiv.org/abs/2304.09355",
-   "locator": "Target relevance, the compression debate and measurement",
+   "locator": "Sections 2.4 and 3.2: bottleneck and compression debate",
    "role": "review"
   },
   {
    "id": "abdelaleem2023",
    "title": "Abdelaleem et al. (2023) Deep Variational Multivariate Information Bottleneck -- A Framework for Variational Losses. arXiv:2310.03311",
    "url": "https://arxiv.org/abs/2310.03311",
-   "locator": "Variational loss design and paired-view benchmarks",
+   "locator": "Sections 2–4.1: variational losses and paired-digit experiment",
    "role": "frontier"
   }
  ],
  "meta": {
-  "created": "2026-12-31",
+  "created": "2027-01-01",
   "models": {
    "sources": "opencode/glm-5.3-flash",
    "draft": "codex/gpt-6.2-sol",
@@ -327,11 +327,11 @@
    "settled": "opencode/deepseek-v4.1-flash"
   },
   "usage": {
-   "requests": 8,
-   "in": 73685,
-   "out": 27385,
+   "requests": 12,
+   "in": 137285,
+   "out": 56603,
    "usd": 0,
-   "allowance": 0.0115
+   "allowance": 0.0318
   },
   "evidence": [
    {
@@ -358,21 +358,36 @@
   "review": {
    "model": "opencode/deepseek-v4.1-flash",
    "verdict": "revise",
-   "summary": "The substantive claims and keyed answers are sound; the only errors are two unexplained technical items, one in a formula and one in a proposed experiment.",
+   "summary": "The substantive claims, source attributions, and keyed answers appear sound; the remaining errors are a few technical terms and one symbol introduced too late.",
    "comments": [
     {
      "where": [
-      "sections[1].blocks[2]"
+      "sections[1].blocks[0]"
      ],
-     "comment": "Unexplained: In the rate–distortion formula, the minimization variable $p(\\hat x\\mid x)$ appears before the text identifies it; the following sentence calls it a random reconstruction rule, which is too late.",
-     "fix": "Introduce $p(\\hat x\\mid x)$ as the conditional reconstruction rule before displaying the minimization formula."
+     "comment": "Unexplained: The rate-distortion definition invokes a “memoryless source” without introducing that model assumption, so the reader is not told that successive symbols are independent and identically distributed.",
+     "fix": "Replace “a memoryless source” with “a source of independent, identically distributed symbols,” or explain memorylessness first."
     },
     {
      "where": [
+      "sections[2].blocks[2]"
+     ],
+     "comment": "Unexplained: In the information-bottleneck objective, $\\lambda$ appears before the text says it is a positive trade-off weight; its meaning is supplied only in the following “where” clause.",
+     "fix": "State before the formula that $\\lambda$ is a positive weight trading retained target information against the input rate."
+    },
+    {
+     "where": [
+      "sections[3].blocks[0]"
+     ],
+     "comment": "Unexplained: “non-atomic output distribution” is technical terminology used without saying that it means the distribution puts zero probability on any single point; the following sentence gives only a consequence.",
+     "fix": "Say that the output distribution has no point masses (assigns probability zero to every single point) before relying on the graph argument."
+    },
+    {
+     "where": [
+      "models.biases[3]",
       "ideas[1]"
      ],
-     "comment": "Unexplained: The proposed follow-up refers to a 'critic,' but the lesson never introduces what a critic is in mutual-information estimation.",
-     "fix": "State that the critic is the learned scoring network used by the contrastive or neural mutual-information estimator, or replace 'critic' with 'estimator network'."
+     "comment": "Unexplained: “probe” is introduced as a technical diagnostic method—an auxiliary predictor fitted to a representation—without explanation, and “probe family” later depends on that meaning.",
+     "fix": "At first use, define a probe as an auxiliary predictor trained on frozen representations to test what information they expose."
     }
    ]
   },

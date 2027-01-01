@@ -13,7 +13,9 @@ Nothing appears before it is explained
 - When a step rests on something from another lesson or course, remind the reader of it in one plain sentence.
 
 Order of ideas
-- Begin with something that happens: an experiment, a measurement, a small case, a puzzle. The general rule comes after the case that needs it.
+- Open the lesson plainly, the way a good textbook chapter does: say what the topic is, which real problem it solves and what the reader will understand by the end. No riddle, no invented scenario, no "Suppose a camera…", no teasing question. A reader should know after two sentences what this lesson is about.
+- Within a section, a small case may come before the general rule when the rule is easier to see that way.
+- Choose the example a good textbook would choose: the simplest standard one, which shows exactly the idea at hand and needs no story (for entropy, a fair and a biased coin). If its setup takes more than two sentences, or needs made-up costs, devices or characters, it is the wrong example. Never stretch one example over a whole lesson: when the next idea is clearer with another, change it and say so.
 - Work every example through. Say what the things in it are, do the steps one after another with actual numbers or objects, then say what it showed. An example the reader has to decode is worse than none: never mention one in passing as if its point were obvious.
 - Show a calculation once, in the order it is done, with short steps and round numbers: work it out before you write it. A reader must never watch you correct yourself ("the residual actually goes from 1 to 3"). If the arithmetic takes more than a few lines, choose easier numbers.
 - Go at the pace of a reader who thinks each step over once. If a sentence holds two steps of an argument, make it two sentences. If following a paragraph needs a fact the reader may not have at hand, give the fact there.

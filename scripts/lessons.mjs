@@ -150,7 +150,7 @@ ${MATH}`;
 
 const FORMAT = `REPLY FORMAT (JSON only):
 {"question": "<the lesson's central question, one sentence>",
- "hook": "<60–160 words: a striking phenomenon or capability that makes the question urgent>",
+ "hook": "<60–140 words, the opening: in plain words, what this topic is, which real problem it solves, and what the reader will be able to understand or do afterwards; no invented scenario, riddle or example>",
  "sections": [ 3–5 sections, each {"heading": "<a phrase, not a label>", "blocks": [ blocks in order ]} ],
  "models": {"process": "<…>", "biases": [{"name": "<short>", "why": "<1–3 sentences>"}, 2–5], "tools": [{"name": "<named tool or model>", "how": "<how it handles this>", "breaks": "<where and why it fails>"}, 2–4], "design": "<concrete guidance>"},
  "ideas": [{"title": "<short>", "idea": "<what to build or test>", "test": "<what data or experiment would show whether it works, and the comparison or baseline>", "risk": "<why it might fail>"}, 2–3],
@@ -185,8 +185,8 @@ SOURCES (cite only these, by id, in "sources" and in experiment.source):
 ${evidence}
 
 STRUCTURE
-1. hook: a striking phenomenon or capability.
-2. sections: the narrative, following one concrete example (${spec.track === "bio" ? "a gene, a cell, an experiment" : "a few numbers, points in the plane, a small dataset"}) as far as it carries. Mechanism and intuition first, then precise detail; a central equation or derivation where it explains (always for AI lessons); one decisive experiment or result as an experiment block with its logic; 2–3 checks inside the text (one "predict" before a key explanation).
+1. hook: a plain opening: what this is, why anyone needs it, what the lesson will explain.
+2. sections: the narrative. Each idea gets the simplest standard example that shows it (${spec.track === "bio" ? "a real gene, cell or experiment" : "a coin, a few numbers, points in the plane, a small dataset"}); use the same one again only where it fits naturally. Mechanism and intuition first, then precise detail; a central equation or derivation where it explains (always for AI lessons); one decisive experiment or result as an experiment block with its logic; 2–3 checks inside the text (one "predict" before a key explanation).
 3. ${modelsBrief(spec.track)}
 4. ideas: "Open problems and idea seeds": 2–3 concrete research ideas this learner could pursue, each with the data or test that would show whether it works. Not hype: specific, falsifiable, feasible for one researcher.
 5. glossary, sources, recap, quiz and reviewItems. Questions test understanding of the subject, never the wording of the lesson.
