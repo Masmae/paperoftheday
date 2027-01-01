@@ -1,13 +1,19 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { lenientJSON, hoist } from "../scripts/lib/ask.mjs";
-import { readAnswer } from "../scripts/lib/codex.mjs";
+import { provider } from "../scripts/lib/provider.mjs";
+import { readAnswer } from "../scripts/lib/plans.mjs";
 
-test("a GPT answer counts only when the model asked for gave it and finished", () => {
+test("an answer from a plan counts only when the model asked for gave it and finished", () => {
   const line = (over) => `{"type":"session"}\n${JSON.stringify({ type: "turn_end", message: { provider: "openai-codex", model: "gpt-6.2-sol", stopReason: "stop", content: [{ type: "thinking", thinking: "…" }, { type: "text", text: "{}" }], usage: { input: 10, output: 5, cacheRead: 2, cacheWrite: 0, totalTokens: 17, cost: { total: 0.01 } }, ...over } })}\n`;
-  assert.deepEqual(readAnswer(line(), "gpt-6.2-sol"), { text: "{}", list: 0.01, usage: { prompt_tokens: 12, completion_tokens: 5, total_tokens: 17 } });
-  assert.throws(() => readAnswer(line({ provider: "anthropic", model: "x" }), "gpt-6.2-sol"), /answered instead/);
-  assert.throws(() => readAnswer(line({ stopReason: "error", errorMessage: "limit" }), "gpt-6.2-sol"), /limit/);
+  assert.deepEqual(readAnswer(line(), "openai-codex", "gpt-6.2-sol"), { text: "{}", list: 0.01, usage: { prompt_tokens: 12, completion_tokens: 5, total_tokens: 17 } });
+  assert.throws(() => readAnswer(line({ provider: "anthropic", model: "x" }), "openai-codex", "gpt-6.2-sol"), /answered instead/);
+  assert.throws(() => readAnswer(line({ stopReason: "error", errorMessage: "limit" }), "openai-codex", "gpt-6.2-sol"), /limit/);
+});
+
+test("with GPT writing, no GPT model reviews or confirms", () => {
+  const p = provider("gpt");
+  for (const m of [...p.reviewers, ...p.confirmers]) assert.doesNotMatch(m, /codex|gpt/);
 });
 
 test("an escaped character followed by a letter is still that character", () => {

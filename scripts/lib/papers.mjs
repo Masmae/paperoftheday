@@ -14,7 +14,7 @@ import { jatsSections, htmlSections } from "./listen.mjs";
 import { jatsFigures, jatsLicense, biorxivImage, pmcImage, arxivFigures, arxivLicense, licenseFrom, chooseFigure, figureRecord } from "./figure.mjs";
 import { currentLedger, costOf, worstCase, Budget } from "./ledger.mjs";
 import { mayContinue } from "./pace.mjs";
-import { codex } from "./codex.mjs";
+import { askPlan, isOnPlan } from "./plans.mjs";
 
 // Gemini through its OpenAI-compatible endpoint, with a key from Google AI Studio (GEMINI_API_KEY).
 // That key is paid: every call to it is priced and guarded by the cost ledger (ledger.mjs). An
@@ -149,8 +149,8 @@ async function goGuard() {
  * Throws Budget when the paid call would exceed the month's budget, else the API's own message.
  */
 export async function chat(model, messages, opts = {}) {
-  if (model.startsWith("codex/")) {
-    const r = await codex(model.slice("codex/".length), messages.map((m) => m.content).join("\n\n"), opts);
+  if (isOnPlan(model)) {
+    const r = await askPlan(model, messages.map((m) => m.content).join("\n\n"), opts);
     currentLedger().record(model, 0, { usage: r.usage, list: r.list });
     return { ...r, usd: 0, free: false };
   }
