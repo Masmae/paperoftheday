@@ -22,18 +22,389 @@
     ],
     "gaps": "Decision theory linking predictions to actions and costs is only thinly covered (scoring rules touch it indirectly); no work here treats loss-based expected-utility decision making directly."
    }
+  },
+  "draft": {
+   "at": "2027-01-01T01:31:54.513Z",
+   "model": "codex/gpt-6.2-sol",
+   "tokens": 12724,
+   "usage": {
+    "requests": 1,
+    "in": 6263,
+    "out": 6461,
+    "usd": 0,
+    "allowance": 0
+   },
+   "out": {
+    "question": "How can you tell where a probabilistic model fails, compare it with alternatives, and decide what to do with its predictions?",
+    "hook": "A model can predict well on average and still fail in a way that matters. A single score can tell you which model did better, but it rarely tells you what to change. This lesson shows how to check whether a fitted model reproduces a feature you care about, how to compare models when their assumptions differ, and how to turn a prediction into an action when mistakes have different costs. By the end, you will be able to choose an evaluation that matches the model’s intended use and use the result to decide what to revise.",
+    "sections": [
+     {
+      "heading": "Simulated data show what the fitted model misses",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "To find out where a model fails, give it a chance to produce the kind of data it was meant to explain. Then compare the real and simulated data on a feature that matters. This is a **posterior predictive check**. The feature could be a count, a plot, or a numerical summary. A useful choice points toward a particular assumption you could change.\n\nSuppose, for example, that eight consecutive readings are `00001111`. Fit a model in which readings are independent given a single chance of seeing a one. A uniform prior gives a posterior centered at one half because there are four zeros and four ones. The total number of ones looks ordinary under this fit. But every zero arrived before every one."
+       },
+       {
+        "type": "check",
+        "kind": "predict",
+        "prompt": "Among simulated sequences with exactly four ones and four zeros, what will the fitted model say about the order `00001111`?",
+        "choices": [
+         "It is as likely as the alternating order.",
+         "It is more likely than the alternating order.",
+         "It is less likely than the alternating order."
+        ],
+        "answer": 0,
+        "feedbackByChoice": [
+         "For any fixed chance of a one, both orders contain the same four factors for ones and the same four factors for zeros.",
+         "A run of equal readings would favor this order in a model with persistence, but the fitted model gives the past no such role.",
+         "A chance near one half favors balanced counts in aggregate, but it does not favor one balanced ordering over another."
+        ],
+        "misconception": "A fit to the total count also explains how the readings are arranged."
+       },
+       {
+        "type": "text",
+        "text": "Bayes’ rule updates the prior with the observed data to give a posterior over the model’s unknown parameters. Call the observed data $y$, the unknown parameters $\\theta$, and a full simulated dataset $\\tilde y$. Write $p(\\theta\\mid y)$ for the posterior density and $p(\\tilde y\\mid\\theta)$ for the model’s distribution of fresh data at fixed parameters. Assuming the simulated readings use the same observation setup, their distribution averages over the posterior:\n\n$$p(\\tilde y\\mid y)=\\int p(\\tilde y\\mid\\theta)p(\\theta\\mid y)\\,d\\theta.$$\n\nIn practice, draw parameters from the posterior and then draw a whole dataset using those parameters. Drawing a whole dataset with one shared parameter draw preserves the model’s uncertainty about features shared across readings. Using a new parameter draw for each reading would simulate a different model.\n\nFor the ordering check, count switches between consecutive readings and compare only sequences with four ones. At every fixed chance of a one, all 70 placements of four ones among eight positions are equally likely. Averaging over the posterior preserves that equality. Only two placements have as few switches as the observed sequence: `00001111` and `11110000`. The conditional tail probability is therefore 2 out of 70. Fixing the count isolates the assumption about order. The result does not tell you whether the cause is persistence, a trend, or a change halfway through.\n\nA check on the fitted data is useful for diagnosis even when its tail probability is not calibrated as a test. The same data help choose the fitted distribution and supply the observed summary. A summary that the model fits directly can therefore make the fit look better than it would on fresh data. Moran et al. (2019) study **holdout predictive checks**, which compare simulations from the training fit with a dataset set aside for checking. The reason this can restore calibration is that, under a correctly specified joint model and a matched observation design, the held-out summary and the simulated summaries have the same distribution given the training data. Their ranks are then uniform if ties are broken at random. If the holdout comes from a different setting, that argument no longer applies."
+       }
+      ]
+     },
+     {
+      "heading": "Evidence measures what the prior was ready to predict",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Two models can both explain the observed data at their best settings. To compare them before choosing those settings, ask how much probability each model gave the data before seeing them. This is the **marginal likelihood**, also called the evidence. It averages the likelihood across the prior instead of maximizing it as maximum likelihood does.\n\nCall the model $M$. The likelihood $p(y\\mid\\theta,M)$ is the probability or density that the model gives the observed data at a fixed parameter value. The prior $p(\\theta\\mid M)$ tells us how to weight those values. For a continuous parameter, the evidence follows by averaging out the parameter in the joint distribution:\n\n$$p(y\\mid M)=\\int p(y\\mid\\theta,M)p(\\theta\\mid M)\\,d\\theta.$$\n\nFor a discrete parameter, replace the integral with a weighted sum. A setting that fits very well raises the average only in proportion to the prior mass it receives. This is how evidence can favor a model whose prior concentrates on good predictions over one that can fit many outcomes but spreads its probability thinly.\n\nFor example, compare a fair coin with a model that allows the chance of heads to be either one quarter or three quarters. For two heads in two independent flips, the fair coin gives probability 0.25. The two settings of the second model give probabilities 0.0625 and 0.5625. If the prior puts four fifths of its mass on the higher setting, the weighted average is 0.4625, and the second model has more evidence. If the prior puts only one fifth there, the average is 0.1625, and the fair coin has more evidence. The two likelihood values stayed fixed. Changing the prior alone reversed the comparison.\n\nWhen the models and proper priors express genuine hypotheses, that sensitivity belongs in the answer. By Bayes’ rule, the ratio of the evidences multiplies the prior odds between the models to give their posterior odds. If the goal is prediction after training, however, evidence also counts predictions made before the model had much data. The probability chain rule shows why: write the joint probability as a product of predictions for each observation given the preceding ones. The first factor uses the prior alone. Every later factor uses what the preceding observations taught the model.\n\nOne way to focus the comparison on prediction after training is to set aside a training portion first. The probability the fitted model gives the remaining observations jointly is the **conditional marginal likelihood**. This drops the early factors in that ordering and uses the training posterior in place of the prior when averaging the remaining likelihood. It still depends on the prior through that posterior. Lotfi et al. (2022) show that ordinary evidence can rank models in the opposite order from their generalization performance, and they present the conditional version as a partial remedy. Which comparison to run depends on whether you want to assess a prior hypothesis or a forecast made after fitting."
+       }
+      ]
+     },
+     {
+      "heading": "The prediction task determines the split, the score, and the action",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "To compare forecasts after fitting, set aside observations, fit without them, and score predictions for what you set aside. Repeating this with different held-out portions is **cross-validation**. The split defines the prediction problem. If the goal is to predict a new reading from an already observed device, holding out individual readings may be appropriate, provided the training readings would be available when you make the prediction. If the goal is to predict for a new device, hold out whole devices. If the goal is to forecast the future, train on the past. A random split can hand the model information it would not have at deployment.\n\nOnce the split matches the task, choose how to score each predictive distribution. A **proper scoring rule** is a loss whose expected value is minimized by reporting the true distribution. This matters because a rule that only rewards correct labels gives the same reward to many different probability reports. The **log loss** is the negative natural logarithm of the probability assigned to the observed outcome. Its expected excess loss over a truthful report is the KL divergence from the true distribution to the report. KL divergence measures this discrepancy and is nonnegative, so no other report can do better in expectation. For a binary outcome, the **Brier loss** is the squared difference between the reported probability of a one and the observed zero or one. Averaging over outcomes gives the true outcome variance plus the squared error in the reported probability. This makes it proper too. Machete (2011) compares proper scores that treat different departures from the true distribution differently.\n\nFor example, suppose two forecasts give an event probabilities 0.2 and 0.4, and the event happens. Their Brier losses are 0.64 and 0.36. Their log losses are about 1.61 and 0.92. Both scores favor the second forecast on this case, but one outcome cannot tell you which forecast is better on average. To compare two models, average their score differences over the same held-out cases. Assess the uncertainty at the level of the independent units: many readings from one device do not provide the same evidence as many independent devices."
+       },
+       {
+        "type": "experiment",
+        "title": "Vehtari et al. (2015) on checking one held-out observation at a time",
+        "source": "vehtari2015",
+        "question": "Can posterior draws from an existing fit estimate performance when each observation is left out in turn?",
+        "design": "The authors used the log likelihood of each observation at draws from a full-data fit. To approximate leaving one observation out, they reweighted draws by the inverse likelihood of that observation and stabilized the largest weights. This is Pareto-smoothed importance sampling for leave-one-out cross-validation, or PSIS-LOO. They demonstrated it with models fit in Stan and compared it with WAIC, a different approximation to the same predictive target in the large-sample limit.",
+        "result": "In their finite-sample comparisons, PSIS-LOO was more robust than WAIC with weak priors or influential observations.",
+        "logic": "Dividing out the held-out likelihood removes that observation’s contribution to the posterior weight. Agreement in the large-sample limit therefore does not settle which approximation works better at a given sample size. The comparison supports PSIS-LOO under the studied conditions, but it does not make leaving out individual observations the right task for grouped or time-ordered data."
+       },
+       {
+        "type": "text",
+        "text": "A forecast score evaluates probabilities. A decision needs one more input: the loss of each action for each outcome. **Bayesian decision theory** chooses the action with the smallest expected loss under the predictive distribution. Call an action $a$, a future outcome $z$, its predictive probability $p(z\\mid y)$, and the loss from taking the action in that outcome $L(a,z)$. For discrete outcomes, the quantity to minimize is\n\n$$\\sum_z p(z\\mid y)L(a,z).$$\n\nReturn to the forecasts of 0.2 and 0.4. Suppose an unnecessary alarm costs 1 unit and a missed event costs 2 units. Correct actions cost nothing. At 0.2, raising an alarm costs 0.8 units in expectation and staying silent costs 0.4, so stay silent. At 0.4, raising an alarm costs 0.6 and staying silent costs 0.8, so raise the alarm. The break-even probability is one third, where the two expected losses match. The decision uses the probability before the event is known. The score uses the outcome after the event is known."
+       },
+       {
+        "type": "check",
+        "kind": "concept",
+        "prompt": "Two otherwise unchanged forecasts are below the same alarm threshold. What happens to their current actions and forecast scores if the cost of a missed event rises?",
+        "choices": [
+         "The threshold falls, so actions may change while forecast scores stay fixed.",
+         "The threshold rises, so actions may change while forecast scores stay fixed.",
+         "The threshold stays fixed, but forecast scores change to reflect the new cost."
+        ],
+        "answer": 0,
+        "feedbackByChoice": [
+         "A miss now costs more, so a lower event probability can justify an alarm. The same forecasts and outcomes give the same log and Brier losses.",
+         "Raising the threshold would make alarms harder to justify, but the greater cost of staying silent makes them easier to justify.",
+         "The action threshold follows the cost of a miss. Log and Brier losses depend on the report and outcome, not on the alarm costs."
+        ],
+        "misconception": "A change in the costs of acting is a change in forecast quality."
+       }
+      ]
+     }
+    ],
+    "models": {
+     "process": "Use fit, check, expand when you can simulate the observation process and have a concrete feature a model needs to reproduce. Fit a baseline on training data, check that feature, and change the assumption most directly implicated by the failure. Compare revisions on a split that matches deployment. If you repeatedly use the same holdout to choose revisions, reserve a fresh final test. Report the diagnostic, the proper score, and the realized decision loss separately so you can see which part improved.",
+     "biases": [
+      {
+       "name": "Matched simulation",
+       "why": "A check assumes the simulated data reproduce relevant aspects of the observation setup, such as which times were sampled. A mismatch there can make a sound model for the underlying process look wrong."
+      },
+      {
+       "name": "Prior plausibility",
+       "why": "Evidence tests the prior and likelihood together. If the prior assigns most of its mass to unrealistic predictions, a low evidence value does not isolate a failure of the likelihood."
+      },
+      {
+       "name": "Representative holdouts",
+       "why": "Cross-validation estimates performance for the prediction task induced by its split. A split that shares information across training and evaluation can be optimistic for deployment even if every held-out row was excluded from fitting."
+      },
+      {
+       "name": "Fixed outcome law",
+       "why": "The alarm calculation assumes the action does not change the event probability. If an action changes the outcome, compare expected losses using the outcome distribution under each action."
+      }
+     ],
+     "tools": [
+      {
+       "name": "Stan",
+       "how": "Use posterior draws from a fitted model to simulate new datasets under its observation process, then compute the same summary on simulated and observed data.",
+       "breaks": "A check inherits errors in the posterior draws and in the simulation. Good posterior computation cannot rescue a summary that is insensitive to the failure."
+      },
+      {
+       "name": "loo",
+       "how": "The R package implements PSIS-LOO using the observation-level log likelihood at posterior draws and provides approximate uncertainty for predictive comparisons.",
+       "breaks": "A highly influential observation can leave too few useful full-fit draws for reweighting. Refit the problematic split when needed, and change the held-out unit if the pointwise task does not match deployment."
+      }
+     ],
+     "design": "For the sequence with too few switches, change the likelihood first. Keep the first reading as given and let each later reading repeat the previous one with a shared probability, regardless of whether that previous reading was zero or one. The likelihood now counts six repeats and one switch rather than four zeros and four ones. With a uniform prior on the repeat probability, the next reading repeats the last with posterior predictive probability seven ninths. This update assumes a constant and symmetric repeat probability. If the check suggests instead that persistence differs by state, give each state its own repeat probability. A hierarchical prior can pool those probabilities toward a shared value, so states with few transitions get more shrinkage. Compare switch counts and log loss on untouched sequences, or on later blocks if the intended use is forecasting the same sequence. An improved switch count on the training sequence alone is not enough."
+    },
+    "ideas": [
+     {
+      "title": "Checks that distinguish persistence from drift",
+      "idea": "Build a diagnostic that pairs switch counts at several time gaps with the spread in event rates across short windows.",
+      "test": "Simulate binary sequences from a persistent model and from a model with a drifting event rate. Match overall counts and adjacent switch rates where possible, then test whether the paired summaries distinguish the models better than the adjacent switch count alone on untouched sequences.",
+      "risk": "At short sequence lengths the two mechanisms may produce nearly indistinguishable summaries."
+     },
+     {
+      "title": "Where prior-sensitive rankings reverse",
+      "idea": "Map when ordinary and conditional evidence disagree as the prior scale and the size of the training portion vary.",
+      "test": "Compare predictive models on simulated regression datasets with known signal and noise. Use a large independent test set to rank their log losses, then measure how often each evidence criterion recovers that ranking across repeated datasets.",
+      "risk": "The conditional criterion may trade early prior sensitivity for sensitivity to the particular training split."
+     }
+    ],
+    "glossary": [
+     {
+      "term": "Posterior predictive distribution",
+      "definition": "The distribution of fresh data obtained by simulating from the model and averaging over its posterior parameter uncertainty."
+     },
+     {
+      "term": "Posterior predictive check",
+      "definition": "A diagnostic that compares a feature of the observed data with the same feature in datasets simulated from the posterior predictive distribution."
+     },
+     {
+      "term": "Holdout predictive check",
+      "definition": "A diagnostic that compares held-out data with simulations made from a fit that did not use those data."
+     },
+     {
+      "term": "Marginal likelihood (evidence)",
+      "definition": "The probability or density a model assigns to the observed data after averaging its likelihood over the prior."
+     },
+     {
+      "term": "Conditional marginal likelihood",
+      "definition": "The joint probability or density assigned to an evaluation portion after updating the prior on a training portion."
+     },
+     {
+      "term": "Cross-validation",
+      "definition": "A method that repeatedly fits on part of the data and evaluates predictions on a held-out part."
+     },
+     {
+      "term": "PSIS-LOO",
+      "definition": "An approximation to leave-one-out cross-validation that reweights full-fit posterior draws and smooths the largest importance weights."
+     },
+     {
+      "term": "WAIC",
+      "definition": "A criterion computed from the pointwise likelihood at posterior draws that targets the same predictive accuracy as leave-one-out cross-validation in the large-sample limit."
+     },
+     {
+      "term": "Proper scoring rule",
+      "definition": "A rule under which a truthful predictive distribution minimizes expected forecast loss. Log loss penalizes the negative log probability given to the outcome; binary Brier loss penalizes the squared difference between the event probability and the outcome indicator."
+     },
+     {
+      "term": "Bayesian decision theory",
+      "definition": "A framework for choosing the action whose loss, averaged over the predictive distribution of outcomes, is smallest."
+     }
+    ],
+    "sources": [
+     {
+      "id": "moran2019",
+      "locator": "Data reuse and holdout check calibration",
+      "role": "frontier"
+     },
+     {
+      "id": "lotfi2022",
+      "locator": "Evidence sensitivity and conditional evidence",
+      "role": "frontier"
+     },
+     {
+      "id": "vehtari2015",
+      "locator": "PSIS-LOO and finite-sample comparison with WAIC",
+      "role": "resource"
+     },
+     {
+      "id": "machete2011",
+      "locator": "Differences among proper scoring rules",
+      "role": "review"
+     }
+    ],
+    "recap": [
+     "A predictive check can guide a revision when its summary isolates a feature the model should reproduce.",
+     "Evidence compares the predictions of entire models with their priors, so equally good best fits can receive different evidence.",
+     "Cross-validation is informative about deployment only when the split recreates what will be known at prediction time.",
+     "Proper scores evaluate probability reports, while expected loss determines which action those probabilities justify."
+    ],
+    "quiz": [
+     {
+      "kind": "recall",
+      "prompt": "Two models achieve the same maximum likelihood. What else determines which has higher evidence?",
+      "choices": [
+       "How each prior weights the likelihood across parameter settings.",
+       "How many observations lie close to each fitted mean.",
+       "How variable each model’s loss is across validation folds."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Evidence integrates the likelihood against the prior, including settings away from the maximum.",
+       "Closeness to the fitted mean may describe one fit, but it does not determine likelihoods across all parameter settings or their prior weights.",
+       "Fold-to-fold loss variation describes uncertainty in a validation estimate rather than the prior average of the observed-data likelihood."
+      ],
+      "explanation": "The maximum describes the best setting. Evidence depends on how much likelihood the prior places across all settings."
+     },
+     {
+      "kind": "apply",
+      "prompt": "A model will forecast tomorrow’s price using data collected through today. Which evaluation best mimics that use?",
+      "choices": [
+       "Fit through each cutoff and score on the following day.",
+       "Fit on all other dates and score on each omitted day.",
+       "Fit on alternating dates and score on the dates between."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Each fit uses exactly the temporal direction available at deployment: the past to predict the next day.",
+       "For most omitted dates the fit would use prices from the future, which will be unavailable for tomorrow’s forecast.",
+       "Alternating dates separates rows but still lets later prices inform predictions of earlier prices."
+      ],
+      "explanation": "The prediction target is a future date, so the split must preserve the time boundary at each forecast."
+     },
+     {
+      "kind": "transfer",
+      "prompt": "Simulated images match the observed distribution of average brightness, but the observed images appear to have larger contiguous dark regions. What is the most informative next step?",
+      "choices": [
+       "Compare the largest connected dark region across observed and simulated images.",
+       "Repeat the comparison of average brightness with more simulated images.",
+       "Compare the marginal distribution of pixel brightness in both sets."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "The largest connected region directly measures the spatial feature that seems wrong.",
+       "More simulations make the brightness check more precise, but the average discards spatial arrangement.",
+       "A pixel histogram can reveal a brightness distribution mismatch, but shuffling pixels can preserve it while destroying contiguous regions."
+      ],
+      "explanation": "A diagnostic needs to retain the information the suspected failure changes."
+     }
+    ],
+    "reviewItems": [
+     {
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "Why draw a shared parameter once for a whole replicated dataset rather than once per observation?",
+      "answer": "The model says the observations share that unknown parameter. One draw per dataset preserves the joint variation induced by uncertainty about it.",
+      "explanation": "Redrawing the parameter for each observation can preserve individual predictive distributions while changing the distribution of dataset-level summaries."
+     },
+     {
+      "kind": "apply",
+      "difficulty": 2,
+      "prompt": "An event has forecast probability 0.1. A false alarm costs 1 unit and a miss costs 12 units, with no cost for a correct action. What should you do?",
+      "answer": "Raise the alarm. Its expected loss is 0.9 units, compared with 1.2 units for staying silent.",
+      "explanation": "A small event probability can justify action when the loss of a miss is large enough."
+     },
+     {
+      "kind": "diagnose",
+      "difficulty": 2,
+      "prompt": "A sequence model’s simulated total counts look right, but observed rolling averages vary much more than the simulated ones. What would you check next?",
+      "answer": "Compare the spread of rolling averages at a few window lengths on fresh sequences. Excess variation can come from dependence or a changing event rate, so check how the discrepancy changes with the window length before choosing an expansion.",
+      "explanation": "The total count discards local variation. Windowed summaries retain it, although their failure alone does not identify its cause."
+     },
+     {
+      "kind": "critique",
+      "difficulty": 3,
+      "prompt": "A team says its higher marginal likelihood establishes that its fitted model will give better forecasts once both models have seen the training set. What is missing?",
+      "answer": "Marginal likelihood also rewards predictions made before much or any training data have been seen and depends on the prior. Test the claimed forecasting advantage with predictions made after fitting, using a split that matches deployment.",
+      "explanation": "The claim treats the probability of the entire dataset under a prior as if it were performance on future data conditional on training."
+     },
+     {
+      "kind": "transfer",
+      "difficulty": 3,
+      "prompt": "A model has better average log loss across held-out devices but causes more costly alarms at deployment. Give a way to investigate without assuming either result is wrong.",
+      "answer": "Compare probability errors on fresh devices near the operating threshold and evaluate both policies using the actual alarm and miss costs. A gain in log loss elsewhere in the probability range need not improve choices at that threshold.",
+      "explanation": "Average forecast loss and realized decision loss weight errors differently, especially when only a narrow range of probabilities changes the action."
+     }
+    ]
+   }
+  },
+  "review": {
+   "at": "2027-01-01T01:33:52.085Z",
+   "model": "opencode/deepseek-v4.1-flash",
+   "tokens": 25229,
+   "usage": {
+    "requests": 1,
+    "in": 6564,
+    "out": 18665,
+    "usd": 0,
+    "allowance": 0.0146
+   },
+   "out": {
+    "verdict": "revise",
+    "summary": "The numerical, methodological, and source-based claims are correct; the only clear error is the premature use of prior/posterior terminology.",
+    "comments": [
+     {
+      "where": [
+       "sections[0].blocks[0]"
+      ],
+      "comment": "Unexplained: “uniform prior” and “posterior” are used in the worked example before Bayes’ rule, the prior, and the posterior are introduced in sections[0].blocks[2]; a reader cannot yet know what it means for the posterior to be centered at one half.",
+      "fix": "Introduce the prior, posterior, and Bayes’ rule before using those terms in the example, or describe the example provisionally without them."
+     }
+    ]
+   }
+  },
+  "revise": {
+   "at": "2027-01-01T01:34:03.219Z",
+   "model": "codex/gpt-6.2-sol",
+   "tokens": 7852,
+   "usage": {
+    "requests": 1,
+    "in": 7515,
+    "out": 337,
+    "usd": 0,
+    "allowance": 0
+   },
+   "out": {
+    "changes": [
+     {
+      "where": "sections[0].blocks[0]",
+      "value": "To find out where a model fails, give it a chance to produce the kind of data it was meant to explain. Then compare the real and simulated data on a feature that matters. This is a **posterior predictive check**. The feature could be a count, a plot, or a numerical summary. A useful choice points toward a particular assumption you could change.\n\nSuppose, for example, that eight consecutive readings are `00001111`. Fit a model in which readings are independent given a single chance of seeing a one. Four zeros and four ones give the model a reason to put that chance near one half. The count looks ordinary if ones and zeros are about equally common. But every zero arrived before every one."
+     }
+    ]
+   }
+  },
+  "settled": {
+   "at": "2027-01-01T01:34:06.268Z",
+   "model": "opencode/deepseek-v4.1-flash",
+   "tokens": 853,
+   "usage": {
+    "requests": 1,
+    "in": 430,
+    "out": 423,
+    "usd": 0,
+    "allowance": 0.0004
+   },
+   "out": {
+    "comments": [
+     {
+      "n": 0,
+      "settled": true,
+      "why": "No longer uses “uniform prior” or says the posterior is centered at one half; the example is described provisionally without those terms."
+     }
+    ]
+   }
   }
  },
  "attempts": {
-  "sources": 1,
-  "draft": 0
+  "draft": 1,
+  "review": 1,
+  "revise": 1,
+  "settled": 1
  },
- "status": "new",
+ "status": "published",
  "usage": {
-  "requests": 4,
-  "in": 12625,
-  "out": 895,
+  "requests": 8,
+  "in": 33397,
+  "out": 26781,
   "usd": 0,
-  "allowance": 0.0023
- }
+  "allowance": 0.0173
+ },
+ "problems": [],
+ "published": "2027-01-01"
 }

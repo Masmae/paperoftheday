@@ -2,523 +2,380 @@
  "schema": 2,
  "kind": "chapter",
  "id": "ml-131",
- "version": 1,
+ "version": 2,
  "track": "ml",
  "unit": "ml-u24",
  "title": "Graphical Models: Reading and Designing Independence Assumptions",
- "minutes": 15,
- "question": "How do you read a graphical model as a set of conditional independence claims, and design one that makes your biological model's assumptions, corrections, and inference costs explicit?",
- "hook": "Two labs profile the same tissue. Gene `IFIT3` reads high in lab A's cells and low in lab B's. Maybe lab B's sequencing was shallower; maybe lab B simply sampled fewer interferon-stimulated cells. Both stories fit the same correlation in the raw matrix, and they call for opposite fixes: scale the counts, or leave the counts alone and fix the cell-type mixture. What decides is a picture you draw before fitting anything: which variables generate the data, and which arrows connect them. That picture is a graphical model. Every probabilistic model in this field earns or loses its trust in that picture, and this lesson is about reading it, and drawing your own.",
+ "minutes": 14,
+ "question": "How do you turn a story about how data were generated into a graph that tells you what to condition on, what to compute, and what you are assuming?",
+ "hook": "A graphical model uses a drawing to specify which variables a probability model needs to consider together. Without that structure, even a simple question about a few observed variables can require a model of every possible joint outcome. With it, you can write the joint distribution in smaller pieces, check what those pieces assume, and see whether they make inference cheaper. This lesson shows how to read those assumptions from directed and undirected graphs, how to translate repeated observations into a likelihood, and why a drawing that works for prediction may still be insufficient for answering a question about cause.",
  "sections": [
   {
-   "heading": "Factorization is the assumption; the algebra is bookkeeping",
+   "heading": "What observing a shared effect changes",
    "blocks": [
     {
      "type": "text",
-     "text": "A joint distribution over many measured quantities cannot be written down. With $n$ binary variables it needs $2^n-1$ numbers, and with 20,000 genes the full joint is hopeless even in principle. A Bayesian network cuts this down with one move: order the variables, and specify each one only through the smaller set of parents that directly influence it. The product of these local conditionals is the whole joint:\n\n$$p(x_1,\\ldots,x_n)=\\prod_{i=1}^{n}p(x_i\\mid\\pi(x_i))$$\n\nRead back, the equation says the probability of any complete state factors into one local piece per variable. In the five-node wet-pavement network that Ding uses as a running example, this reads $p(x_1,\\ldots,x_5)=p(x_1)\\,p(x_2\\mid x_1)\\,p(x_3\\mid x_1)\\,p(x_4\\mid x_2,x_3)\\,p(x_5\\mid x_4)$: cloudiness shapes rain and sprinkler, both shape wetness, wetness shapes slipperiness."
-    },
-    {
-     "type": "text",
-     "text": "The product is more than bookkeeping; every missing edge constrains the factorization, and reading the graph with d-separation — the tool two sections ahead — turns those constraints into specific conditional independence claims. The *local semantics* say each variable is independent of its non-descendants given its parents: wetness, given sprinkler and rain, no longer depends on the cloudiness node upstream. Ding shows these local claims and the global product imply each other, which is what makes the picture a complete model rather than a sketch. It also makes the story convert cleanly into mathematics: choose as parents the direct causes, and the local independence conditions hold automatically. When each node has a bounded number of parents, the parameters grow linearly in $n$ while the joint grows exponentially — the gap between a fittable model and an unfittable one. Compact conditionals such as noisy-OR gates or small neural networks buy further savings."
-    },
-    {
-     "type": "text",
-     "text": "The same drawing fixes the cost of inference. Computing posteriors in Bayesian networks is NP-hard in general (Cooper's result, recounted by Ding), yet exact clique-tree methods run in time exponential in the largest clique of the triangulated moral graph — the *induced width* (Lauritzen and Spiegelhalter's algorithm, described by Ding). Sparse graphs with small induced width are the only ones where exact answers exist at scale. So one drawing simultaneously determines your likelihood, your parameter count, and whether inference is feasible. That triple role is why the drawing deserves care."
-    }
-   ]
-  },
-  {
-   "heading": "Three ways information can travel",
-   "blocks": [
-    {
-     "type": "text",
-     "text": "Every path between two nodes passes through junctions of exactly three shapes, and each shape has its own rule. In a serial chain $X\\to Y\\to Z$, evidence about $Z$ reaches $X$ through $Y$; once you observe $Y$ the channel closes and $X$, $Z$ become independent. A diverging junction $X\\leftarrow Y\\to Z$ works the same way: the children correlate through their shared parent, and observing $Y$ blocks them. These two shapes are why conditioning blocks paths."
-    },
-    {
-     "type": "text",
-     "text": "The third shape reverses the rule. In a converging junction $X\\to Y\\leftarrow Z$, the two parents are unlinked while $Y$ is unobserved; the moment $Y$ — or any descendant of $Y$ — is observed, information flows between the causes. This is *explaining away*. You observe a wet pavement, so rain and a running sprinkler each raise your suspicion. Then you learn it rained: rain now accounts for the water, and your belief that the sprinkler ran drops, even though you learned nothing new about the sprinkler itself. The descendant clause matters in applications: a measured marker downstream of a latent driver behaves like the driver's value, so conditioning on it opens the collider path too.\n\nPutting the three rules together gives *d-separation*: a path is blocked by a conditioning set when it contains a chain or fork whose middle node is in the set, or a collider whose node and all its descendants are outside the set; two node sets are d-separated when every path between them is blocked. The graph thereby licenses a specific set of conditional independence statements — and every statement it licenses is an assumption you can check against data."
+     "text": "Start with the variables you need to model and put them in an order. The probability chain rule lets each variable depend on every earlier variable. A directed graph lets you make a smaller claim: once you know a variable's parents, meaning the variables with arrows into it, the other earlier variables give no further information about it. The arrows cannot form a cycle because parents come earlier. This is a **directed acyclic graph**, or DAG.\n\nWrite $x_i$ for the value of variable $i$, $x$ for the full assignment, and $x_{\\mathrm{pa}(i)}$ for the values of its parents. Write $p$ for the joint probability or one of its local conditional probabilities, as indicated by its arguments. The chain rule gives the following product once you drop the earlier variables that the parent values make redundant:\n\n$$p(x)=\\prod_i p(x_i\\mid x_{\\mathrm{pa}(i)}).$$\n\nA DAG together with these local conditional distributions is called a **Bayesian network**. Each factor gives the probability of one variable's value given its parents. A variable with no parents uses its marginal probability. You can sample from the joint by visiting parents before their children and drawing from one factor at a time.\n\nFor example, let $A$ and $B$ be independent switches, each on with probability one half. Let $L$ be a light that turns on if either switch is on. The graph is $A\\to L\\leftarrow B$. Before seeing the light, learning that $B$ is on tells you nothing about $A$."
     },
     {
      "type": "check",
      "kind": "predict",
-     "prompt": "A pavement is wet, and so far you know nothing else. A neighbour then tells you it definitely rained this morning. Compared with your belief just after seeing the wet pavement, your probability that the sprinkler was on goes…",
+     "prompt": "The light is on. You then learn that switch B is on. What happens to the probability that switch A is on, compared with knowing only that the light is on?",
      "choices": [
-      "Up, because rain is further evidence that the pavement got wet",
-      "Down, because the rain now explains the wetness, so the sprinkler is less needed",
-      "Unchanged, because rain and sprinkler act on the pavement independently",
-      "Down only if the graph contains an arrow between rain and sprinkler"
+      "It falls, because switch B already accounts for the light.",
+      "It rises, because both switches now have evidence in favor.",
+      "It stays the same, because the switches started out independent."
      ],
-     "answer": 1,
+     "answer": 0,
      "feedbackByChoice": [
-      "The wetness is already conditioned on, so rain adds no new support for wetness; what changes is how the fixed wetness is apportioned among causes.",
-      "Correct: conditioning on the shared effect makes its causes compete, so confirming one cause lowers belief in the other.",
-      "Causes act independently when the effect is unobserved; once you observe the effect, their posterior beliefs become coupled.",
-      "The graph may well have no arrow between them; the dependence arises purely from conditioning on their common descendant."
+      "Once B is on, the light would be on regardless of A. The probability of A falls back to one half.",
+      "The light favors A when you do not know B, but it adds no evidence for A once B is known to be on.",
+      "The switches are independent before you look at the light. Restricting attention to cases where the light is on changes the comparison."
      ],
-     "misconception": "Observing a common effect leaves its causes independent, because causal influence only runs downstream."
-    }
-   ]
-  },
-  {
-   "heading": "From data-generation story to graph, likelihood, and inference",
-   "blocks": [
-    {
-     "type": "text",
-     "text": "Building a model starts with a story of how the data came to be, and the story has a fixed grammar. List the quantities, marking each observed or latent. Order them by how they come to be: a batch is chosen before a cell is captured, a cell's type exists before its RNA is sequenced. Draw an arrow from each quantity to what it directly changes. The factorization is then your likelihood, and the inference problem is whatever posterior the graph demands — often a posterior over the latent nodes given the observed ones."
+     "misconception": "Unconditional independence must persist after observing another variable."
     },
     {
      "type": "text",
-     "text": "Xu et al.'s scVI applies this grammar to a plate of cells. Observed nodes: the batch identifier $s_n$ and the counts $x_{ng}$. Latent nodes: a one-dimensional $l_n$ capturing capture efficiency and sequencing depth (in practice closely tracking library size), and a low-dimensional biological state $z_n$. The count distribution is conditioned on all three, so batch enters as a parent in the generative story rather than as something removed in preprocessing. Their scANVI extends the graph with cell type $c_n$, observed for some cells and latent for the rest, generating $z_n$ as a mixture over types with additional within-type variability; the mixture over observed and latent labels is what makes the model semi-supervised."
-    },
-    {
-     "type": "diagram",
-     "template": "flow",
-     "data": {
-      "steps": [
-       {
-        "label": "Cell type $c_n$",
-        "detail": "Observed for labelled cells, latent for the rest; a parent of the state."
-       },
-       {
-        "label": "State $z_n$",
-        "detail": "Low-dimensional biological latent, drawn as a mixture given $c_n$."
-       },
-       {
-        "label": "Library $l_n$",
-        "detail": "Per-cell sequencing depth and capture efficiency; a parent of the counts."
-       },
-       {
-        "label": "Counts $x_{ng}$",
-        "detail": "Per-gene counts emitted from a count likelihood given $z$, $l$, and $s$."
-       },
-       {
-        "label": "Batch $s_n$",
-        "detail": "Observed nuisance; conditions the counts directly and is not a parent of cell type."
-       }
-      ]
-     },
-     "caption": "One cell's slice of the scANVI graph. The arrows are: cell type into the state, state and library size into the counts, and batch directly into the counts. A plate repeats this structure for every cell $n$ and gene $g$, and each arrow is one conditional in the likelihood.",
-     "alt": "Cell type conditions the latent state; the state, the library-size latent, and the batch identifier all condition the per-gene counts."
-    },
-    {
-     "type": "text",
-     "text": "The plate is itself an assumption: everything inside repeats independently given the shared parameters. For cells from one homogeneous pool that is close to true; across donors, cells share donor chemistry, and the donor must appear in the graph the way scVI's batch does, or the plate quietly links cells that are not exchangeable. Hierarchical treatment of such shared effects is the subject of the previous lesson; the graphical view is where you first spot the need for it."
-    },
-    {
-     "type": "text",
-     "text": "For any node $X$, the smallest set that shields it from the rest of the graph is its *Markov blanket*: its parents, its children, and the other parents of its children. Given the blanket, $X$ is independent of everything else, so the local conditional distribution of $X$ needs only its blanket. But a posterior for $X$ given arbitrary evidence does not reduce to that local conditional: the evidence may sit far outside the blanket, and its effect must be carried to the blanket by messages that depend on nodes the blanket does not contain — exactly the computation the message-passing algorithms of the next lesson exist to perform. Full joint posteriors stay out of reach in any case: Ding records that exact posterior computation is NP-hard, and for scVI's non-linear count likelihood the exact posterior is intractable, so both scVI and scANVI approximate it with variational distributions parameterized by neural networks. The graph you drew dictates the likelihood; the likelihood's intractability dictates the inference."
-    }
-   ]
-  },
-  {
-   "heading": "A stress test: don't force unrelated cells together",
-   "blocks": [
-    {
-     "type": "text",
-     "text": "Harmonization is where a wrong graph does visible damage. Combining datasets across technologies and labs, you want shared cell types to mix in a joint latent space while populations present in only one dataset stay distinct. Mixing them regardless is over-correction, and Xu et al. treat it as a live failure: methods from the microarray era were already reported to over-correct, and the risk grows when technical differences are confounded with biological ones. Their critique of alignment pipelines — joint factorization by NMF, SVD, or CCA followed by nonlinear alignment heuristics — names two structural liabilities: the alignment step is hard to tune and can over-normalize, and it lacks probabilistic interpretation, so the harmonized output cannot directly feed tasks like differential expression that need a likelihood."
+     "text": "The four switch assignments are equally likely. Seeing the light on removes the both-off assignment. Among the three that remain, two have $A$ on, so its probability is two thirds. Now learn that $B$ is on. Two assignments remain, and only one has $A$ on, so its probability falls to one half. An interior node with both arrows on a path pointing into it is a **collider**. Here, observing the collider makes its independent inputs dependent. When evidence for one input reduces the need for the other to account for the observation, we call it **explaining away**.\n\nTo read a larger DAG, use **d-separation**. Trace paths between the variables of interest in either direction along the arrows. A path is open if every interior node passes its test. A noncollider passes if you have not conditioned on it. A collider passes if you have conditioned on it or on any node reachable from it by following arrows forward. Thus observing the middle of a chain or the shared parent of a fork blocks that path, while observing a collider can open one. If no path is open between the two sets you are checking, the sets are conditionally independent given the conditioning set.\n\nAn open path means the graph allows dependence. It does not require dependence for every parameter choice. A distribution is **faithful** to a graph if it has no extra independencies beyond those the graph implies. If effects cancel exactly, for instance, a dependence the graph allows can vanish. Assuming faithfulness when reading a graph from data can then lead you to rule out a connection that is present.\n\nThe arrows in a probability factorization alone do not tell you what happens when you change a variable from outside the system. An **intervention** sets a variable while leaving the other mechanisms in the causal model in place. If you can force the light on without affecting either switch, all four switch assignments still occur with equal probability. Observing the light on gave two thirds for $A$; forcing it on gives one half. That second answer uses an assumption about how the system responds to the action."
     },
     {
      "type": "experiment",
-     "title": "Held-out cell types: does harmonization invent mixing? (Xu et al., 2021)",
-     "source": "xu2021",
-     "question": "Does a generative model that conditions on batch avoid forcing non-overlapping populations together, where alignment methods mix them?",
-     "design": "Take a pair of PBMC datasets (PBMC-CITE and PBMC-8K). In a no-overlap perturbation, restrict one dataset to the selected cell type — for example natural killer cells — and remove that type entirely from the other dataset, then harmonize the perturbed pair with scVI and with Seurat Alignment; repeat over each of the six major types. In a separate partial-overlap perturbation, keep the other populations shared between the two datasets and make the selected type unique to one side. Score batch mixing (entropy of batch proportions among $k$-nearest neighbours) and structural preservation (overlap of each cell's neighbours before and after harmonization).",
-     "result": "In the scVI latent space, the population unique to one dataset stayed a separate cluster with low batch mixing, while the types genuinely shared between the datasets mixed properly; Seurat Alignment showed a larger extent of mixing of the unique population. scANVI, using labels from one dataset, behaved like scVI on both criteria.",
-     "logic": "scVI maximizes the likelihood of a joint generative model and, in the authors' words, makes no a priori assumption about the similarity in composition of the inputs, so a population unique to one batch can be explained through that batch's own parameters. Alignment objectives score themselves on mixing, which rewards pushing the unique cells onto the other dataset. The metrics are neighbourhood proxies rather than a ground truth of identity, which the authors partly offset by validating annotations against CITE protein measurements in a companion experiment."
-    },
-    {
-     "type": "check",
-     "kind": "concept",
-     "prompt": "Why does conditioning on batch inside a generative likelihood resist over-correction where an explicit alignment step does not?",
-     "choices": [
-      "Because scVI standardizes each batch's counts to a common scale before encoding them",
-      "Because the likelihood scores each batch through its own parameters, so unique populations need no match",
-      "Because scVI clusters the cells first and only mixes cells that fall in the same cluster",
-      "Because scVI removes batch as a latent variable, so batch can no longer influence the embedding"
-     ],
-     "answer": 1,
-     "feedbackByChoice": [
-      "Standardization is a preprocessing view of correction; scVI does not rescale inputs, it conditions the generative distribution on the batch identifier.",
-      "Correct: the objective is the joint likelihood, and the batch-conditioned parameters give each dataset room to explain its own populations; there is no mixing bonus to over-collect.",
-      "No clustering happens before embedding; the latent space and any structure within it emerge from the likelihood.",
-      "Batch is observed and enters as a conditioning parent, not as a latent to be marginalized away."
-     ],
-     "misconception": "Correction strength comes from an explicit alignment knob, rather than from where the nuisance variable sits in the generative structure."
-    },
-    {
-     "type": "text",
-     "text": "The lesson transfers to any model you design: put the nuisance variable where it can earn its likelihood — as a parent of the counts — and keep the objective likelihood-based. Then correction strength is learned against the data instead of being forced by a score that rewards the appearance of success. Xu et al.'s own evaluation shows the tension you must monitor: batch-mixing entropy is maximized by erasing all structure, so it only means something alongside a preservation score such as their $k$-nearest-neighbour purity."
+     "title": "Geiger et al. (2013): What the graph can guarantee",
+     "source": "geiger2013",
+     "question": "Can a procedure that reads graph structure alone recover every independence guaranteed by a Bayesian network?",
+     "design": "The authors developed an algorithm for finding the independencies implied by a network's topology. They established what it can report and what it can miss using the soundness and completeness of d-separation.",
+     "result": "The algorithm identifies all the independencies implied by the topology. A d-separated statement holds for every distribution that factorizes over the graph, and a statement that is not d-separated can fail in a distribution that factorizes over it.",
+     "logic": "This is a theoretical result rather than a data benchmark. It explains why you can trust a graphical separation without checking parameter values. It leaves open whether a particular fitted distribution has extra independencies and whether the graph describes interventions."
     }
    ]
   },
   {
-   "heading": "What independence can and cannot tell you about cause",
+   "heading": "Why small factors help when they stay small",
    "blocks": [
     {
      "type": "text",
-     "text": "Does a graph fitted from data describe causes? Conditional independence gives partial answers. Ding recounts the classic inference: if $A$ and $B$ are dependent, $B$ and $C$ are dependent, and $A$ and $C$ are independent, the natural structure is two independent causes meeting at a common effect, $A\\to B\\leftarrow C$. The alternative — $B$ causing both — can be made to fit the same data, but only by fine-tuning parameters so the dependencies cancel, and any small perturbation destroys the fit. Patterns of dependence, together with the assumption that real parameters are not so finely tuned (faithfulness), can therefore orient some edges from observational data alone. They cannot orient everything: different DAGs can license exactly the same conditional independences — d-separation draws no distinction between them — and no amount of observational data separates such Markov-equivalent graphs."
-    },
-    {
-     "type": "text",
-     "text": "The same limit shows up in which questions the fitted model can answer. One joint distribution supports both prediction (causes to effects) and diagnosis (effects to causes): each conditional is derivable from the joint via Bayes' rule. But counterfactual claims — had the sprinkler been off, would the pavement still be slippery — cannot be computed from the graph and its conditionals at all. They require upgrading each node to a function of its parents plus its own noise term, a functional network, and comparing actual and hypothetical worlds in a twin network; with only partial knowledge of the functions you get bounds rather than point values (Pearl's framework, described by Ding). So before promising a collaborator that your model estimates the effect of knocking out a regulator, check whether your model is a joint distribution or a functional one: the arrows mean different things in the two."
-    },
-    {
-     "type": "text",
-     "text": "For continuous measurements the undirected graph has an exact reading. In a multivariate Gaussian, $X_i$ is independent of $X_j$ given all other variables exactly when the $(i,j)$ entry of the precision matrix $\\Theta=\\Sigma^{-1}$ is zero, so the co-expression graph is the sparsity pattern of $\\Theta$ (estimated with regularization when genes outnumber cells, as they do in single-cell data). This separates direct association from shared-cause correlation:"
-    },
-    {
-     "type": "code",
-     "language": "python",
-     "source": "import numpy as np\nrng = np.random.default_rng(0)\nn = 50000\n# shared cause: a latent \"cell type\" factor drives two genes\nf  = rng.normal(size=n)\ng1 = 0.8 * f + 0.6 * rng.normal(size=n)\ng2 = 0.8 * f + 0.6 * rng.normal(size=n)\nprec = np.linalg.inv(np.cov(np.stack([f, g1, g2])))\nprint(np.round(prec[1, 2], 3))  # ~ 0 given f: no direct edge\n\n# collider: two independent genes drive a measured mediator\ng3 = rng.normal(size=n); g4 = rng.normal(size=n)\nm  = 0.7 * g3 + 0.7 * g4 + 0.3 * rng.normal(size=n)\nprec = np.linalg.inv(np.cov(np.stack([g3, g4, m])))\nprint(np.round(prec[0, 1], 3))  # clearly nonzero: collider edge",
-     "explain": [
-      "The first pair is marginally correlated through the shared factor $f$, yet the $g_1$–$g_2$ entry of the precision matrix computed over $f$, $g_1$, $g_2$ is near zero: given $f$, the genes carry no residual dependence, so the undirected graph correctly omits the direct edge.",
-      "The second pair is marginally independent, yet conditioning on the measured mediator produces a positive precision entry — equivalently, a negative partial correlation: the collider manufactures an edge."
-     ],
-     "note": "On Gaussian data the precision matrix reads the graph directly in both directions, and the sign flip between precision and partial correlation is cosmetic. Count data violate the Gaussian premise, so the same calculation on raw UMIs carries no such interpretation."
+     "text": "Sometimes the local assumption is about which variables tend to agree, with no need to choose a direction. Consider three neighboring binary labels in a row. Give each adjacent pair weight 2 if its labels agree and weight 1 if they differ. An **undirected graphical model**, also called a Markov random field, represents such interactions with factors on sets of mutually adjacent nodes. Each factor in this example is a compatibility weight, not a probability.\n\nLet $x$ be a full assignment of the labels and $x_C$ its values on a factor's scope $C$, the set of labels that factor uses. Write $\\psi_C$ for the nonnegative weight function on that scope and $Z$ for the sum of the product of weights over all full assignments. When $Z$ is finite and nonzero, division by this **partition function** turns the weights into a joint probability $p$:\n\n$$p(x)=\\frac{1}{Z}\\prod_C\\psi_C(x_C).$$\n\nIn the three-label row, the all-equal assignment of three zeros gets weight 4. The alternating assignment zero, one, zero gets weight 1. Their probability ratio is four to one because the same normalizer divides both weights. More generally, conditioning on a set of nodes that separates two regions of an undirected graph makes the regions independent. Once the separator is fixed, the product breaks into pieces on opposite sides that can be normalized separately for any separator value of positive probability.\n\nThe same product suggests a way to compute. Call the three labels $U,V,W$ in order and let $\\psi$ denote the agreement weight on either adjacent pair. To find the unnormalized weight $g(u,w)$ for endpoint values $u,w$, sum out the middle label, whose possible values are denoted by $v$. Only the factors that use the middle label need to enter that sum:\n\n$$g(u,w)=\\sum_{v\\in\\{0,1\\}}\\psi(u,v)\\psi(v,w).$$\n\nFor two zero endpoints, a zero in the middle contributes $2\\cdot2=4$ and a one contributes $1\\cdot1=1$, giving weight 5. For endpoints zero and one, each middle value contributes 2, giving weight 4. By symmetry the two equal endpoint assignments each weigh 5 and the two unequal assignments each weigh 4. Thus the endpoints agree with probability $10/18=5/9$. They are dependent if the middle is hidden, even though fixing the middle makes them independent.\n\nThis computation is one step of **variable elimination**: multiply the factors involving a hidden variable, sum it out, and replace those factors with the result. Here the replacement factor links the endpoints. If you eliminate a node with many neighbors, the replacement can instead involve all those neighbors. For discrete variables, a table for that factor grows exponentially in the number of variables it involves. Sparse input factors help exact inference when you can choose an order that also keeps intermediate scopes small.\n\nA **Markov blanket** is a set that screens a variable off from all other variables once you condition on it. In an undirected graph its neighbors suffice, since factors that do not contain the variable cancel from its conditional probability. In a DAG the parents, children, and children's other parents suffice: those are the variables that can occur alongside it in its own conditional factor or a child's factor. The blanket need not be the smallest possible set for a particular choice of parameters."
     },
     {
      "type": "check",
      "kind": "concept",
-     "prompt": "In a fitted Gaussian graphical model, two genes show a strong pairwise correlation but a zero entry between them in the precision matrix. What follows?",
+     "prompt": "In an undirected graph whose factors are edge tables, a hidden center has four binary neighbors that are all unobserved. If you eliminate the center first, what factor should a generic table implementation prepare to store?",
      "choices": [
-      "The correlation is a numerical artifact, and the model should be refit with more regularization",
-      "Their dependence runs through the other genes in the graph, so there is no direct edge between them",
-      "There must be a direct edge between them, since they are correlated",
-      "The graph is secretly directed: one gene drives the other through the conditioning variables"
+      "One table over all four neighbors, with 16 entries.",
+      "Four separate tables over single neighbors, with 8 entries.",
+      "One table over the hidden center, with 2 entries."
      ],
-     "answer": 1,
+     "answer": 0,
      "feedbackByChoice": [
-      "Regularization changes estimates, but a structural zero with a strong marginal correlation is a substantive finding about how the dependence is mediated.",
-      "Correct: under Gaussianity the zero precision entry means conditional independence given the rest, so their correlation flows along paths through other measured genes — the shared-cause pattern.",
-      "Marginal correlation is exactly what a common cause produces; the precision matrix, not the covariance, defines the edges.",
-      "The Gaussian graphical model is undirected; it reports the presence or absence of direct association, never direction."
+      "The sum removes the center but leaves an argument for each of its four neighbors. That gives 16 assignments.",
+      "Each edge table starts out separate, but the same value of the center enters all four factors before the sum.",
+      "Summing removes the center from the result. The table must retain the neighbors on which the sum depends."
      ],
-     "misconception": "Marginal correlation implies an edge in a conditional independence graph."
-    },
+     "misconception": "Small input factors guarantee small intermediate factors regardless of elimination order."
+    }
+   ]
+  },
+  {
+   "heading": "How a story about repetition becomes a likelihood",
+   "blocks": [
     {
      "type": "text",
-     "text": "The graph also tells you when adjustment harms. Conditioning on a mediator on the path from the intervention to the outcome can erase part or all of the total effect; conditioning on a collider, or on a collider's descendant, can manufacture dependence that was not there. With disease data, cell type can sit anywhere on this map: a common cause of disease assignment and expression (then adjust), a mediator the disease acts through (then don't, or you erase the signal), or a descendant of a collider (then don't). Which one it is depends on arrows you must argue for biologically; no software can decide for you."
+     "text": "When drawings start to repeat, decide what is drawn once and what is drawn again. Suppose a coin's head probability is either one quarter or three quarters, with equal probability before you see any tosses. Draw that probability once for a run, then toss the coin independently given the chosen probability. In the graph, the probability node sits outside a **plate**, a box that stands for repeated copies of the toss node and its incoming arrow. The copies share the same parent. They are independent given that parent, not after you average it out.\n\nCall the shared head probability $R$ and its possible value $r$. Let $Y_i$ be toss $i$, coded as 1 for heads and 0 for tails, and let $y=(y_1,\\ldots,y_n)$ be the observed values of the $n$ tosses. Write $p(y\\mid r)$ for the probability of those observations at a fixed rate, which is the **likelihood** when viewed as a function of that rate. The plate gives one term per toss:\n\n$$p(y\\mid r)=\\prod_{i=1}^{n}r^{y_i}(1-r)^{1-y_i}.$$\n\nFor example, two heads have likelihood $1/16$ at the low rate and $9/16$ at the high rate. Bayes' rule multiplies each candidate's likelihood by its prior probability and normalizes the results. The prior probabilities here are equal, so the posterior probability of the high rate is $9/10$. The chance of heads on the next toss is the posterior-weighted average of the two rates: $0.9\\cdot0.75+0.1\\cdot0.25=0.70$. The early tosses help predict the next toss because they tell you about the rate those tosses share.\n\nNow suppose the data come in distinct runs and the rate is picked afresh for each run. A single shared rate would let heads in one run raise the predicted head probability in another, even when the run rates are independent. Move the rate node inside an outer plate for runs, but keep it outside the inner plate for tosses. To compute the probability of the data, average the toss likelihood over the two candidate rates separately for each run, then multiply the run probabilities. With one run of two heads and another of two tails, each run has probability $5/16$, so their joint probability is $25/256$. Under the single-rate model you would multiply the run likelihoods first and then average over the shared rate. At either rate, the two-run pattern has probability $9/256$, so averaging leaves $9/256$.\n\nThe order of multiplication and averaging tells you what the model shares. Here the run-specific model lets tosses inform other tosses within the same run without carrying that information into a fresh run. Use held-out tosses from seen runs and held-out runs as separate tests: they tell you whether you modeled the two kinds of prediction correctly."
     }
    ]
   }
  ],
  "models": {
-  "process": "Single-cell and bulk omics matrices carry exactly the variables of this lesson: batch or donor, cell type or state, library size, and gene counts. Before writing a loss, draw the graph — which of these are observed, which are latent, and which observed nuisance enters as a parent of the likelihood, as scVI's batch identifier does, versus gets removed in preprocessing. The graph fixes which conditional independences your corrections can and cannot touch, and, through the induced width of the moral graph, whether exact inference exists at all. For gene–gene structure, the Gaussian graphical model turns a precision matrix into a candidate co-regulation graph, but only within homogeneous cell populations and on a scale where precision estimation is feasible.",
+  "process": "Reach for a graphical model when the data have local interactions, repeated groups, or hidden quantities shared by several observations. State the query first: a posterior for a hidden variable, a prediction for new observations, or the result of an action. Then identify what is drawn once, what is repeated, and what you actually observe. Write the local factors before choosing the inference algorithm. The scopes of those factors tell you both what can share information and where the computation may grow.",
   "biases": [
    {
-    "name": "Omitted common causes",
-    "why": "An arrow asserts 'no other direct influence', but single-cell data teem with unmeasured drivers — cell cycle, stress, donor chemistry — that induce correlations the graph denies. Latent variables such as scVI's $z_n$ are the fix, and only for the variation you give them dimensions to absorb."
+    "name": "Missing dependencies",
+    "why": "An omitted parent asserts a conditional independence from earlier variables once the listed parents are known. If that claim fails, improving the fit of the existing local factors may still leave systematic errors for some evidence patterns."
    },
    {
-    "name": "Faithfulness",
-    "why": "Reading structure from data assumes dependencies reflect edges rather than parameter coincidences. Cancelled paths hide real edges and fine-tuned parameters display absent ones; biological parameter values carry no guarantee of being generic."
+    "name": "The level of sharing",
+    "why": "A repeated factor uses the same rule at every copy; a shared latent parent also ties their predictions together. Sharing too broadly transfers evidence between unrelated groups, while sharing too narrowly wastes comparable observations."
    },
    {
-    "name": "Gaussianity for precision graphs",
-    "why": "Zero partial correlations equal conditional independence only under Gaussian laws. UMI counts are skewed and zero-inflated, and pooled over cell types the distribution is a mixture, so a pooled GGM mostly recovers between-type structure."
+    "name": "Local probability shape",
+    "why": "A Bernoulli factor suits binary outcomes. Switching to a count likelihood changes what variation can be expressed inside a factor. If the scope stays the same, the graph's separation claims stay the same, though the arithmetic inside each inference step can change."
    },
    {
-    "name": "Plate exchangeability",
-    "why": "The plate asserts cells are independent copies given shared parameters. Cells within a donor share state and chemistry, so treating donors as exchangeable inflates confidence and hides donor-level structure unless the donor appears in the graph."
+    "name": "Stable mechanisms",
+    "why": "An intervention prediction assumes the local mechanisms you leave in place still apply after the action. If the action changes another mechanism too, an observational fit cannot justify the prediction by itself."
    }
   ],
   "tools": [
    {
-    "name": "scVI and scANVI",
-    "how": "Deep generative models in which counts are generated from latents for state and library size with the batch identifier as a conditioning parent; scANVI adds cell type as a partially observed parent of the state and returns posteriors over unlabelled cells, fitted by variational inference with neural networks. In Xu et al.'s evaluation, scVI integrated 26 datasets totalling 105,476 cells in under 50 minutes on a single GPU.",
-    "breaks": "Labels are discrete cell states, and the authors leave continuous, gradient-like organization of states as future work; the latent state can also absorb real regulation, which weakens gene-level causal readings of the model."
+    "name": "Bayesian network",
+    "how": "A Bayesian network uses a DAG and a normalized conditional probability for each node. For fully observed data with separate parameters in each factor, maximum likelihood, which chooses parameters that maximize the probability of the observed data, can fit those factors separately.",
+    "breaks": "Hidden common parents must be summed or integrated out. The observed-data likelihood can then couple parameters that looked separate in the complete-data product."
    },
    {
-    "name": "ComBat and limma lineage",
-    "how": "Per-gene linear covariate models with empirical-Bayes shrinkage of batch parameters; Xu et al. describe these as the standard carried from microarrays into bulk RNA-seq.",
-    "breaks": "One linear bias per batch over-corrects when cell-type composition differs between samples and each state carries a different bias — the setting of their held-out-type stress tests."
+    "name": "Pairwise Markov random field",
+    "how": "A pairwise Markov random field assigns compatibility factors to edges, such as agreement weights between adjacent labels. It is a direct way to express symmetric local preferences.",
+    "breaks": "The normalizer depends on the weights, so fitting by likelihood can require a hard global sum even when every edge factor is small."
    },
    {
-    "name": "Alignment harmonizers (MNN, Seurat Anchors, Scanorama, Harmony)",
-    "how": "Joint low-dimensional factorization followed by an explicit alignment of the latent spaces, by mutual-nearest-neighbour matching, anchoring, or similar heuristics.",
-    "breaks": "The alignment step is hard to tune, rewards mixing even between non-overlapping populations — Xu et al.'s perturbation experiments show Seurat mixing unique NK cells that scVI keeps separate — and the output has no generative interpretation for downstream testing."
-   },
-   {
-    "name": "Co-expression networks (WGCNA-style or sparse GGMs)",
-    "how": "Build gene–gene graphs from pairwise correlations or from sparse precision-matrix estimates.",
-    "breaks": "Pairwise correlations are confounded by any shared driver, cell type above all, and Gaussian partial correlations misread count data; estimated within a homogeneous population on transformed or latent expression, the same machinery behaves far better."
+    "name": "Variable elimination",
+    "how": "Variable elimination computes exact marginals by successively replacing the factors that involve each hidden variable.",
+    "breaks": "An elimination order that creates wide scopes can exhaust memory even on a graph with few original edges per node."
    }
   ],
-  "design": "Write the graph before the loss. For each node decide observed or latent and choose its parents; every arrow becomes a conditional you must specify, and every missing edge constrains the factorization, with d-separation turning that constraint into specific independence claims you are asserting. Draw the plate and audit exchangeability; add donor and batch as parents of the likelihood rather than as preprocessing steps. Sketch the moral graph to estimate the largest clique — that is your inference bill, and if it is too large, that is a design constraint, not a nuisance. Decide which claims you will support: conditional independence statements need only the joint; intervention claims need functional structure with noise terms. Then stress the graph the way Xu et al. did, by holding out a cell type or shuffling batches, and confirm the model's behaviour follows from its arrows. Score it on held-out likelihood and posterior calibration, since mixing scores alone are maximized by erasing biology."
+  "design": "**Calibration** is agreement between predicted probabilities and observed frequencies: among outcomes assigned a probability of 70%, about 70% should occur. If predictions for new groups are poorly calibrated, compare a single shared rate with one rate per group before adding more flexible local factors. If groups are related but not identical, give their rates a common prior with parameters learned across groups, so the groups can share information without sharing one rate. Compare the models on calibration and held-out log likelihood, reporting results separately for held-out observations from seen groups and for entirely held-out groups. For discrete exact inference, also record the largest intermediate table under each candidate elimination order before committing to that computation."
  },
  "ideas": [
   {
-   "title": "Within-type sparse count graphical models",
-   "idea": "Estimate gene–gene conditional independence graphs from within-type denoised or latent expression in a scVI-style pipeline, or from a count-likelihood graphical model, instead of from pooled counts.",
-   "test": "On data with FACS-sorted populations, such as the PBMC-sorted dataset Xu et al. used for ground-truth annotation, edges recovered within sorted types are the reference: compare edge recovery against a WGCNA baseline and a pooled GGM.",
-   "risk": "Per-type cell counts fall well below the $p \\gg n$ regime, so regularization dominates and true edges wash out; the latent state may also absorb genuine regulation into 'state'."
+   "title": "Separate grouping from likelihood errors",
+   "idea": "Build a diagnostic that compares prediction within a run with prediction for a fresh run to decide whether to add a run-specific latent variable or change the observation model.",
+   "test": "Simulate binary runs with variation in the head rate across runs, and a second regime with a fixed rate but serially dependent tosses. Test whether the diagnostic selects the matching model more often than a rule based on a single pooled validation score.",
+   "risk": "With short runs, both mechanisms can produce similar patterns of repeated outcomes. The diagnostic may need to report that the data do not distinguish them."
   },
   {
-   "title": "Composition-aware differential expression",
-   "idea": "Add donor and per-donor cell-type composition as explicit nodes in a generative differential-expression model, so disease-driven composition shifts are modelled rather than regressed away post hoc.",
-   "test": "Simulate cohorts with known disease-driven composition shifts and planted differential genes; measure false-positive rates against pseudobulk DE with fixed covariates, then check the ranking of methods on a real disease cohort.",
-   "risk": "Donor effects and composition shifts are confounded, so latent composition is weakly identified and conclusions may hinge on prior choices."
-  },
-  {
-   "title": "d-separation-constrained encoders",
-   "idea": "In amortized variational inference, restrict each latent's encoder inputs to what its Markov blanket licenses — for scVI's state latent, the counts and only the covariates the graph connects — instead of feeding all available annotations.",
-   "test": "Train scANVI-style models with blanket-constrained versus full-input encoders on the PBMC benchmarks Xu et al. used; compare label-transfer accuracy against protein-based ground truth and posterior calibration.",
-   "risk": "Amortization may genuinely benefit from extra inputs, so the constraint could cost accuracy even where the graph is right; separating a modelling failure from an optimization one takes careful ablation."
+   "title": "Plan elimination for recurring evidence",
+   "idea": "Choose and cache elimination orders for common observation patterns instead of using one order for every query.",
+   "test": "Generate discrete graphs with several recurring patterns of observed nodes. Compare the cached approach with a single order chosen from the unconditioned graph. Check agreement with enumeration on small graphs, then compare peak table size and total query time on larger ones.",
+   "risk": "If observation patterns rarely repeat, planning and caching can cost more than they save."
   }
  ],
  "recap": [
-  "A graphical model is a set of modelling assumptions drawn as a graph: the missing edges constrain the factorization, and d-separation turns those constraints into the specific independence claims you can be wrong about.",
-  "Colliders reverse the rule that conditioning blocks flow; observing a collider or its descendant opens a path, which is explaining away and also the trap behind many wrong covariate adjustments.",
-  "The graph sets both the parameter count and the exact-inference cost, which is exponential in the largest clique of the triangulated moral graph, so drawing it is a computational decision.",
-  "Conditional independence patterns orient some edges causally under faithfulness, but Markov-equivalent DAGs and counterfactual questions require more than a fitted joint.",
-  "Conditioning on nuisance variables inside a generative likelihood, as scVI does with batch, corrects by learning rather than by forcing alignment, so populations unique to one batch stay distinct."
+  "A DAG replaces conditioning on all earlier variables with conditioning on each node's parents.",
+  "D-separation gives independencies guaranteed by a directed graph, while a particular parameter setting may have additional independencies.",
+  "Factorization makes inference cheaper when elimination preserves small intermediate scopes.",
+  "A plate specifies what repeats, and the variables outside it determine what the repeats share.",
+  "Predicting from an observed value and predicting after setting that value require different assumptions."
  ],
  "quiz": [
   {
    "kind": "recall",
-   "prompt": "Under d-separation, when does a path through a converging junction $X \\to Y \\leftarrow Z$ stay blocked?",
+   "prompt": "A researcher finds an open path in a DAG under the conditioning set of interest. What follows from that path alone?",
    "choices": [
-    "Whenever $Y$ has at least two parents",
-    "When neither $Y$ nor any descendant of $Y$ is observed",
-    "When $X$ and $Z$ are both root nodes of the graph",
-    "When the conditioning set contains the parents of $Y$"
+    "Every compatible parameter setting produces the corresponding conditional dependence.",
+    "The graph permits conditional dependence but does not guarantee it.",
+    "The graph guarantees dependence if all local probabilities are positive."
    ],
    "answer": 1,
    "feedbackByChoice": [
-    "Having two parents makes the junction converging, but blocking depends on whether $Y$ or its descendants are observed.",
-    "Correct: an unobserved collider with unobserved descendants blocks flow, and observing it or a descendant opens the path.",
-    "Root status of $X$ and $Z$ is irrelevant; only the conditioning set's relation to $Y$ and its descendants matters.",
-    "Conditioning on $Y$'s parents does not block a path through $Y$; chains and forks are blocked by observing their middle node, colliders by leaving them unobserved."
+    "An open path can have no effect at a particular parameter setting. For instance, a local distribution can ignore one of its listed parents.",
+    "The open path means the independence is not guaranteed across all distributions that factorize over the graph.",
+    "Positive probabilities do not prevent equal conditional distributions or cancellation. Positivity alone does not imply faithfulness."
    ],
-   "explanation": "Colliders block while unobserved together with all descendants and open once $Y$ or a descendant enters the conditioning set — the opposite of chains and forks."
+   "explanation": "Read a blocked path as part of an independence guarantee, but read an open path as permission for dependence."
   },
   {
    "kind": "apply",
-   "prompt": "In a large DAG you need the posterior of one latent node $X$ given evidence observed elsewhere in the graph. Which nodes can the computation require?",
+   "prompt": "A route planner records a forecast that influences both the planned route and the likelihood of a delay. The DAG has only arrows from the forecast to those two variables. What does the model imply?",
    "choices": [
-    "All of $X$'s ancestors, wherever the evidence sits",
-    "All of $X$'s descendants, wherever the evidence sits",
-    "Only $X$'s Markov blanket, never nodes beyond it",
-    "Potentially any node, since the evidence must travel to $X$"
+    "Route and delay are independent once the forecast is fixed.",
+    "Route and delay are independent before the forecast is known.",
+    "Route and delay can become dependent only after fixing the forecast."
    ],
-   "answer": 3,
+   "answer": 0,
    "feedbackByChoice": [
-    "Ancestors beyond the parents are screened off once the parents are known, but that does not bound what propagating distant evidence requires.",
-    "Descendants belong to the blanket, but the blanket only fixes the local conditional; evidence elsewhere still has to reach it.",
-    "The blanket suffices for the local conditional distribution of $X$ given its blanket, not for a posterior built from evidence outside it.",
-    "Correct: the blanket screens $X$ off once it is conditioned on, but computing the effect of evidence elsewhere can require messages carrying information from nodes far outside the blanket."
+    "The shared forecast is a noncollider, so conditioning on it blocks the only path.",
+    "Before conditioning, the forecast can transmit association between the route and delay.",
+    "Fixing the middle of a fork closes the path. Opening a path by conditioning is the collider case."
    ],
-   "explanation": "The Markov blanket gives the local conditional of $X$; a posterior from arbitrary evidence can require messages that depend on nodes anywhere in the graph."
-  },
-  {
-   "kind": "apply",
-   "prompt": "Genes `G1` and `G2` are independent. Both regulate a transcription factor $M$, and $M$ drives a marker $P$ that you measured and now condition on. What does conditioning on $P$ do to `G1` and `G2`?",
-   "choices": [
-    "Nothing, because `G1` and `G2` were independent to begin with",
-    "They become dependent, since $P$ is a descendant of the collider $M$",
-    "They become independent, because conditioning removes $M$'s influence",
-    "They become dependent only if one regulation is activating and the other repressing"
-   ],
-   "answer": 1,
-   "feedbackByChoice": [
-    "Marginal independence does not survive conditioning on a collider's descendant; that is precisely the descendant clause in the d-separation rule.",
-    "Correct: $P$ carries information about $M$, so conditioning on it opens the collider path and couples the two causes.",
-    "Conditioning on $P$ introduces information about $M$ rather than removing it; the path opens even though $M$ itself was never observed.",
-    "Sign does not protect you; any informative descendant of the collider opens the path, whatever the direction of regulation."
-   ],
-   "explanation": "A measured downstream marker acts as a stand-in for its latent driver, so conditioning on it induces dependence between that driver's causes."
+   "explanation": "The route and delay factors share the forecast as a parent. At each fixed forecast value, the factors separate."
   },
   {
    "kind": "transfer",
-   "prompt": "A collaborator fits a Gaussian graphical model to raw UMI counts pooled over a mixed PBMC sample to find co-regulated genes. Which assumption fails most directly, and what does it do to the graph?",
+   "prompt": "A text model draws a topic mixture for each document and a topic assignment for each word using its document's mixture. Which placement represents what the words share?",
    "choices": [
-    "Positivity: some cell states have zero probability, biasing precision entries toward zero",
-    "Acyclicity: counts have no temporal order, so the undirected graph cannot be estimated at all",
-    "Gaussianity and homogeneity: pooled types make partial correlations reflect between-type structure, adding spurious edges",
-    "Faithfulness: correlated errors cancel real edges throughout the matrix, so the graph loses almost all of its edges"
+    "Put the mixture outside both plates and assignments inside the word plate.",
+    "Put the mixture and assignments together inside each document's word plate.",
+    "Put the mixture inside the document plate and assignments inside its word plate."
    ],
    "answer": 2,
    "feedbackByChoice": [
-    "Positivity violations are a genuine concern in some settings, but the dominant pathology in a pooled PBMC sample is the mixture of types.",
-    "Undirected graphical models need no acyclicity assumption; estimation itself succeeds — the distribution being estimated is the problem.",
-    "Correct: zero partial correlations equal conditional independence only within a Gaussian, homogeneous population; across types, shared cell identity creates correlations that pollute the graph with between-type edges.",
-    "Faithfulness concerns parameter cancellations between paths; the failures in a pooled sample are distributional — mixture, skew, zero inflation — not coincidental."
+    "That placement draws one mixture for the whole collection rather than one per document.",
+    "That placement draws a new mixture for every word rather than sharing a mixture within each document.",
+    "Each document gets its own mixture, and all its word assignments use that same mixture."
    ],
-   "explanation": "Within a cell type, or on transformed or latent expression with an appropriate likelihood, GGM edges carry meaning; pooled over a mixture they mostly encode cell type."
+   "explanation": "Place a variable at the level at which it is drawn. Variables in the inner plate can then use the corresponding variable from the enclosing plate."
   }
  ],
  "reviewItems": [
   {
    "kind": "recall",
    "difficulty": 1,
-   "prompt": "State the local semantics of a Bayesian network, and explain in one sentence why the product of local conditionals equals the joint distribution.",
-   "answer": "Each variable is independent of its non-descendants given its parents. Multiplying the conditionals $p(x_i \\mid \\pi_i)$ telescopes the chain rule of probability into the product form, and the local independence claims are provably equivalent to that global factorization.",
-   "explanation": "The chain rule always holds; the local independences license dropping the extra conditioning terms, and the resulting product is provably equivalent to the local claims, which is what makes the graph a complete model.",
+   "prompt": "What nodes form a graphical Markov blanket for a node in a DAG?",
+   "answer": "Its parents, its children, and the other parents of its children.",
+   "explanation": "Only the node's own conditional factor and its children's factors contain that node. The blanket covers the other arguments of those factors.",
    "id": "ml-131:r1"
   },
   {
    "kind": "apply",
    "difficulty": 2,
-   "prompt": "In scVI's plate over cells, with observed batch $s_n$, latent state $z_n$, latent library size $l_n$ and counts $x_{ng}$, what is shared across all cells?",
+   "prompt": "Two independent settings feed into a shared hidden score, and the score is the only parent of a displayed badge. Can conditioning on the badge make the settings dependent?",
+   "answer": "Yes. The badge is a descendant of the collider, so conditioning on it can open the path through the score.",
+   "explanation": "The score need not be observed directly. Evidence about a downstream variable can carry information about the score and therefore about combinations of the settings.",
+   "id": "ml-131:r2"
+  },
+  {
+   "kind": "diagnose",
+   "difficulty": 2,
+   "prompt": "An implementation stores only small factors at input, then runs out of memory during exact marginalization. What should you inspect first?",
    "choices": [
-    "The shared parameters",
-    "The latent states $z_n$",
-    "The batch identifiers $s_n$",
-    "The count values $x_{ng}$"
+    "The scopes of intermediate factors created by the elimination order.",
+    "The number of entries in each original factor before conditioning.",
+    "The probability assigned to the observed values by each factor."
    ],
    "answer": 0,
    "feedbackByChoice": [
-    "Right: the plate repeats nodes and draws fresh values per cell, while the mapping — the parameters of the decoder and the priors — is shared.",
-    "Each cell has its own state; sharing states would collapse all cells onto a single point.",
-    "Several cells share a batch value, but the node itself is replicated per cell and observed per cell.",
-    "Counts are the per-cell observations; the plate exists to model their independent generation."
+    "Elimination can combine several small scopes into a large one. The number of assignments in that scope determines the table size.",
+    "Input tables can all fit in memory while a replacement table is too large to store.",
+    "Small probabilities can cause numerical underflow, but their values do not determine the size of a dense factor table."
    ],
-   "explanation": "A plate means independent copies of the nodes given shared parameters, so only the conditionals' parameters repeat.",
-   "id": "ml-131:r2"
+   "explanation": "Profile the scopes after each elimination. A different order may prevent the wide intermediate scopes that caused the memory problem.",
+   "id": "ml-131:r3"
   },
   {
    "kind": "critique",
    "difficulty": 3,
-   "prompt": "A colleague adjusts every differential-expression test for cell type, 'because cell type is a confounder'. Drawing the graph, when is that adjustment wrong?",
-   "answer": "Adjustment is justified only when the arrows make cell type a common cause of disease assignment and expression. If disease changes cell-type composition or acts through cell state, cell type is a mediator or a descendant of the intervention, and conditioning on it erases real signal. If cell type is measured as a consequence of disease and sampling, it can even be a collider, and conditioning on it manufactures spurious associations.",
-   "explanation": "The verdict on adjusting depends on cell type's arrows: adjust when it is a common cause, refuse when it is a mediator of the effect, and expect manufactured dependence when it is a collider or a collider's descendant.",
-   "id": "ml-131:r3"
+   "prompt": "An engineer fits a DAG with an arrow from a thermostat setting to energy use and says that the conditional energy prediction is therefore the response to changing the setting. What is missing?",
+   "answer": "The engineer needs a causal account of how the setting was assigned and which mechanisms remain fixed when it is changed. A predictive arrow alone does not rule out shared causes, such as outside temperature.",
+   "explanation": "Observing a setting can reveal information about why it was chosen. Setting it externally need not select the same conditions.",
+   "id": "ml-131:r4"
   },
   {
-   "kind": "diagnose",
+   "kind": "transfer",
    "difficulty": 3,
-   "prompt": "In a fitted Gaussian graphical model, genes A and B are marginally almost uncorrelated, yet their partial correlation given the remaining genes is $-0.4$. What structure does this point to, and what should you check next?",
-   "answer": "A near-zero marginal correlation with a substantial partial correlation is the signature of a path opened by conditioning — typically A and B both influence some measured node whose other causes you conditioned on, that is, collider or suppression structure. Check whether one of the conditioning variables is a common effect of A and B; if so, the apparent edge is an artifact of the conditioning set rather than a direct association.",
-   "explanation": "Independence that appears only after conditioning points to an opened collider path: look for a common effect of A and B among the conditioning variables, since observing it (or its descendant) induces exactly this dependence.",
-   "id": "ml-131:r4"
+   "prompt": "A model assigns one unknown calibration offset to each sensor. To score two readings from the same sensor, should you integrate out the offset separately for each reading or once after combining their likelihoods?",
+   "answer": "Combine the two likelihoods at a fixed offset, then integrate once. Both readings use the same draw of the offset.",
+   "explanation": "Integrating each factor separately would give the readings independent draws of the offset and remove the dependence induced by sharing it.",
+   "id": "ml-131:r5"
   }
  ],
  "glossary": [
   {
-   "term": "Bayesian network",
-   "definition": "A directed acyclic graph whose joint distribution factors into one conditional per node, given that node's parents."
+   "term": "Directed acyclic graph (DAG) and Bayesian network",
+   "definition": "A DAG has arrows and no directed cycles. A Bayesian network assigns a conditional distribution to each node given its parents, and their product is the joint distribution."
   },
   {
-   "term": "Conditional independence",
-   "definition": "$X$ is independent of $Y$ given $Z$ when learning $Y$ changes no probability involving $X$ once $Z$ is known, written $X \\perp Y \\mid Z$."
+   "term": "D-separation",
+   "definition": "A path rule for deciding whether a conditioning set blocks every path between two sets of nodes in a DAG. When it does, the sets are conditionally independent in every distribution that factorizes over the graph."
   },
   {
-   "term": "d-separation",
-   "definition": "A graphical test: two node sets are d-separated given a conditioning set when every path between them is blocked by an observed chain or fork node, or by a collider that is unobserved together with all its descendants."
-  },
-  {
-   "term": "Collider",
-   "definition": "A node with two or more incoming arrows on a path. Unobserved it blocks flow; observed, or with an observed descendant, it opens the path."
-  },
-  {
-   "term": "Explaining away",
-   "definition": "The dependence that appears between causes of an observed common effect: confirming one cause lowers belief in the others."
-  },
-  {
-   "term": "Markov blanket",
-   "definition": "A node's parents, children, and children's other parents; conditioned on it, the node is independent of everything else in the graph."
-  },
-  {
-   "term": "Plate",
-   "definition": "A box drawn around repeated substructure, meaning independent copies given the shared parameters."
+   "term": "Collider and explaining away",
+   "definition": "A collider is an interior node into which both arrows on a path point. Explaining away occurs when observing a shared effect makes evidence for one possible input reduce support for another."
   },
   {
    "term": "Faithfulness",
-   "definition": "The assumption that every dependency in the data reflects graph structure, with no accidental cancellation between paths."
+   "definition": "A distribution is faithful to a graph if every conditional independence in the distribution follows from the graph."
   },
   {
-   "term": "Gaussian graphical model",
-   "definition": "An undirected graph read off the zero pattern of the precision matrix $\\Sigma^{-1}$, whose zeros mark conditional independences given all other variables."
+   "term": "Intervention",
+   "definition": "An intervention sets a variable from outside the system instead of learning its value from observation. In the causal model for that intervention, the other mechanisms stay in place."
+  },
+  {
+   "term": "Markov random field",
+   "definition": "An undirected graphical model whose joint probability is a normalized product of factors on mutually adjacent sets of nodes. In a pairwise model the factors involve at most two nodes."
+  },
+  {
+   "term": "Factor scope and partition function",
+   "definition": "A factor's scope is the set of variables it uses. The partition function is the sum or integral of the product of weights over all assignments."
+  },
+  {
+   "term": "Variable elimination",
+   "definition": "A method that multiplies the factors involving a variable, sums or integrates out that variable, and keeps the resulting factor for later steps."
+  },
+  {
+   "term": "Markov blanket",
+   "definition": "A set that makes a variable conditionally independent of all other variables outside the set. In a DAG the parents, children, and children's other parents form a graphical blanket."
+  },
+  {
+   "term": "Plate, likelihood, and calibration",
+   "definition": "A plate denotes repeated copies of part of a model, and likelihood is the probability or density of the observed data viewed as a function of the unknown quantities. Calibration is agreement between predicted probabilities and observed frequencies for outcomes assigned those probabilities."
   }
  ],
  "sources": [
   {
-   "id": "ding2010",
-   "title": "Ding (2010) Probabilistic Inferences in Bayesian Networks. arXiv:1011.0935",
-   "url": "https://arxiv.org/abs/1011.0935",
-   "locator": "Bayesian-network semantics and chain rule, local vs global semantics, d-separation and the three junctions, explaining away, causal discovery and counterfactuals, inference complexity",
-   "role": "textbook"
+   "id": "buntine1994",
+   "title": "Buntine (1994) Operations for Learning with Graphical Models. arXiv:cs/9412102",
+   "url": "https://arxiv.org/abs/cs/9412102",
+   "locator": "Plates and decomposition for learning",
+   "role": "review"
   },
   {
-   "id": "xu2021",
-   "title": "Xu et al. (2021) Probabilistic harmonization and annotation of single‐cell transcriptomics data with deep generative models. Molecular Systems Biology 17:MSB20209620",
-   "url": "https://doi.org/10.15252/msb.20209620",
-   "locator": "scVI and scANVI generative graphs with batch conditioning, harmonization stress tests with held-out cell types, benchmarks and runtime",
+   "id": "geiger2013",
+   "title": "Geiger et al. (2013) d-Separation: From Theorems to Algorithms. arXiv:1304.1505",
+   "url": "https://arxiv.org/abs/1304.1505",
+   "locator": "Soundness and completeness of d-separation",
    "role": "landmark"
+  },
+  {
+   "id": "meek2013",
+   "title": "Meek (2013) Strong Completeness and Faithfulness in Bayesian Networks. arXiv:1302.4973",
+   "url": "https://arxiv.org/abs/1302.4973",
+   "locator": "Faithfulness in discrete Bayesian networks",
+   "role": "landmark"
+  },
+  {
+   "id": "baishya2025",
+   "title": "Baishya (2025) An introduction to Causal Modelling. arXiv:2506.16486",
+   "url": "https://arxiv.org/abs/2506.16486",
+   "locator": "Association, intervention, and causal graphs",
+   "role": "review"
   }
  ],
  "meta": {
-  "created": "2026-12-30",
+  "created": "2027-01-01",
   "models": {
    "sources": "opencode/glm-5.3-flash",
-   "draft": "opencode/glm-5.3-flash",
-   "review": "opencode/gpt-6-luna",
-   "revise": "opencode/glm-5.3",
-   "settled": "opencode/qwen4-max"
+   "draft": "codex/gpt-6.2-sol",
+   "review": "opencode/deepseek-v4.1-flash",
+   "revise": "codex/gpt-6.2-sol",
+   "settled": "opencode/deepseek-v4.1-flash"
   },
   "usage": {
-   "requests": 12,
-   "in": 87276,
-   "out": 49808,
+   "requests": 8,
+   "in": 53004,
+   "out": 31882,
    "usd": 0,
-   "allowance": 0.1224
+   "allowance": 0.0225
   },
   "evidence": [
    {
-    "id": "ding2010",
+    "id": "baishya2025",
     "use": "full text",
     "licence": "cc by"
    },
    {
-    "id": "xu2021",
-    "use": "full text",
-    "licence": "cc by"
+    "id": "buntine1994",
+    "use": "abstract",
+    "licence": null
+   },
+   {
+    "id": "geiger2013",
+    "use": "abstract",
+    "licence": null
+   },
+   {
+    "id": "meek2013",
+    "use": "abstract",
+    "licence": null
    }
   ],
   "review": {
-   "model": "opencode/gpt-6-luna",
+   "model": "opencode/deepseek-v4.1-flash",
    "verdict": "revise",
-   "summary": "The lesson has five substantive errors involving graph semantics, posterior computation, an experiment description, the GGM code, and causal adjustment.",
+   "summary": "No substantive false statements or wrong keyed answers were found, but two technical terms are used before being explained.",
    "comments": [
     {
      "where": [
-      "sections[0].blocks[1]",
-      "sections[2].blocks[2]",
-      "sections[4].blocks[0]",
-      "recap[0]",
+      "sections[0].blocks[3].question",
+      "models.tools[0]"
+     ],
+     "comment": "Unexplained: “Bayesian network” is first used in the Geiger experiment and again in the tools section before the lesson identifies it as the DAG-plus-local-conditional-distributions model already introduced; its definition appears only later in the glossary.",
+     "fix": "After introducing the directed factorization, state explicitly that a DAG equipped with those local conditional distributions is called a Bayesian network."
+    },
+    {
+     "where": [
       "models.design"
      ],
-     "comment": "An absent arrow does not by itself assert pairwise conditional independence; the independences are those implied by d-separation. The scANVI flow diagram also implies an unsupported batch-to-cell-type arrow, and conditional probabilities are not symmetric, despite the claim in section 4.",
-     "fix": "State that missing edges constrain the factorization and that d-separation gives the resulting independence claims. Show batch conditioning the counts, cell type conditioning the state, and state and library size conditioning the counts; say a joint distribution supports prediction and diagnosis by allowing either conditional to be derived via Bayes’ rule."
-    },
-    {
-     "where": [
-      "sections[2].blocks[4]",
-      "quiz[1]"
-     ],
-     "comment": "The Markov blanket screens X off from the rest of the graph only once the blanket variables are conditioned on. A posterior for X given arbitrary evidence may require evidence outside the blanket, so the keyed answer that only the blanket can be required is wrong.",
-     "fix": "Clarify that the blanket suffices for the local conditional distribution of X given its blanket, but computing a posterior from evidence elsewhere can require messages carrying information from outside the blanket."
-    },
-    {
-     "where": [
-      "sections[3].blocks[1]"
-     ],
-     "comment": "The experiment description makes the two perturbations redundant. In the first source experiment, one dataset was restricted to the selected cell type while that type was removed from the other dataset; a separate experiment kept the other populations shared and made one type unique to one side.",
-     "fix": "Describe those as two distinct perturbations: a no-overlap case with only the selected type retained in one dataset, and a partial-overlap case where other types remain shared but the selected type is present on only one side."
-    },
-    {
-     "where": [
-      "sections[4].blocks[3]"
-     ],
-     "comment": "The code’s first precision matrix is computed from only g1 and g2, so its off-diagonal is nonzero because they are marginally correlated through f; it does not show conditional independence given f. In the collider example, the precision off-diagonal is positive, not negative (the corresponding partial correlation is negative).",
-     "fix": "Include f when computing the first precision matrix and inspect the g1–g2 entry conditional on f. For the collider, describe the nonzero precision entry as positive, or report the negative partial correlation instead."
-    },
-    {
-     "where": [
-      "sections[4].blocks[5]"
-     ],
-     "comment": "Conditioning on a node downstream of both intervention and outcome does not block the causal effect; such a node is a common effect or its descendant, and conditioning can instead induce dependence. Conditioning on a mediator on the path from intervention to outcome can block part or all of the total effect.",
-     "fix": "Replace the first claim with the mediator case: conditioning on a mediator downstream of the intervention and upstream of the outcome can erase part or all of the total effect; conditioning on a collider or its descendant can manufacture dependence."
+     "comment": "Unexplained: “miscalibrates predictions” and comparing “calibration” are used as technical evaluation terms without the lesson saying what calibration means.",
+     "fix": "Briefly define calibration as agreement between predicted probabilities and observed frequencies before recommending that it be compared on held-out groups."
     }
    ]
   },

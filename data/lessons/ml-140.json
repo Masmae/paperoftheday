@@ -2,542 +2,360 @@
  "schema": 2,
  "kind": "chapter",
  "id": "ml-140",
- "version": 1,
+ "version": 2,
  "track": "ml",
  "unit": "ml-u24",
  "title": "Checking and Comparing Models: Predictive Checks, Evidence, and Decisions",
- "minutes": 15,
- "question": "How do you find out what is wrong with a probabilistic model, rather than only which model wins a score?",
- "hook": "Two models of the same single-cell RNA-seq dataset finish in a dead heat on held-out log-likelihood. Then you do something the score never asked for: you draw parameters from each posterior and simulate fresh datasets. Model A produces gene-count histograms, zero fractions and cell-to-cell variability that sit inside the range of the real tissue. Model B, the equal scorer, produces replicate datasets in which one ribosomal gene dominates the variance every time, a pattern the real cells never show. The scores declared the models equivalent; the simulated data say one of them describes a world that does not exist. Finding that difference is the job of model checking, and it is a separate craft from model fitting: a different object (the generative model, not the likelihood), a different tool (replication, not scoring), and a different endpoint (a diagnosis, not a winner).",
+ "minutes": 13,
+ "question": "How can you tell where a probabilistic model fails, compare it with alternatives, and decide what to do with its predictions?",
+ "hook": "A model can predict well on average and still fail in a way that matters. A single score can tell you which model did better, but it rarely tells you what to change. This lesson shows how to check whether a fitted model reproduces a feature you care about, how to compare models when their assumptions differ, and how to turn a prediction into an action when mistakes have different costs. By the end, you will be able to choose an evaluation that matches the model’s intended use and use the result to decide what to revise.",
  "sections": [
   {
-   "heading": "The model claims to make data, so make it make data",
+   "heading": "Simulated data show what the fitted model misses",
    "blocks": [
     {
      "type": "text",
-     "text": "A posterior predictive check takes the fitted model's claim literally. You draw a parameter value from the posterior, then let the model generate a whole new dataset from it, and repeat:\n\n$$\\theta^{(s)} \\sim p(\\theta \\mid y), \\qquad y^{\\mathrm{rep}} \\sim p(y \\mid \\theta^{(s)})$$\n\nIf the model is right, the dataset you actually observed should look like an unremarkable member of this family of replicates. You judge that through a statistic $T$ you choose: the fraction of zeros per gene, the slope of variance against mean, the number of genes detected per cell. Then you ask where $T(y)$ falls among the simulated $T(y^{\\mathrm{rep}})$. A position in the far tail says the model cannot produce data with this feature, which is a precise statement of what is wrong with it.\n\nThe choice of $T$ carries all the power. A check can only fail against alternatives that $T$ can see, so a model can pass every mean-and-variance check and still land in the tail on the zero fraction. That pattern is diagnostic gold: the moment structure of the counts is roughly right and the zero-generating part is wrong, which points at dropout or library-size coupling rather than at the mean model. Checks are targeted probes, not certificates of correctness.\n\nGelman and colleagues, in their review of Bayesian workflow, stress a subtlety that matters for anyone building generative models: inference needs only the likelihood, but checking needs the full generative model. Two data-collection stories can share a likelihood and be indistinguishable to the posterior, while simulating completely different futures."
+     "text": "To find out where a model fails, give it a chance to produce the kind of data it was meant to explain. Then compare the real and simulated data on a feature that matters. This is a **posterior predictive check**. The feature could be a count, a plot, or a numerical summary. A useful choice points toward a particular assumption you could change.\n\nSuppose, for example, that eight consecutive readings are `00001111`. Fit a model in which readings are independent given a single chance of seeing a one. Four zeros and four ones give the model a reason to put that chance near one half. The count looks ordinary if ones and zeros are about equally common. But every zero arrived before every one."
     },
     {
      "type": "check",
      "kind": "predict",
-     "prompt": "Two studies estimate the same rate $\\theta$ from count data. Study 1 fixes the number of trials $n$ and counts successes; study 2 samples until a fixed number of successes appears. The two likelihoods differ only by a factor that does not involve $\\theta$, so the posteriors for $\\theta$ are identical. Predict: what, if anything, will differ when you run posterior predictive checks?",
+     "prompt": "Among simulated sequences with exactly four ones and four zeros, what will the fitted model say about the order `00001111`?",
      "choices": [
-      "Nothing; identical posteriors must give identical checks.",
-      "Only the prior predictive checks will differ.",
-      "The replicates differ: fixed $n$ versus fixed success count.",
-      "The checks differ only if the priors differ."
+      "It is as likely as the alternating order.",
+      "It is more likely than the alternating order.",
+      "It is less likely than the alternating order."
      ],
-     "answer": 2,
+     "answer": 0,
      "feedbackByChoice": [
-      "This conflates the posterior with the checking procedure; the check simulates from the generative model, which the likelihood does not pin down.",
-      "The prior is the same in both studies; what differs is the replication mechanism.",
-      "Correct: the likelihood lost the sampling design when the design-dependent factor cancelled, but the generative model kept it, and predictive checks read the generative model.",
-      "The prior is identical here; the divergence comes from the data-generating story, not the prior."
+      "For any fixed chance of a one, both orders contain the same four factors for ones and the same four factors for zeros.",
+      "A run of equal readings would favor this order in a model with persistence, but the fitted model gives the past no such role.",
+      "A chance near one half favors balanced counts in aggregate, but it does not favor one balanced ordering over another."
      ],
-     "misconception": "Believing the posterior contains everything a model check could test."
+     "misconception": "A fit to the total count also explains how the readings are arranged."
     },
     {
      "type": "text",
-     "text": "The answer is the replicates. Study 1's model generates datasets with $n$ fixed; study 2's generates datasets that stop at the target success count. The posterior could never tell these apart, and the predictive check tells them apart immediately. For a model builder the lesson is sharp: whenever your model conditions on covariates or design choices without modeling them, your checks are conditional checks, and assumptions you never wrote down stay untested.\n\nBefore any data arrive, the same logic gives the prior predictive check: draw $\\theta$ from the prior, simulate data, and look. In a deep generative model for counts this means sampling a latent code from its prior and decoding it, before any training, and asking whether the decoded object resembles a cell at all. Gelman and colleagues note a general phenomenon worth internalizing: independent priors on many regression coefficients combine into increasingly extreme implied predictions as covariates are added, so the more parameters share the work, the stronger the joint prior must be to keep simulated datasets sane. Their broader point about workflow is liberating rather than cautious: you will fit many models, most will be wrong or useless, and that is the method working. The workflow is fit, check, expand, with one rule of thumb from their practice, fail fast, because near-perfect inference on a bad model is wasted compute."
-    },
-    {
-     "type": "diagram",
-     "template": "flow",
-     "data": {
-      "steps": [
-       {
-        "label": "Specify a template",
-        "detail": "Start from an existing model and treat each component as a replaceable module."
-       },
-       {
-        "label": "Check the prior",
-        "detail": "Simulate from the prior before fitting; reject priors that generate absurd datasets."
-       },
-       {
-        "label": "Fit fast",
-        "detail": "Run cheap inference first; let bad models reveal themselves early."
-       },
-       {
-        "label": "Check the data fit",
-        "detail": "Simulate replicates from the posterior and compare targeted statistics."
-       },
-       {
-        "label": "Perturb and compare",
-        "detail": "Power-scale prior and likelihood; score on a split that matches the question."
-       },
-       {
-        "label": "Expand a module",
-        "detail": "Replace the failing component and loop back to checking."
-       }
-      ]
-     },
-     "caption": "The fit, check, expand loop. Every failing check names a module to replace.",
-     "alt": "A cycle of six steps: specify a template, check the prior, fit fast, check the data fit, perturb and compare, expand a module, returning to checking."
+     "text": "Bayes’ rule updates the prior with the observed data to give a posterior over the model’s unknown parameters. Call the observed data $y$, the unknown parameters $\\theta$, and a full simulated dataset $\\tilde y$. Write $p(\\theta\\mid y)$ for the posterior density and $p(\\tilde y\\mid\\theta)$ for the model’s distribution of fresh data at fixed parameters. Assuming the simulated readings use the same observation setup, their distribution averages over the posterior:\n\n$$p(\\tilde y\\mid y)=\\int p(\\tilde y\\mid\\theta)p(\\theta\\mid y)\\,d\\theta.$$\n\nIn practice, draw parameters from the posterior and then draw a whole dataset using those parameters. Drawing a whole dataset with one shared parameter draw preserves the model’s uncertainty about features shared across readings. Using a new parameter draw for each reading would simulate a different model.\n\nFor the ordering check, count switches between consecutive readings and compare only sequences with four ones. At every fixed chance of a one, all 70 placements of four ones among eight positions are equally likely. Averaging over the posterior preserves that equality. Only two placements have as few switches as the observed sequence: `00001111` and `11110000`. The conditional tail probability is therefore 2 out of 70. Fixing the count isolates the assumption about order. The result does not tell you whether the cause is persistence, a trend, or a change halfway through.\n\nA check on the fitted data is useful for diagnosis even when its tail probability is not calibrated as a test. The same data help choose the fitted distribution and supply the observed summary. A summary that the model fits directly can therefore make the fit look better than it would on fresh data. Moran et al. (2019) study **holdout predictive checks**, which compare simulations from the training fit with a dataset set aside for checking. The reason this can restore calibration is that, under a correctly specified joint model and a matched observation design, the held-out summary and the simulated summaries have the same distribution given the training data. Their ranks are then uniform if ties are broken at random. If the holdout comes from a different setting, that argument no longer applies."
     }
    ]
   },
   {
-   "heading": "The evidence remembers your prior, so perturb it and watch",
+   "heading": "Evidence measures what the prior was ready to predict",
    "blocks": [
     {
      "type": "text",
-     "text": "The other classical way to compare Bayesian models is the marginal likelihood, or evidence: the probability the model assigns your data, averaging over its parameters,\n\n$$p(y \\mid \\mathcal{M}) \\;=\\; \\int p(y \\mid \\theta)\\, p(\\theta \\mid \\mathcal{M})\\, d\\theta.$$\n\nRead it back: prior mass, weighted by how well each parameter value explains the data. Contributions come only from where the two overlap, because prior mass sitting where the likelihood is negligible adds nothing. So between two models that fit equally well at their best parameter values, the one whose prior concentrates near its good region scores higher. That is the Occum factor, and it is exactly where the trouble lives: the evidence is a function of prior placement and width as much as of fit. For parameters the data barely inform, a Bayes factor is mostly a comparison of priors. Default priors are designed on the assumption that the likelihood will dominate them; that assumption holds only when the data are strong, and Kallioinen and colleagues (2023) open with the observation that no prior is universally applicable.\n\nTheir tool asks the question directly: how much does the posterior move if you weaken or strengthen a component? Power-scaling raises the prior or the likelihood to a power $\\alpha$ near 1. For a normal prior, power-scaling is just rescaling its standard deviation by $\\alpha^{-1/2}$; in general it keeps the support and shifts the concentration, mirroring a change in the strength of prior belief or in the amount of data. The perturbed posterior costs nothing to explore: from your existing posterior draws, the importance weights are\n\n$$w^{(s)} \\;=\\; p\\!\\left(\\theta^{(s)}\\right)^{\\alpha-1},$$\n\nfor prior scaling, and analogously $p(y \\mid \\theta^{(s)})^{\\alpha-1}$ for the likelihood, because every other factor cancels between proposal and target. Pareto-smoothed importance sampling stabilizes the weights and reports when it cannot be trusted, so the diagnostic is cheap, refit-free, and self-checking. A distance between the base and perturbed posteriors, summarized per parameter, gives the sensitivity; a value of 0.05 on their scale corresponds roughly to shifting a standard normal's mean by 0.3 standard deviations for a doubling of $\\alpha$, which tells you what the number means before you act on it."
-    },
-    {
-     "type": "diagram",
-     "template": "table",
-     "data": {
-      "illustrative": true,
-      "columns": [
-       "Prior sensitivity",
-       "Likelihood sensitivity",
-       "Diagnosis"
-      ],
-      "rows": [
-       [
-        "High",
-        "High",
-        "Prior and data disagree but neither wins: prior-data conflict"
-       ],
-       [
-        "High",
-        "Low",
-        "The posterior is dominated by the prior; cause needs inspection"
-       ],
-       [
-        "Low",
-        "High",
-        "Healthy: the data dominate the prior"
-       ],
-       [
-        "Low",
-        "Low",
-        "Both components weak; usually visible as fitting trouble"
-       ]
-      ]
-     },
-     "caption": "Power-scaling sensitivity patterns and what each indicates. The high-prior, low-likelihood cell indicates a prior-dominated posterior, not a unique cause.",
-     "alt": "A two-by-two table of prior and likelihood sensitivity. High prior and high likelihood sensitivity indicates prior-data conflict; high prior and low likelihood indicates a posterior dominated by the prior; low prior and high likelihood is healthy; low and low means both components are weak."
-    },
+     "text": "Two models can both explain the observed data at their best settings. To compare them before choosing those settings, ask how much probability each model gave the data before seeing them. This is the **marginal likelihood**, also called the evidence. It averages the likelihood across the prior instead of maximizing it as maximum likelihood does.\n\nCall the model $M$. The likelihood $p(y\\mid\\theta,M)$ is the probability or density that the model gives the observed data at a fixed parameter value. The prior $p(\\theta\\mid M)$ tells us how to weight those values. For a continuous parameter, the evidence follows by averaging out the parameter in the joint distribution:\n\n$$p(y\\mid M)=\\int p(y\\mid\\theta,M)p(\\theta\\mid M)\\,d\\theta.$$\n\nFor a discrete parameter, replace the integral with a weighted sum. A setting that fits very well raises the average only in proportion to the prior mass it receives. This is how evidence can favor a model whose prior concentrates on good predictions over one that can fit many outcomes but spreads its probability thinly.\n\nFor example, compare a fair coin with a model that allows the chance of heads to be either one quarter or three quarters. For two heads in two independent flips, the fair coin gives probability 0.25. The two settings of the second model give probabilities 0.0625 and 0.5625. If the prior puts four fifths of its mass on the higher setting, the weighted average is 0.4625, and the second model has more evidence. If the prior puts only one fifth there, the average is 0.1625, and the fair coin has more evidence. The two likelihood values stayed fixed. Changing the prior alone reversed the comparison.\n\nWhen the models and proper priors express genuine hypotheses, that sensitivity belongs in the answer. By Bayes’ rule, the ratio of the evidences multiplies the prior odds between the models to give their posterior odds. If the goal is prediction after training, however, evidence also counts predictions made before the model had much data. The probability chain rule shows why: write the joint probability as a product of predictions for each observation given the preceding ones. The first factor uses the prior alone. Every later factor uses what the preceding observations taught the model.\n\nOne way to focus the comparison on prediction after training is to set aside a training portion first. The probability the fitted model gives the remaining observations jointly is the **conditional marginal likelihood**. This drops the early factors in that ordering and uses the training posterior in place of the prior when averaging the remaining likelihood. It still depends on the prior through that posterior. Lotfi et al. (2022) show that ordinary evidence can rank models in the opposite order from their generalization performance, and they present the conditional version as a partial remedy. Which comparison to run depends on whether you want to assess a prior hypothesis or a forecast made after fitting."
+    }
+   ]
+  },
+  {
+   "heading": "The prediction task determines the split, the score, and the action",
+   "blocks": [
     {
      "type": "text",
-     "text": "The pattern, not either number alone, is the diagnosis. Sensitivity to likelihood power-scaling is expected in a healthy model, since power-scaling the likelihood mimics changing the number of observations. Prior sensitivity has two causes, and the likelihood column separates them: sensitivity to both means prior and likelihood disagree without either dominating, the signature of prior-data conflict; prior sensitivity alone indicates that the posterior is dominated by the prior. That indication does not tell you why. Two different models produce the same pattern: a likelihood too weak to identify the parameter, as in a logistic regression on nearly separated data, or an overly informative prior dominating an otherwise informative likelihood. Kallioinen and colleagues warn of the second cause explicitly, and the diagnostic cannot distinguish it from the first; you have to inspect the model and prior, asking whether the data are genuinely weak for this parameter or the prior is carrying more information than it earned.\n\nHierarchical models need one care that maps directly onto donor structure. Kallioinen and colleagues warn that power-scaling should hit only the top-level prior; scaling intermediate levels perturbs lower parameters twice, directly and through their parent. And power-scaling the likelihood mimics more observations within each group, not more groups. In a model with donors as groups, the perturbation answers what if I had sequenced more cells per donor, never what if I had recruited more donors. Donor-level parameters need a different probe, and when no single marginal is likelihood-informed, a whitening transform of the posterior draws can reveal which parameter combinations the data do pin down."
-    },
-    {
-     "type": "check",
-     "kind": "concept",
-     "prompt": "Power-scaling a fitted regression gives prior sensitivity 0.31 and likelihood sensitivity 0.01 for a coefficient whose data show near-complete separation. What is the diagnosis?",
-     "choices": [
-      "Prior-data conflict: prior and likelihood disagree and neither dominates.",
-      "Likelihood noninformativity: the posterior for that coefficient is mostly prior.",
-      "Healthy likelihood domination: the data are doing the work.",
-      "The importance weights have failed and the numbers are meaningless."
-     ],
-     "answer": 1,
-     "feedbackByChoice": [
-      "Conflict would show high sensitivity to power-scaling both components, not just the prior.",
-      "Correct: strong prior sensitivity with almost no likelihood sensitivity is the signature of a likelihood that cannot identify this parameter, and separation is exactly the condition that produces it.",
-      "Healthy domination looks like the mirror image: likelihood sensitivity high, prior sensitivity low.",
-      "Pareto-smoothed importance sampling diagnoses its own failure and would say so; nothing here suggests it did."
-     ],
-     "misconception": "Reading prior sensitivity alone as prior-data conflict."
+     "text": "To compare forecasts after fitting, set aside observations, fit without them, and score predictions for what you set aside. Repeating this with different held-out portions is **cross-validation**. The split defines the prediction problem. If the goal is to predict a new reading from an already observed device, holding out individual readings may be appropriate, provided the training readings would be available when you make the prediction. If the goal is to predict for a new device, hold out whole devices. If the goal is to forecast the future, train on the past. A random split can hand the model information it would not have at deployment.\n\nOnce the split matches the task, choose how to score each predictive distribution. A **proper scoring rule** is a loss whose expected value is minimized by reporting the true distribution. This matters because a rule that only rewards correct labels gives the same reward to many different probability reports. The **log loss** is the negative natural logarithm of the probability assigned to the observed outcome. Its expected excess loss over a truthful report is the KL divergence from the true distribution to the report. KL divergence measures this discrepancy and is nonnegative, so no other report can do better in expectation. For a binary outcome, the **Brier loss** is the squared difference between the reported probability of a one and the observed zero or one. Averaging over outcomes gives the true outcome variance plus the squared error in the reported probability. This makes it proper too. Machete (2011) compares proper scores that treat different departures from the true distribution differently.\n\nFor example, suppose two forecasts give an event probabilities 0.2 and 0.4, and the event happens. Their Brier losses are 0.64 and 0.36. Their log losses are about 1.61 and 0.92. Both scores favor the second forecast on this case, but one outcome cannot tell you which forecast is better on average. To compare two models, average their score differences over the same held-out cases. Assess the uncertainty at the level of the independent units: many readings from one device do not provide the same evidence as many independent devices."
     },
     {
      "type": "experiment",
-     "title": "Kallioinen et al. (2023): separation simulation",
-     "source": "kallioinen2023",
-     "question": "Does the power-scaling diagnostic detect weakly informative data when the model itself is correctly specified?",
-     "design": "The authors generated 1000 datasets of 25 observations from a two-predictor Bernoulli-logit model, then fit the correct model with weakly informative priors. For each fit they computed the power-scaling sensitivity diagnostic, and separately a measure of separation: the minimum number of observations whose removal makes the data completely separable.",
-     "result": "Prior sensitivity tracked separation closely. Realizations that were completely or nearly separable showed high prior sensitivity; realizations far from separation showed low prior sensitivity. In a companion simulation, rescaling two predictors to put their default priors into growing conflict with the likelihood raised prior sensitivity and, past a point, depressed likelihood sensitivity, marking the takeover by the prior.",
-     "logic": "The model was correct in every realization, so no goodness-of-fit signal could flag anything. What varied was how much the data identified the parameters, and the diagnostic read that directly. It rules out the excuse that a correctly specified model needs no sensitivity analysis, and it leaves open what a practitioner should then do: rethink the prior on the unidentified directions with domain knowledge, not tune priors until the warning disappears."
-    }
-   ]
-  },
-  {
-   "heading": "A held-out score measures the split you chose",
-   "blocks": [
+     "title": "Vehtari et al. (2015) on checking one held-out observation at a time",
+     "source": "vehtari2015",
+     "question": "Can posterior draws from an existing fit estimate performance when each observation is left out in turn?",
+     "design": "The authors used the log likelihood of each observation at draws from a full-data fit. To approximate leaving one observation out, they reweighted draws by the inverse likelihood of that observation and stabilized the largest weights. This is Pareto-smoothed importance sampling for leave-one-out cross-validation, or PSIS-LOO. They demonstrated it with models fit in Stan and compared it with WAIC, a different approximation to the same predictive target in the large-sample limit.",
+     "result": "In their finite-sample comparisons, PSIS-LOO was more robust than WAIC with weak priors or influential observations.",
+     "logic": "Dividing out the held-out likelihood removes that observation’s contribution to the posterior weight. Agreement in the large-sample limit therefore does not settle which approximation works better at a given sample size. The comparison supports PSIS-LOO under the studied conditions, but it does not make leaving out individual observations the right task for grouped or time-ordered data."
+    },
     {
      "type": "text",
-     "text": "Cross-validation replaces the evidence's prior-weighted average with a direct estimate of out-of-sample predictive performance. Scored with the log score, which is proper, the expected gap between your predictive distribution and the truth is a KL divergence, so the ranking it induces is the right one in expectation. But in expectation over the distribution the held-out units were drawn from, and that phrase is the entire assumption. The split defines the estimand.\n\nSingle-cell data break the naive split quietly. If you hold out random cells while cells from the same donor appear on both sides, shared donor effects leak across, and the score you measure answers can I predict a new cell from a donor I have already seen. That is a legitimate question, and the wrong one if your model will face new donors. Leave-one-donor-out changes the estimand to the question you will actually be asked, and it is usually the more honest and much lower number. The same substitution applies to batches, capture protocols, tissues and sequencing runs: each grouping variable in the data is a candidate exchangeability structure, and the split must respect whichever one the deployment question names."
+     "text": "A forecast score evaluates probabilities. A decision needs one more input: the loss of each action for each outcome. **Bayesian decision theory** chooses the action with the smallest expected loss under the predictive distribution. Call an action $a$, a future outcome $z$, its predictive probability $p(z\\mid y)$, and the loss from taking the action in that outcome $L(a,z)$. For discrete outcomes, the quantity to minimize is\n\n$$\\sum_z p(z\\mid y)L(a,z).$$\n\nReturn to the forecasts of 0.2 and 0.4. Suppose an unnecessary alarm costs 1 unit and a missed event costs 2 units. Correct actions cost nothing. At 0.2, raising an alarm costs 0.8 units in expectation and staying silent costs 0.4, so stay silent. At 0.4, raising an alarm costs 0.6 and staying silent costs 0.8, so raise the alarm. The break-even probability is one third, where the two expected losses match. The decision uses the probability before the event is known. The score uses the outcome after the event is known."
     },
     {
      "type": "check",
      "kind": "concept",
-     "prompt": "Your deployment question is predicting expression profiles of cells from a new, unseen donor. Which held-out split estimates that performance?",
+     "prompt": "Two otherwise unchanged forecasts are below the same alarm threshold. What happens to their current actions and forecast scores if the cost of a missed event rises?",
      "choices": [
-      "A random cell split, with each donor's cells on both sides.",
-      "Leave-one-donor-out: hold out all cells of one donor at a time.",
-      "Hold out a random 10% of genes within each cell.",
-      "Hold out one entire batch."
+      "The threshold falls, so actions may change while forecast scores stay fixed.",
+      "The threshold rises, so actions may change while forecast scores stay fixed.",
+      "The threshold stays fixed, but forecast scores change to reflect the new cost."
      ],
-     "answer": 1,
+     "answer": 0,
      "feedbackByChoice": [
-      "That estimates performance on new cells from already-seen donors, a different and easier question.",
-      "Correct: only a split at the donor level samples from the new-donor distribution the question names.",
-      "That changes the prediction target to missing genes, not new donors.",
-      "That estimates new-batch performance, also a legitimate estimand but not the one asked."
+      "A miss now costs more, so a lower event probability can justify an alarm. The same forecasts and outcomes give the same log and Brier losses.",
+      "Raising the threshold would make alarms harder to justify, but the greater cost of staying silent makes them easier to justify.",
+      "The action threshold follows the cost of a miss. Log and Brier losses depend on the report and outcome, not on the alarm costs."
      ],
-     "misconception": "Treating held-out log-likelihood as a single well-defined number independent of the split."
-    },
-    {
-     "type": "text",
-     "text": "This is the first way a better score can mean nothing: the improvement was measured against the wrong estimand, and an easy split converts leaked dependence into apparent skill. The second way is more structural. When every candidate model fails the same posterior predictive check, a ranking among them ranks members of a set that is collectively wrong. Tallman and West (2023) work within the M-open setting, a name the setting already carried in earlier work such as Bernardo and Smith (1994), in a long line acknowledging that all candidate models may predict poorly. Gelman and colleagues make the adjacent point from the workflow side: comparing models is also how you understand them, and divergent conclusions from equally scored models are themselves a finding to report, not a nuisance to resolve."
-    }
-   ]
-  },
-  {
-   "heading": "Decisions decide which model you should keep",
-   "blocks": [
-    {
-     "type": "text",
-     "text": "Decision theory closes the loop that scoring leaves open. A model exists to feed an action $x$, and the action should maximize expected utility under the predictive distribution,\n\n$$x^{*} \\;=\\; \\arg\\max_{x} \\int u(y, x)\\, p(y \\mid x)\\, dy.$$\n\nThe moment you write this down, the choice of metric stops being neutral: a log score, a zero-inflated likelihood, a clustering accuracy are all statements about what you value, and a model comparison that ignores $u$ can keep a model whose predictions are slightly better and whose decisions are worse.\n\nTallman and West's Bayesian predictive decision synthesis builds model comparison around this fact. They treat the candidate models' predictive distributions as information to be combined, with initial weights from past predictive performance, and then tilt the combination by decision scores: model $j$ earns a weight function $\\alpha_j(y) = \\exp\\{\\tau^{\\prime} s_j(y, x_j)\\}$, where $s_j$ scores the outcome $y$ under model $j$'s own optimal decision $x_j$. Two results make this principled rather than ad hoc. Entropic tilting says that among all modifications of the initial mixture achieving a target expected score, the KL-closest one is exactly this exponential tilt; dually, in the generalized-Bayes view, within a KL neighbourhood of your current beliefs the tilt is the belief that maximizes expected utility. So the tilt is the unique minimal departure from what you believed that takes the decision seriously, and for small target improvements Tallman and West give the tilt vector as the inverse of the score covariance matrix times the target improvement vector, computable from draws. Dropping the inverse would point the tilt in the wrong direction with the wrong magnitude, so the order matters when you compute it.\n\nTheir second structural move is a baseline model $\\mathcal{M}_0$, a deliberately over-dispersed safe haven carrying non-zero weight. Its weight rises as the candidate set predicts badly, which turns all models are wrong from a slogan into a monitored quantity. This is the decision-theoretic answer to the M-open setting above, and it converts directly to biology. In differential expression, the action is a ranked gene list, the costs are false leads and missed drivers, and the honest comparison is realized utility on data where some truth is known, from spike-ins or orthogonal assays. A model that wins held-out log-likelihood by a sliver and produces the same or a less reproducible gene list has won nothing you care about. Where the predictive distribution itself depends on the decision, as in choosing the next experiment or the next perturbation to screen, the framework conditions on $x$ throughout, which is the design setting Tallman and West work through explicitly."
+     "misconception": "A change in the costs of acting is a change in forecast quality."
     }
    ]
   }
  ],
  "models": {
-  "process": "Run the generative model forward at every level where you have an assumption, and target each forward pass at one assumption. For a single-cell count model: prior predictive, sample latents from the prior and decode, checking that decoded objects are plausible cells at a plausible count scale; posterior predictive conditional on covariates, simulating full replicate datasets and comparing per-gene zero fraction against mean, genes detected against library size, and within-donor against cross-donor variance; then power-scale the prior and the likelihood to map which parameters the data actually identify. Finally, evaluate with a split whose grouping matches the deployment question, and attach to every comparison the utility of the decision the model feeds.",
+  "process": "Use fit, check, expand when you can simulate the observation process and have a concrete feature a model needs to reproduce. Fit a baseline on training data, check that feature, and change the assumption most directly implicated by the failure. Compare revisions on a split that matches deployment. If you repeatedly use the same holdout to choose revisions, reserve a fresh final test. Report the diagnostic, the proper score, and the realized decision loss separately so you can see which part improved.",
   "biases": [
    {
-    "name": "The check tests the generative model, not the likelihood",
-    "why": "Two generative stories can share a likelihood, and the posterior cannot see the difference; a predictive check will punish the model for a sampling story the inference never constrained. Conditional models leave the covariate distribution untested by construction."
+    "name": "Matched simulation",
+    "why": "A check assumes the simulated data reproduce relevant aspects of the observation setup, such as which times were sampled. A mismatch there can make a sound model for the underlying process look wrong."
    },
    {
-    "name": "Default priors are assumed to be dominated",
-    "why": "Templates and default priors are built to lose to the likelihood, which they do only when data are strong. Rare populations, separation and sparse batches put you back in the regime where the posterior is the prior in disguise."
+    "name": "Prior plausibility",
+    "why": "Evidence tests the prior and likelihood together. If the prior assigns most of its mass to unrealistic predictions, a low evidence value does not isolate a failure of the likelihood."
    },
    {
-    "name": "The split carries the exchangeability assumption",
-    "why": "A random cell split with shared donors estimates new-cell-same-donor performance and silently converts donor leakage into apparent skill. The score is only defined relative to the split."
+    "name": "Representative holdouts",
+    "why": "Cross-validation estimates performance for the prediction task induced by its split. A split that shares information across training and evaluation can be optimistic for deployment even if every held-out row was excluded from fitting."
    },
    {
-    "name": "There is no decision-free metric",
-    "why": "Log-likelihood, zero inflation and clustering accuracy each encode a utility. A model ranking computed without naming the decision can favor a model whose decisions are worse."
+    "name": "Fixed outcome law",
+    "why": "The alarm calculation assumes the action does not change the event probability. If an action changes the outcome, compare expected losses using the outcome distribution under each action."
    }
   ],
   "tools": [
    {
     "name": "Stan",
-    "how": "Hamiltonian Monte Carlo with convergence diagnostics, and a generated-quantities block that simulates replicate datasets for posterior predictive checks inside the fit.",
-    "breaks": "Checks and sensitivity assume draws from the actual posterior; approximate inference that distorts the posterior can make a check pass or fail for computational rather than modeling reasons."
+    "how": "Use posterior draws from a fitted model to simulate new datasets under its observation process, then compute the same summary on simulated and observed data.",
+    "breaks": "A check inherits errors in the posterior draws and in the simulation. Good posterior computation cannot rescue a summary that is insensitive to the failure."
    },
    {
-    "name": "priorsense",
-    "how": "Kallioinen et al.'s implementation of power-scaling sensitivity: importance weights from existing draws, distance diagnostics per parameter, and plots of the perturbed posterior ECDF.",
-    "breaks": "Importance sampling degrades for large perturbations (PSIS reports this), and the perturbation family is only power-scaling: insensitivity to it does not certify insensitivity to location shifts or other perturbations."
-   },
-   {
-    "name": "brms",
-    "how": "Template multilevel models with default priors over Stan, built for the fast iteration the fit-check-expand loop needs.",
-    "breaks": "Default priors are exactly the ones designed to be dominated by the likelihood; weak data regions go unchecked unless sensitivity analysis is run."
-   },
-   {
-    "name": "Single-cell VAEs (scVI-style)",
-    "how": "Deep generative models with negative-binomial count likelihoods and covariate conditioning; the natural substrate for replication checks since they can sample whole cells.",
-    "breaks": "Evaluation in current practice leans on held-out reconstruction and downstream tasks rather than replication statistics, and amortized approximate posteriors with huge parameter counts weaken both the checks and the importance-weight machinery behind sensitivity analysis."
+    "name": "loo",
+    "how": "The R package implements PSIS-LOO using the observation-level log likelihood at posterior draws and provides approximate uncertainty for predictive comparisons.",
+    "breaks": "A highly influential observation can leave too few useful full-fit draws for reweighting. Refit the problematic split when needed, and change the held-out unit if the pointwise task does not match deployment."
    }
   ],
-  "design": "Choose one statistic $T$ per modeling assumption, and calibrate each by simulation: generate data from deliberately wrong variants (wrong dispersion, library-size-coupled dropout, donor-shared effects, a missing batch) and verify that its $T$ detects the misspecification while staying calm under the correct model. Power-calibrated checks beat an encyclopedic list of uncalibrated ones. When the question involves new donors, leave one donor out and expect the number to drop. Write the decision before the comparison: if the output is a differential-expression list, compare models by the utility of that list against orthogonal validation, and report likelihood only alongside it. Report the failed checks with the winning score; a check that failed is a module to replace, which is the unit the workflow actually iterates on."
+  "design": "For the sequence with too few switches, change the likelihood first. Keep the first reading as given and let each later reading repeat the previous one with a shared probability, regardless of whether that previous reading was zero or one. The likelihood now counts six repeats and one switch rather than four zeros and four ones. With a uniform prior on the repeat probability, the next reading repeats the last with posterior predictive probability seven ninths. This update assumes a constant and symmetric repeat probability. If the check suggests instead that persistence differs by state, give each state its own repeat probability. A hierarchical prior can pool those probabilities toward a shared value, so states with few transitions get more shrinkage. Compare switch counts and log loss on untouched sequences, or on later blocks if the intended use is forecasting the same sequence. An improved switch count on the training sequence alone is not enough."
  },
  "ideas": [
   {
-   "title": "A power-calibrated check library for single-cell models",
-   "idea": "Build and release a library of posterior predictive statistics, each targeting one assumption in single-cell count models: zero fraction versus mean, genes detected versus library size, within- versus cross-donor variance, batch-level replication. Calibrate every statistic's detection power under known misspecifications.",
-   "test": "For each statistic, simulate under a grid of wrong generative models and under the correct one; measure detection rate and false-alarm rate, and compare against the detection power of held-out log-likelihood on the same grid. The library is useful only where a statistic beats the likelihood's power on its targeted misspecification.",
-   "risk": "Real single-cell data violate every model simultaneously, so a statistic calibrated on clean synthetic misspecification may lose its specificity on real data; calibration may need mixtures of violations."
+   "title": "Checks that distinguish persistence from drift",
+   "idea": "Build a diagnostic that pairs switch counts at several time gaps with the spread in event rates across short windows.",
+   "test": "Simulate binary sequences from a persistent model and from a model with a drifting event rate. Match overall counts and adjacent switch rates where possible, then test whether the paired summaries distinguish the models better than the adjacent switch count alone on untouched sequences.",
+   "risk": "At short sequence lengths the two mechanisms may produce nearly indistinguishable summaries."
   },
   {
-   "title": "Power-scaling sensitivity for amortized inference",
-   "idea": "Extend prior and likelihood power-scaling to models fitted by variational or normalizing-flow inference, where posterior draws are cheap but approximate, repairing importance weights with moment matching when Pareto-smoothed sampling fails.",
-   "test": "Fit a single-cell VAE to simulated data with planted prior-data conflict (a prior on a latent scale that disagrees with the generating value) and check that the diagnostic flags the conflicted directions; ground truth comes from refitting with genuinely perturbed priors.",
-   "risk": "Variational posteriors that underestimate variance can corrupt the importance weights in a way the self-diagnostic may not catch, so the method may report insensitivity that is really weight failure; the refit ground truth is the control."
-  },
-  {
-   "title": "Decision-utility benchmarks for differential expression",
-   "idea": "Benchmark count models by the realized utility of the differential-expression decision they feed, using spike-ins and orthogonal validation as partial truth, rather than by held-out likelihood, and measure how often the two rankings disagree.",
-   "test": "Across public datasets with orthogonal validation, compute both rankings per dataset and the disagreement rate, then test whether disagreement concentrates in datasets with weak donor structure or near-separation, where likelihood gains are prior artifacts.",
-   "risk": "Orthogonal validation measures its own biology with its own noise, so the decision utility inherits that error; disagreement between rankings may reflect validation noise rather than a real failure of likelihood-based selection."
+   "title": "Where prior-sensitive rankings reverse",
+   "idea": "Map when ordinary and conditional evidence disagree as the prior scale and the size of the training portion vary.",
+   "test": "Compare predictive models on simulated regression datasets with known signal and noise. Use a large independent test set to rank their log losses, then measure how often each evidence criterion recovers that ranking across repeated datasets.",
+   "risk": "The conditional criterion may trade early prior sensitivity for sensitivity to the particular training split."
   }
  ],
  "recap": [
-  "A posterior predictive check tests the full generative model, including the data-collection story the likelihood discarded, so two models with identical posteriors can pass and fail different checks.",
-  "The marginal likelihood rewards priors that concentrate near well-fitting parameters, so evidence comparisons on weakly identified directions are comparisons of priors; power-scaling separates prior-data conflict from a prior-dominated posterior, and telling a weak likelihood from an over-strong prior takes inspection of the model.",
-  "A cross-validation score is defined only relative to its split: sharing donors across train and test estimates new-cell-same-donor performance, not new-donor performance.",
-  "When all candidates fail the same check, the setting is M-open, and rankings within the set say nothing about the set; a weighted baseline model turns that into a monitored quantity.",
-  "The metric you compare models with is a utility statement; the principled comparison weights models by the expected utility of the decisions they imply, with the exponential tilt as the minimal departure that does so."
+  "A predictive check can guide a revision when its summary isolates a feature the model should reproduce.",
+  "Evidence compares the predictions of entire models with their priors, so equally good best fits can receive different evidence.",
+  "Cross-validation is informative about deployment only when the split recreates what will be known at prediction time.",
+  "Proper scores evaluate probability reports, while expected loss determines which action those probabilities justify."
  ],
  "quiz": [
   {
    "kind": "recall",
-   "prompt": "In the power-scaling diagnostic of Kallioinen et al. (2023), one parameter shows high sensitivity to prior power-scaling and almost none to likelihood power-scaling. What does this pattern indicate?",
+   "prompt": "Two models achieve the same maximum likelihood. What else determines which has higher evidence?",
    "choices": [
-    "Prior-data conflict between the prior and the likelihood for that parameter.",
-    "The posterior for that parameter is dominated by the prior.",
-    "Healthy domination of the prior by a strong likelihood.",
-    "A failure of the importance-sampling machinery producing both numbers."
-   ],
-   "answer": 1,
-   "feedbackByChoice": [
-    "Conflict appears as sensitivity to perturbing both components, since neither dominates the other.",
-    "Correct: prior sensitivity without likelihood sensitivity indicates a posterior dominated by the prior; whether the cause is a weakly informative likelihood, as in separation, or an overly informative prior takes inspection of the model and prior.",
-    "Healthy domination is the mirror image: high likelihood sensitivity with low prior sensitivity.",
-    "Pareto-smoothed importance sampling is self-diagnosing and would flag its own failure rather than produce this clean pattern."
-   ],
-   "explanation": "Power-scaling the likelihood mimics changing the number of observations; if the posterior does not respond, the prior is carrying the parameter, either because the likelihood is weak or because the prior is overly strong."
-  },
-  {
-   "kind": "apply",
-   "prompt": "A negative-binomial model of single-cell counts passes posterior predictive checks on per-gene means and variances but lands in the far tail for the fraction of zeros per gene. What should you conclude?",
-   "choices": [
-    "The zero-generating part is wrong while moments are roughly right.",
-    "The check is invalid because a model passing some checks has passed overall.",
-    "The prior is too strong and is distorting the posterior predictive distribution.",
-    "The train and test split must have leaked donor structure."
+    "How each prior weights the likelihood across parameter settings.",
+    "How many observations lie close to each fitted mean.",
+    "How variable each model’s loss is across validation folds."
    ],
    "answer": 0,
    "feedbackByChoice": [
-    "Correct: a statistic that targets zeros specifically localizes the failure to the zero process, such as dropout or library-size coupling, not to the mean or dispersion model.",
-    "Checks are targeted probes; passing mean and variance checks says nothing about a feature those statistics cannot see.",
-    "Prior strength would typically show as power-scaling sensitivity, not as a failure of one replication statistic.",
-    "Split leakage affects held-out scores, not the position of an observed statistic among posterior replicates."
+    "Evidence integrates the likelihood against the prior, including settings away from the maximum.",
+    "Closeness to the fitted mean may describe one fit, but it does not determine likelihoods across all parameter settings or their prior weights.",
+    "Fold-to-fold loss variation describes uncertainty in a validation estimate rather than the prior average of the observed-data likelihood."
    ],
-   "explanation": "Each test statistic has power only against alternatives it can see, so a clean partition of failures across statistics is itself the diagnosis."
-  },
-  {
-   "kind": "transfer",
-   "prompt": "You fit a spatial transcriptomics model that conditions on capture batch, but you suspect unmodeled region effects within each section. Which procedure most directly exposes that misspecification?",
-   "choices": [
-    "Compute the marginal likelihood and compare against a model without the batch term.",
-    "Simulate batch-conditioned replicates and compare within-region statistics.",
-    "Score the model on a random split of spots with held-out gene expression.",
-    "Run a prior predictive check on the latent spatial field before fitting."
-   ],
-   "answer": 1,
-   "feedbackByChoice": [
-    "The evidence would move for many reasons, including prior width, and would not localize the failure to region structure.",
-    "Correct: conditioning the replication on what the model does include (batch) and comparing a statistic of what it omits (within-region structure) is the targeted posterior predictive check.",
-    "A random spot split estimates imputation performance on the same section and says nothing about region-level misfit.",
-    "A prior predictive check tests the prior's implied data scale, not the fitted spatial structure."
-   ],
-   "explanation": "A check has power exactly where its statistic can see the misspecification, so simulate under the model's own conditioning and probe the structure it left out."
+   "explanation": "The maximum describes the best setting. Evidence depends on how much likelihood the prior places across all settings."
   },
   {
    "kind": "apply",
-   "prompt": "Model A beats model B on held-out log score using a split that leaves cells of each donor on both sides, and both models fail the same zero-fraction posterior predictive check. What follows?",
+   "prompt": "A model will forecast tomorrow’s price using data collected through today. Which evaluation best mimics that use?",
    "choices": [
-    "A should be preferred for predicting cells from new donors.",
-    "The score covers seen donors only, and both count stories are suspect.",
-    "B should be preferred because it is the simpler model under the same failure.",
-    "The evidence should be computed to break the tie between them."
+    "Fit through each cutoff and score on the following day.",
+    "Fit on all other dates and score on each omitted day.",
+    "Fit on alternating dates and score on the dates between."
    ],
-   "answer": 1,
+   "answer": 0,
    "feedbackByChoice": [
-    "The split never sampled a new donor, so the score carries no information about that question.",
-    "Correct: the estimand was new-cell-same-donor performance, and the shared failed check puts both models in an M-open setting where the ranking is within a collectively wrong set.",
-    "Simplicity is a prior statement, not a repair for a failed check or a leaked split.",
-    "The marginal likelihood would add prior-width sensitivity on top of an already unaddressed misspecification."
+    "Each fit uses exactly the temporal direction available at deployment: the past to predict the next day.",
+    "For most omitted dates the fit would use prices from the future, which will be unavailable for tomorrow’s forecast.",
+    "Alternating dates separates rows but still lets later prices inform predictions of earlier prices."
    ],
-   "explanation": "A score is defined relative to its split, and a ranking among models that all fail the same check does not certify any of them for the decision at hand."
+   "explanation": "The prediction target is a future date, so the split must preserve the time boundary at each forecast."
+  },
+  {
+   "kind": "transfer",
+   "prompt": "Simulated images match the observed distribution of average brightness, but the observed images appear to have larger contiguous dark regions. What is the most informative next step?",
+   "choices": [
+    "Compare the largest connected dark region across observed and simulated images.",
+    "Repeat the comparison of average brightness with more simulated images.",
+    "Compare the marginal distribution of pixel brightness in both sets."
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "The largest connected region directly measures the spatial feature that seems wrong.",
+    "More simulations make the brightness check more precise, but the average discards spatial arrangement.",
+    "A pixel histogram can reveal a brightness distribution mismatch, but shuffling pixels can preserve it while destroying contiguous regions."
+   ],
+   "explanation": "A diagnostic needs to retain the information the suspected failure changes."
   }
  ],
  "reviewItems": [
   {
    "kind": "recall",
    "difficulty": 1,
-   "prompt": "What does a posterior predictive check require that posterior inference by itself does not?",
-   "choices": [
-    "The full generative model, not just the likelihood.",
-    "A proper scoring rule applied to held-out data.",
-    "The marginal likelihood of the model.",
-    "A prior that is dominated by the likelihood."
-   ],
-   "answer": 0,
-   "feedbackByChoice": [
-    "Correct: simulating replicates needs the whole generative story, including the data-collection design, while the posterior needs only the likelihood.",
-    "That is a comparison tool, not a requirement for replication.",
-    "The evidence is an alternative comparison route and plays no role in simulating replicates.",
-    "Prior domination is a property of regimes, not a requirement of the check."
-   ],
-   "explanation": "Inference is a function of the likelihood; checking simulates from the generative model, which can differ between models sharing that likelihood.",
+   "prompt": "Why draw a shared parameter once for a whole replicated dataset rather than once per observation?",
+   "answer": "The model says the observations share that unknown parameter. One draw per dataset preserves the joint variation induced by uncertainty about it.",
+   "explanation": "Redrawing the parameter for each observation can preserve individual predictive distributions while changing the distribution of dataset-level summaries.",
    "id": "ml-140:r1"
   },
   {
    "kind": "apply",
    "difficulty": 2,
-   "prompt": "Why can two models that fit equally well at their best parameter values receive very different marginal likelihoods?",
-   "answer": "The evidence integrates prior mass weighted by likelihood, and prior mass where the likelihood is negligible contributes nothing. The model whose prior concentrates near its well-fitting region therefore scores higher, so the comparison measures prior placement and width as much as fit, especially for weakly identified parameters.",
-   "id": "ml-140:r2",
-   "explanation": "Because the evidence averages likelihood over prior mass, models with equal best-case fit can differ by how much prior mass sits where the likelihood is non-negligible; that is the Occam factor, and it dominates exactly where the data are weak."
+   "prompt": "An event has forecast probability 0.1. A false alarm costs 1 unit and a miss costs 12 units, with no cost for a correct action. What should you do?",
+   "answer": "Raise the alarm. Its expected loss is 0.9 units, compared with 1.2 units for staying silent.",
+   "explanation": "A small event probability can justify action when the loss of a miss is large enough.",
+   "id": "ml-140:r2"
   },
   {
    "kind": "diagnose",
-   "difficulty": 3,
-   "prompt": "In a hierarchical count model with donors as groups, power-scaling the likelihood shows no sensitivity for the donor-level scale parameter. Does that mean the data are uninformative about it?",
-   "answer": "Not necessarily. Likelihood power-scaling mimics adding observations within each group, so it probes more cells per donor, not more donors. The donor-level scale may be well informed by the number of donors, a dimension this perturbation never touches.",
-   "id": "ml-140:r3",
-   "explanation": "Likelihood power-scaling probes the within-group dimension only; a donor-level parameter informed by many donors can be insensitive to it, so lack of sensitivity does not imply the data are uninformative."
+   "difficulty": 2,
+   "prompt": "A sequence model’s simulated total counts look right, but observed rolling averages vary much more than the simulated ones. What would you check next?",
+   "answer": "Compare the spread of rolling averages at a few window lengths on fresh sequences. Excess variation can come from dependence or a changing event rate, so check how the discrepancy changes with the window length before choosing an expansion.",
+   "explanation": "The total count discards local variation. Windowed summaries retain it, although their failure alone does not identify its cause.",
+   "id": "ml-140:r3"
   },
   {
    "kind": "critique",
    "difficulty": 3,
-   "prompt": "A paper reports a Bayes factor of 30 favoring their zero-inflated count model over a Poisson one and concludes that the biology has a distinct dropout mechanism. What is missing from this argument?",
-   "answer": "Two things. First, sensitivity of the Bayes factor to the prior scales on the inflation and dispersion parameters, since weakly identified parameters make the evidence a statement about priors. Second, a posterior predictive check showing that the zero-inflated model actually replicates the observed zero structure, rather than merely assigning it a higher average likelihood.",
-   "id": "ml-140:r4",
-   "explanation": "A Bayes factor on weakly identified parameters is partly a prior comparison, and a higher average likelihood does not show the model replicates the zero structure; sensitivity analysis and a targeted posterior predictive check are both needed."
-  },
-  {
-   "kind": "recall",
-   "difficulty": 2,
-   "prompt": "In Tallman and West's Bayesian predictive decision synthesis, what does the baseline model with non-zero weight represent?",
-   "choices": [
-    "That every candidate may predict poorly, the M-open setting.",
-    "A stronger prior over the parameters of the best candidate.",
-    "The model with the highest held-out log score so far.",
-    "A computational anchor that keeps the mixture proper."
-   ],
-   "answer": 0,
-   "feedbackByChoice": [
-    "Correct: the baseline is a safe-haven predictive whose rising weight signals collective failure of the candidate set.",
-    "It is a separate predictive distribution, not a tighter prior on a candidate.",
-    "It is chosen to be over-dispersed, not to be the current best scorer.",
-    "Propriety is not its purpose; monitoring set-level failure is."
-   ],
-   "explanation": "The baseline converts the admission that all models may be wrong into a monitored quantity in the mixture.",
-   "id": "ml-140:r5"
+   "prompt": "A team says its higher marginal likelihood establishes that its fitted model will give better forecasts once both models have seen the training set. What is missing?",
+   "answer": "Marginal likelihood also rewards predictions made before much or any training data have been seen and depends on the prior. Test the claimed forecasting advantage with predictions made after fitting, using a split that matches deployment.",
+   "explanation": "The claim treats the probability of the entire dataset under a prior as if it were performance on future data conditional on training.",
+   "id": "ml-140:r4"
   },
   {
    "kind": "transfer",
-   "difficulty": 2,
-   "prompt": "You build a joint RNA-plus-ATAC multiome model. Name one replication check it should pass and one split that would test a claim about new donors.",
-   "answer": "Simulate paired replicates from the posterior and check a cross-modal statistic, for example the association between peak accessibility near a gene and that gene's expression, against its observed value. For new-donor claims, leave one donor out entirely, holding out both modalities of that donor.",
-   "id": "ml-140:r6",
-   "explanation": "A joint model's generative claims span both modalities, so a replication check should test a cross-modal statistic the model implies; and any claim about new donors requires holding out entire donors, both modalities together, since a cell-level split answers a different question."
+   "difficulty": 3,
+   "prompt": "A model has better average log loss across held-out devices but causes more costly alarms at deployment. Give a way to investigate without assuming either result is wrong.",
+   "answer": "Compare probability errors on fresh devices near the operating threshold and evaluate both policies using the actual alarm and miss costs. A gain in log loss elsewhere in the probability range need not improve choices at that threshold.",
+   "explanation": "Average forecast loss and realized decision loss weight errors differently, especially when only a narrow range of probabilities changes the action.",
+   "id": "ml-140:r5"
   }
  ],
  "glossary": [
   {
-   "term": "posterior predictive check",
-   "definition": "Draw parameters from the posterior, simulate replicate datasets from the model, and compare a chosen statistic of the real data against its distribution over replicates. A tail position says the model cannot produce that feature of the data."
+   "term": "Posterior predictive distribution",
+   "definition": "The distribution of fresh data obtained by simulating from the model and averaging over its posterior parameter uncertainty."
   },
   {
-   "term": "prior predictive check",
-   "definition": "The same simulation done from the prior before fitting, to see what datasets the prior implies. Rejects priors that generate absurd data scales."
+   "term": "Posterior predictive check",
+   "definition": "A diagnostic that compares a feature of the observed data with the same feature in datasets simulated from the posterior predictive distribution."
   },
   {
-   "term": "marginal likelihood (evidence)",
-   "definition": "The probability a model assigns the data, integrating the likelihood over the prior. Rewards priors that concentrate near well-fitting parameters, which makes it sensitive to prior width, especially for weakly identified parameters."
+   "term": "Holdout predictive check",
+   "definition": "A diagnostic that compares held-out data with simulations made from a fit that did not use those data."
   },
   {
-   "term": "prior-data conflict",
-   "definition": "A state where prior and likelihood disagree without either dominating, so the posterior shifts when either is strengthened. In power-scaling it appears as sensitivity to perturbing both components."
+   "term": "Marginal likelihood (evidence)",
+   "definition": "The probability or density a model assigns to the observed data after averaging its likelihood over the prior."
   },
   {
-   "term": "power-scaling",
-   "definition": "Raising the prior or the likelihood to a power near 1 to weaken or strengthen it, then estimating the resulting posterior from existing draws via importance weighting. Mimics changing prior strength or the number of observations."
+   "term": "Conditional marginal likelihood",
+   "definition": "The joint probability or density assigned to an evaluation portion after updating the prior on a training portion."
   },
   {
-   "term": "likelihood noninformativity",
-   "definition": "A regime where the likelihood identifies a parameter too weakly to overcome the prior, as in separated logistic data. Shows up as prior sensitivity without likelihood sensitivity."
+   "term": "Cross-validation",
+   "definition": "A method that repeatedly fits on part of the data and evaluates predictions on a held-out part."
   },
   {
-   "term": "proper scoring rule",
-   "definition": "A score whose expectation is maximized by the true predictive distribution; the log score is one, with expected shortfall equal to a KL divergence."
+   "term": "PSIS-LOO",
+   "definition": "An approximation to leave-one-out cross-validation that reweights full-fit posterior draws and smooths the largest importance weights."
   },
   {
-   "term": "exchangeability of the split",
-   "definition": "The assumption, built into any cross-validation score, that held-out units are drawn from the same distribution as future data. The split's grouping (cell, donor, batch) defines the question the score answers."
+   "term": "WAIC",
+   "definition": "A criterion computed from the pointwise likelihood at posterior draws that targets the same predictive accuracy as leave-one-out cross-validation in the large-sample limit."
   },
   {
-   "term": "M-open",
-   "definition": "The setting where every candidate model may be wrong. Motivates a baseline model carrying non-zero weight, whose rising weight signals collective failure of the candidate set."
+   "term": "Proper scoring rule",
+   "definition": "A rule under which a truthful predictive distribution minimizes expected forecast loss. Log loss penalizes the negative log probability given to the outcome; binary Brier loss penalizes the squared difference between the event probability and the outcome indicator."
   },
   {
-   "term": "entropic tilting",
-   "definition": "Modifying a distribution by an exponential factor in a score function. Among distributions achieving a target expected score, it is the KL-closest modification, which justifies score-based model weights."
+   "term": "Bayesian decision theory",
+   "definition": "A framework for choosing the action whose loss, averaged over the predictive distribution of outcomes, is smallest."
   }
  ],
  "sources": [
   {
-   "id": "gelman2026",
-   "title": "Gelman et al. (2026) Bayesian Workflow. arXiv:2011.01808",
-   "url": "https://arxiv.org/abs/2011.01808",
-   "locator": "Bayesian workflow, fit-check-expand loop, generative vs likelihood-only models, prior predictive checks, fail fast, model comparison for understanding",
-   "role": "landmark"
-  },
-  {
-   "id": "kallioinen2023",
-   "title": "Kallioinen et al. (2023) Detecting and diagnosing prior and likelihood sensitivity with power-scaling. arXiv:2107.14054",
-   "url": "https://arxiv.org/abs/2107.14054",
-   "locator": "Power-scaling perturbations, importance weights, sensitivity diagnostics, prior-data conflict vs likelihood noninformativity, separation and conflict simulations, hierarchical caveats",
+   "id": "moran2019",
+   "title": "Moran et al. (2019) Holdout predictive checks for Bayesian model criticism. arXiv:1908.00882",
+   "url": "https://arxiv.org/abs/1908.00882",
+   "locator": "Data reuse and holdout check calibration",
    "role": "frontier"
   },
   {
-   "id": "tallman2023",
-   "title": "Tallman et al. (2023) Bayesian predictive decision synthesis. arXiv:2206.03815",
-   "url": "https://arxiv.org/abs/2206.03815",
-   "locator": "Decision-guided model weighting, mixture-BPS, baseline model and M-open setting, entropic tilting and generalized Bayes foundations, decision-dependent predictives",
+   "id": "lotfi2022",
+   "title": "Lotfi et al. (2022) Bayesian Model Selection, the Marginal Likelihood, and Generalization. arXiv:2202.11678",
+   "url": "https://arxiv.org/abs/2202.11678",
+   "locator": "Evidence sensitivity and conditional evidence",
    "role": "frontier"
+  },
+  {
+   "id": "vehtari2015",
+   "title": "Vehtari et al. (2015) Practical Bayesian model evaluation using leave-one-out cross-validation and WAIC. arXiv:1507.04544",
+   "url": "https://arxiv.org/abs/1507.04544",
+   "locator": "PSIS-LOO and finite-sample comparison with WAIC",
+   "role": "resource"
+  },
+  {
+   "id": "machete2011",
+   "title": "Machete (2011) Contrasting Probabilistic Scoring Rules. arXiv:1112.4530",
+   "url": "https://arxiv.org/abs/1112.4530",
+   "locator": "Differences among proper scoring rules",
+   "role": "review"
   }
  ],
  "meta": {
-  "created": "2026-12-30",
+  "created": "2027-01-01",
   "models": {
    "sources": "opencode/glm-5.3-flash",
-   "draft": "opencode/glm-5.3",
+   "draft": "codex/gpt-6.2-sol",
    "review": "opencode/deepseek-v4.1-flash",
-   "revise": "opencode/glm-5.3",
-   "settled": "opencode/qwen4-max"
+   "revise": "codex/gpt-6.2-sol",
+   "settled": "opencode/deepseek-v4.1-flash"
   },
   "usage": {
-   "requests": 10,
-   "in": 161846,
-   "out": 65059,
+   "requests": 8,
+   "in": 33397,
+   "out": 26781,
    "usd": 0,
-   "allowance": 0.1262
+   "allowance": 0.0173
   },
   "evidence": [
    {
-    "id": "gelman2026",
-    "use": "full text",
-    "licence": "cc by"
+    "id": "vehtari2015",
+    "use": "abstract",
+    "licence": null
    },
    {
-    "id": "kallioinen2023",
-    "use": "full text",
-    "licence": "cc by"
+    "id": "moran2019",
+    "use": "abstract",
+    "licence": null
    },
    {
-    "id": "tallman2023",
-    "use": "full text",
-    "licence": "cc by"
+    "id": "lotfi2022",
+    "use": "abstract",
+    "licence": null
+   },
+   {
+    "id": "machete2011",
+    "use": "abstract",
+    "licence": null
    }
   ],
   "review": {
    "model": "opencode/deepseek-v4.1-flash",
    "verdict": "revise",
-   "summary": "Three errors: an omitted matrix inverse in the local tilting formula, an overbroad inference from high prior/zero likelihood sensitivity, and mistaken credit for naming the M-open setting.",
+   "summary": "The numerical, methodological, and source-based claims are correct; the only clear error is the premature use of prior/posterior terminology.",
    "comments": [
     {
      "where": [
-      "sections[3].blocks[0]"
+      "sections[0].blocks[0]"
      ],
-     "comment": "For small target increases, Tallman and West give the tilt vector as the inverse score covariance times the improvement vector, not the covariance times the improvement. Omitting the inverse gives the wrong direction and magnitude for calculating the tilt.",
-     "fix": "Say that the tilt vector is the inverse of the score covariance matrix times the target improvement vector."
-    },
-    {
-     "where": [
-      "sections[1].blocks[1]",
-      "sections[1].blocks[2]"
-     ],
-     "comment": "High prior sensitivity with low likelihood sensitivity does not imply that the likelihood is inherently too weak to identify the parameter. Kallioinen et al. warn that an overly informative prior can dominate an otherwise informative likelihood and produce the same pattern, so the table and the word 'means' overstate the diagnosis.",
-     "fix": "Say this pattern indicates that the posterior is dominated by the prior; distinguish a weakly informative likelihood, as in separation, from an overly informative prior dominating an informative likelihood by inspecting the model and prior."
-    },
-    {
-     "where": [
-      "sections[2].blocks[2]"
-     ],
-     "comment": "Tallman and West did not give the M-open setting its name; their paper explicitly notes that the model-space-open or M-open setting had already been so named in earlier work such as Bernardo and Smith (1994).",
-     "fix": "Say that Tallman and West work within the pre-existing M-open setting rather than crediting them with naming it."
+     "comment": "Unexplained: “uniform prior” and “posterior” are used in the worked example before Bayes’ rule, the prior, and the posterior are introduced in sections[0].blocks[2]; a reader cannot yet know what it means for the posterior to be centered at one half.",
+     "fix": "Introduce the prior, posterior, and Bayes’ rule before using those terms in the example, or describe the example provisionally without them."
     }
    ]
   },

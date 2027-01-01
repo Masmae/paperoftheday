@@ -150,7 +150,7 @@ ${MATH}`;
 
 const FORMAT = `REPLY FORMAT (JSON only):
 {"question": "<the lesson's central question, one sentence>",
- "hook": "<60–140 words, the opening: in plain words, what this topic is, which real problem it solves, and what the reader will be able to understand or do afterwards; no invented scenario, riddle or example>",
+ "hook": "<80–160 words, the introduction of a review article: the scientific problem and why it matters, what the established approach does and where it falls short, what this lesson covers>",
  "sections": [ 3–5 sections, each {"heading": "<a phrase, not a label>", "blocks": [ blocks in order ]} ],
  "models": {"process": "<…>", "biases": [{"name": "<short>", "why": "<1–3 sentences>"}, 2–5], "tools": [{"name": "<named tool or model>", "how": "<how it handles this>", "breaks": "<where and why it fails>"}, 2–4], "design": "<concrete guidance>"},
  "ideas": [{"title": "<short>", "idea": "<what to build or test>", "test": "<what data or experiment would show whether it works, and the comparison or baseline>", "risk": "<why it might fail>"}, 2–3],
@@ -170,7 +170,7 @@ const modelsBrief = (t) => t === "bio"
   ? `"WHAT THIS MEANS FOR MODELS" (models): this is the heart for this learner, and it must be specific to this biology, not generic ML advice. process: the data-generating process: which molecules or cells are measured, by which assays, where noise and bias enter (sampling, capture, batch, cell composition, timing), and what is invisible to measurement. biases: assumptions or inductive biases a model of this biology should encode (and why). tools: named current tools or model families that handle this, how, and precisely where they break. design: what you would do differently if building a model or tool for this.`
   : `"USING AND CHANGING THIS METHOD" (models): process: when to reach for this method: what kind of data or problem it fits, and which property of the problem makes it matter. biases: the assumptions the method makes, and what happens when each fails. tools: named models or tools that use it, how, and where they break. design: concrete guidance for building with it: which piece to change for which problem, and what to measure to know it helps.`;
 
-const draftPrompt = (spec, evidence) => `You are writing one lesson of a premium course for a researcher, from the reliable sources given below. Read them, take what serves the lesson's focus, and explain it as the best teacher in the field would: correct, clear, unhurried.
+const draftPrompt = (spec, evidence) => `You are writing one lesson of a premium course for a researcher, from the reliable sources given below. Read them, take what serves the lesson's focus, and write it as a leading researcher would write a tutorial review for scientists of a neighbouring field: rigorous, precise, well ordered.
 
 ${spec.track === "bio" ? LEARNER : ML_LEARNER}
 
@@ -185,8 +185,8 @@ SOURCES (cite only these, by id, in "sources" and in experiment.source):
 ${evidence}
 
 STRUCTURE
-1. hook: a plain opening: what this is, why anyone needs it, what the lesson will explain.
-2. sections: the narrative. Each idea gets the simplest standard example that shows it (${spec.track === "bio" ? "a real gene, cell or experiment" : "a coin, a few numbers, points in the plane, a small dataset"}); use the same one again only where it fits naturally. Mechanism and intuition first, then precise detail; a central equation or derivation where it explains (always for AI lessons); one decisive experiment or result as an experiment block with its logic; 2–3 checks inside the text (one "predict" before a key explanation).
+1. hook: the introduction: problem, established approach and its limits, scope of the lesson.
+2. sections: the body, organised by claims, not by a running example. ${spec.track === "bio" ? "Mechanism, then quantitative detail, then evidence from real systems" : "Formal statement, derivation, assumptions and limiting cases, then evidence"}; a central equation or derivation where it explains (always for AI lessons); one decisive experiment or result as an experiment block with its logic; 2–3 checks inside the text (one "predict" before a key explanation).
 3. ${modelsBrief(spec.track)}
 4. ideas: "Open problems and idea seeds": 2–3 concrete research ideas this learner could pursue, each with the data or test that would show whether it works. Not hype: specific, falsifiable, feasible for one researcher.
 5. glossary, sources, recap, quiz and reviewItems. Questions test understanding of the subject, never the wording of the lesson.
@@ -239,7 +239,7 @@ const OVERCLAIM = /\b(proves?|proven|guarantees?|undeniabl\w*|certainly)\b/i;
 function problemsOf(C) {
   const v = validateChapter(C, { curriculum: cur, sources: CATALOG });
   const texts = (C.sections ?? []).flatMap((s) => s.blocks ?? []).filter((b) => b.type === "text").map((b) => b.text);
-  if (isGeneral(specs.get(C.id))) for (const b of biologyIn(pieces(C)).slice(0, 12)) v.errors.push(`${b.where}: mentions ${b.words.join(", ")}: this is a general machine-learning lesson without biology; rewrite the piece with an everyday or plain numerical example`);
+  if (isGeneral(specs.get(C.id))) for (const b of biologyIn(pieces(C)).slice(0, 12)) v.errors.push(`${b.where}: mentions ${b.words.join(", ")}: this is a general machine-learning lesson without biology; restate the piece in general terms or for a canonical statistical model`);
   const hedges = texts.filter((t) => OVERCLAIM.test(t)).map((t) => `the text says "${t.match(OVERCLAIM)[0]}": is it literally true?`);
   return { errors: v.errors, warnings: [...v.warnings, ...hedges] };
 }

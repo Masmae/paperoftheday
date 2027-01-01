@@ -2,528 +2,361 @@
  "schema": 2,
  "kind": "chapter",
  "id": "ml-133",
- "version": 1,
+ "version": 2,
  "track": "ml",
  "unit": "ml-u24",
  "title": "Gaussian Processes and Kernel Design",
- "minutes": 15,
- "question": "How does a Gaussian process turn a biological assumption about space or time into a covariance function, learn that kernel from data, and still scale to transcriptome-wide count data?",
- "hook": "On a 10x Visium slide, a slice of human prefrontal cortex is measured at a few thousand spots, each spot capturing the transcriptomes of several cells. Some genes look like noise. Others, such as `MOBP`, paint the cortical layers in visible bands. A third group traces blood vessels in threads a fraction of a millimetre wide. Deciding which genes are genuinely spatial, and at what distance their patterns persist, is not a problem with labels to learn from; it is a question about an unobserved surface, expression as a continuous function of position. Gaussian processes answer exactly this kind of question: they put a probability distribution over functions and let the measurements revise it; when the observation model is Gaussian, that revision is closed-form linear algebra, and with count likelihoods it needs an approximation.",
+ "minutes": 14,
+ "question": "How do you turn assumptions about a function into a Gaussian process, learn those assumptions from data, and keep inference practical as the dataset grows?",
+ "hook": "A Gaussian process is a probability model for an unknown function. It lets you predict at inputs you have not seen and say how uncertain those predictions are. To do that, it needs a rule for which function values should move together. That rule, called a kernel, determines whether a measurement tells you about its immediate neighbors, the same time tomorrow, or both. This lesson shows how to turn that rule into a prediction, how to build and fit a rule of your own, and what you give up when you make the computation cheaper.",
  "sections": [
   {
-   "heading": "A distribution over functions, updated by the data",
+   "heading": "A measurement changes the function where the kernel connects it",
    "blocks": [
     {
      "type": "text",
-     "text": "The move that makes a prior over functions workable is to never write the function down. A Gaussian process says only this: pick any finite set of input locations, and the function values there follow a joint Gaussian. The mean vector comes from a mean function $m(\\mathbf{x})$, and every entry of the covariance matrix from the covariance function, or kernel, $K_{ij}=k(\\mathbf{x}_i,\\mathbf{x}_j)$. Mean and kernel together are the entire model. The most used kernel is the squared exponential, $k(\\tau)=\\alpha^2\\exp(-\\tau^2/2\\lambda^2)$ with $\\tau$ the distance between two locations. Its samples are infinitely differentiable curves with marginal variance $\\alpha^2$, and locations closer than the length scale $\\lambda$ carry strongly correlated values. Moving the length scale by an order of magnitude changes the biology you are asserting: a short one claims patterns live on individual vessels, a long one claims they span cortical layers.\n\nInference is conditioning, and with a Gaussian observation model, such as Gaussian noise on the measurements, the update is closed form. Stack the function values at the test locations with the observations; the joint is Gaussian by definition, so the conditional distribution of the test values follows from the Gaussian conditioning identity:\n$$p(\\mathbf{f}_*\\mid \\mathbf{y})=\\mathcal{N}\\big(K_*^TK^{-1}(\\mathbf{y}-\\mathbf{m})+\\mathbf{m}_*,\\ K_{**}-K_*^TK^{-1}K_*\\big)$$\nwhere $K$ is the training covariance with observation noise on its diagonal, $K_*$ holds the cross-covariances, and $K_{**}$ the test-to-test ones. Read it back in words. The mean is a weighted average of the residuals $(\\mathbf{y}-\\mathbf{m})$, and the weights $K^{-1}K_*$ are built from the kernel: a test point borrows most from observations its kernel says it is correlated with, so a GP predictor is linear in the data even though the functions it represents are nonlinear. The variance is the prior variance minus a positive correction, so data can only shrink uncertainty. And that variance depends on the input locations alone, not on the measured values, which is why you can plan where to measure next before anyone runs the experiment. With a non-Gaussian likelihood, such as the negative binomial for sequencing counts, this linear-algebra formula no longer gives the posterior; inference then requires an approximation, for example the variational method with inducing points that GPcounts uses. Aigrain and Foreman-Mackey describe exactly this planning use for astronomy; the same trick makes a GP a surrogate for expensive simulation or wet-lab design, and in cosmology about a third of recent astronomical GP papers are such emulators. One display caution from their review: the posterior mean is smoother than any single sample drawn from the posterior, so plots of the mean understate the wiggliness the model actually admits."
-    },
-    {
-     "type": "check",
-     "kind": "concept",
-     "prompt": "The predictive variance of a GP at a new location is $K_{**}-K_*^TK^{-1}K_*$. Which property of this expression lets you design a sampling plan before any measurement exists?",
-     "choices": [
-      "It depends only on locations and kernel, never on data values",
-      "It shrinks to zero whenever the length scale is large enough",
-      "It requires the observations to be Gaussian to be computed",
-      "It equals the observation noise variance on the diagonal of K"
-     ],
-     "answer": 0,
-     "feedbackByChoice": [
-      "Correct: with kernel and hyperparameters fixed, the variance is a function of where you sample, so you can choose locations that minimize it before measuring anything",
-      "A large length scale raises the off-diagonal correlations and usually lowers the variance, but the key design property is independence from the data values",
-      "This variance needs only the kernel and the locations, but the full posterior update above requires a Gaussian likelihood; counts need a variational approximation",
-      "The noise sits inside K for fitting, but the latent-function variance here is about the function, not the measurement error"
-     ],
-     "misconception": "that uncertainty in a GP depends on how well the data are fit, rather than on where the inputs sit."
-    }
-   ]
-  },
-  {
-   "heading": "The kernel is the whole model",
-   "blocks": [
-    {
-     "type": "text",
-     "text": "Every kernel is a list of assumptions, and reading it tells you what the model can and cannot express. Stationarity means $k$ depends only on the distance $\\tau$ between inputs, so the surface is statistically the same everywhere in the tissue. Smoothness is a separate dial: the squared exponential gives infinitely smooth samples, Matérn kernels give only finitely differentiable ones, and the plain exponential is rougher still. Weber et al. chose the exponential kernel for spatial transcriptomics after observing that the squared exponential, the default of SpatialDE, decays too rapidly with distance on such data, a decision made from the measurement process rather than habit.\n\nKernels can be composed, and the algebra is the grammar of the model. The sum of two kernels is a kernel, and it corresponds to a function that splits into independent pieces, $f=f^{(1)}+f^{(2)}$: one smooth trend plus one oscillation, or one effect per covariate. Cheng et al.'s LonGP builds longitudinal models this way, with a squared-exponential kernel over age, binary kernels over case–control status, and a model search over which pieces to include. In their re-analysis of a childhood microbiome cohort of 222 children, the model chosen for the Lipid A biosynthesis pathway contained a country × age product kernel alongside main effects, reproducing an earlier linear-model finding while also capturing the nonlinearity that model missed."
-    },
-    {
-     "type": "diagram",
-     "template": "table",
-     "data": {
-      "columns": [
-       "Kernel",
-       "What it assumes",
-       "Typical use in biology"
-      ],
-      "rows": [
-       [
-        "Squared exponential",
-        "Infinitely smooth surface, correlation dies fast with distance",
-        "Smooth gradients across a tissue or slow drifts in time"
-       ],
-       [
-        "Exponential",
-        "Rougher than the squared exponential, slower decay; nnSVG's choice for spatial transcriptomics",
-        "Spatial expression where platform roughness matters"
-       ],
-       [
-        "Periodic",
-        "Repeats with a learned period p",
-        "Circadian or cell-cycle genes"
-       ],
-       [
-        "Binary / categorical",
-        "A shared offset per group or individual",
-        "Donor effects, case–control status"
-       ],
-       [
-        "Product of two kernels",
-        "Interaction: one factor modulates the other",
-        "Group-specific trajectories, e.g. donor × age"
-       ],
-       [
-        "White noise (nugget)",
-        "Independent scatter at each point",
-        "Measurement and sampling noise"
-       ]
-      ],
-      "illustrative": true
-     },
-     "caption": "Common kernels and the assumptions each encodes, compiled from the reviewed papers.",
-     "alt": "A table listing six kernel types with their assumptions and biological uses."
+     "text": "Begin with two inputs. Before seeing any measurements, suppose the unknown function value at each input has mean zero and variance 1. Give the two values a covariance of 0.5. Positive covariance says that if the first value turns out to be high, the second tends to be high as well. Now assume the pair is jointly Gaussian. These means and covariances specify its whole distribution.\n\nA **Gaussian process** makes this assumption for every finite list of inputs. Its prior mean gives the expected function value at each input. Its kernel gives the covariance for each pair. In kernel methods, the matrix of pairwise kernel values is **positive semidefinite**: multiplying it on both sides by the same vector of weights gives a nonnegative number. Here that number is the variance of the corresponding weighted sum of function values. The condition makes each finite covariance matrix valid. The resulting Gaussian distributions agree on shared inputs: keeping only some function values keeps just their means and the corresponding rows and columns of the covariance matrix."
     },
     {
      "type": "check",
      "kind": "predict",
-     "prompt": "You multiply a periodic kernel of period p by a squared-exponential kernel over the same time axis. Before reading on: what should samples from this GP look like?",
+     "prompt": "The two function values have prior variance 1 and covariance 0.5. If the first is measured without error and turns out to be zero, what happens to the second?",
      "choices": [
-      "Oscillations of period p whose coherence decays over a long lag",
-      "A single smooth trend with no oscillation, since the two kernels average out",
-      "Abrupt jumps between flat plateaus at regular intervals of p",
-      "Independent scatter at every time point with no visible structure"
+      "Its mean stays at zero and its variance falls.",
+      "Its mean stays at zero and its variance stays fixed.",
+      "Its mean rises above zero and its variance falls."
      ],
      "answer": 0,
      "feedbackByChoice": [
-      "Correct: the product is still stationary, giving quasi-periodic samples — oscillation of period p whose correlation decays with time lag on the squared-exponential length scale",
-      "Multiplication never cancels; a product of positive kernels stays positive and keeps the structure of both factors",
-      "Jumps need a change-point or very rough kernel; both factors here are smooth, so samples are smooth between oscillations",
-      "That is the white-noise kernel, not a product of smooth ones; adjacent times stay strongly correlated here"
+      "Zero agrees with the prior mean, so there is no mean shift. Knowing the first value still removes a source of uncertainty about the second.",
+      "A measurement at the prior mean gives no mean shift, but it still rules out variation tied to the measured value.",
+      "Positive covariance transmits a deviation from the prior mean. The measured value has no such deviation."
      ],
-     "misconception": "that a stationary product kernel localizes amplitude at particular times rather than decorrelating with lag."
+     "misconception": "The posterior only changes if the measurement surprises the model."
     },
     {
      "type": "text",
-     "text": "With that in hand, read the product the same way: multiplying kernels does not add functions, it couples them, so one piece modulates the other. In LonGP the product of a binary and a squared-exponential kernel gives each group its own age trajectory. A nonstationary kernel centered at seroconversion goes further and lets the effect change character at the disease event, something no stationary kernel can express."
-    },
-    {
-     "type": "text",
-     "text": "With that in hand, read the product carefully: multiplying kernels does not add functions, it couples them. A periodic kernel times a squared exponential on the same time axis is still stationary — it gives oscillations of period p whose coherence decays with lag on the length scale $\\lambda$ of the squared-exponential factor, not an amplitude envelope pinned to particular times; for an envelope that grows or fades at specific moments you need a nonstationary, amplitude-modulated kernel. In LonGP, by contrast, the product of a binary and a squared-exponential kernel acts on different covariates and gives each group its own age trajectory, and a nonstationary kernel centered at seroconversion lets the effect change character at the disease event, something no stationary kernel can express."
+     "text": "To see the update, subtract half the first value from the second. The residual has covariance zero with the first: the original covariance is 0.5, and the part subtracted has covariance 0.5 times 1. Joint Gaussianity turns zero covariance into independence. Once you measure the first value, you know the part you subtracted. Only the independent residual is still uncertain.\n\nFor the general update, take the prior mean to be zero; with a nonzero mean, subtract it from the observations and add it back to the prediction. Let $y$ be the vector of measured values and $f_*$ the vector of unknown function values to predict. Assume the measurements add independent zero-mean Gaussian noise of common variance. Let $C$ be the invertible covariance of $y$, which includes that noise on its diagonal. Let $B$ be the cross-covariance of $f_*$ with $y$, and $D$ the prior covariance of $f_*$. Write $\\mathcal N$ for a Gaussian distribution specified by its mean and covariance. Subtracting $BC^{-1}y$ from $f_*$ makes the residual uncorrelated with $y$, just as in the two-value case. Its covariance gives the second part of the update:\n\n$$f_*\\mid y\\sim\\mathcal N\\!\\left(BC^{-1}y,\\;D-BC^{-1}B^{\\mathsf T}\\right).$$\n\nThe mean transfers the observed deviation through the cross-covariance. The covariance subtracts the uncertainty that the observations resolve. In the noiseless example, the posterior mean is zero and the posterior variance is 1 minus 0.25, or 0.75. If the first measurement instead has noise variance 1, its total variance is 2, while the cross-covariance is still 0.5. Now the posterior variance is 0.875. If you want to predict a future noisy measurement rather than the function, add that measurement's noise variance back.\n\nFor binary observations, keep the Gaussian prior on function values but change the **likelihood**, the probability model for the observations given those values. For example, map each function value to the probability of a 1 using the logistic function. A value of $\\log 3$ gives probability 0.75, and its negative gives 0.25. Bayes' rule multiplies the prior density by the likelihood and normalizes. After one observed 1, the posterior density at the positive value is three times the density at the negative value if their prior densities were equal. The update now weights the Gaussian by a logistic factor rather than conditioning a joint Gaussian. You can approximate the resulting distribution by fitting a Gaussian around a posterior mode using its local curvature, an approach called the **Laplace approximation**. If the posterior is strongly skewed, that local fit can give poor probability estimates even when it predicts the right label."
     }
    ]
   },
   {
-   "heading": "Fitting the kernel with the marginal likelihood",
+   "heading": "Kernel composition decides what repeats and what can drift",
    "blocks": [
     {
      "type": "text",
-     "text": "The marginal likelihood is what lets the data choose the kernel. Integrate the unknown function values out of the joint prior; because everything is Gaussian, the integral is analytic, and for a Gaussian likelihood\n$$\\log p(\\mathbf{y})=-\\tfrac12(\\mathbf{y}-\\mathbf{m})^TK^{-1}(\\mathbf{y}-\\mathbf{m})-\\tfrac12\\log|K|-\\tfrac{N}{2}\\log 2\\pi$$\nThe first term rewards kernels that fit the data. The second is the built-in Occam factor that Aigrain and Foreman-Mackey highlight: a kernel that spreads its prior probability thinly over many possible datasets has a large determinant, and the fit must be correspondingly better to compensate. Maximizing this over hyperparameters, or placing priors on them and sampling with MCMC, is the whole training procedure.\n\nComparing kernels, then, is model selection. For kernels that are not nested special cases of one another, use the marginal likelihood as evidence, or criteria such as BIC or out-of-sample predictive performance. Likelihood-ratio tests are reserved for suitably nested models, with a calibration appropriate to the particular null. Spatial transcriptomics supplies exactly such nested cases and turns them into a discovery engine. SpatialDE, the method of Svensson et al., fits each gene a spatial kernel plus a noise kernel and tests the spatial variance against zero, with the ratio of spatial to total variance serving as an effect size. nnSVG keeps that structure but fits a nearest-neighbor Gaussian process per gene with an exponential covariance $C(d)=\\sigma^2\\exp(-d/l)$ plus a nugget $\\tau^2$, estimates the length scale $l$ separately for every gene, and ranks genes by the likelihood-ratio statistic against the nested model with $\\sigma^2=0$; since the variance sits on the boundary of its parameter space under this null, the test's calibration is checked against permuted-coordinate nulls rather than assumed from standard asymptotics."
-    },
-    {
-     "type": "experiment",
-     "title": "Gene-specific length scales decide which genes count as spatially variable (Weber et al. 2023)",
-     "source": "weber2023",
-     "question": "Does estimating a length scale per gene change which genes are detected as spatially variable, or is a shared length scale good enough?",
-     "design": "Fit, separately for each gene, a nearest-neighbor Gaussian process with exponential covariance and a nugget to log-normalized Visium expression in human dorsolateral prefrontal cortex, estimating spatial variance, length scale and nugget by maximum likelihood; rank genes by the likelihood-ratio statistic against a linear model with no spatial component. Compare with SPARK-X, which also scales linearly but fixes its kernels and length scales across genes, and with highly-variable-gene and Moran's I baselines, using the same low-expression filtering for both GP methods.",
-     "result": "Of 134 known cortical-layer marker genes passing the filter, 133 were called significant by nnSVG. The three blood-vessel and immune genes, whose estimated length scales fell below 0.1 while layer genes sat at 0.1 or above, ranked near the top; SPARK-X placed none of the three in its top 1,000 and did not call `NPY` significant at all, and Moran's I ranked them lower as well. In null simulations with permuted coordinates, false-positive rates stayed below the nominal 0.05.",
-     "logic": "The tissue runs processes at several spatial ranges at once, so a fixed length scale averages across them and loses the short-range ones. Because both GP methods share the same linear scaling and the same filtered gene set, the ranking gaps track the length-scale flexibility specifically, not speed or count handling. Left open: the model still assumes isotropic Euclidean distance and fits each gene in isolation."
-    }
-   ]
-  },
-  {
-   "heading": "Surviving size and counts",
-   "blocks": [
-    {
-     "type": "text",
-     "text": "Two constraints shape every real GP deployment: cubic cost and non-Gaussian data. The exact posterior needs a Cholesky factorization of an $N\\times N$ matrix, $O(N^3)$ in the number of locations. Sparse approximations replace the full covariance with one built from $M$ inducing points, cutting the cost to $O(NM^2)$; GPcounts defaults to $M$ at 5% of the sample size, choosing locations with a determinantal-point-process algorithm, and on a 507-cell single-cell dataset 25 inducing points cut computation by about 88% while keeping a 96% Spearman correlation with the full method's gene rankings. The nearest-neighbor Gaussian process takes a different route: it sparsifies the covariance itself through each point's nearest-neighbor graph, making likelihood evaluation linear in $N$, which is what lets nnSVG run transcriptome-wide over 15,003 Slide-seqV2 locations in about five hours.\n\nCounts break the Gaussian likelihood. Sequencing data have variance that grows with the mean and real probability mass at zero, so a Gaussian on transformed counts misstates both. The negative binomial fixes it with $\\mathrm{Var}[y]=\\mu+\\alpha\\mu^2$ and a log link $f=\\log\\mu$; the posterior integral is no longer analytic, so variational inference with inducing points takes over. In GPcounts' simulations of RNA-seq time courses, the negative binomial ranked differentially expressed genes best under high dispersion, the Poisson did worst for highly expressed genes even at low dispersion, and Anscombe's transform did not rescue the Gaussian. On the mouse olfactory bulb spatial dataset, GPcounts with the negative binomial called 1,096 spatially variable genes at 5% false discovery rate, where SpatialDE's Gaussian likelihood called 67, or 345 after a correction to its test statistic."
+     "text": "A kernel decides where observations can reduce uncertainty. The squared exponential kernel makes covariance fall with the square of the input distance in the exponent. Its **length scale** sets the distance over which that fall happens. Changing the length scale makes variation occur over shorter or longer distances, but the prior still favors very smooth functions. If the true function has sharp corners, shortening the length scale everywhere is a poor substitute for allowing rougher functions or placing a change where it belongs.\n\nA **periodic kernel** measures distance by phase within a cycle. With an exact periodic kernel, points one period apart have the same covariance as a point has with itself. The difference between the two function values then has zero prior variance. With a zero or periodic mean, the prior forces those values to agree. That is useful if the pattern really repeats. When the pattern changes from one cycle to the next, it gives the model too much confidence about future cycles.\n\nA product lets two criteria for similarity act together. Multiply the periodic kernel by a squared exponential kernel on ordinary time. Suppose, for example, the period is 4 time units and both factors have variance 1. At a separation of 4, the periodic factor gives covariance 1 because the phases match. Choose the length scale so the ordinary-time factor gives 0.5 there. The product gives 0.5, so the next cycle still tells you something without having to repeat exactly. At a separation of 8, the phases still match. The squared distance is four times larger, so the ordinary-time factor falls to the fourth power of 0.5, or 0.0625.\n\nTo see why a product is valid, take a zero-mean Gaussian process $\\phi$ with kernel $k$. Since the mean is zero, the covariance is the expected pairwise product: $k(x,x')=\\mathbb{E}[\\phi(x)\\phi(x')]$. Now take independent zero-mean functions $\\phi_1$ and $\\phi_2$ from Gaussian processes with kernels $k_1$ and $k_2$. Their pointwise product $\\phi(x)=\\phi_1(x)\\phi_2(x)$ also has mean zero by independence. Group the factors from each function together. Independence makes the expectation of their product the product of their expectations:\n\n$$\\mathbb{E}[\\phi(x)\\phi(x')]=\\mathbb{E}[\\phi_1(x)\\phi_1(x')]\\,\\mathbb{E}[\\phi_2(x)\\phi_2(x')]=k_1(x,x')k_2(x,x').$$\n\nThe product is therefore a valid covariance kernel even though the product function need not be Gaussian. Sums are valid because independent functions have zero cross-covariance: the covariance of their sum is the sum of their covariances. To model a repeating pattern on top of a drifting baseline, use a sum. To model a repeating pattern whose shape gradually loses similarity across cycles, use the product. Combining both is possible, but a short record may not tell you which component explains the drift.\n\nYou can also compute a kernel on features learned by a neural network. The kernel stays valid because a list of transformed inputs is still a list of inputs to a valid kernel. The network can make far-apart raw inputs look close or separate raw inputs that looked close. That flexibility adds a way to be confidently wrong: if two regions map to nearly the same features, observations in one region can remove uncertainty in the other even when their function values differ. Test the feature map on held-out regions, not only on randomly held-out neighbors."
     },
     {
      "type": "check",
      "kind": "concept",
-     "prompt": "Along an inferred pseudotime, a gene reads zero counts in 68% of cells and reaches hundreds in the rest. Which likelihood should the GP use, and why?",
+     "prompt": "A signal has a stable daily shape, but its baseline shifts slowly over weeks. Which prior most directly expresses that assumption?",
      "choices": [
-      "Negative binomial: its variance grows with the mean and it keeps probability mass at zero",
-      "Poisson: counts are counts, and its mean-equals-variance rule is the safest default",
-      "Gaussian on log-transformed counts: the transform handles the mean–variance coupling",
-      "Zero-inflated negative binomial always, because UMI data are dominated by drop-out"
+      "Add a daily periodic kernel and a slow time kernel.",
+      "Multiply a daily periodic kernel by a slow time kernel.",
+      "Use a periodic kernel with a cycle of several weeks."
      ],
      "answer": 0,
      "feedbackByChoice": [
-      "Correct: the dispersion parameter absorbs the extra variance and the log link keeps the mean positive; GPcounts' fits on such genes keep credible regions over the zeros",
-      "Poisson cannot exceed mean-equals-variance, and these data are heavily overdispersed; in simulations it performed worst for highly expressed genes",
-      "The Gaussian's symmetric errors centre its band wrongly and cannot represent a pile-up at exactly zero; Anscombe's transform did not help in the same simulations",
-      "On UMI-normalized data the plain negative binomial was usually sufficient; the zero-inflated version helped only slightly, on the gene with 86% zeros"
+      "The sum represents two independent contributions: the same daily shape and a separate drifting baseline.",
+      "The product weakens the similarity of the daily shape across distant days rather than adding a separate baseline.",
+      "The longer period imposes a different repetition interval without separating the daily shape from the baseline."
      ],
-     "misconception": "that zero inflation is mandatory for single-cell counts rather than a checkable extra parameter."
-    },
+     "misconception": "A sum and a product impose the same kind of variation when they use the same two kernels."
+    }
+   ]
+  },
+  {
+   "heading": "The evidence scores covariance, and inducing points make it cheaper",
+   "blocks": [
     {
      "type": "text",
-     "text": "The kernel algebra extends to trajectories. A branching kernel builds two GP functions, a trunk and a branch, that share one covariance component up to a branch point $x_b$ and are free to diverge after it; the branch point becomes a hyperparameter with its own posterior. GPcounts used this on haematopoietic single-cell data after Slingshot lineage inference, and for strongly branching marker genes both Gaussian and negative-binomial likelihoods gave similar branch-time posteriors, while the negative binomial's credible regions covered the zero-heavy observations the Gaussian bands missed."
+     "text": "Even after choosing a kernel family, you still need to set its length scale and how much variation to assign to the function and to noise. Maximum likelihood chooses settings that give the observed data the largest density. Here the data density is the **marginal likelihood**: average the measurement likelihood over the prior function values at the observed inputs. With Gaussian noise, the measurement vector is a sum of independent Gaussian vectors, so its covariance is just $C$ from the first section.\n\nFor zero mean, the negative twice log marginal likelihood, up to a constant independent of the settings, is the following score. The superscript $\\mathsf T$ denotes transpose and $\\det$ denotes determinant. Lower scores are better.\n\n$$y^{\\mathsf T}C^{-1}y+\\log\\det C.$$\n\nThe first term charges for observed variation in directions the model says should be quiet. The second comes from normalizing the Gaussian density: allocating more variance to a direction lowers the density there for a given standardized deviation. Suppose two candidate models both give each of two readings variance 2. One makes them independent. The other gives them covariance 1, so it gives their normalized difference variance 1 instead of 2. If the readings are +1 and −1, their squared length is 2 and all of it lies in the difference direction. The independent model scores $1+\\log 4$, about 2.39. The correlated model scores $2+\\log 3$, about 3.10. Its smaller determinant does not compensate for assigning too little variance to the observed difference.\n\nOptimizing the evidence compares settings inside the family you chose. On a short record, a short length scale and large measurement noise may both explain why nearby values differ. Point estimates of the settings do not carry that ambiguity into the predictions. Before trusting an extrapolation, compare plausible settings on held-out gaps. If the gap predictions vary widely, retaining uncertainty over settings may matter more than refining the optimizer.\n\nExact fitting usually factors a dense covariance matrix, with storage growing quadratically and factorization time cubically in the number of observations. **Inducing points** are a smaller set of inputs whose latent function values summarize shared variation. Condition on those values. The prior function at the training inputs then has a conditional mean built from the inducing values, plus a residual independent of them. The covariance carried by the conditional mean has rank at most the number of inducing points.\n\nFor example, suppose one training function value and one inducing value have prior variance 1 and covariance 0.5. The inducing value explains 0.25 of the training value's variance, leaving 0.75 in the residual. A low-rank replacement that drops the residual would treat the prior training variance as 0.25. A variational approximation can retain the prior conditional residual and learn a distribution over the inducing values. The ELBO is a lower bound on log evidence that trades expected log likelihood against the cost of moving the approximate posterior from the prior. For Gaussian observations, the expected squared prediction error includes the conditional residual variance. Each residual variance is charged at half its ratio to the noise variance, so inadequate coverage matters especially when the measurements are precise. With many more training inputs than inducing points, dense full-batch variational computations can scale linearly with the number of observations for a fixed inducing count. The count needed for a useful fit need not stay fixed."
+    },
+    {
+     "type": "experiment",
+     "title": "Bounding the score used for kernel search, Kim et al. (2017)",
+     "source": "kim2017",
+     "question": "Can a scalable kernel search tell when a cheap evidence score may be underrating a candidate?",
+     "design": "The authors paired a variational lower bound with a cheaply computed upper bound on the same GP log marginal likelihood. This put the exact score for a candidate between two computable scores.",
+     "result": "The authors reported that their upper bound was substantially tighter than the variational lower bound in their comparisons. The source summary does not give the dataset sizes or numerical gaps.",
+     "logic": "If one candidate's upper bound lies below another candidate's lower bound, the first cannot win that comparison at the evaluated settings. A lower bound alone cannot certify that rejection. Overlapping intervals leave the ordering open, and ranking the evidence does not establish which kernel will extrapolate best."
     }
    ]
   }
  ],
  "models": {
-  "process": "Gaussian processes fit biological data wherever a latent quantity lives on an index with a notion of distance: tissue space in spatial transcriptomics, pseudotime in single-cell trajectories, calendar time in longitudinal omics, dose in perturbation screens. They earn their keep when sampling is irregular, time points per individual are few, and nearby measurements are correlated, cases where linear mixed models need hand-built covariance structures. Two tasks dominate: prediction with honest uncertainty, useful as a surrogate when planning which regions or time points to measure next, and tests of whether variance is spatially or temporally structured.",
+  "process": "Reach for a Gaussian process when the inputs have a useful notion of similarity and the uncertainty at unmeasured inputs matters. Start with an exact Gaussian regression fit if it is affordable. Check predictions on the split that matches the job: hold out contiguous time blocks for forecasting or whole regions for spatial extrapolation. Test uncertainty as well as mean error using held-out predictive log density and interval coverage.",
   "biases": [
    {
-    "name": "Stationarity",
-    "why": "A stationary kernel depends only on distance, so it declares the tissue statistically the same everywhere. Curved cortical layers and sharp domain boundaries violate this, and the symptom is a length scale that averages over regions with different character; domain covariates or nonstationary kernels are the standard fixes."
+    "name": "Uniform smoothness",
+    "why": "A single squared exponential kernel uses the same smoothness and length scale throughout the input space. It can blur abrupt changes and overstate certainty near them."
    },
    {
-    "name": "Smoothness class",
-    "why": "The squared exponential assumes an infinitely differentiable surface. Weber et al. found it decays too rapidly for spatial transcriptomics and chose the exponential instead; the wrong class biases the length scale and the significance test built on it."
+    "name": "Exact repetition",
+    "why": "A purely periodic covariance identifies corresponding phases across cycles. If the waveform evolves, the model may carry confidence too far into the future."
    },
    {
-    "name": "Gaussian likelihood",
-    "why": "Sequenced expression is a count with variance growing with the mean, plus real mass at zero. A Gaussian likelihood on transformed counts misstates both; in simulations with high overdispersion the negative binomial clearly outperformed Gaussian and Poisson alternatives."
+    "name": "Constant measurement noise",
+    "why": "A common noise variance assigns equal reliability to all observations. If reliability varies with input, the model can chase noisy regions and underweight clean measurements."
    },
    {
-    "name": "Spatial confounding",
-    "why": "Cell size and sequencing depth vary across tissue, which can make almost every gene look spatially variable, the concern Svensson et al. raised; GPcounts therefore regresses out location-specific normalization factors before testing."
-   },
-   {
-    "name": "Errors in the input index",
-    "why": "Pseudotime is itself inferred. In the comparison with tradeSeq, some genes called dynamic along inferred pseudotime turned out flat against the true time, so the artifact came from trajectory inference rather than the GP."
+    "name": "Limited inducing coverage",
+    "why": "A small inducing set can represent only a limited number of directions of shared variation. It may miss short-scale structure even when the kernel itself allows it."
    }
   ],
   "tools": [
    {
-    "name": "nnSVG",
-    "how": "Fits a nearest-neighbor Gaussian process per gene with an exponential covariance, a gene-specific length scale and a nugget, ranking genes by a likelihood-ratio test against a no-spatial model, at linear cost in the number of spots.",
-    "breaks": "Fits each gene in isolation, so there is no sharing of strength across genes; low-expressed genes must be filtered first, which can create false negatives; it works one tissue section at a time."
+    "name": "Exact Gaussian process regression",
+    "how": "Uses a dense covariance factorization to evaluate the marginal likelihood and solve the posterior update without forming the inverse.",
+    "breaks": "Dense storage and factorization become costly as the training set grows. The Gaussian update also does not apply to binary observations."
    },
    {
-    "name": "SpatialDE",
-    "how": "A GP with a spatial and a noise kernel and a Gaussian likelihood on Anscombe-transformed counts; the spatial-to-total variance ratio measures spatial variability.",
-    "breaks": "The Gaussian likelihood mishandles overdispersed counts; on the mouse olfactory bulb data, GPcounts with a negative-binomial likelihood called far more spatially variable genes at the same false discovery rate."
+    "name": "Neural Kernel Network",
+    "how": "Sun et al. (2018) build a differentiable network whose units are valid kernels by composing sums and products. They report pattern discovery and extrapolation on time-series and texture tasks.",
+    "breaks": "A flexible composition can fit competing explanations of a short record. Training by gradients does not resolve that ambiguity, and kernel composition alone does not remove the cost of dense inference."
    },
    {
-    "name": "GPcounts",
-    "how": "Negative-binomial or zero-inflated likelihood with a log link, variational inference with inducing points, and a branching kernel for pseudotime lineages.",
-    "breaks": "Hyperparameter optimization is nonconvex and needs a restart heuristic for local optima; the χ² calibration of likelihood-ratio p-values is imperfect, so permutation tests are provided."
-   },
-   {
-    "name": "LonGP",
-    "how": "An additive GP whose kernel is searched over sums and products of covariate kernels for longitudinal omics, with nonstationary kernels for effects centered at disease events.",
-    "breaks": "Model selection over covariate subsets is combinatorial and leans on MCMC and cross-validation, so it targets modest sample sizes rather than transcriptome-wide scales."
+    "name": "Scalable Kernel Composition",
+    "how": "Kim et al. (2017) use evidence bounds to support a cheaper search over compositional kernels.",
+    "breaks": "When the candidate bounds overlap, the bounds cannot decide the ranking at the evaluated settings."
    }
   ],
-  "design": "Write the biological claim as a covariance before touching the data, then check it by drawing samples from the prior: they should look like plausible data. Pick the smoothness class from the measurement process rather than habit, since rough platform noise calls for Matérn or exponential kernels, a suspected rhythm for a periodic kernel with a learned period, and a change anchored at a known event for a nonstationary kernel. Give each gene or process its own length scale, because an estimated length scale is itself a biological quantity, the spatial range of the process. Add structure additively, one covariate function at a time, with products only where an interaction is genuinely hypothesized, and judge each addition by marginal likelihood, BIC or predictive performance; reserve likelihood-ratio tests for nested models, and calibrate them with a null appropriate to the specific test, such as permuted coordinates for a spatial-variance null. For experimental design, exploit that the predictive variance depends only on locations: choose the next measurement sites before knowing any values, as cosmology emulators already do for simulation campaigns."
+  "design": "Change the part that fails. If held-out cycles retain their shape but their level drifts, add a slow baseline component and compare it with a product kernel on future blocks. If the readings become noisier at some inputs, change the noise model before shortening the function's length scale. If an inducing fit misses variation that the exact fit captures on a manageable subset, increase the inducing count or improve its placement. Compare predictive log density as well as mean error so that narrower but poorly placed intervals do not count as an improvement."
  },
  "ideas": [
   {
-   "title": "Graph-geometry kernels for curved anatomy",
-   "idea": "Replace Euclidean distance with geodesic distance on a graph built from histology or expression similarity, so a kernel can follow curved cortical layers instead of cutting across them.",
-   "test": "Re-run SVG detection on the Visium dorsolateral prefrontal cortex and Slide-seqV2 hippocampus datasets against nnSVG; success means short-range, layer-hugging genes like `NPY` rank higher without losing the long-range layer markers.",
-   "risk": "A noisy geodesic estimate on a sparse graph could inflate false positives or distort length scales."
+   "title": "Separate baseline drift from changing cycles",
+   "idea": "Fit a model that allows both a slow baseline and a slowly changing cycle. Test whether a small number of repeat cycles is enough to identify which kind of variation is present.",
+   "test": "Simulate records with baseline drift only, changing cycle shape only, and both. Compare sum, product, and combined kernels on future blocks using predictive log density and recovery of the simulated components.",
+   "risk": "Several decompositions may predict equally well, so component recovery may remain poor even when forecasts improve."
   },
   {
-   "title": "Boundary-correct calibration for variance tests",
-   "idea": "The spatial variance sits on the boundary of its parameter space under the null, where χ² asymptotics are dubious; build a per-gene permutation or parametric-bootstrap null cheap enough for transcriptome-wide use by reusing precomputed nearest-neighbor factorizations.",
-   "test": "Check that p-value histograms under coordinate permutation are uniform, extending the null simulations Weber et al. ran, and that power on simulated spatial genes does not drop.",
-   "risk": "Per-gene nulls are expensive, and nnSVG's p-values are already conservative, which may leave little calibration to improve."
-  },
-  {
-   "title": "Multi-task GPs that share length scales across genes",
-   "idea": "Put a hierarchical prior over length scales and spatial variances across genes, fitted variationally, so weakly expressed short-range genes borrow information from similar genes.",
-   "test": "Evaluate on the hardest cell of Weber et al.'s simulation grid, small length scale with low expression strength, where single-gene detection failed, and on `NPY`-like genes in real Visium data.",
-   "risk": "Shrinkage toward a shared length scale could mask genes whose spatial range is genuinely outlying."
+   "title": "Place inducing points where the fit loses variation",
+   "idea": "Try placing new inducing points where the conditional variance left by the current inducing set is large relative to observation noise.",
+   "test": "Use simulated signals with a short length scale confined to a small input region. At the same inducing count, compare with evenly spaced points and with an exact fit on a smaller dataset. Measure coverage and predictive log density inside and outside that region.",
+   "risk": "Large conditional variance can occur where few useful predictions are needed, so this rule may spend the inducing budget in the wrong places."
   }
  ],
  "recap": [
-  "A Gaussian process is fully specified by its mean and kernel, and the kernel is the biological claim: it states how strongly expression at two locations should co-vary.",
-  "The posterior comes from conditioning a joint Gaussian, giving a kernel-weighted mean and a variance that depends on locations only, which is what makes up-front experimental design possible.",
-  "The marginal likelihood integrates the function out in closed form; its determinant term penalizes complexity, and kernels are compared by evidence, BIC or predictive criteria, with likelihood-ratio tests kept for nested models and calibrated for their particular null.",
-  "Sequencing counts need a negative-binomial likelihood with a log link, and inducing-point or nearest-neighbor approximations bring per-gene GP fitting to linear cost."
+  "Gaussian conditioning transfers observed deviations through cross-covariance and leaves an independent residual.",
+  "A sum adds independent sources of variation, while a product combines criteria for similarity.",
+  "Marginal likelihood rewards covariance that puts variance where the observations vary without spreading density unnecessarily.",
+  "Inducing points summarize shared variation, and their conditional residual tells you what the summary leaves unresolved.",
+  "Changing the observation likelihood can preserve the GP prior while removing the closed-form Gaussian update."
  ],
  "quiz": [
   {
    "kind": "recall",
-   "prompt": "What role does the $\\log|K|$ term play in the log marginal likelihood?",
+   "prompt": "What does the log determinant account for in the Gaussian evidence score?",
    "choices": [
-    "It penalizes kernels that spread probability over many datasets",
-    "It rescales the observation noise so the likelihood stays a proper density",
-    "It guarantees the covariance matrix is positive definite for any kernel",
-    "It corrects the likelihood for the fitted mean function"
+    "The normalization associated with the volume of the predicted covariance.",
+    "The alignment of the observed values with directions of high variance.",
+    "The uncertainty in the estimated settings of the covariance function."
    ],
    "answer": 0,
    "feedbackByChoice": [
-    "Correct: a wider kernel has a larger determinant, so the quadratic fit must improve enough to pay for the added flexibility",
-    "The observation noise already sits on the diagonal of K; there is no separate rescaling term",
-    "Positive definiteness comes from the kernel being positive semidefinite, and it is checked when factorizing K, not enforced by the determinant",
-    "The mean enters the likelihood through the residual $(\\mathbf{y}-\\mathbf{m})$, not through the determinant"
+    "The covariance determines the volume over which the Gaussian spreads its density, and the determinant enters its normalization.",
+    "The quadratic term measures how the observed vector lines up with directions of different variance.",
+    "Uncertainty in the settings would require treating them as uncertain; the determinant is computed at fixed settings."
    ],
-   "explanation": "The determinant term is the complexity penalty that makes marginal-likelihood maximization resistant to overfitting."
+   "explanation": "The quadratic term scores the data in the model's covariance geometry. The determinant accounts for the normalization of that geometry."
   },
   {
    "kind": "apply",
-   "prompt": "A gene should follow a circadian oscillation superimposed on a slow developmental drift. Which kernel should you build?",
+   "prompt": "Two future readings will be taken at the same input with independent measurement errors. Given the training data and fixed settings, what do the future readings share?",
    "choices": [
-    "The sum of a periodic and a squared-exponential kernel, one oscillating, one drifting",
-    "The product of a periodic kernel and a squared-exponential kernel, so the period itself drifts",
-    "A single squared-exponential kernel with a short length scale, which can bend fast",
-    "A periodic kernel alone, since circadian structure dominates the data"
+    "They share the residual uncertainty about the latent function value.",
+    "They share the uncertainty from their future measurement errors.",
+    "They share the predicted mean but no remaining random variation."
    ],
    "answer": 0,
    "feedbackByChoice": [
-    "Correct: a sum corresponds to $f=f^{(1)}+f^{(2)}$ with an additive drift and an additive oscillation, and both pieces can be inferred separately",
-    "A product of kernels on the same axis is still stationary: it gives quasi-periodic oscillation whose coherence decays over the squared-exponential lag scale, and it couples the two effects so they cannot be read off separately",
-    "A short-scale squared exponential tracks local wiggles but has no notion of a period, so it extrapolates poorly past the data",
-    "A strict period cannot represent the slow developmental trend on top of the rhythm"
+    "Both readings contain the same unknown function value, so its posterior variance contributes to their covariance.",
+    "The errors are independent by assumption; observing one error says nothing about the other.",
+    "The readings are independent conditional on the latent value, but not after integrating out an uncertain shared value."
    ],
-   "explanation": "Sums encode additive effects; products on a shared axis encode quasi-periodic modulation, not two independent components."
-  },
-  {
-   "kind": "apply",
-   "prompt": "You need transcriptome-wide spatially-variable-gene detection over 15,000 spatial locations while keeping a gene-specific length scale. Which approach makes this feasible?",
-   "choices": [
-    "A nearest-neighbor GP, whose sparse covariance makes fitting linear in N",
-    "An exact GP per gene, accepting the cubic cost because the tissue is small",
-    "A fast method with a fixed kernel menu whose length scales are shared across genes",
-    "Nonspatial highly-variable-gene selection, which ignores coordinates but is cheap"
-   ],
-   "answer": 0,
-   "feedbackByChoice": [
-    "Correct: nnSVG-style nearest-neighbor sparsification keeps a per-gene length scale at linear cost, running 15,003 locations in about five hours",
-    "A cubic Cholesky per gene at this N is transcriptome-wide infeasible",
-    "Linear and fast, but shared length scales missed the short-range blood and immune genes in the cortex comparison",
-    "Discarding the coordinates removes the very structure the analysis is meant to find"
-   ],
-   "explanation": "The scalable approximation must preserve the per-gene flexibility, which is exactly what nearest-neighbor sparsification buys."
+   "explanation": "Adding independent measurement error increases each reading's variance without increasing their cross-covariance."
   },
   {
    "kind": "transfer",
-   "prompt": "In single-cell RNA-seq, cells sit on two lineages that share a fate before a branch point and diverge after it. Which kernel encodes 'identical before $x_b$, free after'?",
+   "prompt": "A GP on learned image features fits the training data. Two visually distinct groups map to the same features but have different target values. Which change addresses the lost distinction?",
    "choices": [
-    "One joint kernel where two functions share a component up to inferred $x_b$",
-    "Two independent GPs, one fitted per lineage, combined by averaging their predictions",
-    "A single GP with a periodic kernel, since lineage switching repeats a program",
-    "A squared-exponential GP plus a white-noise term, to absorb the divergence as noise"
+    "Add features that preserve the distinction between the groups.",
+    "Shorten the kernel length scale on the existing features.",
+    "Add more inducing points in the existing feature space."
    ],
    "answer": 0,
    "feedbackByChoice": [
-    "Correct: the branching kernel enforces equality before $x_b$ and lets the functions differ after it, with a posterior over $x_b$",
-    "Independence throws away the shared pre-branch data, so each lineage is estimated from only its own cells",
-    "Nothing repeats in a branching fate decision; a periodic kernel asserts the wrong structure",
-    "The divergence is signal, not noise, and a single smooth function cannot follow two trajectories"
+    "Keeping a feature that separates the groups gives the kernel a way to assign them different latent values.",
+    "A shorter length scale separates distinct feature vectors, but the two groups have the same vector.",
+    "More inducing points improve a covariance approximation; they cannot restore information removed by the feature map."
    ],
-   "explanation": "The branching kernel is a joint covariance over two functions with a shared piece up to the inferred branch point, as GPcounts implements for pseudotime lineages."
+   "explanation": "A GP evaluated on identical feature vectors assigns a single latent value there. Changing the downstream approximation does not undo that constraint."
   }
  ],
  "reviewItems": [
   {
    "kind": "recall",
    "difficulty": 1,
-   "prompt": "In one sentence, what does the length scale of a kernel control?",
-   "answer": "It sets the distance over which function values stay correlated: a short length scale gives quickly varying surfaces and a long one slowly varying ones, so an estimated length scale is itself a measurement of the spatial or temporal range of the biological process.",
-   "explanation": "The length scale is the kernel's distance dial; estimating it per gene turns that dial into a measured biological quantity.",
+   "prompt": "Why must a GP kernel give a positive semidefinite matrix on every finite list of inputs?",
+   "answer": "The matrix must be a valid covariance. Its quadratic form gives the variance of a weighted sum of the function values, so that form cannot be negative.",
+   "explanation": "The requirement follows from the probabilistic meaning of the matrix, not from the inference algorithm.",
    "id": "ml-133:r1"
-  },
-  {
-   "kind": "recall",
-   "difficulty": 1,
-   "prompt": "In the spatial GP model of nnSVG, the parameter $\\tau^2$, called the nugget, represents…",
-   "choices": [
-    "Variance at each spot that carries no spatial correlation",
-    "The spatial component of variance shared between spots",
-    "The mean expression level of the gene",
-    "The distance at which correlation halves"
-   ],
-   "answer": 0,
-   "feedbackByChoice": [
-    "Correct: it is the nonspatial component of variance, the analog of independent observation noise",
-    "That is $\\sigma^2$, the spatial variance tested against zero",
-    "The intercept and design matrix X carry the mean expression level",
-    "That describes the length scale l, not the nugget"
-   ],
-   "explanation": "Nugget versus spatial variance is the decomposition behind the effect size $\\sigma^2/(\\sigma^2+\\tau^2)$.",
-   "id": "ml-133:r2"
   },
   {
    "kind": "apply",
    "difficulty": 2,
-   "prompt": "A GP fit to a time course returns a posterior mean that sits consistently above every observation. What does this suggest, and what is the standard remedy?",
-   "answer": "A local optimum of the nonconvex hyperparameter optimization. GPcounts implements a safe mode that detects this pattern and restarts the optimization from new random hyperparameter values, at the cost of extra running time.",
-   "explanation": "The symptom points to optimization failure rather than model misspecification; the safe-mode restart is the implemented fix.",
+   "prompt": "Two inputs are one period apart under an exact periodic kernel, but the prior mean differs between them by 2. What does the prior say about their function-value difference?",
+   "answer": "The difference is fixed at 2 when taken in the same order as the mean difference. The periodic kernel gives the difference zero variance, but the mean still sets its value.",
+   "explanation": "A kernel controls variation around the mean. It does not impose the same invariance on an independently chosen mean function.",
+   "id": "ml-133:r2"
+  },
+  {
+   "kind": "diagnose",
+   "difficulty": 2,
+   "prompt": "An inducing fit removes a small bump that an exact GP captures under the same kernel and likelihood. What comparison would test whether the inducing set is responsible?",
+   "answer": "Keep the model settings fixed and add inducing points around the bump, or increase their count and compare against the exact posterior there. Recovery without changing the model points to limited inducing coverage.",
+   "explanation": "Fixing the settings isolates the approximation from a change in the smoothness or noise assumptions.",
    "id": "ml-133:r3"
   },
   {
    "kind": "critique",
    "difficulty": 3,
-   "prompt": "A colleague says that since SPARK-X and nnSVG both scale linearly with the number of spatial locations, they are interchangeable for spatially-variable-gene detection. Critique this with the dorsolateral prefrontal cortex results.",
-   "answer": "Cost is comparable but the recovered biology is not: SPARK-X fixes its kernels and length scales across genes, placed none of the three short-range blood and immune genes in its top 1,000, and did not call `NPY` significant, while nnSVG's per-gene length scale ranked them high and recovered 133 of 134 layer markers. Linear scaling makes them interchangeable in price, not in what they find.",
-   "explanation": "The comparison isolates length-scale flexibility because both methods scale linearly and were run on the same filtered gene set.",
+   "prompt": "Kernel A has a higher variational lower bound on log evidence than kernel B. A colleague claims A must have higher exact evidence. What would let you certify the ordering at the evaluated settings?",
+   "answer": "A's lower bound must exceed B's upper bound. Comparing two lower bounds does not establish the ordering because B's bound could be farther below its exact score.",
+   "explanation": "Evidence bounds can certify an ordering when their intervals are separated.",
    "id": "ml-133:r4"
   },
   {
-   "kind": "diagnose",
-   "difficulty": 2,
-   "prompt": "In the Slide-seqV2 hippocampus analysis, adding spatial-domain covariates moved the genes `Cpne9` and `Rgs14` from roughly ranks 250–1,000 into the top 300. What changed in the model, and why did it help?",
-   "answer": "The anatomical domain labels entered as covariates, absorbing mean-level expression differences between regions. The covariance test then asks about continuous variation within a domain such as CA3, where these gradients live, and with fewer competing whole-tissue patterns the genes rank higher.",
-   "explanation": "Covariates absorb between-domain mean shifts, so the spatial test targets within-domain gradients instead of domain boundaries.",
-   "id": "ml-133:r5"
-  },
-  {
-   "kind": "apply",
+   "kind": "transfer",
    "difficulty": 3,
-   "prompt": "Design a kernel for a gene whose expression is smooth within each cortical layer but changes sharply between layers.",
-   "answer": "Two routes. A nonstationary or layer-wise sum of kernels can change character at boundaries, at the cost of more hyperparameters. The simpler nnSVG route enters layer labels as covariates to remove between-layer mean shifts, then fits a residual smooth kernel with a short length scale within layers; the likelihood-ratio test then evaluates residual spatial variation conditional on the domain covariates, not whether the covariates themselves earn their keep.",
-   "explanation": "The nnSVG-style test compares the spatial GP against the corresponding no-spatial linear model, with the domain covariates included in the design, so it asks about leftover spatial structure given the covariates.",
-   "id": "ml-133:r6"
+   "prompt": "A binary prediction task uses a GP prior with a logistic likelihood. Why is applying the Gaussian posterior formula directly to the zero and one labels a change of model?",
+   "answer": "That formula treats the observations as latent values plus Gaussian noise. The logistic model treats them as binary draws whose probabilities depend on the latent values, so its posterior is generally non-Gaussian.",
+   "explanation": "The Gaussian prior alone does not make the latent values and observations jointly Gaussian.",
+   "id": "ml-133:r5"
   }
  ],
  "glossary": [
   {
-   "term": "kernel (covariance function)",
-   "definition": "A function of two input locations giving the covariance between the function's values there; it encodes smoothness, length scale and periodicity, and is the model's biological assumption."
+   "term": "Gaussian process",
+   "definition": "A distribution over functions in which the values at any finite list of inputs have a joint Gaussian distribution. A mean function and a kernel specify those distributions."
   },
   {
-   "term": "length scale",
-   "definition": "The kernel parameter setting the distance over which function values stay correlated; an estimated length scale measures the spatial or temporal range of a process."
+   "term": "Kernel and positive semidefiniteness",
+   "definition": "A GP kernel gives the covariance between two function values. Its matrix on any finite input list must give nonnegative variance to every weighted sum of values."
   },
   {
-   "term": "nugget",
-   "definition": "The variance added on the diagonal that carries no spatial or temporal correlation; the analog of independent observation noise."
+   "term": "Squared exponential kernel and length scale",
+   "definition": "This kernel makes covariance decay exponentially with squared input distance. The length scale sets the distance over which the covariance decays."
   },
   {
-   "term": "stationarity",
-   "definition": "The assumption that the kernel depends only on the distance between inputs, so the surface behaves the same statistically everywhere."
+   "term": "Periodic kernel",
+   "definition": "A kernel that measures similarity by phase within a cycle. With an exact periodic kernel, function values a whole period apart have zero variance in their difference."
   },
   {
-   "term": "marginal likelihood",
-   "definition": "The probability of the data after integrating out the latent function values; for a Gaussian likelihood it is analytic, and its determinant term penalizes over-flexible kernels."
+   "term": "Likelihood and marginal likelihood",
+   "definition": "The likelihood scores observations conditional on latent function values. The marginal likelihood averages that score over the prior and can be used to compare kernel settings."
   },
   {
-   "term": "inducing points",
-   "definition": "A small set of auxiliary locations used to approximate the full GP covariance, cutting computation from cubic to $O(NM^2)$."
+   "term": "Laplace approximation",
+   "definition": "A Gaussian approximation centered at a posterior mode, with spread determined by local curvature."
   },
   {
-   "term": "nearest-neighbor Gaussian process",
-   "definition": "An approximation that sparsifies the GP covariance through each point's nearest-neighbor graph, making likelihood evaluation scale linearly with the number of locations."
+   "term": "Inducing points",
+   "definition": "Inputs whose latent function values carry a low-rank summary of shared variation. Conditioning on them can still leave residual uncertainty elsewhere."
   },
   {
-   "term": "spatially variable gene",
-   "definition": "A gene whose expression varies continuously with position across a tissue, as opposed to changing only in mean level between predefined domains."
-  },
-  {
-   "term": "negative binomial dispersion",
-   "definition": "The parameter α in a negative binomial model giving variance $\\mu+\\alpha\\mu^2$, absorbing the overdispersion that sequencing counts show beyond Poisson noise."
+   "term": "Evidence lower bound (ELBO)",
+   "definition": "A lower bound on log marginal likelihood built using an approximate posterior. Maximizing it balances expected log likelihood against deviation from the prior."
   }
  ],
  "sources": [
   {
-   "id": "aigrain2023",
-   "title": "Aigrain et al. (2023) Gaussian Process Regression for Astronomical Time Series. arXiv:2209.08940",
-   "url": "https://arxiv.org/abs/2209.08940",
-   "locator": "GP definition, conditioning and predictive equations, marginal likelihood with its Occam factor, kernel selection workflow and emulator use",
+   "id": "wang2020",
+   "title": "Wang (2020) An Intuitive Tutorial to Gaussian Process Regression. arXiv:2009.10862",
+   "url": "https://arxiv.org/abs/2009.10862",
+   "locator": "Gaussian process regression as joint and conditional Gaussian modeling",
    "role": "review"
   },
   {
-   "id": "weber2023",
-   "title": "Weber et al. (2023) nnSVG for the scalable identification of spatially variable genes using nearest-neighbor Gaussian processes. Nature communications",
-   "url": "https://doi.org/10.1038/s41467-023-39748-z",
-   "locator": "nnSVG model and exponential kernel choice, DLPFC experiment with gene-specific length scales, NNGP linear scaling",
-   "role": "landmark"
-  },
-  {
-   "id": "bintayyash2021",
-   "title": "BinTayyash et al. (2021) Non-parametric modelling of temporal and spatial counts data from RNA-seq experiments. Bioinformatics (Oxford, England)",
-   "url": "https://doi.org/10.1093/bioinformatics/btab486",
-   "locator": "negative-binomial likelihood, variational sparse inference with inducing points, branching kernel, simulations and olfactory-bulb results",
+   "id": "noack2021",
+   "title": "Noack et al. (2021) Advanced Stationary and Non-Stationary Kernel Designs for Domain-Aware Gaussian Processes. arXiv:2102.03432",
+   "url": "https://arxiv.org/abs/2102.03432",
+   "locator": "Periodic and input-dependent kernel design",
    "role": "frontier"
   },
   {
-   "id": "cheng2019",
-   "title": "Cheng et al. (2019) An additive Gaussian process regression model for interpretable non-parametric analysis of longitudinal data. Nature communications",
-   "url": "https://doi.org/10.1038/s41467-019-09785-8",
-   "locator": "additive GP with kernel sums and products, nonstationary kernels, longitudinal omics applications and model selection",
+   "id": "sun2018b",
+   "title": "Sun et al. (2018) Differentiable Compositional Kernel Learning for Gaussian Processes. arXiv:1806.04326",
+   "url": "https://arxiv.org/abs/1806.04326",
+   "locator": "Differentiable kernel composition and extrapolation tasks",
+   "role": "frontier"
+  },
+  {
+   "id": "kim2017",
+   "title": "Kim et al. (2017) Scaling up the Automatic Statistician: Scalable Structure Discovery using Gaussian Processes. arXiv:1706.02524",
+   "url": "https://arxiv.org/abs/1706.02524",
+   "locator": "Evidence bounds for scalable kernel selection",
    "role": "frontier"
   }
  ],
  "meta": {
-  "created": "2026-12-30",
+  "created": "2027-01-01",
   "models": {
    "sources": "opencode/glm-5.3-flash",
-   "draft": "opencode/glm-5.3-flash",
-   "review": "opencode/gpt-6-luna",
-   "revise": "opencode/glm-5.3",
-   "settled": "opencode/qwen4-max"
+   "draft": "codex/gpt-6.2-sol",
+   "review": "opencode/deepseek-v4.1-flash",
+   "revise": "codex/gpt-6.2-sol",
+   "settled": "opencode/deepseek-v4.1-flash"
   },
   "usage": {
-   "requests": 9,
-   "in": 148704,
-   "out": 68525,
+   "requests": 10,
+   "in": 46102,
+   "out": 61793,
    "usd": 0,
-   "allowance": 0.1278
+   "allowance": 0.0294
   },
   "evidence": [
    {
-    "id": "aigrain2023",
-    "use": "full text",
-    "licence": "cc by"
+    "id": "wang2020",
+    "use": "abstract",
+    "licence": null
    },
    {
-    "id": "weber2023",
-    "use": "full text",
-    "licence": "cc by"
+    "id": "noack2021",
+    "use": "abstract",
+    "licence": null
    },
    {
-    "id": "bintayyash2021",
-    "use": "full text",
-    "licence": "cc by"
+    "id": "sun2018b",
+    "use": "abstract",
+    "licence": null
    },
    {
-    "id": "cheng2019",
-    "use": "full text",
-    "licence": "cc by"
+    "id": "kim2017",
+    "use": "abstract",
+    "licence": null
    }
   ],
   "review": {
-   "model": "opencode/gpt-6-luna",
+   "model": "opencode/deepseek-v4.1-flash",
    "verdict": "revise",
-   "summary": "The lesson has errors in the scope of closed-form GP conditioning, general kernel-comparison testing, the nnSVG domain-covariate test, and the interpretation of a periodic-times-squared-exponential kernel.",
+   "summary": "The mathematical statements, study attributions, and keyed answers checked out; the only issues are two specialized kernel concepts used without introduction.",
    "comments": [
     {
      "where": [
-      "hook",
-      "sections[0].blocks[1] feedbackByChoice[2]"
+      "sections[0].blocks[0]"
      ],
-     "comment": "The closed-form conditioning formula is not valid for arbitrary observations: it requires a Gaussian observation model (such as Gaussian noise). With a negative-binomial count likelihood, the posterior is not given by that linear-algebra formula, as the lesson later correctly notes.",
-     "fix": "Qualify the closed-form update as applying to Gaussian likelihoods; for count likelihoods, state that inference requires an approximation such as GPcounts' variational method."
+     "comment": "Unexplained: 'the representer theorem' is named in passing to identify the positive-semidefinite condition, but the lesson has not introduced that theorem or the condition used there. A reader who does not already know it cannot tell what comparison is being made.",
+     "fix": "Remove the reference or state directly that this is the standard positive-semidefinite kernel-matrix condition used in kernel methods."
     },
     {
      "where": [
-      "sections[2].blocks[0]",
-      "models.design",
-      "recap[2]"
+      "sections[1].blocks[0]"
      ],
-     "comment": "These passages present likelihood-ratio comparisons as a general way to compare kernels and say coordinate permutations calibrate each addition. Likelihood-ratio tests require appropriately nested models, and coordinate permutations are a test-specific calibration, not a general calibration for kernel comparisons; the sources also describe BIC or Bayesian predictive model selection for alternatives.",
-     "fix": "Use evidence, BIC, or predictive criteria for general kernel comparisons; reserve likelihood-ratio tests for suitable nested models and specify a calibration appropriate to the particular null."
-    },
-    {
-     "where": [
-      "reviewItems[5]"
-     ],
-     "comment": "The described nnSVG likelihood-ratio test does not compare a model with domain covariates against one without them. nnSVG tests whether the spatial variance is zero, comparing the spatial GP model with the corresponding no-spatial linear model; the domain covariates can be included in that test's design.",
-     "fix": "Say that the test evaluates residual spatial variation conditional on the domain covariates, rather than whether adding the domain covariates earns its keep."
-    },
-    {
-     "where": [
-      "sections[1].blocks[2]",
-      "sections[1].blocks[2] feedbackByChoice[0]",
-      "quiz[1] feedbackByChoice[1]"
-     ],
-     "comment": "A periodic kernel multiplied by a squared-exponential kernel on the same time axis is stationary: it gives quasi-periodic behavior with correlation between points decaying with their time lag, not a time-localized amplitude envelope. The squared-exponential factor has constant marginal variance, so the claim that amplitude is largest where it has most variance is false.",
-     "fix": "Describe the product as oscillations with period p whose coherence decays over lag scale λ; for an envelope that grows or fades at particular times, use a nonstationary amplitude-modulated kernel."
+     "comment": "Unexplained: The proof that products of kernels are valid invokes 'independent random features' and averages their products without first saying that a kernel can be written as the expected pairwise product of a zero-mean random feature function. The reader therefore cannot verify why independence factors the average into the two original kernel values.",
+     "fix": "First introduce the representation k(x,x') = E[phi(x) phi(x')] for a zero-mean random function phi, then form phi = phi_1 phi_2 using independent random functions for the two kernels and factor the expectation."
     }
    ]
   },

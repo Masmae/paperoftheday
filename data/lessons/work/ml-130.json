@@ -24,337 +24,409 @@
    }
   },
   "draft": {
-   "at": "2026-12-31T13:14:34.629Z",
+   "at": "2027-01-01T01:26:59.435Z",
    "model": "codex/gpt-6.2-sol",
-   "tokens": 22239,
+   "tokens": 22113,
    "usage": {
     "requests": 1,
-    "in": 15523,
-    "out": 6716,
+    "in": 15750,
+    "out": 6363,
     "usd": 0,
     "allowance": 0
    },
    "out": {
-    "question": "How do choices about hidden variables and observation noise turn one modelling idea into clustering, factor analysis, or source separation, and what can EM learn in each case?",
-    "hook": "Two sensors record the motion of a platform. Their readings rise and fall together, but one sensor is much noisier than the other. A line through the readings can end up pointing toward the noisy sensor. That line may be good for compressing the readings and poor for recovering the motion. Now suppose the platform switches between two operating modes. A line still describes how the readings vary, but it gives no probability that the platform was in either mode. In both cases, something unrecorded helps explain what the sensors saw. The first decision is what kind of thing to put behind the readings. The second is what the readings could tell you about it, even with unlimited data.",
+    "question": "How do hidden variables turn one modeling framework into a mixture, a factor model, or a source-separation method, and what can EM learn in each case?",
+    "hook": "Latent-variable models explain observations using quantities we do not measure directly. A model can use an unseen group to explain why observations cluster, or a few unseen coordinates to explain why measurements move together. Both approaches start by specifying how the hidden quantities vary and how they produce the data. This lesson shows how those choices determine what the model learns, how expectation maximization fits the model when the hidden quantities are missing, and why a good fit can still leave the hidden coordinates undetermined. By the end, you can change the observation model without starting the derivation over and tell when your data support an interpretation of the fitted factors.",
     "sections": [
      {
-      "heading": "One hidden coordinate, two ways to explain spread",
+      "heading": "A hidden choice or a hidden coordinate",
       "blocks": [
        {
         "type": "text",
-        "text": "Suppose each snapshot gives us two centered sensor readings. A single hidden coordinate describes how far the platform has moved. Each sensor responds to that motion with its own gain, then adds a measurement error. The hidden coordinate is called a *latent variable* because the model uses it to generate the readings but we do not observe it directly.\n\nA factor model lets that coordinate vary continuously. If the question is which operating mode produced each snapshot, a mixture model instead draws a discrete label and uses it to select a distribution for the readings. The label selects one component for the whole snapshot. A continuous factor can explain intermediate readings without treating them as uncertain assignments to either of two groups. The choice depends on what you want to infer from a snapshot."
+        "text": "A mixture uses a hidden variable to choose which distribution produces an observation. For example, each point in a Gaussian mixture comes from one Gaussian. The model first chooses a component using the mixture weights, then draws the point from that component. When you fit the model, you see the point but not the choice. If two components overlap, the model can assign substantial probability to both. A cluster assignment is then a decision made from those probabilities, rather than a label the model observed.\n\nA factor model uses its hidden variables differently. Each observation can use several factors at once, with a separate coordinate telling you how much of each factor is present. A linear factor model converts those coordinates into a predicted observation by taking a weighted sum of directions in the data space. It then adds noise. The directions are shared across observations. The coordinates can differ from one observation to the next.\n\nBoth models use the same probability calculation. As in a graphical model, the way you split a joint distribution into conditional distributions states what depends on what. Call one observation $x$, its hidden variable $z$, and the model parameters $\\theta$. Write $p_\\theta(z)$ for the distribution of the hidden variable, called the latent prior, and $p_\\theta(x\\mid z)$ for the observation distribution given that variable. To get the probability or density of the observed data alone, average the observation distribution over the hidden variable. For a discrete hidden variable this gives\n\n$$p_\\theta(x)=\\sum_z p_\\theta(z)p_\\theta(x\\mid z).$$\n\nFor continuous coordinates, the sum becomes an integral. In a mixture, this averages over alternative sources for the whole observation. In a factor model, it averages over jointly active coordinates.\n\nConsider a one-factor model with two measurements. Suppose the factor $z$ has a standard Gaussian prior, and a factor value of $z$ predicts $z$ in both measurements. Suppose the errors are independent Gaussians, with variance 1 in the first measurement and 4 in the second. Take the observed values to be 2 and 0. Bayes' rule gives the posterior, the distribution of the factor after observing the pair, by multiplying its prior by the observation likelihood and normalizing.\n\nIn this Gaussian calculation, each measurement pulls the estimate toward its observed value with weight equal to its precision, the inverse variance. The prior pulls toward zero with weight 1. You can see why by writing the negative log posterior as a sum of weighted squared distances: each Gaussian contributes one square, and completing the square puts its center at the weighted average. The posterior mean is therefore $(1\\cdot0+1\\cdot2+0.25\\cdot0)/(1+1+0.25)=8/9$. If both measurement variances were 1, it would instead be $2/3$. The noisier second measurement has less pull, even though both measurements have the same relationship to the factor.\n\nThis is the modeling difference between classical Gaussian factor analysis and probabilistic PCA. Factor analysis allows a separate residual variance for each measurement, while assuming the residuals are independent given the factors. Probabilistic PCA ties those variances together. Ordinary PCA finds the subspace that minimizes squared reconstruction error for centered data; with a positive fitted noise variance, the maximum-likelihood loading space in probabilistic PCA is a leading principal subspace. Tying the variances saves parameters, but it can make a high-variance measurement look like a direction of shared signal when its variance is mostly noise.\n\nOther methods change what the coordinates are allowed to do. Nonnegative matrix factorization (NMF) requires nonnegative directions and coefficients, so components add without cancellation; squared-error NMF has a Gaussian least-squares interpretation with those constraints. Sparse coding penalizes active coefficients, for example with an absolute-value penalty corresponding to a Laplace prior in posterior mode estimation. A topic model gives each document a vector of topic proportions, then lets each word position choose its own topic and draw a word from that topic's distribution."
+       }
+      ]
+     },
+     {
+      "heading": "A bound that touches the likelihood before each update",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Maximum likelihood chooses the parameters that give the observed data the highest probability or density. In a mixture, the log likelihood puts a logarithm around a sum of component probabilities. If you knew each point's component, you could instead fit each component from its assigned points. Expectation maximization, or EM, uses the current model to weight those assignments, then fits the parameters with the weights held fixed. The lower bound explains why this helps the observed likelihood even when none of the assignments is certain.\n\nTake one observation $x$ for now. Let $q(z)$ be any candidate distribution over its hidden variable for which the terms below are finite. Write $\\mathbb E_q$ for averaging under that distribution. The evidence lower bound, or ELBO, is the average log joint density minus the average log density of $q$. KL divergence measures the discrepancy between distributions in a specified direction; it is nonnegative and vanishes when they agree. To see how the ELBO relates to the log likelihood, split the log joint into the log marginal plus the log posterior, then rearrange:\n\n$$\\log p_\\theta(x)=\\underbrace{\\mathbb E_q[\\log p_\\theta(x,z)-\\log q(z)]}_{\\text{ELBO}}+\\underbrace{D_{\\mathrm{KL}}(q(z)\\,\\|\\,p_\\theta(z\\mid x))}_{\\text{gap}}.$$\n\nHere $D_{\\mathrm{KL}}$ denotes KL divergence. The gap tells you exactly how far the bound is from the likelihood. For independent observations, add one such identity per observation. The E-step sets each $q$ to the current posterior, making every gap zero. The M-step holds those distributions fixed and raises the bound by increasing the expected log joint. The terms involving only $q$ stay fixed."
        },
        {
         "type": "check",
         "kind": "predict",
-        "prompt": "The first sensor becomes noisier, but the platform motion and both gains stay the same. What happens to the population covariance between the two readings if the new error is independent of everything else?",
+        "prompt": "The E-step has just made the bound touch the old log likelihood. The M-step raises that fixed-distribution bound by 0.3. What must happen to the log likelihood?",
         "choices": [
-         "It rises because the first reading now varies more.",
-         "It stays fixed because the sensors share no new variation.",
-         "It falls because the first reading is now less reliable."
+         "It must rise by exactly 0.3.",
+         "It must rise by at least 0.3.",
+         "It may fall if the posterior changes."
         ],
         "answer": 1,
         "feedbackByChoice": [
-         "The extra error raises the first reading's variance. It has zero covariance with the second reading.",
-         "Only the shared motion contributes to the cross-covariance, and its contribution has not changed.",
-         "The correlation can fall as the first sensor gets noisier. The covariance stays fixed because it does not divide by the sensors' standard deviations."
+         "The gap can reopen at the new parameters, so the likelihood can rise by more than the bound.",
+         "The old bound equals the old likelihood, and the new likelihood is at least the new bound.",
+         "A changed posterior can reopen the gap, but the gap puts the new likelihood above the bound."
         ],
-        "misconception": "Confusing covariance with correlation, or total variation with shared variation."
+        "misconception": "A bound must remain tight throughout the parameter update to guarantee likelihood ascent."
        },
        {
         "type": "text",
-        "text": "To see where the extra error goes, call the vector of centered readings $x$ and the vector of hidden coordinates $z$. Give $z$ a standard Gaussian distribution, so its coordinates have mean zero and covariance equal to the identity. Call the matrix of sensor gains $W$. Its columns are called *loadings*. Call the independent, centered Gaussian measurement error $\\varepsilon$, and let $\\Psi$ be its covariance matrix. Write $\\operatorname{Cov}$ for covariance and use the superscript $\\top$ for transpose. Then the model separates the two sources of variation:\n\n$$x=Wz+\\varepsilon,\\qquad \\operatorname{Cov}(x)=WW^\\top+\\Psi.$$\n\nThe gains turn unit latent variance into the shared term. The noise adds its own covariance, and independence kills the cross terms. In Gaussian factor analysis, $\\Psi$ is diagonal. Each sensor may have a different error variance, but the errors do not move together.\n\nSuppose, for example, that one factor has gains 2 and 1, and the error variances are 4 and 1. The motion contributes 4 and 1 to the two marginal variances. It contributes 2 to their covariance. Adding the errors gives total variances 8 and 2 and leaves covariance 2. Along the loading direction, represented by the vector $(2,1)$, the covariance matrix sends that vector to $(18,6)$. This is not parallel to $(2,1)$, so the loading direction is not the first principal axis. PCA finds orthogonal directions that capture the most variance. In this example, some of the variance it captures comes from the noisy sensor.\n\nProbabilistic PCA makes the error variance the same in every direction. Adding the same variance in all directions shifts the covariance eigenvalues without changing the eigenvectors, which is why the leading model covariance axes then lie in the loading subspace. The isotropic assumption buys a link to ordinary PCA. If it fails, as in the sensor example, an axis chosen for compression can differ from the direction of shared motion. Allowing separate error variances makes the example's decomposition possible, though it does not by itself guarantee a unique decomposition from two readings.\n\nOther choices change what a coordinate means. Non-negative matrix factorization, or NMF, constrains both the loadings and the coefficients to be nonnegative, so components can add but cannot cancel. A topic model gives each document a vector of topic proportions and lets each word draw its own topic, rather than assigning the whole document to one group. A sparse factor model favors representations that use few coordinates at a time, which is useful when each observation contains only a small subset of the available patterns."
+        "text": "The guarantee comes from where the bound starts. It touches the likelihood at the old parameters, so any increase puts the bound above the old likelihood. The new likelihood can sit higher still. You do not need to maximize the bound exactly if you can verify that your update increases it. If the E-step uses a restricted family that cannot represent the current posterior, the bound may start below the old likelihood. An increase in that bound alone no longer guarantees likelihood ascent.\n\nFor one numerical iteration, take two observations, 0 and 2. Use two Gaussian components with initial means 0 and 2, and keep the weights equal and the variances fixed at 1. For observation 0, the first component's density is about 7.39 times the second's, because the squared distances are 0 and 4. Normalizing gives the first component posterior weight 0.881 on observation 0 and weight 0.119 on observation 2 by symmetry. These posterior weights are called responsibilities.\n\nIn the M-step, each Gaussian mean minimizes the responsibility-weighted sum of squared distances. Each component has total responsibility 1 in this example. The first mean moves to $0.881\\cdot0+0.119\\cdot2\\approx0.24$, and the second moves to about 1.76. Each mean moves inward because the other observation still has some probability of belonging to it. Hard assignment would have left both means at their starting points. The likelihood guarantee says nothing about reaching the best fit from all starts. If you also let Gaussian variances shrink freely, a component can concentrate on a single point and make the likelihood unbounded.\n\nNow suppose the observations are counts. Keep the hidden component choice, but replace each Gaussian with a Poisson distribution, which models a nonnegative integer count with a rate equal to its conditional mean and variance. Recompute the responsibilities with Poisson probabilities. In the M-step, let $x_i$ be count number $i$, $r_i$ its fixed responsibility for the component being updated, and $\\lambda$ that component's rate. The rate-dependent part of the expected log joint is $\\sum_i r_i(x_i\\log\\lambda-\\lambda)$. For a positive weighted count total, differentiating and setting the derivative to zero gives the weighted count total divided by the total responsibility. For example, counts 0 and 4 with weights 0.75 and 0.25 give a rate of 1. The update looks like the Gaussian mean update, but the likelihood scores and the assumed relation between mean and variance have changed. If counts still vary much more than their mean within components, a Poisson mixture can spend extra components trying to explain that residual variation."
        }
       ]
      },
      {
-      "heading": "A bound you can tighten before you raise it",
+      "heading": "A fitted subspace need not have named axes",
       "blocks": [
        {
         "type": "text",
-        "text": "Suppose the same platform logs the number of alerts in each fixed-length window. We suspect a quiet mode and a busy mode, but a window with two alerts could come from either. If the modes were recorded, we could estimate each rate by averaging its counts. Maximum likelihood chooses the parameters that give the observed data the largest joint probability. Without mode labels, the probability of each count is a sum over modes, and the logarithm of that sum prevents us from fitting each rate separately.\n\nEM, or expectation maximization, restores the separate fits by holding a distribution over assignments fixed while updating the model. Why is that a valid move? Call one observation $x$, its unobserved state $z$, and the model parameters $\\theta$. Write $p_\\theta(x,z)$ for their joint law and $p_\\theta(z\\mid x)$ for the posterior. Bayes' rule obtains the posterior by normalizing the joint law over hidden states. Let $q$ be a trial distribution for that same hidden state, and let $\\mathbb E_q$ mean averaging under it. KL divergence, written $\\mathrm{KL}$, is a nonnegative measure of how one distribution differs from another and vanishes when they agree. The evidence lower bound, or ELBO, is the quantity below the observed log likelihood obtained by subtracting that posterior KL gap. Call the bound $\\mathcal L$. Substituting Bayes' rule into the KL and collecting terms gives:\n\n$$\\log p_\\theta(x)=\\underbrace{\\mathbb E_q[\\log p_\\theta(x,z)-\\log q(z)]}_{\\mathcal L(q,\\theta)}+\\mathrm{KL}\\bigl(q\\,\\|\\,p_\\theta(z\\mid x)\\bigr).$$\n\nThe identity says exactly how loose the bound is. For example, if a window has posterior mode probabilities 0.75 and 0.25, using those as the trial probabilities makes the gap zero. For independent windows, sum the identity over windows. The E-step sets each trial distribution to its current posterior, so the bound touches the current log likelihood. The M-step keeps those distributions fixed, so the term involving only the trial distributions is constant. It raises the expected log joint probability. The new log likelihood is at least the raised bound, which itself started at the old log likelihood. An update that merely raises the bound is enough for this guarantee. The argument gives no guarantee of a global optimum, and an approximate E-step need not make the bound touch."
-       },
-       {
-        "type": "text",
-        "text": "Change the likelihood before changing the algorithm. A Gaussian mixture can be a poor model for alert counts because it puts density on negative and fractional readings. A Poisson component gives probability only to nonnegative integer counts and assumes that within a mode the count variance equals the mean. For the same exposure in every window, call one mode's mean count $\\lambda$. In its log probability, the rate-dependent terms are the observed count times $\\log\\lambda$, minus $\\lambda$. To update that rate, multiply each window's terms by its posterior probability of belonging to the mode. Differentiation balances the weighted count divided by the rate against the sum of the weights. So the updated rate is the weighted count divided by the total weight. A posterior probability used as a weight in this way is called a *responsibility*.\n\nSuppose, for example, that we observe counts 0 and 2 and start with equally likely modes with mean counts 1 and 2. For the zero count, the Poisson probabilities are about 0.368 and 0.135. Normalizing gives the faster mode responsibility 0.269. For the count of two, the probabilities are about 0.184 and 0.271, so the faster mode gets responsibility 0.595. Its updated mean is twice 0.595 divided by the sum of 0.269 and 0.595, or about 1.38. The slower mode gets the complementary weights, giving an updated mean of about 0.71. Both windows shape both rates. Assigning each window to its more probable mode first would instead give rates 0 and 2 on this step.\n\nFor a continuous Gaussian factor, the E-step averages over possible coordinates rather than possible labels. Updating the loadings needs both posterior means and posterior second moments because the complete-data likelihood contains squared reconstruction errors. Using the squared posterior mean in place of the second moment drops posterior variance. That substitution matters most where the readings are noisy and the coordinate is uncertain."
-       }
-      ]
-     },
-     {
-      "heading": "When the data can tell two directions apart",
-      "blocks": [
-       {
-        "type": "text",
-        "text": "Now suppose two hidden motions contribute to each snapshot. You fit the Gaussian factor model, then turn its two loading directions together by mixing the loading columns with an orthogonal matrix. The product of the loading matrix and its transpose stays fixed because the orthogonal matrix cancels with its transpose. The Gaussian model therefore gives exactly the same distribution of readings. This is a failure of *identifiability*: two parameter settings describe the same observed distribution. More snapshots can improve the covariance estimate without distinguishing these settings. If the observations determine a loading subspace, that still does not tell you which axes inside it correspond to the two motions.\n\nIndependent component analysis, or ICA, can distinguish directions that covariance leaves tied. Here independence means that the joint distribution of the coordinates is the product of their individual distributions. Standard Gaussian factors already satisfy independence. The change is to use independent coordinates whose distributions can show features that a rotation would destroy.\n\nSuppose, for example, that each of two independent coordinates takes values −1 and 1 with equal probability. Each has variance one. Rotate the coordinates by taking their sum and their difference, each divided by the square root of two. The four equally likely outcomes now lie on the coordinate axes: one coordinate has magnitude equal to the square root of two and the other is zero. The new coordinates still have unit variance and zero covariance. Yet each is zero half the time, and they are never zero together. If they were independent, both would be zero one quarter of the time. Covariance cannot reject this rotation. Independence can."
+        "text": "A parameter is identifiable if different values of it imply different distributions of the observations, after allowing for any equivalences you have explicitly agreed to ignore. This is a property of the model. Another optimizer or more data cannot distinguish two parameter settings that imply exactly the same distribution.\n\nIn Gaussian factor analysis, let $A$ be the loading matrix whose columns give the data-space directions of the factors. Let $R$ be an orthogonal matrix acting on the factor coordinates, and let $R^\\top$ denote its transpose. Replace the factor vector $z$ by $R^\\top z$ and the loading matrix by $AR$. The predicted observation stays the same because $R R^\\top$ is the identity. The prior stays the same too: a standard Gaussian vector has equal variance in every direction. Keeping the noise distribution fixed therefore preserves the full distribution of the observations.\n\nFor example, suppose two loading columns are $(2,0)$ and $(0,1)$. The factor values $(1,1)$ predict $(2,1)$. Choose a new first axis along the sum of the old axes, normalized to unit length. Its loading column is $(2,1)/\\sqrt{2}$. In the new coordinates the same observation has factor values $(\\sqrt{2},0)$, which again predict $(2,1)$. What looked like equal activation of two factors now looks like activation of one. The two loading matrices span the same space, so this ambiguity matters for interpreting individual factors even when the task only needs a subspace. If the model also leaves factor scales free, multiplying a factor by 2 and halving its loading column leaves the prediction unchanged. Fixing the prior variance sets the units; it does not choose the axes.\n\nLinear independent component analysis, or ICA, asks which axes give independent coordinates when the sources are non-Gaussian. Whitening, which makes the covariance the identity, can remove correlations without solving this problem. For example, take two independent sources, each equally likely to be $-1$ or $1$. Rotate the pair into its sum and difference, each divided by $\\sqrt{2}$. When the sources agree, the difference is zero. When they disagree, the sum is zero. Each rotated coordinate is nonzero half the time, but they are never nonzero together. Independence would make them both nonzero one quarter of the time. The rotated variables remain uncorrelated, yet their joint distribution exposes the rotation.\n\nIn the classical square, invertible, noiseless linear model, independence identifies the source axes up to permutation and scaling if at most one source is Gaussian. Two or more Gaussian sources leave a subspace that can still rotate after standardization. The result does not automatically carry over to unknown noise or flexible nonlinear mixing. The review by Hyvärinen and colleagues discusses work by Khemakhem and colleagues that uses an observed variable to change the distribution of the sources in structured ways. This gives a design question for nonlinear models: can you observe conditions that change source activity while leaving the mixing mechanism fixed?"
        },
        {
         "type": "experiment",
-        "title": "Separating four mixed signals, illustrated by Hyvärinen et al. (2023)",
+        "title": "Separation of four mixed signals in Hyvärinen et al. (2023)",
         "source": "hyvarinen2023",
-        "question": "Can independence distinguish source directions that a covariance description leaves open?",
-        "design": "The review displays four observed time series that are linear mixtures of four source signals, then shows the signals obtained by applying ICA to the mixtures.",
-        "result": "The four recovered traces show the distinct source signals that were hard to see in the observed mixtures.",
-        "logic": "This is a four-signal illustration of separation, not a benchmark across noise levels or sample sizes. The review's linear identifiability result explains why the directions can be recovered under its assumptions. The plot does not establish recovery for arbitrary noise or nonlinear mixing."
-       },
-       {
-        "type": "text",
-        "text": "The linear guarantee has a specific scope: a square invertible mixture with no additive noise, independent nondegenerate sources, and at most one Gaussian source. One way to see why the Gaussian exception matters is that two independent linear combinations cannot share a non-Gaussian independent input. With at most one Gaussian source, independence and zero covariance also prevent that single Gaussian input from appearing in two outputs: once there is no shared non-Gaussian input, nothing can cancel its covariance contribution. Invertibility then forces each separated coordinate to use one original source. With two standardized Gaussian sources, a rotation within their plane preserves their joint law, so those directions are again ambiguous.\n\nEven in the identifiable linear case, the readings do not assign source names or units. Doubling one source and halving its loading column leaves every reading unchanged. Setting source variances to one fixes magnitude by convention, leaving sign and order. The same distinction matters in NMF: a positive rescaling can be undone in the other factor, even though arbitrary rotations generally violate nonnegativity. And the linear ICA argument does not carry over to arbitrary invertible nonlinear mixing of independent, identically distributed snapshots. Hyvärinen et al. review work by Khemakhem et al. (2020) that instead uses an observed variable that changes the latent distributions in structured ways. Merely recording a timestamp or setting is not enough; it must provide information that breaks the ambiguity."
+        "question": "What does choosing independent axes achieve in a linear source-separation example?",
+        "design": "The review shows four observed signal traces as the coordinates of a time series and compares them with the four traces obtained by applying ICA.",
+        "result": "The review presents the output traces as separated versions of the original sources, which were strongly mixed in the observed traces.",
+        "logic": "With four inputs and four outputs, the example illustrates separation through a change of coordinates rather than compression. It shows what a successful separation looks like in one example; it supplies neither an error rate nor evidence of robustness to unknown noise or nonlinear mixing."
        },
        {
         "type": "check",
         "kind": "concept",
-        "prompt": "Two fits of a Gaussian factor model have identical held-out likelihoods, and one loading matrix is an orthogonal rotation of the other. Which claim can you make?",
+        "prompt": "You center and whiten a noiseless invertible linear mixture of two independent Gaussian sources. What can an independence criterion tell you about the original axes?",
         "choices": [
-         "The likelier coordinates are the ones with larger loading norms.",
-         "The two fits can give different coordinates for the same reading.",
-         "The rotation must change which subspace the loadings span."
+         "It selects the axes with the largest original source variances.",
+         "It selects unique axes up to swaps and sign flips.",
+         "It cannot prefer one orthogonal orientation over another."
         ],
-        "answer": 1,
+        "answer": 2,
         "feedbackByChoice": [
-         "The observed likelihood is unchanged by the rotation. A column norm does not make one coordinate more probable as a physical explanation.",
-         "The observation law stays fixed, while the posterior coordinates are expressed in the rotated basis.",
-         "An invertible mixing of the columns leaves their span fixed even when the individual columns change."
+         "Whitening equalizes variances, and the original source scales can be absorbed into the mixing columns.",
+         "Swaps and sign flips are the residual ambiguities for identifiable, standardized ICA; two Gaussian sources leave a larger ambiguity.",
+         "Every orthogonal rotation of a standard Gaussian vector remains standard Gaussian and has independent coordinates."
         ],
-        "misconception": "Treating comparable predictive fit as evidence that individual latent axes are uniquely determined."
+        "misconception": "Independence by itself distinguishes Gaussian source axes after whitening."
        }
       ]
      }
     ],
     "models": {
-     "process": "Start by specifying what you need from a new observation. If you need a probability of membership in one operating mode, start with a mixture. If every reading combines several continuous influences, start with a factor model. If you need to recover named physical directions, specify what feature of the data could distinguish them before choosing an optimizer. Then match the observation distribution to the support and error pattern of your measurements.",
+     "process": "Start by deciding what each observation needs to explain. Use a mixture when one hidden regime plausibly generates the whole observation. Use factors when several effects can contribute at once. Decide whether you need predictive density, a subspace, or interpretable coordinates; each goal calls for a different test.",
      "biases": [
       {
-       "name": "One mode per observation",
-       "why": "A mixture assigns each observation one hidden label even when its posterior spreads probability over several labels. If several patterns coexist within each observation, the components may instead describe common combinations of those patterns."
+       "name": "One component per observation",
+       "why": "A finite mixture assigns each observation to one regime, even when its posterior is uncertain. If observations are additive blends, extra mixture components can end up describing common blends rather than distinct sources."
       },
       {
-       "name": "Uncorrelated measurement errors",
-       "why": "Diagonal noise lets factor analysis attribute cross-sensor covariance to common factors. A shared calibration error can then look like an extra latent signal."
+       "name": "Residual covariance",
+       "why": "Diagonal residual covariance treats remaining cross-feature dependence as something the factors should explain. Correlated measurement errors can then appear as factors, while tying residual variances can make the model chase unusually noisy features."
       },
       {
-       "name": "Independent sources",
-       "why": "ICA uses independence to distinguish directions. If the physical inputs depend on each other, the directions preferred by an independence objective need not match the physical inputs."
+       "name": "Nonnegativity or sparsity",
+       "why": "Nonnegativity rules out cancellation, and sparsity favors explanations using few directions. If signed effects or many weak simultaneous effects are typical, these restrictions can distort the representation."
       },
       {
-       "name": "Low latent dimension",
-       "why": "Too few factors can send reproducible shared variation into the residuals. Too many can fit unstable directions that recur neither in a new sample nor in a new run."
+       "name": "Source independence",
+       "why": "ICA treats dependence between candidate sources as evidence of mixing. When the actual sources are dependent, the model can favor directions with less dependence that do not match the sources."
       }
      ],
      "tools": [
       {
        "name": "Gaussian mixture model",
-       "how": "A categorical latent label selects a Gaussian, and EM uses posterior membership probabilities to fit each component.",
-       "breaks": "With unrestricted covariances, a component can collapse onto one observation, driving the density there upward without producing a useful fit. A covariance floor or regularization can prevent that collapse."
+       "how": "EM uses posterior component probabilities to fit component weights, means, and covariances.",
+       "breaks": "An unconstrained covariance can collapse, and different initializations can reach different fits."
       },
       {
        "name": "Probabilistic PCA",
-       "how": "A low-dimensional Gaussian coordinate drives a linear measurement model with isotropic Gaussian noise.",
-       "breaks": "A direction with large measurement error can enter the fitted subspace even if that error carries no useful shared signal."
+       "how": "A linear Gaussian factor model with shared residual variance gives a principal subspace and a posterior over coordinates.",
+       "breaks": "Unequal measurement noise can steer the fitted subspace toward noisy features."
+      },
+      {
+       "name": "Classical factor analysis",
+       "how": "A low-rank loading matrix explains shared variation, while separate residual variances explain feature-specific variation.",
+       "breaks": "Correlated residual errors violate that split, and orthogonal rotation leaves individual factor axes undetermined."
       },
       {
        "name": "Linear ICA",
-       "how": "It seeks a linear unmixing whose output coordinates are independent, using distributional information beyond covariance.",
-       "breaks": "Nearly Gaussian sources provide little evidence for choosing between nearby rotations. Strong additive noise also takes the data outside the basic noiseless guarantee."
+       "how": "It searches for a linear transformation whose output coordinates are mutually independent, using information beyond covariance.",
+       "breaks": "A Gaussian source subspace remains ambiguous, and the classical noiseless guarantee does not cover arbitrary measurement noise."
       }
      ],
-     "design": "For alert counts, fit the Poisson mixture from several starts and compare held-out log probability and predicted frequencies of zero counts and large counts. If the tails remain too thin, try components that allow variance above the mean, then check whether that change calibrates the tails without adding spurious modes. For continuous readings, compare isotropic and sensor-specific noise on held-out readings and use repeated measurements at fixed settings to check the noise assumptions directly. If component variances are unstable, recall that hierarchical shrinkage pulls noisy parameter estimates toward a shared value. Estimate how much pooling to use from training data and check its effect on held-out fit. When axes matter, assess recovery against a calibration signal or known simulated factors after aligning signs, scales, and order. Likelihood alone cannot validate the axes."
+     "design": "Change the part that fails. If a continuous-data model fits the cross-feature structure but misses unequal noise, compare shared and feature-specific residual variances at the same factor dimension. Measure held-out log likelihood and check predictive residuals feature by feature. For mixtures, monitor likelihood across iterations and restarts, and choose a covariance floor if collapsing components make the fit ill-posed. If the goal is to recover directions, test recovery on data with known sources after matching permutation and scale. For Gaussian factors, compare loading subspaces rather than treating arbitrary axis rotations as failed recovery."
     },
     "ideas": [
      {
-      "title": "When unequal sensor noise changes the answer",
-      "idea": "Map when factor analysis finds a better shared subspace than probabilistic PCA as one channel's measurement error increases.",
-      "test": "Generate readings from a known two-dimensional subspace and vary the sample size and the ratio of sensor error variances. Compare held-out log likelihood and the angles to the true subspace for isotropic noise, diagonal noise, and diagonal noise regularized toward a common variance.",
-      "risk": "When samples are scarce, estimating separate variances may cost more than the more accurate noise model gains."
+      "title": "When does uneven noise change the subspace?",
+      "idea": "Compare a shared residual variance with feature-specific variances as the disparity between measurement noises grows.",
+      "test": "Simulate a fixed two-factor signal across many independent datasets and vary the residual variance of a subset of features. Compare probabilistic PCA with diagonal-noise factor analysis on held-out likelihood and angles to the known loading subspace at several sample sizes.",
+      "risk": "At small sample sizes, estimation error in the extra variance parameters may outweigh the gain from modeling the noise correctly."
      },
      {
-      "title": "A setting that helps separate nearly Gaussian inputs",
-      "idea": "Test whether known operating settings stabilize source recovery when the marginal source distributions are nearly Gaussian but their variances respond differently to the settings.",
-      "test": "Simulate two sources with a fixed linear mixing matrix across settings. Compare ordinary ICA with an estimator that finds common axes for the setting-specific covariance matrices after whitening the pooled data. Score recovery after alignment, and repeat with shuffled setting labels as a control.",
-      "risk": "If both sources change variance in the same proportion, the settings do not supply distinct directions."
+      "title": "How much context helps separate nonlinear sources?",
+      "idea": "Following the auxiliary-variable direction reviewed by Hyvärinen and colleagues, test a model whose latent distributions can vary across observed regimes while its nonlinear mixing function stays fixed.",
+      "test": "Create synthetic sources whose activity changes by known amounts across regimes. Use the same nonlinear mixer throughout. Compare a context-conditioned model with the same model trained on shuffled regime labels, measuring held-out density and recovery after permutation and componentwise alignment.",
+      "risk": "If the regimes change all sources in almost the same way, the context may provide too little information to distinguish their coordinates."
      }
     ],
     "glossary": [
      {
-      "term": "Latent variable and loading",
-      "definition": "A latent variable is used by the model to generate observations but is not itself observed. A loading says how a unit change in a continuous latent coordinate changes the mean reading."
+      "term": "Latent variable and latent prior",
+      "definition": "A latent variable is an unobserved quantity in the model. Its prior specifies how it varies before the observation is known."
      },
      {
-      "term": "Mixture model and responsibility",
-      "definition": "A mixture draws a hidden component label and then draws an observation from that component. A responsibility is the posterior probability that a particular component produced a given observation."
+      "term": "Likelihood and posterior",
+      "definition": "Likelihood scores the observed data under specified model quantities. The posterior is the distribution of a hidden quantity after conditioning on the observation."
      },
      {
-      "term": "Gaussian factor analysis and probabilistic PCA",
-      "definition": "Both model readings as linear functions of Gaussian coordinates plus Gaussian error. Factor analysis allows a different error variance per reading coordinate, while probabilistic PCA uses a common variance."
+      "term": "Mixture and responsibility",
+      "definition": "A mixture draws an observation from one of several component distributions. A responsibility is the posterior probability that a particular component produced it."
      },
      {
-      "term": "Non-negative matrix factorization",
-      "definition": "NMF approximates a nonnegative data matrix as a product of two nonnegative matrices. Its components contribute by addition without cancellation."
+      "term": "Factor model and loading",
+      "definition": "A factor model uses jointly active hidden coordinates to explain an observation. A loading describes how a unit change in a factor shifts the predicted measurements."
      },
      {
-      "term": "Topic model",
-      "definition": "A latent-variable model in which a document has proportions over topics and each word is generated using a selected topic."
+      "term": "Residual variance and precision",
+      "definition": "Residual variance measures variation left in a measurement after conditioning on its factors. Precision is the inverse of variance."
      },
      {
-      "term": "Sparsity and shrinkage",
-      "definition": "Sparsity favors using few coordinates at a time. Shrinkage pulls estimates toward a reference value, such as a shared estimate learned across sensors."
+      "term": "Probabilistic PCA",
+      "definition": "This linear Gaussian factor model gives every measurement the same residual variance."
      },
      {
-      "term": "Expectation maximization",
-      "definition": "EM alternates between computing the current posterior over hidden variables and updating parameters to raise the expected complete-data log likelihood under that posterior."
+      "term": "ELBO and KL divergence",
+      "definition": "The ELBO is a lower bound on the marginal log likelihood for a chosen distribution over the hidden variables. KL divergence from that distribution to the model posterior is the gap."
      },
      {
-      "term": "ELBO and posterior KL gap",
-      "definition": "The ELBO is a lower bound on observed log likelihood at a given trial distribution. The gap is the KL divergence from that trial distribution to the model's posterior."
+      "term": "Expectation maximization (EM)",
+      "definition": "The E-step uses the current posterior to make a likelihood bound tight. The M-step updates the model parameters while holding that posterior fixed."
      },
      {
-      "term": "Identifiability",
-      "definition": "A model is identifiable when the population distribution of observations determines its parameters uniquely, possibly after specified equivalences such as reordering components."
+      "term": "Identifiability, rotation, and scale ambiguity",
+      "definition": "Parameters are identifiable when the observation distribution determines them up to stated equivalences. Rotation and scale ambiguities arise when compensating changes to the factors and loadings leave the observation distribution unchanged."
      },
      {
-      "term": "Independent component analysis",
-      "definition": "ICA models observed variables as mixtures of independent sources. In the basic linear model, non-Gaussianity can distinguish source directions that covariance alone cannot."
+      "term": "Independent component analysis (ICA) and whitening",
+      "definition": "Linear ICA seeks source coordinates that are mutually independent. Whitening only makes the covariance the identity, so it can leave dependent coordinates."
      }
     ],
     "sources": [
      {
-      "id": "ghojogh2021b",
-      "locator": "Gaussian factors, probabilistic PCA, and EM",
-      "role": "review"
-     },
-     {
       "id": "pulford2020",
-      "locator": "Mixture EM and its variational lower bound",
+      "locator": "EM lower bound and Gaussian-mixture fitting",
       "role": "resource"
      },
      {
       "id": "ghojogh2019",
-      "locator": "Gaussian and Poisson mixture fitting",
+      "locator": "Gaussian and Poisson mixtures",
       "role": "resource"
      },
      {
+      "id": "ghojogh2021b",
+      "locator": "Factor analysis and probabilistic PCA",
+      "role": "review"
+     },
+     {
       "id": "hyvarinen2023",
-      "locator": "Rotations, four-signal illustration, and ICA identifiability",
+      "locator": "Sections 1–3, Figure 1, and nonlinear identifiability discussion",
       "role": "review"
      }
     ],
     "recap": [
-     "A mixture selects one component per observation, while a factor model lets several latent coordinates contribute to the same observation.",
-     "The noise model determines which variation the model can explain as measurement error rather than shared structure.",
-     "Exact EM makes the lower bound tight at the current fit, then improves the bound at fixed latent posterior.",
-     "Predictive fit cannot distinguish equivalent latent parameterizations; recovering axes requires an assumption that breaks the relevant symmetry."
+     "A mixture uses a hidden choice among distributions, while a factor model allows several hidden coordinates to contribute to one observation.",
+     "Exact EM makes the bound touch the likelihood at the current parameters, then raises the bound with the posterior weights held fixed.",
+     "The observation likelihood determines which residual patterns count as noise and how the model fits its parameters.",
+     "Gaussian factor rotations leave the observation distribution unchanged; independent non-Gaussian sources can distinguish axes under the classical linear ICA assumptions."
     ],
     "quiz": [
      {
       "kind": "recall",
-      "prompt": "Why can an exact EM update improve the observed likelihood without fully maximizing the M-step objective?",
+      "prompt": "In the EM parameter update for a Gaussian mixture, why does a point with responsibility 0.2 for a component still influence that component's mean?",
       "choices": [
-       "The E-step makes the bound touch the old likelihood, so raising the bound is sufficient.",
-       "The M-step keeps the posterior correct for every candidate, so the bound remains tight.",
-       "The E-step raises the observed likelihood directly, so the M-step only selects a direction."
+       "The update averages its contribution over possible component assignments.",
+       "The update allocates it according to the component's overall mixture weight.",
+       "The update chooses a single component by sampling its posterior assignment."
       ],
       "answer": 0,
       "feedbackByChoice": [
-       "The old bound equals the old likelihood. The new likelihood is at least the new bound, so raising that bound suffices.",
-       "The posterior is held fixed while the parameters change. It need not match the posterior at the new parameters.",
-       "The E-step changes the trial distribution without changing the model parameters or the observed likelihood."
+       "The expected log joint weights that point's contribution to the component by 0.2.",
+       "The overall mixture weight is a prior probability; the contribution uses the point-specific posterior.",
+       "Standard EM averages over assignments rather than sampling one assignment per point."
       ],
-      "explanation": "An exact E-step plus any M-step increase gives a nondecreasing observed likelihood."
+      "explanation": "Responsibilities enter through the expectation of the complete-data log likelihood."
      },
      {
       "kind": "apply",
-      "prompt": "A Gaussian factor has posterior mean zero and posterior variance 2 for one reading. What should enter the expected squared-factor term in the M-step?",
+      "prompt": "Two independent measurements of a common factor have observed values 1 and 5. Their error variances are 1 and 9, respectively. If the prior precision is negligible, what is the posterior mean?",
       "choices": [
-       "Use zero, because the posterior mean is zero.",
-       "Use one, because the prior has unit variance.",
-       "Use two, because the posterior variance remains."
+       "It is 3.0, from weighting both measurements equally.",
+       "It is 4.6, from weighting by the error variances.",
+       "It is 1.4, from weighting by the inverse variances."
       ],
       "answer": 2,
       "feedbackByChoice": [
-       "Squaring the posterior mean discards uncertainty about the factor.",
-       "The E-step conditions on the reading. The needed moment comes from the posterior, not the prior.",
-       "The posterior second moment is its variance plus its squared mean, which gives 2."
+       "Equal weights would apply if the measurements had equal error variance.",
+       "Weighting by variance gives the less reliable measurement more influence.",
+       "The precision weights have ratio nine to one, so the mean is (9 + 5) divided by 10."
       ],
-      "explanation": "A nonlinear function of a latent variable must be averaged under its posterior; plugging in its mean generally changes the result."
+      "explanation": "Independent Gaussian likelihood terms contribute squared errors weighted by precision."
      },
      {
       "kind": "transfer",
-      "prompt": "Each shopping basket combines items for several purposes. You want proportions for each basket and uncertainty about which purpose explains each item. Which model matches that request?",
+      "prompt": "Each image is an additive blend of several nonnegative templates without subtraction. Which model expresses that mechanism most directly?",
       "choices": [
-       "A mixture with one purpose label per basket.",
-       "A topic model with purpose proportions per basket.",
-       "A factor model with signed scores per basket."
+       "A finite mixture that chooses one template for each image.",
+       "A nonnegative factorization that combines templates using nonnegative coefficients.",
+       "A Gaussian factor model that combines templates using unrestricted coefficients."
       ],
       "answer": 1,
       "feedbackByChoice": [
-       "Uncertainty about one basket-level label does not let two items in the same basket have different labels.",
-       "Basket-level proportions can generate a separate latent purpose for each item, so the model supports both outputs.",
-       "Signed scores can describe shared variation, but do not by themselves specify item-level categorical assignments."
+       "One template per image captures exclusive regimes, so it misses simultaneous contributions.",
+       "Multiple nonnegative coefficients can be active, and no template contribution can cancel another.",
+       "Unrestricted coefficients allow templates to subtract, so the model does not enforce the stated mechanism."
       ],
-      "explanation": "The location of the hidden label matters: an item-level label supports mixed membership within an observation."
+      "explanation": "Match the structure of the hidden representation to the way the image is composed."
      }
     ],
     "reviewItems": [
      {
       "kind": "recall",
       "difficulty": 1,
-      "prompt": "What does a mixture responsibility measure, and what does a mixture weight measure?",
-      "answer": "A responsibility is the posterior probability of a component given one observation. A mixture weight is that component's probability before seeing the observation.",
-      "explanation": "The responsibility uses both the prior mixture weight and the component's probability or density for the observation."
+      "prompt": "What quantity does a latent-variable likelihood integrate out, and why?",
+      "answer": "It sums or integrates out the hidden variables because only the observations are given. Each possible hidden configuration contributes according to its joint probability or density with the observation.",
+      "explanation": "The marginal likelihood scores the observations without treating an inferred hidden configuration as observed."
      },
      {
       "kind": "apply",
       "difficulty": 2,
-      "prompt": "Two equal-exposure windows have counts 1 and 5. A Poisson component has responsibilities 0.75 and 0.25 for them. What mean count does its M-step give?",
-      "answer": "The updated mean is 2. The weighted count is 0.75 times 1 plus 0.25 times 5, and the total weight is 1.",
-      "explanation": "The weighted count and total responsibility act like the count sum and number of windows in a fully labelled fit."
+      "prompt": "A Poisson mixture component has responsibilities 0.5 and 1 on counts 2 and 5. What is its next rate under EM?",
+      "answer": "The weighted count total is 6 and the total responsibility is 1.5, so the next rate is 4.",
+      "explanation": "The M-step divides the expected count assigned to the component by its expected number of observations."
      },
      {
       "kind": "diagnose",
       "difficulty": 2,
-      "prompt": "An exact E-step is followed by a numerical M-step that lowers the bound with the trial distribution fixed. What can you infer about the new observed likelihood?",
-      "choices": [
-       "It must fall because the bound fell at fixed trial distribution.",
-       "It may rise or fall because the posterior KL gap can change.",
-       "It must stay fixed because the E-step used the exact posterior."
-      ],
-      "answer": 1,
-      "feedbackByChoice": [
-       "A lower bound can fall while the likelihood rises if the gap grows enough.",
-       "The gap is zero at the old fit but need not be zero at the new fit, so a bound decrease alone does not determine the likelihood change.",
-       "Exactness at the start constrains the old gap, not the new likelihood after parameters change."
-      ],
-      "explanation": "The monotonicity argument needs a bound increase; it does not give the converse for a decrease."
+      "prompt": "An EM run for a Gaussian mixture reports rising training likelihood while one covariance approaches zero around one observation. What is happening, and what modification addresses it?",
+      "answer": "The component can drive its density at that observation arbitrarily high by collapsing its covariance. Constrain the smallest covariance eigenvalue or use a regularized objective that penalizes collapse.",
+      "explanation": "Likelihood ascent is compatible with degeneracy when the likelihood has no finite maximum."
      },
      {
       "kind": "critique",
       "difficulty": 3,
-      "prompt": "A researcher standardizes every Gaussian latent factor to unit variance and concludes that each loading column now has a unique interpretation. What is wrong?",
-      "answer": "Unit variance fixes a scale convention, but an orthogonal rotation of a standard Gaussian latent vector leaves its full distribution unchanged. Compensating in the loadings gives the same law for the readings with different columns.",
-      "explanation": "Fixing the units of a coordinate does not fix which axis defines that coordinate."
+      "prompt": "A researcher orders Gaussian factors by loading-column norm and claims that this makes the axes identifiable. Why is ordering insufficient?",
+      "answer": "Ordering removes a label convention, but loading matrices related by many orthogonal rotations can still satisfy the same ordering and imply the same data distribution.",
+      "explanation": "A rule that handles permutation need not remove the continuous rotation symmetry."
      },
      {
       "kind": "transfer",
       "difficulty": 3,
-      "prompt": "Repeated sensor measurements at a fixed reference setting have correlated residuals, even though a fitted factor model assumes diagonal noise. What would you change before adding a factor for the residual pattern?",
-      "answer": "Use the reference measurements to estimate a structured error covariance and refit with that noise model. Then check whether the apparent extra factor still improves predictions on new measurements.",
-      "explanation": "At a fixed reference setting, reproducible residual covariance is evidence about the measurement process. Forcing the noise covariance to be diagonal can make the model explain that covariance as motion."
+      "prompt": "You replace the E-step with an approximation that excludes some posterior dependence. A parameter update raises its bound. Why might the observed likelihood still fall?",
+      "answer": "The restricted approximation need not match the old posterior, so its bound can start below the old likelihood. Raising it may leave it below the old likelihood, and the new bound alone cannot determine the direction of the change.",
+      "explanation": "The exact EM argument uses both bound ascent and initial tightness."
+     }
+    ]
+   }
+  },
+  "review": {
+   "at": "2027-01-01T01:29:31.570Z",
+   "model": "opencode/deepseek-v4.1-flash",
+   "tokens": 41582,
+   "usage": {
+    "requests": 1,
+    "in": 16001,
+    "out": 25581,
+    "usd": 0,
+    "allowance": 0.0213
+   },
+   "out": {
+    "verdict": "revise",
+    "summary": "The lesson's numerical examples, questions, and source-based claims are sound; the only real issues are two technical items used before being adequately explained.",
+    "comments": [
+     {
+      "where": [
+       "sections[1].blocks[0]"
+      ],
+      "comment": "Unexplained: The ELBO display uses $D_{\\mathrm{KL}}$ before the notation is identified; the sentence 'Here $D_{\\mathrm{KL}}$ denotes KL divergence' comes after the formula, which is too late even though the concept was described in words.",
+      "fix": "Introduce the notation before the display, for example: 'Write $D_{\\mathrm{KL}}(\\cdot\\,\\|\\,\\cdot)$ for KL divergence.'"
+     },
+     {
+      "where": [
+       "sections[0].blocks[0]"
+      ],
+      "comment": "Unexplained: 'Laplace prior' is a technical distribution named in passing without being introduced; saying that an absolute-value penalty corresponds to it does not define the prior.",
+      "fix": "Briefly define it—for example, a symmetric prior whose negative log-density is proportional to the absolute value—or omit the name."
+     }
+    ]
+   }
+  },
+  "revise": {
+   "at": "2027-01-01T01:30:00.929Z",
+   "model": "codex/gpt-6.2-sol",
+   "tokens": 9335,
+   "usage": {
+    "requests": 1,
+    "in": 7992,
+    "out": 1343,
+    "usd": 0,
+    "allowance": 0
+   },
+   "out": {
+    "changes": [
+     {
+      "where": "sections[0].blocks[0]",
+      "value": "A mixture uses a hidden variable to choose which distribution produces an observation. For example, each point in a Gaussian mixture comes from one Gaussian. The model first chooses a component using the mixture weights, then draws the point from that component. When you fit the model, you see the point but not the choice. If two components overlap, the model can assign substantial probability to both. A cluster assignment is then a decision made from those probabilities, rather than a label the model observed.\n\nA factor model uses its hidden variables differently. Each observation can use several factors at once, with a separate coordinate telling you how much of each factor is present. A linear factor model converts those coordinates into a predicted observation by taking a weighted sum of directions in the data space. It then adds noise. The directions are shared across observations. The coordinates can differ from one observation to the next.\n\nBoth models use the same probability calculation. As in a graphical model, the way you split a joint distribution into conditional distributions states what depends on what. Call one observation $x$, its hidden variable $z$, and the model parameters $\\theta$. Write $p_\\theta(z)$ for the distribution of the hidden variable, called the latent prior, and $p_\\theta(x\\mid z)$ for the observation distribution given that variable. To get the probability or density of the observed data alone, average the observation distribution over the hidden variable. For a discrete hidden variable this gives\n\n$$p_\\theta(x)=\\sum_z p_\\theta(z)p_\\theta(x\\mid z).$$\n\nFor continuous coordinates, the sum becomes an integral. In a mixture, this averages over alternative sources for the whole observation. In a factor model, it averages over jointly active coordinates.\n\nConsider a one-factor model with two measurements. Suppose the factor $z$ has a standard Gaussian prior, and a factor value of $z$ predicts $z$ in both measurements. Suppose the errors are independent Gaussians, with variance 1 in the first measurement and 4 in the second. Take the observed values to be 2 and 0. Bayes' rule gives the posterior, the distribution of the factor after observing the pair, by multiplying its prior by the observation likelihood and normalizing.\n\nIn this Gaussian calculation, each measurement pulls the estimate toward its observed value with weight equal to its precision, the inverse variance. The prior pulls toward zero with weight 1. You can see why by writing the negative log posterior as a sum of weighted squared distances: each Gaussian contributes one square, and completing the square puts its center at the weighted average. The posterior mean is therefore $(1\\cdot0+1\\cdot2+0.25\\cdot0)/(1+1+0.25)=8/9$. If both measurement variances were 1, it would instead be $2/3$. The noisier second measurement has less pull, even though both measurements have the same relationship to the factor.\n\nThis is the modeling difference between classical Gaussian factor analysis and probabilistic PCA. Factor analysis allows a separate residual variance for each measurement, while assuming the residuals are independent given the factors. Probabilistic PCA ties those variances together. Ordinary PCA finds the subspace that minimizes squared reconstruction error for centered data; with a positive fitted noise variance, the maximum-likelihood loading space in probabilistic PCA is a leading principal subspace. Tying the variances saves parameters, but it can make a high-variance measurement look like a direction of shared signal when its variance is mostly noise.\n\nOther methods change what the coordinates are allowed to do. Nonnegative matrix factorization (NMF) requires nonnegative directions and coefficients, so components add without cancellation; squared-error NMF has a Gaussian least-squares interpretation with those constraints. Sparse coding can put more prior density on coefficients near zero by making the negative log prior rise with each coefficient's absolute value. Fitting the most probable coefficients then adds an absolute-value penalty that can set some coefficients exactly to zero. A topic model gives each document a vector of topic proportions, then lets each word position choose its own topic and draw a word from that topic's distribution."
+     },
+     {
+      "where": "sections[1].blocks[0]",
+      "value": "Maximum likelihood chooses the parameters that give the observed data the highest probability or density. In a mixture, the log likelihood puts a logarithm around a sum of component probabilities. If you knew each point's component, you could instead fit each component from its assigned points. Expectation maximization, or EM, uses the current model to weight those assignments, then fits the parameters with the weights held fixed. The lower bound explains why this helps the observed likelihood even when none of the assignments is certain.\n\nTake one observation $x$ for now. Let $q(z)$ be any candidate distribution over its hidden variable for which the terms below are finite. Write $\\mathbb E_q$ for averaging under that distribution. The evidence lower bound, or ELBO, is the average log joint density minus the average log density of $q$. Write $D_{\\mathrm{KL}}(\\cdot\\,\\|\\,\\cdot)$ for KL divergence. It measures the discrepancy between distributions in a specified direction, is nonnegative, and vanishes when they agree. To see how the ELBO relates to the log likelihood, split the log joint into the log marginal plus the log posterior, then rearrange:\n\n$$\\log p_\\theta(x)=\\underbrace{\\mathbb E_q[\\log p_\\theta(x,z)-\\log q(z)]}_{\\text{ELBO}}+\\underbrace{D_{\\mathrm{KL}}(q(z)\\,\\|\\,p_\\theta(z\\mid x))}_{\\text{gap}}.$$\n\nThe gap tells you exactly how far the bound is below the log likelihood. Its direction matters: it runs from the candidate distribution to the model posterior, not the other way around. For independent observations, add one such identity per observation. The E-step sets each $q$ to the current posterior, making every gap zero. The M-step holds those distributions fixed and raises the bound by increasing the expected log joint. The terms involving only $q$ stay fixed."
+     }
+    ]
+   }
+  },
+  "settled": {
+   "at": "2027-01-01T01:30:02.700Z",
+   "model": "opencode/deepseek-v4.1-flash",
+   "tokens": 1739,
+   "usage": {
+    "requests": 1,
+    "in": 1572,
+    "out": 167,
+    "usd": 0,
+    "allowance": 0.0004
+   },
+   "out": {
+    "comments": [
+     {
+      "n": 0,
+      "settled": true,
+      "why": "KL notation is now introduced before its use in the ELBO display."
+     },
+     {
+      "n": 1,
+      "settled": true,
+      "why": "The term 'Laplace prior' has been removed; no unexplained named prior remains."
      }
     ]
    }
   }
  },
  "attempts": {
-  "sources": 1,
   "draft": 1,
-  "review": 1
+  "review": 1,
+  "revise": 1,
+  "settled": 1
  },
- "status": "new",
+ "status": "published",
  "usage": {
-  "requests": 5,
-  "in": 28905,
-  "out": 7478,
+  "requests": 9,
+  "in": 70220,
+  "out": 40932,
   "usd": 0,
-  "allowance": 0.0024
- }
+  "allowance": 0.0241
+ },
+ "problems": [],
+ "published": "2027-01-01"
 }
