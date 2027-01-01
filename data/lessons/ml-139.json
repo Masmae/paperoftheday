@@ -2,20 +2,20 @@
  "schema": 2,
  "kind": "chapter",
  "id": "ml-139",
- "version": 7,
+ "version": 9,
  "track": "ml",
  "unit": "ml-u24",
  "title": "Information Theory for Model Builders: Compression, Mutual Information, and the Bottleneck",
- "minutes": 14,
- "question": "When do information costs in bits justify a learning objective, and when do they measure properties of the model or estimator instead?",
- "hook": "Information theory expresses the objectives of density estimation, lossy reconstruction, and prediction from compressed representations in bits. A coding interpretation requires both a probability law that defines the cost and a specification of what the decoder must recover. For discrete data, expected negative log likelihood gives an ideal coding cost, and mutual information gives the reduction when side information is available. Rate–distortion theory allows imperfect reconstruction, whereas the information bottleneck defines what to preserve by specifying a prediction target. In learned models, variational penalties and sample estimates can differ from the population quantities they replace. That distinction limits what can be inferred from measurements of deterministic layers and high-dimensional representations.",
+ "minutes": 15,
+ "question": "How can a model builder use information measured in bits to distinguish accurate density estimation, faithful reconstruction, and prediction from a compressed representation?",
+ "hook": "A model can assign probabilities to observations, reconstruct them from a representation, or use the representation to predict a target. Information theory measures in bits both the ideal length of a code and the information a representation retains. For discrete observations, the model that assigns the highest likelihood to the data also gives the shortest total ideal code length. When exact recovery is unnecessary, the minimum rate instead depends on which reconstruction errors the decoder may make. For prediction, the representation need only retain information about the specified target. A training penalty or an estimate from hidden activations need not equal the information it is meant to measure, so predictive performance alone does not establish how much information a representation retains.",
  "sections": [
   {
    "heading": "Background and notation",
    "blocks": [
     {
      "type": "text",
-     "text": "**Entropy and cross-entropy.** The negative log probability of a discrete outcome under a coding law gives its ideal code length. Let $X$ have source law $P$, let $Q$ be positive wherever $P$ is positive, and use base-two logarithms throughout. Entropy $H(P)$ is the expected ideal code length when $P$ is both the source law and the coding law. Cross-entropy $H(P,Q)$ is the expected ideal length when outcomes from $P$ are coded using $Q$. Kullback–Leibler divergence $D_{\\mathrm{KL}}(P\\|Q)$ is the expected log ratio of the two probabilities under $P$. Adding and subtracting $\\log P(X)$ gives\n\n$$H(P)=\\mathbb E_P[-\\log P(X)],\\qquad H(P,Q)=\\mathbb E_P[-\\log Q(X)]=H(P)+D_{\\mathrm{KL}}(P\\|Q).$$\n\nThe divergence is the extra expected length paid for using $Q$. Rounding each block's ideal length up gives a binary prefix code with less than one bit of overhead per block, so the overhead per symbol vanishes with block length.\n\n**Maximum likelihood.** Maximum likelihood minimizes empirical cross-entropy because maximizing the probability of the observed data minimizes their negative log likelihood. The cross-entropy decomposition identifies what the corresponding population objective minimizes. If the model class does not contain the source law, the population objective selects a model by minimizing the KL divergence from the source law to the model. For continuous observations, a density value is not a symbol probability, so interpreting the likelihood as a coding cost requires specified quantization or a discrete observation model.\n\n**Mutual information.** For discrete variables $X$ and $Y$, mutual information measures the reduction in ideal coding cost for $X$ when the decoder also observes $Y$. The marginal law $P_X$ determines the code length without side information, whereas the conditional law of $X$ given $Y$ determines the length with it. To express the expected difference without relying on discrete code lengths, write $P_{XY}$ for the joint law and $P_XP_Y$ for the product of the marginal laws. The comparison becomes\n\n$$I(X;Y)=D_{\\mathrm{KL}}(P_{XY}\\|P_XP_Y).$$\n\nThe divergence definition applies without requiring a difference of differential entropies."
+     "text": "**Entropy and cross-entropy.** A probability model determines the ideal length of a lossless code for a discrete observation. Let $X$ have data distribution $p$ and let $q$ be the model distribution, so outcome $x$ has ideal code length $-\\log_2 q(x)$. All logarithms are base two, and $D_{\\mathrm{KL}}$ denotes the expected log ratio of its first distribution to its second, averaged under the first. To separate the average code length $H(p,q)$ from the extra length due to model mismatch, split the negative log probability into the length under $p$ and a log ratio:\n\n$$H(p,q)=\\mathbb E_p[-\\log_2 q(X)]=H(X)+D_{\\mathrm{KL}}(p\\|q),\\qquad H(X)=\\mathbb E_p[-\\log_2 p(X)].$$\n\nThe entropy $H(X)$ is the ideal average length under $p$; although binary codewords have integer lengths, coding long blocks can make the overhead per observation negligible. Maximum likelihood minimizes the empirical ideal code length because it maximizes the probability assigned to the observed data. The comparison assumes the decoder has the same fitted distribution and excludes the cost of transmitting it.\n\n**Mutual information.** Mutual information measures how much knowing another variable reduces the ideal code length for a discrete observation. When both encoder and decoder know $Z$, they can code $X$ using the conditional distribution $p(x\\mid z)$. The conditional entropy $H(X\\mid Z)$ averages the entropy of that distribution over $Z$. To express the resulting reduction as a divergence, compare the joint distribution $p_{XZ}$ with the product of its marginals $p_Xp_Z$, which describes independence:\n\n$$I(X;Z)=H(X)-H(X\\mid Z)=D_{\\mathrm{KL}}(p_{XZ}\\|p_Xp_Z).$$\n\nThe divergence definition of $I(X;Z)$ also applies to continuous variables, for which it can be infinite. Because a density is not a probability mass, a negative log density is not itself a lossless code length. A coding claim for continuous observations must therefore specify their precision."
     }
    ]
   },
@@ -24,24 +24,28 @@
    "blocks": [
     {
      "type": "text",
-     "text": "**Rate–distortion function.** The rate–distortion function gives the least asymptotically achievable rate in bits per observation for a memoryless source coded in long blocks with additive distortion. Let $\\hat X$ denote the reconstruction, $d(X,\\hat X)$ a specified nonnegative loss, and $D$ the average distortion budget. To find the least rate at that budget, minimize mutual information over conditional reconstruction laws:\n\n$$R(D)=\\inf_{P_{\\hat X\\mid X}:\\;\\mathbb E[d(X,\\hat X)]\\le D}I(X;\\hat X).$$\n\nFor the converse, the bit length bounds the information conveyed, and source independence bounds block mutual information below by the sum of coordinate mutual informations. Convexity of $R$ gives the lower bound at the average distortion.\n\n**Random coding achievability.** In the finite-alphabet argument, a source block is typical when its symbol frequencies are close to $P_X$. A source block and a candidate reconstruction are jointly typical when their paired symbol frequencies are close to those under the joint law $P_XP_{\\hat X\\mid X}$, so their average distortion is close to the expected distortion under that law. For a typical source block of length $n$, a candidate drawn independently from the reconstruction marginal at each coordinate passes this joint test with probability about $2^{-nI(X;\\hat X)}$ on the exponential scale. With a rate slightly above $I(X;\\hat X)$, the codebook has enough candidates that a match is likely. The encoder sends the index of the match.\n\n**Variational rate.** A variational autoencoder uses a tractable rate penalty that includes both input mutual information and mismatch to a reference prior. Its encoder $q(z\\mid x)$ approximates the latent posterior for the representation $Z$, and its decoder likelihood $p(x\\mid z)$ defines reconstruction log loss. To separate the contributions to the penalty for a reference prior $r$, insert the encoder marginal $q_Z=\\mathbb E_X[q(\\cdot\\mid X)]$ into the log ratio:\n\n$$K_r:=\\mathbb E_X D_{\\mathrm{KL}}(q(\\cdot\\mid X)\\|r)=I(X;Z)+D_{\\mathrm{KL}}(q_Z\\|r).$$\n\nA $\\beta$-VAE minimizes $\\mathbb E[-\\log p(X\\mid Z)]+\\beta K_r$ with $\\beta>0$. At $\\beta=1$, this is the negative evidence lower bound averaged over inputs. The evidence lower bound is a lower bound on log marginal likelihood. The rate penalty includes prior mismatch and does not measure the length of a bitstream.\n\n**Predictive information bottleneck.** The information bottleneck trades input mutual information against the loss of information about a target $Y$. Under the law $P_{XY}q(z\\mid x)$, the encoder sees only $X$, so $Y$ and $Z$ are conditionally independent given $X$. Conditional mutual information $I(X;Y\\mid Z)$ is the information $X$ and $Y$ share once $Z$ is known. It is the KL divergence from their conditional joint law to the product of their conditional marginals, averaged over $Z$. The chain rule splits the information that $(X,Z)$ has about $Y$:\n\n$$I(X,Z;Y)=I(Z;Y)+I(X;Y\\mid Z).$$\n\nIn the other order the conditional term is zero, giving, for finite $I(X;Y)$,\n\n$$I(X;Y)-I(Z;Y)=I(X;Y\\mid Z)=\\mathbb E_{X,Z}D_{\\mathrm{KL}}(P_{Y\\mid X}\\|P_{Y\\mid Z}).$$\n\nThe last equality uses $P_{Y\\mid X,Z}=P_{Y\\mid X}$. Nonnegativity gives the data-processing inequality, and zero loss means that $Z$ preserves the conditional target law and is predictively sufficient. The objective $I(X;Z)+\\lambda I(X;Y\\mid Z)$, with $\\lambda>0$, penalizes input information and the increase in optimal predictive log loss."
+     "text": "**Rate-distortion function.** The rate-distortion function gives the minimum rate needed to reconstruct observations within a specified average distortion. Let $\\widehat X$ denote the reconstruction and let $d(x,\\hat x)$ be the fixed distortion incurred when $x$ is reconstructed as $\\hat x$. For independent draws from the same data distribution, long blocks permit the following characterization of the minimum rate $R(D)$ at average distortion at most $D$:\n\n$$R(D)=\\inf_{p(\\hat x\\mid x):\\,\\mathbb E[d(X,\\widehat X)]\\le D} I(X;\\widehat X).$$\n\nThe conditional distribution determines how the reconstruction depends on the input, and the mutual information gives the required bits per observation. The message must carry at least as much information about the input block as the reconstruction does. Conversely, a sufficiently large codebook drawn from the reconstruction marginal covers typical input blocks at the required distortion. The probability that a random reconstruction matches the required joint statistics is approximately two raised to minus the block mutual information, which sets the logarithm of the codebook size."
     },
     {
      "type": "check",
      "kind": "predict",
-     "prompt": "For a Gaussian vector with independent coordinates and squared-error distortion, which coordinates should receive the first increments of rate?",
+     "prompt": "A variational autoencoder uses an encoder that gives a distribution for the latent variable given each input. The latent marginal is this distribution averaged over the data. The latent prior is a fixed reference distribution, and the average latent KL is the KL divergence from the encoder distribution to the prior, averaged over the data. What can change if you replace the prior but keep the encoder and data distribution fixed?",
      "choices": [
-      "The lowest-variance coordinates, because their reconstruction errors are smallest at zero rate.",
-      "The highest-variance coordinates, because their distortion decreases fastest per bit at zero rate.",
-      "All coordinates equally, because the squared-error loss weights each coordinate equally."
+      "The average latent KL can change, but mutual information between the input and latent variable cannot.",
+      "Mutual information between the input and latent variable can change, but the average latent KL cannot.",
+      "Both quantities can change, because replacing the prior also changes the marginal used to compute mutual information."
      ],
-     "answer": 1,
+     "answer": 0,
      "feedbackByChoice": [
-      "A lower-variance Gaussian coordinate has both smaller distortion and a smaller reduction in distortion per bit at zero rate.",
-      "The initial reduction in squared error per bit is proportional to the coordinate variance.",
-      "Equal weights in the distortion do not imply equal reductions in distortion per bit."
+      "Replacing the prior changes the reference distribution in the KL penalty, not the joint distribution that determines mutual information.",
+      "The encoder and data distribution fix the joint distribution and its mutual information, but the average KL also depends on the prior.",
+      "The latent marginal comes from averaging the encoder distribution over the data, so replacing the prior leaves it unchanged."
      ],
-     "misconception": "Equal weighting under squared error implies equal rate allocation."
+     "misconception": "The latent prior determines the marginal distribution of the latent variable produced by the encoder."
+    },
+    {
+     "type": "text",
+     "text": "**Variational rate.** A variational autoencoder (VAE) uses a stochastic encoder and a probabilistic decoder, and its evidence lower bound (ELBO) is the expected reconstruction log likelihood minus a latent KL penalty. Let $q_\\phi(z\\mid x)$ be the encoder with parameters $\\phi$, let $q_\\phi(z)$ be its marginal over the data distribution, and let $r(z)$ be the latent prior. Inserting the encoder marginal into the log ratio separates input information from prior mismatch in the average penalty $K$:\n\n$$K=\\mathbb E_{p(x)}D_{\\mathrm{KL}}(q_\\phi(Z\\mid x)\\|r(Z))=I(X;Z)+D_{\\mathrm{KL}}(q_\\phi(Z)\\|r(Z)).$$\n\nThe second term is nonnegative, so $K$ upper-bounds the information the latent variable retains about the input. For decoder distribution $p_\\theta(x\\mid z)$ with parameters $\\theta$, the beta-VAE minimizes $\\mathbb E[-\\log_2 p_\\theta(X\\mid Z)]+\\beta K$, with positive weight $\\beta$. Thus the beta-VAE penalizes a rate bound and uses decoder log loss as distortion, rather than solving the unrestricted rate-distortion problem.\n\n**Information bottleneck.** The information bottleneck (IB) limits what a representation retains about the input $X$ while preserving information about a target $Y$. The joint distribution $p(x,y)q_\\phi(z\\mid x)$ specifies that the encoder has access to $Y$ only through $X$. To formalize the trade-off, the objective penalizes input information and subtracts target information, with $\\beta$ weighting compression:\n\n$$\\inf_{q_\\phi(z\\mid x)}\\bigl\\{\\beta I(X;Z)-I(Y;Z)\\bigr\\}.$$\n\nThe compression penalty applies to all retained input information, including information useful for prediction. For discrete targets, $I(Y;Z)=H(Y)-H(Y\\mid Z)$, so minimizing the objective balances rate against ideal predictive log loss. Replacing the true conditional distribution with a learned predictor makes the achievable log loss depend on the predictor family as well as the encoder."
     }
    ]
   },
@@ -50,24 +54,24 @@
    "blocks": [
     {
      "type": "text",
-     "text": "**Gaussian rate allocation.** For independent Gaussian coordinates, the first increments of rate reduce squared-error distortion most on the coordinates with the largest variances. To derive that ordering, consider the minimum mean squared error $D(R)$ for one zero-mean Gaussian coordinate with variance $v$ and rate $R\\geq 0$. The conditional differential entropy given the reconstruction is at most the entropy of a Gaussian with the same average squared error. A reverse channel attains the bound by expressing the source as the sum of independent Gaussian reconstruction and error terms with variances $v-D$ and $D$. The resulting distortion is\n\n$$D(R)=v\\,2^{-2R}.$$\n\nAt zero rate, the reconstruction is the mean and the reduction in distortion per bit is proportional to $v$. With several independent coordinates, allocation continues until the marginal reductions agree among the coordinates assigned positive rate.\n\n**Predictive distortion.** A predictive bottleneck need not encode a high-variance coordinate that contains no information about the target. To separate predictive relevance from reconstruction fidelity, let $X=(S,N)$ contain independent Gaussian coordinates, with $N$ having the larger variance. Let the target be $Y=S+\\varepsilon$, where $\\varepsilon$ is independent Gaussian noise. Squared-error reconstruction initially assigns rate to $N$, although $N$ contains no target information. Averaging any encoder $q(z\\mid s,n)$ over the marginal of $N$ preserves the joint law of $(S,Z,Y)$ and removes the nonnegative rate term $I(N;Z\\mid S)$. Predicting $Y$ therefore allows the encoder to omit variation that reconstruction would favor preserving.\n\n**Variational prediction.** The deep variational information bottleneck adds prior and predictor mismatch terms to the exact bottleneck objective, up to an additive constant. It substitutes $K_r$ for the input rate and uses the log loss of a fitted predictor $a(y\\mid z)$ in place of optimal predictive log loss. For a discrete target of finite entropy, let $H(Y\\mid X)$ denote the average entropy of the target law given the input. Applying the cross-entropy decomposition at each $Z$ separates the predictor mismatch from the optimal loss:\n\n$$K_r+\\lambda\\mathbb E[-\\log a(Y\\mid Z)]=I(X;Z)+\\lambda I(X;Y\\mid Z)+\\lambda H(Y\\mid X)+D_{\\mathrm{KL}}(q_Z\\|r)+\\lambda\\mathbb E_Z D_{\\mathrm{KL}}(P_{Y\\mid Z}\\|a(\\cdot\\mid Z)).$$\n\nThe conditional entropy term is constant for a fixed input and target law, so only the two nonnegative mismatch terms distinguish the objectives up to that constant.\n\n**Predictive sufficiency.** The exact bottleneck weights predictive information loss independently of how well a fitted prediction head approximates the conditional target law. As $\\lambda$ tends to zero, the exact objective favors representations independent of the input because the input rate dominates. Increasing $\\lambda$ instead gives greater weight to predictive sufficiency. In the variational objective, a restricted prediction head also contributes a mismatch term, so the objective can favor a representation that the head predicts from more accurately even when it contains less target information."
+     "text": "**Data processing inequality.** An encoder cannot increase information about the target when $Y$ and $Z$ are conditionally independent given $X$. To compare the information in $X$ and $Z$, expand the mutual information between $Y$ and $(X,Z)$ in both orders using the chain rule. Starting with $X$ adds nothing from $Z$ because $p(y\\mid x,z)=p(y\\mid x)$. Starting with $Z$ adds the information between $X$ and $Y$ conditional on $Z$, so for finite $I(X;Y)$ the difference is\n\n$$I(X;Y)-I(Y;Z)=\\mathbb E_{X,Z}D_{\\mathrm{KL}}\\bigl(p(Y\\mid X)\\|p(Y\\mid Z)\\bigr)\\ge 0.$$\n\nEquality requires the two target conditional distributions to agree almost surely, which makes $Z$ sufficient for prediction under the population distribution. If the encoder receives target information unavailable in $X$, conditional independence fails and the inequality with $X$ alone need not hold.\n\n**Squared-error distortion.** Squared reconstruction error can favor a high-variance input coordinate that carries no information about the target. A fixed-variance isotropic Gaussian decoder has log loss proportional to squared error up to an additive constant, so errors of equal magnitude have equal costs across coordinates. To see how the cost affects rate allocation, consider a linear Gaussian model in which $X=(S,N)$ has independent Gaussian coordinates and $Y=S+\\epsilon$, with independent Gaussian noise $\\epsilon$. At sufficiently low rates, only the coordinate with larger variance receives rate because the first increment of rate reduces its squared error more. If $N$ has larger variance, reconstruction improves without the representation retaining any information about $Y$.\n\n**Variational information bottleneck.** The variational information bottleneck replaces reconstruction log loss with target prediction log loss while retaining the same average latent KL penalty. To use a learned predictor, let $a_\\psi(y\\mid z)$ denote its conditional distribution with parameters $\\psi$. The resulting objective combines the predictive log loss with the variational rate $K$:\n\n$$\\mathcal L_{\\mathrm{VIB}}=\\mathbb E[-\\log_2 a_\\psi(Y\\mid Z)]+\\beta K.$$\n\nThe expected predictive log loss equals the true conditional log loss plus the expected KL divergence from $p(Y\\mid Z)$ to $a_\\psi(Y\\mid Z)$. In the linear Gaussian model, the conditional entropy is differential entropy, and the log-loss comparison assumes a fixed target scale. The nuisance coordinate cannot improve the optimal predictor, but a misspecified predictor can favor representations whose dependence on the target is easier for the model to represent.\n\n**Rate and posterior collapse.** Latent dimension does not determine information rate because it does not specify the precision of the representation. An invertible rescaling preserves mutual information, whereas independent noise can reduce it by making nearby latent values harder to distinguish. A more flexible prior can reduce marginal mismatch in $K$ without reducing mutual information. If the encoder returns the prior for every input, however, its rate is zero and the decoder receives no input-specific information. The objective may favor that solution when distortion barely improves with rate. When the task requires an informative representation, held-out distortion across rates is more informative than a small penalty alone."
     },
     {
      "type": "check",
      "kind": "concept",
-     "prompt": "Which quantity changes when a more flexible prediction head reduces population log loss with the encoder and reference prior fixed?",
+     "prompt": "What does equality in the data processing inequality imply when the target and representation are conditionally independent given the input?",
      "choices": [
-      "The target mutual information increases while the encoder rate stays fixed.",
-      "The encoder rate decreases while the target mutual information stays fixed.",
-      "The predictor mismatch decreases while both mutual informations stay fixed."
+      "The representation preserves the target conditional distribution almost surely.",
+      "The representation preserves the input conditional distribution almost surely.",
+      "The representation preserves only the most probable target almost surely."
      ],
-     "answer": 2,
+     "answer": 0,
      "feedbackByChoice": [
-      "Changing the head does not change the joint law of the target and the representation.",
-      "Input mutual information and the reference-prior penalty do not depend on the prediction head.",
-      "The conditional target entropy is fixed, so lower cross-entropy reflects a smaller conditional KL divergence."
+      "Equality makes the average conditional KL divergence zero, so the two target distributions agree almost surely.",
+      "Preserving the target distribution does not require recovering the input or its nuisance variation.",
+      "Two target distributions can have the same most probable outcome and still have positive KL divergence."
      ],
-     "misconception": "A reduction in prediction log loss implies increased target mutual information."
+     "misconception": "Predictive sufficiency requires either recovering the entire input or retaining only the most probable target."
     }
    ]
   },
@@ -76,16 +80,20 @@
    "blocks": [
     {
      "type": "text",
-     "text": "**Compression during training.** Evidence from deep linear networks limits the claim that ordinary training requires a compression phase for generalization. Shwartz-Ziv and Tishby (2017) proposed a fitting phase followed by a decrease in mutual information between the inputs and hidden representations. Shwartz-Ziv and LeCun (2023) reviewed mixed evidence for this account and reported the findings of Saxe et al. (2019). In deep linear networks, Saxe et al. found that compression was not necessary for generalization. The finding limits the claim about ordinary training without testing whether an explicit rate penalty improves generalization across architectures.\n\n**Paired-view representation learning.** Paired-view experiments can test whether a training objective makes shared information more accessible to a linear classifier. Abdelaleem et al. (2023) used pairs of digit images that shared digit identity but did not correspond to the same image instance. Their deep variational symmetric information bottleneck compressed each view separately and rewarded both reconstruction within each view and mutual information between the representations. They assessed access to digit identity with a linear classifier, so the measurement reflects the performance of a restricted readout rather than the number of bits retained about the digit."
+     "text": "**Paired-view evaluation.** The symmetric information bottleneck compresses each of two paired views into its own latent variable while rewarding mutual information between the two latents. Unlike the single-view beta-VAE, it uses agreement across views to decide what is worth retaining. The deep variational version trains neural encoders using variational bounds and includes terms that reconstruct each view.\n\nOn Noisy MNIST, Abdelaleem et al. (2023) paired differently perturbed images with the same digit label so that digit identity was the intended shared signal. Labels determined the pairs but were not given directly to the encoders. The authors then used labels to fit a linear classifier on the learned features. The comparison measured how well a linear classifier could recover digit identity, not how much mutual information each representation retained about it."
     },
     {
      "type": "experiment",
-     "title": "Paired-view representation learning in Abdelaleem et al. (2023)",
+     "title": "Training sample efficiency on Noisy MNIST, Abdelaleem et al. (2023)",
      "source": "abdelaleem2023",
-     "question": "Does the symmetric information bottleneck yield higher linear digit classification accuracy than a reconstruction-based bottleneck at the tested training set sizes?",
-     "design": "The authors constructed two corrupted views of MNIST and paired images by digit identity. They trained encoders without digit labels and then fitted linear support vector machines to the learned representations. They compared 20 nested training subsets ranging from 256 to about 56,000 examples. The latent dimension was 64, and training lasted 60 epochs.",
-     "result": "The symmetric information bottleneck outperformed the $\\beta$-VAE at every tested subset size. In a separate hyperparameter sweep, it reached 97.8% linear classification accuracy on the view with correlated background noise.",
-     "logic": "The comparison establishes a classification advantage over the reconstruction baseline under the tested pairing protocol. It does not isolate the contribution of the mutual information estimator from other differences between the objectives. It also does not establish that the advantage persists when the views share nuisance variation."
+     "question": "How did linear digit classification accuracy compare between a symmetric information bottleneck trained on paired views and a beta-VAE across training set sizes?",
+     "design": "The benchmark contained 70,000 examples, each with one rotated and rescaled view and one view with correlated background noise. The authors trained a deep variational symmetric information bottleneck and a beta-VAE on 20 nested training subsets ranging from 256 to about 56,000 examples. They used 64 latent dimensions and trained for 60 epochs, then evaluated the noisy-view features with a linear support vector machine.",
+     "result": "The symmetric bottleneck achieved higher test accuracy at every training set size tested. The fitted exponent for the decrease in classification error with sample size was 0.345 for the symmetric bottleneck and 0.196 for the beta-VAE.",
+     "logic": "The accuracy difference held across the tested training set sizes. The comparison did not separate the effect of the information penalty from the effect of access to the second view. The fitted exponents do not establish a general scaling relation."
+    },
+    {
+     "type": "text",
+     "text": "**Compression during training.** Hidden representations do not have to discard input information during training for a network to generalize. As discussed by Shwartz-Ziv and LeCun (2023), Shwartz-Ziv and Tishby (2017) proposed that networks first fit the data and then discard input information in their hidden layers. The review also described counterevidence from Saxe et al. (2019), who showed that compression was not necessary for generalization in deep linear networks. A decline in estimated information can therefore describe a particular architecture and measurement procedure without explaining its generalization. Measuring such a decline and training with an explicit compression penalty answer different questions."
     }
    ]
   },
@@ -94,208 +102,204 @@
    "blocks": [
     {
      "type": "text",
-     "text": "**Deterministic representations.** Exact input mutual information can be infinite for deterministic representations of continuously distributed inputs. If $Z=f(X)$ has a non-atomic marginal, the graph of $f$ has probability one under the joint law and zero under the product of marginals. The joint law is therefore singular with respect to the product, and $I(X;Z)$ is infinite even for scalar $Z$. Binning the representation or adding noise can yield a finite mutual information for the modified variable. A decrease in that measurement depends on the binning resolution or noise law and does not by itself establish a decrease in exact input mutual information.\n\n**Variational information bound.** The mutual information neural estimator (MINE) uses a population lower bound expressed through expectations over joint and independently paired observations. To state the bound, write $P=P_{XY}$ and $Q=P_XP_Y$, and let $T$ be a real-valued critic that scores pairs. The population bound is\n\n$$I(X;Y)\\geq \\mathbb E_P[T]-\\log\\mathbb E_Q[2^T].$$\n\nWhen the normalizer $\\mathbb E_Q[2^T]$ is positive and finite, reweighting $Q$ by $2^T$ and dividing by the normalizer defines a probability law. The difference between mutual information and the bound is the KL divergence from $P$ to that reweighted law.\n\n**Finite-sample estimation.** A sample estimate of the population bound need not be a lower bound when independent pairs rarely occur in regions typical under the joint law. When independent coordinates each contribute information, the optimal log density ratio adds across coordinates. The region typical under the joint law can then have exponentially small probability under $Q$. A minibatch drawn from $Q$ can miss pairs that dominate the normalizer and consequently underestimate it. Held-out evaluation can detect some critic overfitting, but it does not ensure adequate sampling of that region."
+     "text": "**Deterministic continuous representations.** A deterministic continuous representation can have infinite mutual information with its input even when the hidden layer has few dimensions. Let $Z=f(X)$ and suppose the latent marginal assigns zero probability to every individual value. The joint distribution assigns probability one to the graph of $f$, whereas the product of the input and latent marginals assigns the same graph probability zero. The KL divergence is therefore infinite regardless of predictive performance. Quantization or injected noise specifies which latent values remain distinguishable and changes the variable whose information is measured. An information curve should therefore identify the measurement procedure and show whether the conclusion persists across relevant precisions.\n\n**High-dimensional estimation.** Mutual information is difficult to estimate from samples when the pairs that distinguish the joint distribution from the product of its marginals are rare under independence. Consider a Gaussian model with independently distributed coordinate pairs and weak correlation within each pair. The ratio of the joint density to the product density factorizes across pairs, so the log ratios add and mutual information increases with the number of pairs. The joint distribution then concentrates on pairs with large density ratios, but independent samples rarely include such pairs. Weak correlation within each pair does not therefore ensure that the total information is easy to estimate.\n\n**Neural information bounds.** The Mutual Information Neural Estimator (MINE) fits a neural scoring function, called a critic. Let $T(x,z)$ be its score in bits. The bound takes the average critic score on joint pairs and subtracts the base-two logarithm of the average exponentiated score on independently paired samples:\n\n$$I(X;Z)\\ge \\mathbb E_{p_{XZ}}[T(X,Z)]-\\log_2\\mathbb E_{p_Xp_Z}[2^{T(X,Z)}].$$\n\nThe second average, taken before the logarithm, is the exponential normalization. A few independent pairs with high scores can dominate it, so a batch that misses them can overestimate the bound. A critic that cannot capture the dependence can instead give a loose population bound. Use Gaussian pairs with known mutual information to calibrate the estimator. Held-out prediction loss measures a different property and cannot validate the information estimate."
     }
    ]
   }
  ],
  "models": {
-  "process": "Cross-entropy compares predictive distributions at a common observation resolution. A rate penalty is appropriate when the representation must satisfy a communication, storage, or noise constraint. Reconstruction measures fidelity to the input, whereas a predictive bottleneck uses the target to determine which input variation can be discarded.",
+  "process": "Likelihood measures how well a model assigns probability to observations, whereas rate-distortion specifies the minimum rate for a given reconstruction cost. An information bottleneck specifies what the representation should retain through a prediction target or a paired view. The decoder's task and the units of its error determine how to interpret the rate penalty.",
   "biases": [
    {
-    "name": "Distortion criterion",
-    "why": "Squared-error distortion measures reconstruction error in absolute units. It can favor reconstruction of high-variance nuisance coordinates over lower-variance predictive coordinates."
+    "name": "Squared-error distortion",
+    "why": "An isotropic Gaussian decoder assigns the same cost to errors of equal magnitude across coordinates. The reconstruction objective can therefore allocate rate to high-variance coordinates that provide no information about the target."
    },
    {
-    "name": "Reference prior",
-    "why": "A fixed reference prior makes the rate penalty tractable but includes mismatch to the encoder marginal in the penalty. Equal penalties can therefore correspond to different amounts of input mutual information."
+    "name": "Latent prior mismatch",
+    "why": "A restrictive prior can increase the average latent KL because the penalty includes divergence from the encoder marginal to the prior. A more flexible prior can reduce the penalty without changing the input information retained by the encoder."
    },
    {
-    "name": "Paired-view supervision",
-    "why": "Paired-view methods use variation shared across views as supervision. They can retain nuisance variation shared by both views and discard task information present in only one view."
+    "name": "Shared information in paired views",
+    "why": "An objective that rewards information shared by two views can retain shared nuisance variation and discard information about the target that is present in only one view."
    }
   ],
   "tools": [
    {
     "name": "Beta-VAE",
-    "how": "Minimizes decoder log loss plus a weighted KL divergence from the encoder conditional law to the reference prior, averaged over inputs.",
-    "breaks": "A sufficiently flexible decoder can model the observations without using the latent representation. A restrictive prior can increase the rate penalty for an informative representation through prior mismatch."
+    "how": "The objective weights the average latent KL relative to reconstruction log loss.",
+    "breaks": "Prior mismatch can account for most of the penalty, and a decoder that reconstructs without input-specific information can make the latent variable unnecessary."
    },
    {
     "name": "Deep Variational Information Bottleneck",
-    "how": "Minimizes target log loss plus a weighted KL divergence from the stochastic encoder's conditional law to a reference prior, averaged over inputs.",
-    "breaks": "A restricted prediction head can favor a more readily decoded representation over one with more target information. A change in the target law can make previously discarded input variation predictive."
+    "how": "The objective combines target prediction log loss with the average KL divergence from the encoder distribution to a reference prior.",
+    "breaks": "A misspecified predictor makes the bound on target information less tight. Changing the target can make previously discarded input information necessary for prediction."
    },
    {
     "name": "MINE",
-    "how": "Fits a critic on joint and independently paired samples using a variational lower bound on KL divergence.",
-    "breaks": "Large density ratios can make the sample estimate of the normalizer unstable even on held-out data."
+    "how": "The estimator fits a neural critic and subtracts the log of the average exponentiated score on independent pairs from the average score on joint pairs. The average inside the log is the exponential normalization.",
+    "breaks": "A few high-scoring independent pairs can dominate that average. Batches that miss those pairs can yield inflated estimates."
    }
   ],
-  "design": "Vary the rate weight and compare held-out distortion or target log loss at matched rates rather than at matched weights. With the encoder fixed, fit a more flexible prior to assess prior mismatch or a more flexible prediction head to assess predictor mismatch. When deployment requires compression, measure coded length with the intended quantizer and coder."
+  "design": "To compare compression weights, train models at several values and plot held-out reconstruction distortion or target log loss against the average latent KL. Comparing priors with the encoder held fixed isolates changes in marginal mismatch. When storage rate is the quantity of interest, specify latent precision and measure code length directly rather than treating the KL penalty as a file size."
  },
  "ideas": [
   {
-   "title": "Prior mismatch and encoder training",
-   "idea": "Does a flexible reference prior improve the predictive rate–distortion curve by reducing prior mismatch or by changing the learned encoder?",
-   "test": "On linear-Gaussian data, compare a fixed isotropic prior with a fitted full-covariance prior using linear-Gaussian encoders. Compare the prior families with the encoder fixed after training and when the encoder is trained under each prior. Evaluate exact Gaussian mutual information and held-out predictive log loss.",
-   "risk": "A lower variational rate can reflect only a reduction in prior mismatch, without any improvement in the exact rate–distortion trade-off."
+   "title": "Latent prior mismatch at fixed predictive performance",
+   "idea": "The comparison tests whether a flexible prior reduces mutual information at a given predictive log loss or primarily reduces the variational penalty.",
+   "test": "Fit linear stochastic encoders on Gaussian prediction problems and compare an isotropic prior with a fitted Gaussian prior. Compare the priors first with the encoders held fixed, then retrain at several compression weights. At matched held-out target log loss, compare exact mutual information computed from the covariances.",
+   "risk": "A flexible prior may reduce the average latent KL without changing mutual information or predictive performance."
   },
   {
-   "title": "Ranking by mutual information estimates",
-   "idea": "Do neural mutual information estimates rank representations by exact mutual information or by the dependence the fitted critic can detect?",
-   "test": "Construct jointly Gaussian pairs with known mutual information concentrated in a few correlated coordinates or distributed across many. Compare rankings from held-out MINE estimates with rankings from exact Gaussian mutual information. Vary the critic capacity and the number of independent pairs per batch.",
-   "risk": "Results for Gaussian dependence may not extend to representations with multimodal conditional distributions."
+   "title": "Shared nuisance variables in paired views",
+   "idea": "A symmetric information bottleneck compresses each view into its own latent and rewards mutual information between the latents. Test whether adding a small supervised prediction term keeps the model from spending most of its rate on a shared nuisance variable.",
+   "test": "Generate paired Gaussian views that share a target factor and an independent nuisance factor. Vary the strength of the nuisance factor. Match the two objectives on the mutual information between each view and its own latent, then compare held-out target log loss with and without the supervised term.",
+   "risk": "With few labels, the supervised term can overfit and fail to improve held-out prediction."
+  },
+  {
+   "title": "Calibration of neural information bounds",
+   "idea": "The comparison separates the effect of dimension from the effect of true mutual information on the accuracy of a neural lower bound.",
+   "test": "Use Gaussian pairs with known mutual information. Add independent coordinates while holding mutual information fixed, then increase correlation while holding dimension fixed. For each comparison, evaluate held-out MINE estimates across batch sizes against the analytic mutual information.",
+   "risk": "Optimization error and insufficient critic capacity can both lower the estimate. Evaluating the analytic Gaussian density-ratio critic on the same batches provides a comparison."
   }
  ],
  "recap": [
-  "For discrete observations, expected log loss gives an ideal code length. Its excess over source entropy is the KL divergence from the source law to the coding law.",
-  "The rate–distortion function gives the least asymptotically achievable coding rate for a specified distortion criterion and average distortion budget.",
-  "The predictive bottleneck measures lost target information by the increase in optimal predictive log loss when the predictor receives the representation instead of the input.",
-  "The variational rate includes prior mismatch, whereas a sample estimate of a population lower bound can exceed the true mutual information."
+  "Maximum likelihood minimizes empirical ideal code length. At the population level, cross-entropy exceeds entropy by the KL divergence from the data distribution to the model distribution.",
+  "The rate-distortion function gives the minimum rate for a specified average reconstruction distortion.",
+  "The average latent KL in a beta-VAE is the sum of the mutual information between input and latent variables and the KL divergence from the latent marginal to the prior.",
+  "An information bottleneck retains information about a specified target while limiting input information. An estimate of hidden-layer information depends on the representation and on how it is measured."
  ],
  "quiz": [
   {
    "kind": "recall",
-   "prompt": "Which quantity gives the excess expected ideal code length when a discrete source is encoded under a mismatched model?",
+   "prompt": "How much does the expected ideal lossless code length increase when the code uses a fixed model distribution instead of the true discrete data distribution?",
    "choices": [
-    "The KL divergence from the source law to the coding law.",
-    "The KL divergence from the coding law to the source law.",
-    "The difference between the entropies of the coding and source laws."
+    "By the KL divergence from the data distribution to the model distribution.",
+    "By the KL divergence from the model distribution to the data distribution.",
+    "By the entropy difference between the data distribution and the model distribution."
    ],
    "answer": 0,
    "feedbackByChoice": [
-    "The expected excess length averages the log ratio under the source law.",
-    "The reverse divergence averages under the coding law rather than the source law.",
-    "The entropy of the coding law averages its ideal code lengths under the coding law rather than the source law."
+    "The increase is the expected log probability ratio under the data distribution.",
+    "The reverse divergence averages the log ratio under the model distribution, not the data distribution.",
+    "An entropy difference evaluates each code under its own distribution rather than evaluating both codes on the same data."
    ],
-   "explanation": "The difference between the two ideal code lengths for an outcome is the log ratio of its source probability to its coding probability. The expected difference averages that ratio on the log scale under the source law."
+   "explanation": "Both codes are evaluated on observations from the data distribution, so the data distribution determines the expectation."
   },
   {
    "kind": "apply",
-   "prompt": "In a $\\beta$-VAE with an unrestricted family of reference priors and a fixed encoder, which prior minimizes the variational rate?",
+   "prompt": "In a linear Gaussian bottleneck, which change to a fixed decoder covariance increases the penalty for residuals in the target-relevant direction relative to other directions?",
    "choices": [
-    "The prior equal to the encoder marginal under the source law.",
-    "The prior equal to the encoder conditional law at the most probable input.",
-    "The prior that maximizes entropy over the latent space."
+    "Decrease the decoder variance along the target-relevant direction.",
+    "Increase the decoder variance along the target-relevant direction.",
+    "Increase every decoder variance by the same proportional factor."
    ],
    "answer": 0,
    "feedbackByChoice": [
-    "Matching the encoder marginal sets the mismatch divergence to zero without changing input mutual information.",
-    "The encoder conditional law at one input need not equal the encoder marginal.",
-    "Prior entropy alone does not determine the expected log probability the prior assigns to representations generated by the encoder."
+    "The Gaussian log loss weights the squared residual along a covariance direction by the inverse of its variance.",
+    "Increasing the variance decreases the quadratic penalty on residuals in that direction.",
+    "Uniform scaling changes the overall reconstruction weight but not the relative penalties across directions."
    ],
-   "explanation": "For a fixed encoder, the prior affects only the KL divergence from the encoder marginal to the prior."
+   "explanation": "The inverse covariance determines the relative penalties on reconstruction errors in different directions."
   },
   {
    "kind": "transfer",
-   "prompt": "How does an inference-time skip connection from the input to the prediction head change the interpretation of an information bottleneck applied only to the latent representation?",
+   "prompt": "Why can a neural mutual information bound be harder to estimate when a Gaussian benchmark includes more correlated coordinate pairs that are independent of one another?",
    "choices": [
-    "The latent rate still bounds the target information available to the prediction head.",
-    "The prediction head can get target information from the input without using the latent.",
-    "The latent rate now includes the target information supplied directly through the skip connection."
+    "Independent draws rarely visit regions where the joint-to-product density ratio is large.",
+    "Adding independent coordinate pairs dilutes total dependence by averaging their correlations.",
+    "Sampling from the product of the marginals preserves the correlation within each added pair."
    ],
-   "answer": 1,
+   "answer": 0,
    "feedbackByChoice": [
-    "The prediction head has access to the input as well as the latent representation, so data processing through the latent representation does not bound all the target information available to the head.",
-    "The direct input can contain target information absent from the latent representation.",
-    "The latent rate still concerns the joint law of the input and latent representation, not the other inputs to the prediction head."
+    "Log density ratios add across independent coordinate pairs, so high-ratio regions that are common under the joint distribution can be rare under independent sampling.",
+    "Mutual information adds across independent pairs rather than averaging their correlations.",
+    "The product of the marginals removes dependence between the two vectors, including the correlation within each added coordinate pair."
    ],
-   "explanation": "The bottleneck interpretation requires the prediction head to depend on the input only through the representation whose rate appears in the objective."
+   "explanation": "Adding correlated pairs increases total mutual information and can make the independent-pair average depend on events a finite batch rarely sees."
   }
  ],
  "reviewItems": [
   {
    "kind": "recall",
    "difficulty": 1,
-   "prompt": "Which reconstruction minimizes expected squared error at zero rate for a source with finite variance?",
-   "answer": "The source mean minimizes expected squared error among reconstructions independent of the input.",
-   "explanation": "Expected squared error equals the source variance plus the expected squared distance between the reconstruction and the source mean.",
+   "prompt": "What does conditional entropy measure when both the encoder and the decoder know the conditioning variable?",
+   "answer": "For a discrete observation, it is the expected ideal code length in bits when the code uses the conditional distribution of the observation.",
+   "explanation": "Both encoder and decoder use the same conditional distribution, so the code does not need to transmit the conditioning variable again.",
    "id": "ml-139:r1"
   },
   {
    "kind": "apply",
    "difficulty": 2,
-   "prompt": "For a fixed encoder and finite input mutual information with the target, which equality of conditional laws ensures that the representation preserves all target information available from the input?",
-   "answer": "The target law given the input equals the target law given the representation almost surely under the joint law induced by the encoder.",
-   "explanation": "Because the encoder observes only the input, the expected KL divergence from the target law given the input to the target law given the representation equals the lost target information.",
+   "prompt": "Why can squared reconstruction error favor encoding a nuisance coordinate at low rates in the linear Gaussian model?",
+   "answer": "The first increment of rate reduces squared error more for the coordinate with greater variance. If that coordinate is independent of the target, encoding it improves reconstruction without improving prediction.",
+   "explanation": "The result follows from how squared error values reconstruction accuracy across coordinates, not from whether the encoder can identify the predictive coordinate.",
    "id": "ml-139:r2"
   },
   {
    "kind": "diagnose",
    "difficulty": 2,
-   "prompt": "Which change can lower the variational rate of a fitted encoder without changing its input mutual information?",
-   "choices": [
-    "Fitting the reference prior more closely to the fixed encoder marginal.",
-    "Adding independent noise to the representation before computing both quantities.",
-    "Reducing the encoder variance while leaving the reference prior unchanged."
-   ],
-   "answer": 0,
-   "feedbackByChoice": [
-    "Refitting the prior changes the prior mismatch term but leaves the joint law of the input and representation fixed.",
-    "Adding noise changes the encoder conditional law and can reduce input mutual information.",
-    "Reducing encoder variance changes the encoder conditional law and can increase input mutual information."
-   ],
-   "explanation": "The reference prior affects the variational upper bound but does not enter the joint law that defines input mutual information.",
+   "prompt": "How does quantizing a continuous deterministic latent variable change the mutual information measured with the input?",
+   "answer": "The quantity is the mutual information between the input and the discrete quantized latent, not the exact network output. It can be finite and can change with bin size even when the network is fixed.",
+   "explanation": "Quantization makes latent values in the same bin indistinguishable without making the mapping from input to quantized latent stochastic.",
    "id": "ml-139:r3"
   },
   {
    "kind": "critique",
    "difficulty": 3,
-   "prompt": "Why can a fixed MINE critic evaluated on held-out data produce an estimate above the true mutual information?",
-   "answer": "The lower bound uses population expectations. The held-out sample can underestimate the exponential normalizer, which can cause the sample estimate to exceed the true mutual information.",
-   "explanation": "Holding out data separates critic fitting from evaluation but does not eliminate sampling error in the normalizer inside the logarithm.",
+   "prompt": "On Noisy MNIST, the symmetric information bottleneck compressed two paired views into separate latents and rewarded mutual information between them. Why does its higher linear classification accuracy not show that its noisy-view latent retained more information about digit identity than the beta-VAE latent?",
+   "answer": "Linear accuracy measures what a linear classifier can recover. The beta-VAE latent could retain as much or more information about digit identity in a form that a linear classifier cannot use.",
+   "explanation": "The training objective rewards information shared by the two latents, while the evaluation measures linear prediction of the digit label from one latent. Neither quantity is the mutual information between that latent and the label.",
    "id": "ml-139:r4"
   },
   {
-   "kind": "transfer",
+   "kind": "diagnose",
    "difficulty": 3,
-   "prompt": "Why can two deterministic representations related by an invertible transformation have different mutual information with the input after coordinatewise binning?",
-   "answer": "An invertible transformation preserves exact mutual information, but coordinatewise binning is not invertible and can induce different partitions in the original coordinates.",
-   "explanation": "The measurements concern different quantized variables, so invariance before quantization does not imply equality after quantization.",
+   "prompt": "Which assumption of the information bottleneck fails when the encoder receives target information that is unavailable in the input?",
+   "answer": "The representation and target are no longer conditionally independent given the input. The representation may therefore contain more information about the target than the input does.",
+   "explanation": "In the chain-rule expansion that starts with the input, the conditional mutual information between the representation and the target can be positive.",
    "id": "ml-139:r5"
   }
  ],
  "glossary": [
   {
-   "term": "Entropy and cross-entropy",
-   "definition": "Entropy is the expected negative log probability under the source law. Cross-entropy takes the same expectation under the source law but uses probabilities from a coding model."
+   "term": "Entropy and conditional entropy",
+   "definition": "Entropy is the expected ideal code length for a discrete variable under its own distribution. Conditional entropy is the expected ideal code length when encoder and decoder use the distribution conditional on another variable they both know."
+  },
+  {
+   "term": "Cross-entropy",
+   "definition": "Cross-entropy is the average negative log probability assigned by a model to observations from the data distribution."
   },
   {
    "term": "KL divergence",
-   "definition": "The expected log density ratio under the first law when it is absolutely continuous with respect to the second law. Otherwise, the divergence is infinite."
+   "definition": "KL divergence is the expected log ratio of a first distribution to a second, averaged under the first. For discrete observations from the first distribution, it is the increase in ideal code length when the code uses the second distribution."
   },
   {
-   "term": "Mutual information, conditional mutual information, and the chain rule",
-   "definition": "Mutual information is the KL divergence from the joint law to the product of its marginals; conditional mutual information makes that comparison at each value of the conditioning variable and averages the results. The chain rule $I(X,Z;Y)=I(Z;Y)+I(X;Y\\mid Z)$ separates what $Z$ tells us about $Y$ from what $X$ adds once $Z$ is known."
+   "term": "Mutual information",
+   "definition": "Mutual information is the KL divergence from the joint distribution to the product of its marginals. For discrete variables, it gives the expected reduction in ideal code length for one variable when the other is known."
   },
   {
-   "term": "Distortion, rate–distortion function, and typicality",
-   "definition": "Distortion is the loss between a source outcome and its reconstruction, and the rate–distortion function gives the least asymptotic coding rate at a given average distortion for a memoryless source with additive loss. A finite-alphabet block is typical when its symbol frequencies are close to the source probabilities, and two blocks are jointly typical when their paired frequencies are close to the joint probabilities."
+   "term": "Rate-distortion function",
+   "definition": "The rate-distortion function gives the minimum asymptotic rate at or below a specified average distortion. The distortion function assigns a cost to each observation and its reconstruction."
   },
   {
-   "term": "Encoder and encoder marginal",
-   "definition": "An encoder is the conditional law of a representation given its input. The encoder marginal averages that conditional law over the input distribution."
+   "term": "Variational autoencoder and ELBO",
+   "definition": "A variational autoencoder fits a latent-variable model with a stochastic encoder and a probabilistic decoder. Its evidence lower bound is the expected reconstruction log likelihood minus a latent KL penalty."
   },
   {
    "term": "Variational rate",
-   "definition": "The variational rate averages the KL divergence from the encoder conditional law to the reference prior over inputs. It exceeds input mutual information by the KL divergence from the encoder marginal to the prior, and equals it when the mismatch is zero."
+   "definition": "The variational rate averages the KL divergence from the encoder distribution for each input to a reference prior. It equals the mutual information between the input and latent variable plus the KL divergence from the encoder marginal to the prior."
   },
   {
-   "term": "Evidence lower bound",
-   "definition": "A tractable lower bound on log marginal likelihood obtained with an approximate posterior."
+   "term": "Information bottleneck and symmetric information bottleneck",
+   "definition": "The information bottleneck limits what a representation retains about its input while rewarding information about a specified target. The symmetric version compresses two paired views into separate latents and rewards mutual information between them; its deep variational version uses neural encoders, variational bounds, and reconstruction terms for both views."
   },
   {
-   "term": "Information bottleneck and predictive sufficiency",
-   "definition": "The information bottleneck trades input mutual information against the loss of target information. Predictive sufficiency holds when the target law given the representation equals the target law given the input almost surely."
+   "term": "Data processing inequality and sufficiency",
+   "definition": "If the representation and target are conditionally independent given the input, the representation cannot have more mutual information with the target than the input does. The representation is sufficient for the target if conditioning on it gives the same target distribution as conditioning on the input."
   },
   {
-   "term": "Data-processing inequality",
-   "definition": "A representation generated from the input alone cannot have greater mutual information with the target than the input has."
-  },
-  {
-   "term": "Critic",
-   "definition": "A real-valued function of a pair used by a variational information estimator to distinguish joint pairs from independently drawn pairs."
+   "term": "MINE, critic, and exponential normalization",
+   "definition": "The Mutual Information Neural Estimator uses a learned scoring function called a critic to form a lower bound on mutual information. It subtracts the log of the exponential normalization, the average exponentiated critic score on independent pairs, from the average critic score on joint pairs."
   }
  ],
  "sources": [
@@ -303,28 +307,28 @@
    "id": "chodrow2017",
    "title": "Chodrow (2017) Divergence, Entropy, Information: An Opinionated Introduction to Information Theory. arXiv:1708.07459",
    "url": "https://arxiv.org/abs/1708.07459",
-   "locator": "Divergence, entropy, mutual information and data processing",
+   "locator": "KL divergence, entropy, mutual information, and data processing",
    "role": "resource"
   },
   {
    "id": "goldfeld2020",
    "title": "Goldfeld et al. (2020) The Information Bottleneck Problem and Its Applications in Machine Learning. arXiv:2004.14941",
    "url": "https://arxiv.org/abs/2004.14941",
-   "locator": "Predictive bottleneck and deep learning applications",
+   "locator": "Information bottleneck as a predictive representation objective",
    "role": "review"
   },
   {
    "id": "shwartz2023",
    "title": "Shwartz-Ziv et al. (2023) To Compress or Not to Compress- Self-Supervised Learning and Information Theory: A Review. arXiv:2304.09355",
    "url": "https://arxiv.org/abs/2304.09355",
-   "locator": "Predictive distortion and disputed training dynamics",
+   "locator": "Predictive sufficiency and contested compression during training",
    "role": "review"
   },
   {
    "id": "abdelaleem2023",
    "title": "Abdelaleem et al. (2023) Deep Variational Multivariate Information Bottleneck -- A Framework for Variational Losses. arXiv:2310.03311",
    "url": "https://arxiv.org/abs/2310.03311",
-   "locator": "Variational bounds, MINE and paired-view benchmark",
+   "locator": "Variational bounds, neural estimation, and Noisy MNIST comparisons",
    "role": "frontier"
   }
  ],
@@ -339,9 +343,9 @@
    "settled": "claude/claude-opus-5-6"
   },
   "usage": {
-   "requests": 30,
-   "in": 450741,
-   "out": 144854,
+   "requests": 39,
+   "in": 608432,
+   "out": 177050,
    "usd": 0,
    "allowance": 0.058
   },
@@ -370,36 +374,39 @@
   "review": {
    "model": "claude/claude-opus-5-6",
    "verdict": "revise",
-   "summary": "The mathematics, study descriptions and keyed answers are correct; the only problems are three notions used before they are explained: the entropy symbols, conditional mutual information and joint typicality.",
+   "summary": "The mathematics, keyed answers and reported study results are correct; the only problems are three places where terms are used without being introduced first.",
    "comments": [
     {
      "where": [
-      "sections[0].blocks[0]"
+      "sections[1].blocks[1]"
      ],
-     "comment": "Unexplained: $H(P)$ and $H(P,Q)$ appear in the first displayed formula before the text says what they are. They are named as entropy and cross-entropy only in the sentence after it.",
-     "fix": "Before the formula, say that entropy $H(P)$ is the expected ideal code length when the source law $P$ is also the coding law, and that cross-entropy $H(P,Q)$ is the expected length when outcomes from $P$ are coded with $Q$."
+     "comment": "Unexplained: the question relies on a variational autoencoder, its encoder, its latent prior, the \"average latent KL\" and the latent marginal, but all of these are first introduced in the next block (sections[1].blocks[2]). At this point the reader has only seen entropy, mutual information and rate-distortion, so the prompt and choices cannot be understood.",
+     "fix": "Move the check after the \"Variational rate\" paragraph, or state in the prompt that the encoder is a conditional distribution of the latent variable given the input, the prior is a fixed reference distribution, and the average latent KL is the KL divergence from the encoder distribution to the prior, averaged over the data."
     },
     {
      "where": [
-      "sections[1].blocks[0]",
-      "sections[2].blocks[0]"
+      "sections[3].blocks[1]",
+      "ideas[1]",
+      "reviewItems[3]"
      ],
-     "comment": "Unexplained: the conditional mutual information $I(X;Y\\mid Z)$ is used in the predictive bottleneck formula, and $I(N;Z\\mid S)$ later, but the body never says in words what conditioning a mutual information means. The definition appears only in the glossary, and the chain rule that produces the term is not stated either.",
-     "fix": "Before the bottleneck formula, say that $I(X;Y\\mid Z)$ is the information $X$ and $Y$ share once $Z$ is known, i.e. the KL divergence between their conditional joint law and the product of their conditional marginals, averaged over $Z$. Also state the chain rule $I(X,Z;Y)=I(Z;Y)+I(X;Y\\mid Z)$."
+     "comment": "Unexplained: the \"deep variational symmetric information bottleneck\" is named and compared with the beta-VAE, but the lesson never says what it is or what it optimizes. The preceding paragraph mentions only training on paired views, and the bottleneck defined earlier has a single representation and a target.",
+     "fix": "Before the experiment, explain that the symmetric information bottleneck compresses each of two paired views into its own latent variable while maximizing the mutual information between the two latents, and that the deep variational version trains this with neural encoders and variational bounds, including terms that reconstruct each view."
     },
     {
      "where": [
-      "sections[1].blocks[0]"
+      "sections[4].blocks[0]",
+      "models.tools[2]"
      ],
-     "comment": "Unexplained: the achievability argument rests on a reconstruction being \"jointly typical\" with the source block, but neither \"typical\" nor \"jointly typical\" is explained. The reader cannot tell what event has probability about $2^{-nI(X;\\hat X)}$ or why it ensures the target distortion.",
-     "fix": "On first use, explain that a source block and a reconstruction are jointly typical when their empirical statistics are close to those expected under the joint law $P_XP_{\\hat X\\mid X}$, so that their average distortion is close to its expected value."
+     "comment": "Unexplained: the \"exponential normalization\" is given as the reason the MINE estimate is unstable, but the lesson never says what is exponentiated or normalized, since it describes the critic only as a scoring function that distinguishes joint from independent pairs.",
+     "fix": "State first that the MINE bound is the critic's average score on joint pairs minus the logarithm of the average exponentiated score on independently paired samples, and that this second average is the exponential normalization."
     }
    ]
   },
   "warnings": [
-   "sections[1].blocks[0]: a sentence of 40 words: \"To find the least rate at that budget, minimize mutual information ove…\"",
-   "sections[1].blocks[0]: a sentence of 37 words: \"A source block and a candidate reconstruction are jointly typical when…\"",
-   "sections[2].blocks[0]: a sentence of 42 words: \"Applying the cross-entropy decomposition at each X separates the predi…\""
+   "sections[0].blocks[0]: a sentence of 55 words: \"To separate the average code length X from the extra length due to mod…\"",
+   "sections[0].blocks[0]: a sentence of 39 words: \"To express the resulting reduction as a divergence, compare the joint …\"",
+   "sections[1].blocks[0]: a sentence of 46 words: \"For independent draws from the same data distribution, long blocks per…\"",
+   "sections[2].blocks[0]: a sentence of 41 words: \"Starting with X adds the information between X and X conditional on X,…\""
   ]
  }
 }
