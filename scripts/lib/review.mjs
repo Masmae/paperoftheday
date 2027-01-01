@@ -22,14 +22,16 @@ export const show = (list) => list.map(([p, t]) => `[${p}]\n${t}`).join("\n\n");
  * Applies a revision: [{ where, value }], `where` a label of pieces() (or a whole "sections[i]",
  * "sources", "hook"…), `value` its complete new content (a string for a text block). A field missing
  * from a piece ("quiz[1].explanation") is added, and so is the next item of a list (block 1 of a
- * section with only block 0). Returns the new lesson and the labels that don't exist; everything
- * not named stays exactly as it was.
+ * section with only block 0). A string for any block makes it a text block, so a paragraph and a
+ * question can trade places. Returns the new lesson and the labels that don't exist; everything not
+ * named stays exactly as it was.
  */
 export function applyPatches(C, patches) {
   const out = structuredClone(C), missing = [];
-  for (const { where, value } of patches ?? []) {
+  for (const { where, value: given } of patches ?? []) {
     const path = String(where ?? "").replace(/^\[(.*)\]$/, "$1").match(/[A-Za-z]+|\d+/g) ?? [];
     const last = path.pop();
+    const value = typeof given === "string" && path.at(-1) === "blocks" ? { type: "text", text: given } : given;
     const parent = path.reduce((o, k) => (o != null && Object.hasOwn(o, k) ? o[k] : undefined), out);
     if (last == null || value == null || parent == null || typeof parent !== "object") { missing.push(where); continue; }
     if (!Object.hasOwn(parent, last)) {
@@ -40,8 +42,7 @@ export function applyPatches(C, patches) {
       continue;
     }
     const old = parent[last];
-    if (old?.type === "text" && typeof value === "string") old.text = value;
-    else if (typeof old === typeof value && Array.isArray(old) === Array.isArray(value)) parent[last] = old?.type ? { ...value, type: value.type ?? old.type } : value;
+    if (typeof old === typeof value && Array.isArray(old) === Array.isArray(value)) parent[last] = old?.type ? { ...value, type: value.type ?? old.type } : value;
     else missing.push(where);
   }
   return { C: out, missing };
