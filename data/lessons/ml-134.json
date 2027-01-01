@@ -2,267 +2,301 @@
  "schema": 2,
  "kind": "chapter",
  "id": "ml-134",
- "version": 2,
+ "version": 3,
  "track": "ml",
  "unit": "ml-u24",
  "title": "Markov Chain Monte Carlo and Hamiltonian Monte Carlo",
  "minutes": 13,
- "question": "How can we sample from a distribution whose normalizing constant we cannot compute, and how can its geometry help us tell whether the sampler is doing its job?",
- "hook": "Suppose a model gives two settings scores of 2 and 6. You can tell the second setting should occur three times as often as the first. Now suppose there are far too many settings to list. You can still compare any two scores, but you cannot add up all the scores to turn them into probabilities. One way to sample anyway is to start at a setting, suggest a move, and sometimes stay put. The rule for staying can make the long-run frequencies come out right. But a sampler can have the right long-run frequencies and still spend your entire run in one corner. Getting the frequencies right and getting around fast are two different problems.",
+ "question": "How can a Markov chain sample a posterior known only up to a constant, and how can its transition rule and coordinates be changed when exploration is inefficient?",
+ "hook": "Posterior expectations determine predictions and decisions, but their evaluation often requires integration against a density whose normalizing constant is inaccessible. Bayes’ rule gives the posterior density up to this constant as the product of the likelihood and prior. Markov chain Monte Carlo (MCMC) replaces direct integration with averages along a chain designed to have that posterior as its stationary distribution. The Metropolis–Hastings construction makes this possible without the constant, but a valid transition rule can yield estimates with substantial error if successive states explore the posterior slowly. Hamiltonian Monte Carlo uses gradients to propose distant states while retaining a correction for numerical error. The central distinctions are between stationarity and exploration, between local curvature and global travel, and between evidence of sampling failure and evidence that a particular estimate is reliable.",
  "sections": [
   {
-   "heading": "Balancing the traffic between settings",
+   "heading": "Stationarity from balanced probability flow",
    "blocks": [
     {
      "type": "text",
-     "text": "Start with two settings, A and B, with scores of 2 and 6. These are *unnormalized weights*: dividing each score by their sum would give its probability. We can do that sum here to check our work. A should get one quarter of the visits and B should get three quarters.\n\nNow give the sampler a way to suggest moves. From A it suggests B three quarters of the time. From B it suggests A half the time. Otherwise it stays where it is. Repeating a rule that depends only on the current state gives a **Markov chain**. The rule that suggests the next state is the **proposal**."
-    },
-    {
-     "type": "check",
-     "kind": "predict",
-     "prompt": "Suppose the chain already has the desired proportions. If it accepts every proposed move, which way does more probability flow on the next step?",
-     "choices": [
-      "From A to B, because A proposes switching more often.",
-      "From B to A, because more chains start that step at B.",
-      "Equally both ways, because the proposal allows both moves."
-     ],
-     "answer": 1,
-     "feedbackByChoice": [
-      "A proposes the switch more often per visit, but only a quarter of the chains start there.",
-      "Three quarters times one half is larger than one quarter times three quarters.",
-      "Allowing both moves gives traffic in both directions, but it does not make their amounts equal."
-     ],
-     "misconception": "A proposal probability alone tells you how much probability flows between two states."
-    },
-    {
-     "type": "text",
-     "text": "Out of 16 chains at the desired proportions, expect 4 to start at A and 12 at B. That gives 3 proposals from A to B and 6 the other way, in expectation. Accept every forward proposal and half the reverse proposals. Now the expected traffic is 3 in each direction. Rejected chains stay at B. Those repeated visits count as samples: dropping them would change the visit frequencies.\n\nPairwise equality of probability flow is called **detailed balance**. To write the rule for any pair, call the current and proposed states $x$ and $y$. Let $w(x)$ be the unnormalized target weight at $x$, and $q(y\\mid x)$ the proposal probability or density at $y$ given $x$. Write $a(x,y)$ for the probability of accepting that proposal. Metropolis–Hastings matches both directions to the smaller of the two available flows. For a proposal with positive forward weight, the rule is\n\n$$a(x,y)=\\min\\!\\left(1,\\frac{w(y)q(x\\mid y)}{w(x)q(y\\mid x)}\\right).$$\n\nMultiply the acceptance probability by the forward weight and you get the smaller of the two weights. Interchange the states and you get the same answer. Dividing both weights by the target's normalizing constant would leave the ratio unchanged. In our example, the forward weight is 2 times three quarters, or 1.5. The reverse weight is 6 times one half, or 3. The smaller flow uses all the forward proposals and half the reverse proposals, as before.\n\nMatching each pair means that every state gets back as much probability as it sends out. The target is therefore **stationary**: one step leaves it unchanged if you start there. Convergence from elsewhere needs more. In the two-state example, the chain can reach either state and can stay put, so it neither gets trapped nor falls into a fixed cycle. A sampler on a continuous space likewise needs conditions that ensure it can explore the target from its starting point. Checking balance alone would also certify a chain that never moves.\n\n**Gibbs sampling** updates one coordinate or block by drawing it from its exact distribution given the rest. With the other coordinates fixed, the forward flow contains the conditional probability of the old value times that of the new one. Reversing the move only swaps those factors, so the update accepts every draw. A fixed sweep of these updates still preserves the target because each update does. The catch is that an easy conditional draw can still move very little when the coordinates are tightly coupled."
-    }
-   ]
-  },
-  {
-   "heading": "Using a slope to travel farther per proposal",
-   "blocks": [
-    {
-     "type": "text",
-     "text": "Replace the two settings with a point whose coordinates have independent standard normal targets. Call the number of coordinates $d$. A **random-walk proposal** adds independent, mean-zero Gaussian increments whose variance per coordinate is $s^2$. For each coordinate, half the squared value is its contribution to the negative log weight. In the change in that contribution, the term linear in the increment averages to zero, but the squared increment adds $s^2/2$ on average. Across the point these costs add to $ds^2/2$. At a typical point the linear term fluctuates on the scale $s\\sqrt d$. If $s\\sqrt d$ grows large, the positive cost dominates its fluctuations and proposals usually go to much lower weight. Keeping both terms on a constant scale requires shrinking the typical increment in each coordinate like $1/\\sqrt d$ in this example.\n\nAt 100 coordinates, a step of size about 0.1 per coordinate is on that scale. Even if every step were accepted, 100 independent steps of that scale would give a root-mean-square displacement of just 1 in a given coordinate. That is one target standard deviation. The directions cancel instead of carrying the point steadily across the distribution. This is a scaling illustration, not a prescription for the best step size.\n\n**Hamiltonian Monte Carlo (HMC)** gives a proposal direction that persists over several small steps. It attaches a random momentum to the current position. Call the position $x$ and its momentum $p$. Let $U(x)$ be the negative log of the target weight, called potential energy. For a single standard normal coordinate, let the momentum also be standard normal and independent of the position. Its negative log density, up to a constant, is half the square of $p$. The total energy $H(x,p)$ is the sum of these two terms. Ignoring additive constants, the total is\n\n$$H(x,p)=\\tfrac12 x^2+\\tfrac12 p^2.$$\n\nThe motion uses momentum as velocity and the negative slope of the potential as acceleration. Here the slope is the position itself, so the motion rotates around the origin in the position–momentum plane. Start at position 1 with momentum 0, for example. A quarter turn later the position is 0 and the momentum is −1. Another quarter turn takes the position to −1 and brings the momentum back to 0. The total energy stays at one half. The position has moved two target standard deviations in a single trajectory. Actual HMC draws fresh momentum before building a trajectory rather than fixing it at zero.\n\nWhy does following that motion preserve the target? The joint density of position and momentum is proportional to the exponential of minus the total energy. Exact motion preserves both energy and volume, so it preserves probability mass. Integrating out the independent momentum leaves the desired position distribution. In practice, **leapfrog** approximates the motion by alternating momentum updates using the slope with position updates using the momentum. Each update shifts one variable while holding the other fixed, so it preserves volume. The steps can also be undone by reversing the momentum. Those properties let us pair the numerical proposal with its reverse and use a Metropolis correction based on the ratio of their joint weights. Energy error then costs acceptance rather than silently changing the target."
+     "text": "Let $\\pi(x)=\\tilde\\pi(x)/Z$ be the target density on a state space with reference measure $\\mu$, where $Z=\\int \\tilde\\pi\\,d\\mu$ is finite and positive. Metropolis–Hastings proposes a state $y$ from a density $q(y\\mid x)$ given the current state $x$. It accepts the proposal with probability $a(x,y)$ and otherwise records $x$ again. Detailed balance requires that, under the target, the probability flow from $x$ to $y$ equal the reverse flow. For a pair of distinct states, the largest feasible common flow is the smaller of the two proposal flows, because neither acceptance probability can exceed one:\n$$\\pi(x)q(y\\mid x)a(x,y)=\\min\\{\\pi(x)q(y\\mid x),\\,\\pi(y)q(x\\mid y)\\},\\qquad a(x,y)=\\min\\!\\left\\{1,\\frac{\\tilde\\pi(y)q(x\\mid y)}{\\tilde\\pi(x)q(y\\mid x)}\\right\\}.$$\nThe acceptance formula applies on proposed moves from states of positive target density. If the reverse proposal has zero density, the common flow is zero and the move is rejected. With a symmetric proposal, the decision depends only on the ratio of target densities; with an asymmetric proposal, the reverse proposal density is essential.\n\nThe rejection flow stays at the current state, so it also satisfies detailed balance. Integrating the balance condition over departing states gives stationarity: if one state has distribution $\\pi$, so does the next. Stationarity alone does not imply convergence from an arbitrary initialization. A chain that never leaves its initial state preserves every distribution. In applications, an aperiodic positive Harris recurrent chain gives a standard sufficient condition for convergence: roughly, the chain can repeatedly reach sets of positive target probability, has a stationary probability distribution, and is not locked into a fixed cycle. Even then, the convergence statement gives no finite-run guarantee that a region with low transition probability has been reached."
     },
     {
      "type": "experiment",
-     "title": "Hoffman et al. (2011) compare automatic and fixed path lengths",
-     "source": "hoffman2011",
-     "question": "Can HMC choose how far to travel without losing the efficiency of a well-tuned fixed path length?",
-     "design": "The authors compared their No-U-Turn Sampler (NUTS) with well-tuned standard HMC. A fixed-length HMC run sets the number of integration steps in advance. NUTS builds a set of candidate points recursively and stops extending the trajectory when it starts to turn back.",
-     "result": "In the authors' reported comparisons, NUTS was at least as efficient as well-tuned HMC and was sometimes more efficient.",
-     "logic": "The comparison shows that choosing trajectory length automatically need not sacrifice efficiency on the tested problems, even against a tuned baseline. The supplied report does not give a sample count or speedup magnitude. It does not establish that automatic path lengths solve difficult geometry or reach separated regions."
+     "title": "Pairwise acceptance maximality in Minh et al. (2014)",
+     "source": "minh2014",
+     "question": "For a fixed proposal, can a different Hastings acceptance rule increase the probability of moving between a pair of states?",
+     "design": "Minh et al. compare Hastings acceptance rules analytically. The comparison holds the target and proposal fixed and constrains accepted probability flow to satisfy detailed balance.",
+     "result": "The Metropolis–Hastings rule attains the largest feasible acceptance probability in this class, including for asymmetric proposals.",
+     "logic": "Either directional proposal flow can cap the accepted flow, and the rule attains the smaller cap. The result rules out improving pairwise acceptance within this class by changing the acceptance function alone. It does not rank different proposals or rules that abandon detailed balance."
+    },
+    {
+     "type": "text",
+     "text": "Gibbs sampling changes the proposal instead of optimizing the acceptance rule. Partition the state as $x=(x_j,x_{-j})$, where $j$ indexes one block and $-j$ denotes its complement. Draw a replacement $y_j$ from the full conditional $\\pi(\\cdot\\mid x_{-j})$, the target distribution of that block with the others fixed. In the Metropolis–Hastings ratio, the target factors as the marginal of $x_{-j}$ times the full conditional, and the forward and reverse proposal factors are those same conditionals. Everything cancels, so each draw is accepted. Each block update preserves the target, and a fixed sequence of such updates preserves it by composition, even if the whole sequence does not satisfy detailed balance. Acceptance of every update does not imply fast exploration: in a highly correlated Gaussian, single-coordinate conditionals can be narrow even when the joint distribution extends far along a correlated direction."
     }
    ]
   },
   {
-   "heading": "Finding the region that a good-looking run misses",
+   "heading": "Why movement slows as dimension grows",
+   "blocks": [
+    {
+     "type": "check",
+     "kind": "predict",
+     "prompt": "A random-walk proposal adds a displacement $\\delta$ drawn independently of the current state $x$, giving the candidate $x+\\delta$. Here the displacement is Gaussian with mean zero and isotropic covariance $\\sigma^2 I_d$: every unit direction has the same variance, and $\\sigma$ is the scale per coordinate. At stationarity for a standard Gaussian target in $d$ dimensions, how must $\\sigma$ change to keep acceptance from tending to zero as $d$ grows?",
+     "choices": [
+      "It must shrink on the order of $d^{-1/2}$ or faster.",
+      "It can stay fixed because each target marginal stays the same.",
+      "It must grow on the order of $d^{1/2}$ to reach typical states."
+     ],
+     "answer": 0,
+     "feedbackByChoice": [
+      "The squared displacement adds up across coordinates, so keeping its typical size bounded requires shrinking the scale per coordinate.",
+      "Each marginal is unchanged, but the log acceptance ratio depends on the displacement across all coordinates.",
+      "A typical state has a larger norm in higher dimension, but adding an independent displacement of that size usually increases the squared norm enough to suppress acceptance."
+     ],
+     "misconception": "A proposal calibrated to a single marginal remains calibrated to the joint target."
+    },
+    {
+     "type": "text",
+     "text": "The random-walk limitation occurs even when the target has no correlations. Let $x$ be a stationary draw from the standard Gaussian in $d$ dimensions, and propose $x+\\delta$, where $\\delta=\\sigma z$, $z$ is an independent standard Gaussian vector, and $\\sigma$ is the proposal scale. Writing $r$ for the ratio of target densities, the symmetry of the proposal gives\n$$\\log r=-x^\\top\\delta-\\tfrac12\\|\\delta\\|^2,\\qquad x^\\top\\delta\\mid\\delta\\sim\\mathcal N(0,\\|\\delta\\|^2).$$\nThe conditional Gaussian law follows because the first term is a linear projection of $x$ onto a fixed displacement. As the displacement norm grows, the negative quadratic term grows faster than the fluctuations of the linear term, and acceptance tends to zero. Since $\\|z\\|^2/d$ concentrates near one, a scale proportional to $d^{-1/2}$ keeps both terms relevant. Smaller scales increase acceptance by making the proposed moves smaller still.\n\nAt that scale, a proposal has order-one total length, but its component in any fixed coordinate is only of order $d^{-1/2}$. The mean squared accepted displacement in that coordinate is at most $\\sigma^2$, so its lag-one correlation approaches one despite the nonvanishing acceptance rate. This follows by expanding the squared difference of two successive stationary states, each with unit coordinate variance. Matching proposal scales to a covariance can address anisotropy, but the calculation already assumes identity covariance. The remaining design problem is to make a distant proposal whose endpoint does not incur the density loss of a comparably long independent displacement."
+    }
+   ]
+  },
+  {
+   "heading": "Hamiltonian trajectories as corrected proposals",
    "blocks": [
     {
      "type": "text",
-     "text": "Consider a model in which a shared scale governs several settings. Keep one setting to see the problem. Call its value $b$ and the log of its conditional standard deviation $v$. Give $v$ a broad normal prior and draw $b$ from a centered normal with standard deviation $\\exp(v)$, where $\\exp$ is the exponential function. When the scale is 0.1, a move of 0.2 in $b$ spans two conditional standard deviations. When the scale is 10, that same move spans just 0.02. The posterior can inherit this shape when the observations say little about $b$. The narrow region may need steps that are wasteful in the wide region.\n\nA **divergence** flags a numerical trajectory that encountered a large energy error. In this example, leapfrog can lose accuracy in the narrow region because the slope varies too fast for the chosen step size. A smaller step size can help, but it also raises the cost of covering the wide region. If the chain never reaches the narrow region, it need not flag a divergence there.\n\nTwo other diagnostics ask what happened in the draws you got. **R-hat** compares variation within chains with variation across chains; splitting each chain in two also helps expose drift within a run. Values near one show agreement on the quantity measured. **Effective sample size** estimates how many independent draws would give comparable Monte Carlo precision for a quantity. The mean and a tail probability can have quite different effective sample sizes. Both diagnostics can look good if all chains explore the same region and miss another."
+     "text": "Hamiltonian Monte Carlo (HMC) introduces an auxiliary momentum $p$ with Gaussian distribution of mean zero and positive definite covariance $M$, called the mass matrix. On smooth unconstrained coordinates, define the potential energy $U(x)=-\\log\\tilde\\pi(x)$ and the Hamiltonian $H$, the sum of potential and kinetic energy. Hamilton’s equations specify the trajectory, with dots denoting derivatives with respect to integration time:\n$$H(x,p)=U(x)+\\tfrac12 p^\\top M^{-1}p,\\qquad \\dot x=M^{-1}p,\\qquad \\dot p=-\\nabla U(x).$$\nThe joint density proportional to $\\exp(-H)$ has marginal $\\pi$ in position, so refreshing $p$ from its Gaussian conditional preserves the joint target. Along an exact trajectory, the chain rule gives $\\dot H=\\nabla U^\\top M^{-1}p-(M^{-1}p)^\\top\\nabla U=0$. The velocity field also has zero divergence: its position component does not depend on position, and its momentum component does not depend on momentum. Its flow therefore preserves volume. Reversing momentum reverses the trajectory, so exact integration followed by a momentum flip gives a reversible proposal map that preserves the joint density. Position can move into a region of higher potential energy by losing kinetic energy rather than paying for the potential increase in the acceptance probability (Neal 2012; Betancourt 2017).\n\nIn practice, leapfrog integration alternates a half momentum update at fixed position, a full position update at fixed momentum, and another half momentum update. Each update is a shear with unit Jacobian determinant. The symmetric ordering makes the composition reversible under momentum reversal. For a fixed step size and step count, composing leapfrog with a momentum flip gives an involution, a map equal to its own inverse. The Metropolis acceptance probability is consequently $\\min\\{1,\\exp(-\\Delta H)\\}$, where $\\Delta H$ is endpoint energy minus initial energy: the inverse map is the same proposal and there is no volume factor. This correction retains the joint target despite energy error in the numerical trajectory, under the stated map properties and in exact arithmetic. It cannot recover the computation spent on rejected trajectories.\n\nFor a Gaussian target with covariance $\\Sigma$, the acceleration is $\\ddot x=-M^{-1}\\Sigma^{-1}x$. Squared frequencies are the eigenvalues of $M^{-1}\\Sigma^{-1}$, which is similar to a symmetric positive definite matrix. With the convention above, choosing $M$ proportional to $\\Sigma^{-1}$ equalizes the frequencies. Otherwise the fastest oscillation constrains the stable step size, while the slowest may need a long trajectory to move substantially. A constant mass matrix can reduce this separation for nearly Gaussian targets, but it cannot generally remove curvature that varies strongly with position. The No-U-Turn Sampler (NUTS) addresses a different choice, trajectory length, by building and stopping a set of candidates with a selection rule that preserves the target. Hoffman et al. (2011) reported efficiency comparable to or better than tuned fixed-length HMC in their comparisons; that result does not imply that length selection resolves poor coordinates or separated modes."
+    }
+   ]
+  },
+  {
+   "heading": "Coordinate changes and evidence of exploration",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "A Gaussian hierarchy isolates a failure that a constant mass matrix cannot generally remove. Let $s$ have a proper prior density $p(s)$ and represent a log scale. In centered coordinates, the $m$-dimensional latent vector $x$ has distribution $\\mathcal N(0,e^{2s}I_m)$ given $s$, where $I_m$ is the identity. Let $y$ denote observations with likelihood $p(y\\mid x)$. The conditional negative log prior has curvature $e^{-2s}I_m$ in $x$. At small $s$, a global step size selected in wider regions can produce unstable updates in $x$. Noncentering writes $x=e^s z$, where $z$ has the $m$-dimensional standard Gaussian density $\\phi_m$ under the prior. In these coordinates the posterior is\n$$p(s,z\\mid y)\\propto p(s)\\,\\phi_m(z)\\,p(y\\mid e^s z).$$\nThe factor $e^{ms}$ from the change of variables at fixed $s$ cancels the conditional Gaussian’s normalization factor $e^{-ms}$. Thus the scale dependence of the latent prior disappears, while the likelihood inherits the scale dependence.\n\nFor Gaussian observations $y\\mid x\\sim\\mathcal N(x,\\tau^2 I_m)$ with known noise scale $\\tau$, weak likelihood information over the posterior scale range leaves the factorization in $(s,z)$ nearly intact. When the observations tightly constrain $x$ near $y$, the noncentered posterior instead concentrates near $z=e^{-s}y$ wherever $s$ still varies. Centering can then separate the well-determined $x$ from the uncertain scale more effectively. The coordinate choice depends on which factor determines posterior geometry, not merely on the presence of a hierarchy."
     },
     {
      "type": "check",
      "kind": "concept",
-     "prompt": "Four chains start in the wide part of the example. They agree on the mean of the setting and show no divergences. What is still worth checking?",
+     "prompt": "Why can noncentering help when the likelihood contributes little information about the latent vector?",
      "choices": [
-      "Whether the chains reached small scales, where the setting is tightly constrained.",
-      "Whether more momentum refreshes would change the target mean they should estimate.",
-      "Whether discarding rejected moves would make the chains agree more closely."
+      "It makes latent prior curvature independent of the unknown scale.",
+      "It keeps the transformed likelihood independent of the unknown scale.",
+      "It makes the prior on the unknown scale more concentrated."
      ],
      "answer": 0,
      "feedbackByChoice": [
-      "Agreement in the wide region says little about a narrow region that none of the chains visited.",
-      "Momentum refreshes can affect exploration, but a valid refresh leaves the target mean unchanged.",
-      "Discarding rejected moves can distort visit frequencies and does not reveal an unvisited region."
+      "The standardized latent has identity prior curvature; a weak likelihood contributes little additional scale-dependent curvature.",
+      "The transformed likelihood depends on the scale through the map from the standardized latent to the original latent.",
+      "An exact change of coordinates preserves the marginal prior on the scale and does not regularize it."
      ],
-     "misconception": "Agreement and numerical stability certify that the chains have explored the full target."
+     "misconception": "A coordinate change helps by changing the statistical model rather than the geometry on which the sampler operates."
     },
     {
      "type": "text",
-     "text": "Change the coordinates rather than the model. Introduce a standard normal variable $z$ and set the original setting to $b=\\exp(v)z$. At scale 0.1, a value of 2 in the new coordinate gives 0.2 in the old one. At scale 10, it gives 20. Both values are two conditional standard deviations from the center. This is a **noncentered parameterization**: the sampler moves in units of conditional standard deviation regardless of the scale.\n\nThe change works because the original conditional normal density divides by the scale, while converting an interval in $z$ into an interval in $b$ multiplies its width by the same scale. The factors cancel. With no observations, the joint density in the new coordinates is just the prior for the log scale times the standard normal density for the new variable. With observations, evaluate the likelihood at the transformed setting. If observations pin the original setting near a nonzero value, the new variable has to change with the scale to keep that setting fixed. The original coordinates can then be easier to sample. The model is the same in both cases; the slopes the sampler sees are different."
+     "text": "Diagnostics examine different consequences of poor exploration. Split $\\hat R$ compares between-chain and within-chain variation after splitting each chain, so discrepancies between chains or between early and late segments can raise it. Effective sample size (ESS) estimates how many independent draws would yield the same Monte Carlo variance for a specified estimand. For a stationary scalar sequence, let $N$ be the number of draws and $\\rho_k$ the lag-$k$ autocorrelation, the correlation between draws $k$ steps apart. The denominator below defines the integrated autocorrelation time. When it is finite and positive and a Markov chain central limit theorem holds, the large-sample ESS for the mean is\n$$\\mathrm{ESS}=\\frac{N}{1+2\\sum_{k\\ge1}\\rho_k}.$$\nThe ESS of a posterior mean need not describe precision for an indicator of a tail event. If every chain remains in the same mode, both diagnostics can look favorable because neither can identify a region absent from all draws.\n\nA divergence is a numerical diagnostic indicating that an HMC trajectory exceeds an energy-error criterion. Divergences concentrated near small scales are evidence that the integrator is not resolving that region under the current coordinates and tuning. Decreasing the step size can reduce integration error, whereas noncentering can change the curvature that caused it. An absence of divergences does not certify that chains have crossed between modes; the criterion only assesses attempted trajectories.\n\nStochastic-gradient variants address the cost of evaluating a full-data gradient rather than those exploration failures. Stochastic-gradient Hamiltonian Monte Carlo replaces the full force with a minibatch estimate and uses friction and noise to control the resulting momentum dynamics. An unbiased force estimate does not by itself preserve the posterior: the update law also depends on the gradient noise, and finite steps introduce discretization error. The usual uncorrected implementations therefore trade full-data gradient cost for approximation error. A useful comparison holds compute fixed and checks both posterior accuracy against a full-gradient reference and Monte Carlo variability across runs."
     }
    ]
   }
  ],
  "models": {
-  "process": "Reach for MCMC when you can evaluate relative target weights and need uncertainty over several quantities rather than one fitted point. Use HMC when the target has continuous coordinates and you can differentiate its log weight at reasonable cost. Try Gibbs when exact block conditionals are cheap and the blocks capture the strongest dependencies.",
+  "process": "Use MCMC when posterior expectations matter, direct sampling is unavailable, and the target can be evaluated up to a common constant. Prefer full-gradient HMC for differentiable continuous targets when gradient evaluations are affordable and a trajectory can move substantially without crossing poorly resolved curvature. Prefer Gibbs updates for blocks with tractable full conditionals when those blocks align with posterior dependence, or for discrete components that standard HMC cannot directly update.",
   "biases": [
    {
-    "name": "Reachability",
-    "why": "Stationarity does not give a useful run length. Separated high-probability regions can trap chains for your entire budget."
+    "name": "Reachable support",
+    "why": "Stationarity is useful only if the sampler can move between regions that contribute to the estimand. Disconnected support or low transition probabilities can leave a finite run representative of only one region."
    },
    {
-    "name": "A usable step size",
-    "why": "One step size must resolve the steep regions while allowing affordable travel through the shallow ones. Different local scales can make those demands incompatible in the original coordinates."
+    "name": "Smooth continuous coordinates",
+    "why": "Standard leapfrog HMC needs a differentiable potential along its trajectories. Constraints require a suitable transformation with its Jacobian or an alternative transition; discrete variables require another update or marginalization."
    },
    {
-    "name": "A valid correction",
-    "why": "Ordinary HMC relies on a reversible, volume-preserving proposal and a correction evaluated with the intended target. Replacing the full gradient and energy with noisy batch estimates does not in general preserve that argument."
+    "name": "Global scale adaptation",
+    "why": "A constant mass matrix compensates for global anisotropy but cannot simultaneously equalize substantially different local curvatures. Reducing the step size to resolve the narrowest visited region can make exploration elsewhere costly."
+   },
+   {
+    "name": "Controlled gradient approximation",
+    "why": "With uncorrected minibatch updates, a model for gradient noise and a finite step size affect the distribution sampled. A higher update rate does not establish posterior accuracy."
    }
   ],
   "tools": [
    {
-    "name": "No-U-Turn Sampler (NUTS)",
-    "how": "It chooses a trajectory length by extending a set of candidate points until the path starts to double back.",
-    "breaks": "A sensible stopping point cannot repair a step size that fails to resolve narrow regions or make a trajectory cross between isolated regions."
+    "name": "Stan",
+    "how": "Runs HMC with NUTS by default and adapts the step size and mass matrix during warmup, before collecting post-warmup draws.",
+    "breaks": "Warmup cannot make a constant mass matrix resolve strongly position-dependent curvature or make ordinary trajectories cross isolated modes."
    },
    {
-    "name": "Blocked Gibbs sampler",
-    "how": "It updates strongly dependent coordinates together when their joint conditional is easy to sample.",
-    "breaks": "The useful block may lack an affordable exact conditional draw, and dependence between blocks can still slow exploration."
+    "name": "Gibbs sampler for a finite Gaussian mixture",
+    "how": "With conjugate priors, alternates exact conditional draws of component assignments and component parameters.",
+    "breaks": "When assignments and component parameters must change together, conditional draws can preserve a partition for long periods even though each update is exact."
    }
   ],
-  "design": "Start chains from different plausible regions and tune during warm-up, before collecting draws for inference. For a target stretched in similar directions everywhere, rescale or rotate the coordinates; HMC can also change the covariance of its momentum to adjust travel in different directions. If scale varies with position, compare centered and noncentered forms at the same compute budget. Inspect where divergences occur and compare effective samples per second for the quantities you will report, including tails. When full-data gradients dominate the cost, stochastic-gradient variants use gradients from subsets of observations; check their estimates against a full-data run where feasible because cheaper steps can introduce bias."
+  "design": "Choose the estimands first, including any tail probabilities or contrasts between modes. For a continuous hierarchy, compare centered and noncentered forms using dispersed initializations and the same gradient-evaluation budget. Examine divergence locations, split R-hat, Monte Carlo standard errors or ESS for the chosen estimands, and ESS per gradient evaluation. If a smaller step size removes divergences but yields poor ESS per gradient evaluation, test a coordinate change rather than treating the absence of divergences as success. If runs initialized in different modes disagree, assess mode occupancy separately from local integration quality."
  },
  "ideas": [
   {
-   "title": "Choose coordinates by information strength",
-   "idea": "For a model with several groups of repeated sensor readings, choose centered or noncentered coordinates group by group using a preliminary estimate of how tightly each group's observations constrain its setting.",
-   "test": "Simulate groups with different numbers of readings and noise levels. Compare the mixed rule with both uniform parameterizations at equal runtime using tail effective sample size and agreement with a long reference run.",
-   "risk": "A groupwise choice may overlook dependencies created by uncertainty in the shared scale."
+   "title": "Partial noncentering under heterogeneous information",
+   "idea": "Fit a fixed affine change of coordinates for each latent block using a pilot estimate of likelihood curvature, then freeze the transformation and include its Jacobian.",
+   "test": "Vary observation precision across blocks in Gaussian hierarchical models. Compare centered, noncentered and pilot-tuned forms at equal gradient cost, using conditional Gaussian integration and quadrature over the scalar log scale to check posterior means and scale quantiles.",
+   "risk": "A pilot run may miss the scale range where curvature is most severe, and a fixed affine map may not correct the remaining scale dependence."
   },
   {
-   "title": "Test whether dispersed starts expose false agreement",
-   "idea": "Design a starting-point rule that spreads chains across regions with high target weight before any sampling starts.",
-   "test": "Use simulated mixtures with known region probabilities. Compare the rule with starts near one fitted solution at equal compute, measuring how often acceptable diagnostics coexist with a wrong estimate of region weights.",
-   "risk": "Finding several regions can reveal a mixing problem without solving it. Combining trapped chains in equal numbers does not recover unequal region weights."
+   "title": "Sensitivity of mode diagnostics to initialization",
+   "idea": "Measure when chains that agree locally produce misleading estimates of component weights in Gaussian mixtures with separated modes.",
+   "test": "Vary component separation and weight imbalance with known mixture moments. At fixed compute, compare dispersed and mode-local initializations using error in component occupancy and tail probabilities alongside split R-hat and ESS.",
+   "risk": "Dispersed starts can reveal disagreement without producing any transitions, so they may diagnose unreliable weights without estimating them."
   }
  ],
  "recap": [
-  "Metropolis–Hastings cancels the unknown normalizer by matching forward and reverse traffic using relative weights.",
-  "HMC uses momentum and gradients to travel farther, then corrects the numerical proposal using its energy error.",
-  "A change of coordinates can make the same model easier to sample, but its benefit depends on what the observations constrain.",
-  "Diagnostics characterize the draws and trajectories you obtained, so good readings do not rule out missing regions."
+  "Metropolis–Hastings preserves an unnormalized target by matching accepted flows; the cancellation of the normalizer does not imply reliable exploration.",
+  "Random-walk acceptance can remain stable in high dimension while displacement in any fixed coordinate becomes small.",
+  "HMC uses reversible, volume-preserving numerical trajectories to propose distant moves and corrects their energy error by a Metropolis decision.",
+  "Noncentering changes the posterior geometry seen by the sampler without changing the model, and its advantage depends on likelihood information.",
+  "R-hat, effective sample size and divergences diagnose different defects, but none can establish coverage of regions the chains have not visited."
  ],
  "quiz": [
   {
    "kind": "recall",
-   "prompt": "What makes the joint density ratio sufficient for the acceptance step of ordinary leapfrog HMC with a momentum flip?",
+   "prompt": "Why is the usual HMC acceptance rule expressed solely in terms of the Hamiltonian difference?",
    "choices": [
-    "The proposal is reversible and preserves volume in position and momentum.",
-    "The proposal preserves energy exactly at every numerical integration step.",
-    "The proposal redraws position and momentum independently at its endpoint."
+    "The flipped proposal is invertible by itself and preserves volume.",
+    "The Gaussian momentum refresh cancels the integration error exactly.",
+    "The kinetic energy is separately conserved over each leapfrog step."
    ],
    "answer": 0,
    "feedbackByChoice": [
-    "Reversibility pairs each move with its reverse, and volume preservation removes the need for a volume correction.",
-    "Leapfrog can change energy, which is why the acceptance step is needed.",
-    "Only momentum is refreshed independently; the endpoint position depends on the trajectory."
+    "The reversed move uses the same map, and its unit absolute Jacobian leaves only the joint density ratio.",
+    "Refreshing momentum preserves the kinetic marginal but does not remove numerical error along a trajectory.",
+    "Kinetic energy generally changes even for exact dynamics; total energy determines the density ratio."
    ],
-   "explanation": "The Metropolis step corrects density changes along a proposal that can be reversed without a volume factor."
+   "explanation": "The proposal’s reversibility and volume preservation remove the need for a proposal asymmetry or Jacobian factor in the correction."
   },
   {
    "kind": "apply",
-   "prompt": "A symmetric proposal suggests a state with one fifth of the current state's target weight. What does Metropolis–Hastings do?",
+   "prompt": "A deterministic sweep of two exact Gibbs updates is stationary but not reversible. What establishes stationarity of the sweep?",
    "choices": [
-    "It accepts the move with probability one fifth.",
-    "It accepts the move with probability four fifths.",
-    "It rejects the move because the weight decreases."
+    "Each block kernel preserves the target, so their composition does as well.",
+    "Each block kernel is reversible, so their ordered composition is reversible.",
+    "Each block kernel redraws its marginal, so the sweep produces independent states."
    ],
    "answer": 0,
    "feedbackByChoice": [
-    "The proposal factors cancel and the lower weight is one fifth of the current weight.",
-    "Four fifths is the probability of rejection, not acceptance.",
-    "Allowing some moves to lower weight is needed to sample the distribution instead of maximizing its weight."
+    "Applying either kernel to the target leaves it unchanged, so applying both in order does too.",
+    "Reversing the sweep reverses the order of the two kernels; the ordered products need not agree.",
+    "Each block is drawn conditionally on the other block, so successive states generally remain dependent."
    ],
-   "explanation": "For symmetric proposals, the ratio of target weights alone sets acceptance, capped at one."
+   "explanation": "Invariance is closed under composition; reversibility of an ordered composition requires additional conditions."
   },
   {
    "kind": "transfer",
-   "prompt": "In a model of two nearly redundant predictors, each coefficient is tightly constrained given the other, but either coefficient can vary widely when the other changes with it. Both exact draws are available. Which Gibbs update addresses the slow direction?",
+   "prompt": "For exact HMC on a Gaussian with equalized frequencies and fully refreshed momentum, what happens if every trajectory lasts one complete oscillation period?",
    "choices": [
-    "Draw both coefficients jointly so one update can cross the elongated region.",
-    "Alternate coefficient order so each coefficient sometimes receives the first update.",
-    "Draw one coefficient twice so its conditional distribution is explored more fully."
+    "Positions remain unchanged even though the proposals are accepted.",
+    "Positions become independent even though the proposals are deterministic.",
+    "Positions alternate signs even though momenta are refreshed."
    ],
    "answer": 0,
    "feedbackByChoice": [
-    "A joint draw can move both coefficients together, along the direction that a single-coordinate update barely reaches.",
-    "Changing order still leaves each draw confined to a narrow conditional.",
-    "A second draw with the same conditioning value stays within the same narrow range."
+    "A full period returns each position and its pre-flip momentum to their initial values, and exact integration conserves energy.",
+    "The refreshed momentum has zero contribution to the endpoint position at a full period.",
+    "A sign reversal about the target mean occurs at a half period, not a full period."
    ],
-   "explanation": "Choosing a block changes what can move together in one update."
+   "explanation": "Even exact integration and unit acceptance do not ensure movement; trajectory length can be resonant with target geometry."
   }
  ],
  "reviewItems": [
   {
    "kind": "recall",
    "difficulty": 1,
-   "prompt": "Why do rejected proposals count as repeated draws of the current state?",
-   "answer": "Staying is part of the transition rule that preserves the target. Counting only moves removes states in proportion to how often the chain rejects from them.",
-   "explanation": "In MCMC each transition contributes a state, whether or not the proposal moves.",
+   "prompt": "Why must a Metropolis–Hastings average include repeated states after rejection?",
+   "answer": "Rejection is a self-transition of the target-preserving kernel. Removing those transitions weights states by how often they are left rather than by their time occupancy and generally changes the distribution being averaged.",
+   "explanation": "The chain specified by the acceptance rule includes both accepted moves and their holding times.",
    "id": "ml-134:r1"
   },
   {
    "kind": "apply",
    "difficulty": 2,
-   "prompt": "Two states have equal target weights. The forward proposal probability is 0.8 and the reverse proposal probability is 0.2. What are their acceptance probabilities?",
-   "answer": "The forward move is accepted with probability 0.25, and the reverse move is accepted with probability 1.",
-   "explanation": "The smaller available flow sets the limit. Both accepted transitions then have probability 0.2 given their starting states.",
+   "prompt": "A Gaussian target has covariance eigenvalues that differ substantially. Under the Gaussian momentum convention in the lesson, which mass matrix equalizes exact oscillation frequencies?",
+   "choices": [
+    "A mass proportional to the target precision matrix.",
+    "A mass proportional to the target covariance matrix.",
+    "A mass proportional to the identity matrix."
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "The inverse mass cancels the target precision in the acceleration.",
+    "In the covariance eigenbasis, this makes squared frequencies proportional to squared precisions and increases their separation.",
+    "A scalar mass rescales every frequency equally and leaves their ratios unchanged."
+   ],
+   "explanation": "The dynamics depend on the product of inverse mass and target precision, not on either matrix alone.",
    "id": "ml-134:r2"
   },
   {
    "kind": "diagnose",
    "difficulty": 2,
-   "prompt": "A parameter's mean has a high effective sample size, but your decision depends on whether the parameter exceeds a high threshold. What should you measure?",
-   "answer": "Estimate the Monte Carlo error or effective sample size of the indicator that the draw exceeds the threshold. Check whether exceedances occur across chains.",
-   "explanation": "Draws can estimate the center well while providing little information about a rare event.",
+   "prompt": "The estimated ESS for a posterior mean is large, but independent runs disagree on the probability of an upper-tail event. Which diagnostic is most directly relevant to that probability?",
+   "choices": [
+    "ESS and Monte Carlo standard error for the event indicator.",
+    "ESS and Monte Carlo standard error for the original scalar.",
+    "Acceptance rate and divergence count for the joint trajectory."
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "The event probability is the mean of its indicator, whose autocorrelation and marginal variance determine its Monte Carlo precision.",
+    "The original scalar can have much weaker autocorrelation than the tail indicator and measures precision for a different mean.",
+    "Acceptance and divergence diagnose proposal behavior, not Monte Carlo variance for a particular event."
+   ],
+   "explanation": "Precision diagnostics depend on the function of the state being averaged; no within-run diagnostic can estimate unseen tail mass reliably.",
    "id": "ml-134:r3"
   },
   {
    "kind": "critique",
    "difficulty": 3,
-   "prompt": "A colleague says a small HMC step size guarantees efficient sampling because rejections nearly disappear. What is missing?",
-   "answer": "Small steps can reduce energy error without producing meaningful travel. At a fixed number of steps they shorten the path, and at a fixed travel time they require more gradient evaluations.",
-   "explanation": "Compare exploration per unit of computation rather than acceptance alone.",
+   "prompt": "An uncorrected minibatch Hamiltonian sampler uses an unbiased gradient, and its mean and variance agree with a full-gradient reference. Which inference about posterior accuracy is justified?",
+   "answer": "Agreement supports accuracy for the two measured summaries at the tested settings, subject to Monte Carlo error. An unbiased force does not imply an invariant posterior, and the comparison leaves tail probabilities, joint structure and sensitivity to step size unresolved.",
+   "explanation": "A statement about the expected gradient is weaker than a statement about the transition law, and matching finitely many moments does not identify the target distribution.",
    "id": "ml-134:r4"
   }
  ],
  "glossary": [
   {
-   "term": "Unnormalized weight",
-   "definition": "A score proportional to the target probability or density. Its normalizing constant is the sum or integral of the score over the state space."
+   "term": "MCMC and stationarity",
+   "definition": "MCMC estimates expectations from a Markov chain whose transition rule preserves the target distribution. Stationarity means that one transition leaves a distribution unchanged."
   },
   {
-   "term": "Markov chain and proposal",
-   "definition": "A Markov chain chooses its next state using only its current state. In Metropolis–Hastings, the proposal suggests a move that the acceptance rule may reject."
+   "term": "Detailed balance",
+   "definition": "The probability flow between any pair of states under the target equals the flow in the reverse direction. A kernel satisfying this condition is reversible with respect to the target."
   },
   {
-   "term": "Detailed balance and stationarity",
-   "definition": "Detailed balance matches the target-weighted probability flow in both directions. It implies stationarity, which means a sampling step leaves the target distribution unchanged."
+   "term": "Positive Harris recurrence and aperiodicity",
+   "definition": "Positive Harris recurrence entails recurrent access to sets of positive stationary measure and the existence of a stationary probability distribution. Aperiodicity excludes confinement to a fixed cycle of classes."
   },
   {
-   "term": "Gibbs sampling",
-   "definition": "Gibbs sampling replaces a coordinate or block with an exact draw conditional on the remaining coordinates."
+   "term": "Metropolis–Hastings and isotropic random walks",
+   "definition": "Metropolis–Hastings corrects a proposal by comparing forward and reverse target-weighted proposal flows. A random-walk proposal adds a displacement drawn independently of the current state, and its covariance is isotropic if the displacement has the same variance along every unit direction."
   },
   {
-   "term": "Random-walk proposal",
-   "definition": "A proposal that adds a random increment to the current position without following the target's slope."
+   "term": "Gibbs sampling and full conditional",
+   "definition": "Gibbs sampling updates a block by drawing from its full conditional, the target distribution of that block given the values of all remaining blocks."
   },
   {
-   "term": "Hamiltonian Monte Carlo and leapfrog",
-   "definition": "HMC adds momentum and proposes moves by following motion driven by the slope of the potential energy, the negative log target weight. Leapfrog approximates this motion with alternating position and momentum updates."
+   "term": "Hamiltonian Monte Carlo and mass matrix",
+   "definition": "Hamiltonian Monte Carlo uses a position–momentum trajectory to propose a move; the Hamiltonian is the sum of the potential and kinetic energies. The potential is the negative log target up to a constant, and the mass matrix is the covariance of the auxiliary Gaussian momentum."
   },
   {
-   "term": "No-U-Turn Sampler",
-   "definition": "An HMC variant that builds a trajectory and stops extending it when it detects a turn back."
+   "term": "Leapfrog and NUTS",
+   "definition": "Leapfrog alternates momentum and position updates to obtain a reversible, volume-preserving numerical integrator; a map that is its own inverse is an involution. NUTS constructs a trajectory and selects a candidate without a fixed step count while preserving the target."
   },
   {
-   "term": "Divergence",
-   "definition": "A warning that the numerical trajectory has incurred a large energy error."
+   "term": "Centering and noncentering",
+   "definition": "Centered coordinates sample hierarchical latents directly. Noncentered coordinates sample standardized latents and apply the hierarchical location or scale through a deterministic transformation."
   },
   {
-   "term": "R-hat and effective sample size",
-   "definition": "R-hat measures agreement across chains relative to variation within them. Effective sample size expresses a quantity's estimated Monte Carlo precision as an equivalent number of independent draws."
+   "term": "Split R-hat, ESS, autocorrelation and divergences",
+   "definition": "Split R-hat compares variation between and within split chains, and a divergence flags a trajectory that violates a numerical energy-error criterion. For a mean, effective sample size is the number of draws divided by the integrated autocorrelation time, which is one plus twice the sum of correlations between draws at all positive lags."
   },
   {
-   "term": "Noncentered parameterization",
-   "definition": "A way to express a variable using a standardized latent variable and a separate scale or location, while keeping the same probability model."
+   "term": "Stochastic-gradient Hamiltonian Monte Carlo",
+   "definition": "A variant of Hamiltonian sampling that uses minibatch gradients and modifies momentum dynamics with friction and noise. Its usual uncorrected implementations are approximate."
   }
  ],
  "sources": [
@@ -270,44 +304,46 @@
    "id": "minh2014",
    "title": "Minh et al. (2014) Understanding the Hastings Algorithm. arXiv:1408.4438",
    "url": "https://arxiv.org/abs/1408.4438",
-   "locator": "Detailed balance and maximal pairwise acceptance",
-   "role": "review"
+   "locator": "Detailed balance and maximal Hastings acceptance",
+   "role": "landmark"
   },
   {
    "id": "betancourt2017",
    "title": "Betancourt (2017) A Conceptual Introduction to Hamiltonian Monte Carlo. arXiv:1701.02434",
    "url": "https://arxiv.org/abs/1701.02434",
-   "locator": "HMC geometry, practical behavior, and failures",
+   "locator": "Posterior geometry and practical HMC failure",
    "role": "review"
   },
   {
    "id": "neal2012",
    "title": "Neal (2012) MCMC using Hamiltonian dynamics. arXiv:1206.1901",
    "url": "https://arxiv.org/abs/1206.1901",
-   "locator": "Momentum, volume preservation, and numerical trajectories",
+   "locator": "Hamiltonian proposals and volume preservation",
    "role": "review"
   },
   {
    "id": "hoffman2011",
    "title": "Hoffman et al. (2011) The No-U-Turn Sampler: Adaptively Setting Path Lengths in Hamiltonian Monte Carlo. arXiv:1111.4246",
    "url": "https://arxiv.org/abs/1111.4246",
-   "locator": "Automatic path length and comparison with tuned HMC",
+   "locator": "NUTS trajectory construction and efficiency comparison",
    "role": "landmark"
   }
  ],
  "meta": {
-  "created": "2026-12-31",
+  "created": "2027-01-01",
   "models": {
    "sources": "opencode/glm-5.3-flash",
    "draft": "codex/gpt-6.2-sol",
-   "review": "opencode/deepseek-v4.1-flash"
+   "review": "opencode/deepseek-v4.1-flash",
+   "revise": "codex/gpt-6.2-sol",
+   "settled": "opencode/deepseek-v4.1-flash"
   },
   "usage": {
-   "requests": 6,
-   "in": 25143,
-   "out": 19061,
+   "requests": 10,
+   "in": 48162,
+   "out": 52571,
    "usd": 0,
-   "allowance": 0.0075
+   "allowance": 0.0272
   },
   "evidence": [
    {
@@ -333,10 +369,35 @@
   ],
   "review": {
    "model": "opencode/deepseek-v4.1-flash",
-   "verdict": "publish",
-   "summary": "No substantive factual, attribution, answer-key, or unexplained-term errors were found in the lesson.",
-   "comments": []
+   "verdict": "revise",
+   "summary": "No factual or keyed-answer errors were found; the defects are definitions or symbols used before they are introduced.",
+   "comments": [
+    {
+     "where": [
+      "sections[1].heading",
+      "sections[1].blocks[0]"
+     ],
+     "comment": "Unexplained: The heading and predict question invoke an \"isotropic random-walk proposal\" before the lesson defines either a random-walk proposal or what isotropic means; the independent-displacement proposal is only specified in the following block.",
+     "fix": "Introduce the random-walk proposal x+δ with isotropic covariance before these uses, or move the predict question after the block that defines it."
+    },
+    {
+     "where": [
+      "sections[3].blocks[0]"
+     ],
+     "comment": "Unexplained: The noncentering display uses φ_m(z) without having introduced φ_m as a function in words before the formula; calling z a standard Gaussian latent vector does not identify that symbol. The text identifies φ_m only after the display.",
+     "fix": "Before the display, say that φ_m denotes the m-dimensional standard Gaussian density."
+    },
+    {
+     "where": [
+      "sections[3].blocks[2]"
+     ],
+     "comment": "Unexplained: The ESS display uses N and ρ_k, and the preceding sentence invokes the integrated autocorrelation time, before any of these have been identified; N and the lag-k autocorrelation ρ_k are supplied only after the formula.",
+     "fix": "Before the display, state that N is the number of draws, ρ_k is the lag-k autocorrelation, and the denominator defines the integrated autocorrelation time."
+    }
+   ]
   },
-  "warnings": []
+  "warnings": [
+   "the text says \"guarantee\": is it literally true?"
+  ]
  }
 }

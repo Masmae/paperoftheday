@@ -24,353 +24,635 @@
    }
   },
   "draft": {
-   "at": "2026-12-31T13:03:39.846Z",
+   "at": "2027-01-01T02:37:57.099Z",
    "model": "codex/gpt-6.2-sol",
-   "tokens": 28480,
+   "tokens": 28549,
    "usage": {
     "requests": 1,
-    "in": 22133,
-    "out": 6347,
+    "in": 22061,
+    "out": 6488,
     "usd": 0,
     "allowance": 0
    },
    "out": {
-    "question": "How can a model ignore the order of its inputs without losing the counts and relationships it needs to make a prediction?",
-    "hook": "Two sensors report 0 and 2. Another pair reports 1 and 1. Both pairs average to 1, but only the first pair disagrees. If you swap the rows in either record, the answer should stay the same. If you replace the readings with their average, the answer becomes impossible to recover. That is the design problem in learning from sets: you want to erase the order of the rows, not the evidence they contain. A sum of well-chosen features can keep enough evidence to recover an entire small set. When the input grows, the question changes: which information should the model keep, and when should it let the readings interact?",
+    "question": "How do Deep Sets, Set Transformer, and Perceiver enforce permutation invariance, and what information can each architecture lose as it compresses the input?",
+    "hook": "Learning on unordered collections requires predictions that depend on the observations and their relationships, rather than on the order in which they are presented. Deep Sets enforces this symmetry by applying a shared feature map to each observation and summing the resulting vectors. The sum can preserve enough information to represent arbitrary continuous targets on some bounded domains, but the representation theorem does not establish that a narrow summary will suffice. Attention allows observations to interact before or during compression, at a cost that depends on which representations attend to which. This lesson derives the sum decomposition, separates the effects of different pooling rules, and compares the two uses of learned queries in Set Transformer and Perceiver.",
     "sections": [
      {
-      "heading": "A sum can keep more than a total",
+      "heading": "Sum decomposition and the information retained by pooling",
       "blocks": [
        {
         "type": "text",
-        "text": "Suppose the sensor records arrive as rows in an arbitrary order. A prediction for the whole record is **permutation invariant** if rearranging those rows leaves it unchanged. A model that flags individual readings needs a different rule: rearranging the rows should rearrange the flags in the same way. That is **permutation equivariance**. In either case, two sensors can report the same value. We will keep both copies, so the input is technically a **multiset**.\n\nStart with the disagreement task. Instead of averaging the readings directly, give each reading three features: a 1, the reading itself, and its square. For the readings 0 and 2, the three feature totals are 2, 2, and 4. For 1 and 1, they are 2, 2, and 2. The first total counts the readings. Divide the next two by that count to get the mean and the mean square. Subtract the squared mean from the mean square: the resulting variance is 1 for the first pair and 0 for the second. Neither sensor had to see the other. The calculation after the sum recovered the relationship from the totals.\n\nThis is the **Deep Sets** architecture. Call the input collection $X$ and an individual reading $x$. The same feature map $\\phi$ acts on every reading. The readout $\\rho$ turns the pooled features into a prediction, which we call $f(X)$. The sum below runs over every occurrence, including repeated values.\n\n$$f(X)=\\rho\\left(\\sum_{x\\in X}\\phi(x)\\right).$$\n\nSwapping the rows changes the order of the additions, so it leaves the mathematical sum unchanged. The theorem asks the reverse question: when can every invariant prediction be written in this form? The answer depends on the input domain and on whether the feature map and readout need to be continuous.\n\nFor finite subsets of a countable universe, the exact result needs no continuity. Number the possible elements starting at zero and encode each by a power of two whose exponent is its number. Since a subset uses each element at most once, the binary digits of the sum identify the subset. The readout can then assign any desired value to each possible sum. This argument gives exact representation in ideal arithmetic. It does not give a numerically stable scalar encoding, and the no-repeat assumption is doing work: two copies of one power of two carry into the next digit.\n\nFor continuous scalar inputs in a closed, bounded interval, there is a construction that also handles repeats, provided there is a known maximum size. Shift the interval so every reading is positive. Pad each collection with zeros up to that maximum size. Sum the first power, the second power, and so on through the power equal to the maximum size. Padding contributes nothing to these sums. Newton's identities recover the coefficients of the polynomial whose roots are the padded readings: each next coefficient can be computed from earlier coefficients and the next power sum. The polynomial determines all the readings with their multiplicities, and the zeros tell you how much padding to discard.\n\nThat gives a lossless summary on this bounded domain. The inverse on the summary's image is continuous: the sorted padded collections form a compact domain, and the summary is a continuous injection into Euclidean space. A continuous invariant target therefore gives a continuous readout on that image, which a sufficiently expressive neural readout can approximate uniformly. The maximum size matters. If you fix a continuous summary narrower than the number of freely varying scalar readings, it cannot be injective even on the open region where the readings are strictly sorted. Some collections collide. A narrow summary may still be enough for a particular target, as the variance example shows."
+        "text": "Let $X=(x_1,\\ldots,x_n)$ be a row representation of an unordered collection with cardinality $n$. A permutation matrix $P$ reorders its rows. A set-level predictor is **permutation invariant** if $f(PX)=f(X)$, whereas a row-aligned map $g$ is **permutation equivariant** if $g(PX)=Pg(X)$. If repeated observations are meaningful, the domain is a multiset: permuting rows preserves multiplicities, but removing duplicates does not. The standard Deep Sets construction of Zaheer et al. (2017) uses a shared element map $\\phi$ into $\\mathbb R^d$ and a readout $\\rho$:\n\n$$f(X)=\\rho(h(X)),\\qquad h(X)=\\sum_{i=1}^n\\phi(x_i).$$\n\nInvariance follows from commutativity of addition for any feature width $d$. The converse requires a domain specification. For finite subsets of a countable alphabet, enumerate the alphabet with indices $j\\geq 1$ and assign item $j$ the scalar feature $3^{-j}$. Two distinct subsets differ at a first index, and the weight at that index exceeds the sum of all subsequent weights. Their sums are therefore distinct. Every set function can be recovered by defining $\\rho$ on these distinct codes, but this argument uses exact arithmetic and imposes no regularity on the readout. It also relies on the restriction to subsets, so each weight occurs at most once.\n\nFor a continuous construction, consider scalar multisets in $[1,2]$ with at most $N$ elements, where $N$ is fixed. Give each cardinality its own component of the domain, and within each component use the topology induced by representing the multiset as a sorted tuple. Pad to length $N$ with zeros, which lie outside the observation interval. Define $p_k$ as the $k$th power sum; the padding contributes nothing:\n\n$$h(X)=(p_1(X),\\ldots,p_N(X)),\\qquad p_k(X)=\\sum_{i=1}^n x_i^k.$$\n\nNewton's identities recursively recover the elementary symmetric coefficients of the padded tuple from these power sums. Those coefficients specify a monic polynomial whose roots are the padded entries, including their multiplicities. Consequently, $h$ recovers the multiset and its cardinality. The encoder is continuous and injective on a compact domain, so its inverse on the image is continuous. Every continuous target therefore has a continuous readout on that image and can be uniformly approximated by a neural readout. The argument concerns bounded scalar inputs; it does not give a fixed-width construction for unbounded cardinality or require numerical inversion of the moments during training.\n\nThe width requirement depends on what the summary must preserve. At fixed cardinality $N$, strictly increasing tuples in $(1,2)$ contain an open $N$-dimensional region. A continuous map into $\\mathbb R^d$ for $d<N$ cannot be injective there: padding its output to dimension $N$ would give an injective map with image in a subspace, contradicting invariance of domain. Thus a single continuous summary narrower than $N$ cannot retain enough information for every continuous readout target. A target-specific summary may be much smaller. For example, a nonlinear readout of the first two power sums and the count can recover the sum of squared differences over all unordered pairs, so the absence of interactions before pooling does not preclude relational targets."
        },
        {
         "type": "check",
         "kind": "predict",
-        "prompt": "A model averages a shared per-reading feature map. You duplicate every reading in the record. What happens to the pooled vector?",
+        "prompt": "A learner must infer a posterior variance from independent Gaussian observations with known observation variance. What happens if every observation is repeated the same number of times, and each repetition is stipulated to be an independent draw in the likelihood?",
         "choices": [
-         "It stays the same for any shared feature map.",
-         "It doubles for any nonzero pooled feature vector.",
-         "It stays the same only for a linear feature map."
+         "Mean pooling changes, and the posterior variance decreases.",
+         "Mean pooling stays fixed, and the posterior variance decreases.",
+         "Mean pooling stays fixed, and the posterior variance stays fixed."
         ],
-        "answer": 0,
+        "answer": 1,
         "feedbackByChoice": [
-         "Every feature vector appears twice, so the numerator and denominator both double.",
-         "A sum would double. The average also divides by the new, doubled count.",
-         "Duplication happens after the feature map is evaluated, so its linearity does not matter."
+         "Uniform replication scales the feature sum and its divisor equally, so the mean is unchanged even though the independent likelihood adds precision.",
+         "The empirical feature distribution is unchanged, whereas every independent likelihood term contributes additional precision.",
+         "The mean is unchanged, but the posterior variance also depends on the number of independent observations."
         ],
-        "misconception": "A learned feature map can undo information loss imposed by the pooling rule."
+        "misconception": "A normalized summary preserves how much independent evidence produced it."
        },
        {
         "type": "text",
-        "text": "That collision tells you how to adapt the model. Suppose the readout should report the mean and the total number of readings. The records with readings 0 and 2, and with readings 0, 0, 2, and 2, both average to 1. Append the count to the mean, and the summaries become (1, 2) and (1, 4). You can derive both from a sum: accumulate the reading and a constant 1 in separate channels, then divide the first total by the second to get the mean. For empty records, define a separate output instead of dividing by zero.\n\nMean pooling fits when duplicating the entire record should change nothing. Coordinatewise max pooling discards even more about multiplicity: repeating just one row cannot change any maximum. It fits a question like whether any reading crosses a threshold. Choose pooling by asking which changes to the input should leave the answer alone."
+        "text": "Pooling determines which changes to the input the readout can detect. Sum pooling can retain cardinality by including a constant-one feature. Mean pooling instead averages over the empirical distribution, the probability measure placing mass $1/n$ on each observation, so uniform replication changes none of its outputs. Coordinatewise max pooling discards every change that leaves all coordinate maxima fixed; in particular, multiplicities are invisible to a max pool applied to independent element features. Empty collections require a separate convention for mean and max, whereas the empty sum is zero.\n\nThe Gaussian location model shows how to repair a normalization that discards relevant information. Let $x_i$ be conditionally independent draws from $\\mathcal N(\\theta,\\sigma^2)$ with known variance $\\sigma^2$, and let $\\theta$ have prior $\\mathcal N(\\mu_0,\\tau_0^{-1})$ with precision $\\tau_0>0$. Bayes’ rule multiplies the prior by the likelihood and normalizes the result. Collecting the quadratic and linear terms in $\\theta$ in the log posterior gives posterior precision $\\tau_X$ and mean $\\mu_X$:\n\n$$\\tau_X=\\tau_0+n/\\sigma^2,\\qquad \\mu_X=\\frac{\\tau_0\\mu_0+\\sum_i x_i/\\sigma^2}{\\tau_X}.$$\n\nThe posterior uses $n$ and the sum, so appending $n$ to the mean supplies exactly the missing statistic for nonempty inputs. The change affects both uncertainty and the weight on the prior, even when the empirical mean is unchanged. If repetitions are copies of the same measurement rather than independent observations, the likelihood factorization is wrong and the same count correction produces overconfidence. The architecture should preserve the count when it is relevant; the probabilistic model determines what the count means."
        }
       ]
      },
      {
-      "heading": "Inducing points let readings exchange context",
+      "heading": "Set Transformer: contextualization through induced attention",
       "blocks": [
        {
         "type": "text",
-        "text": "Now ask which reading is unusual *for its own record*. A shared feature map sees the same 2 in a record containing 0 and 2 as it does in a record containing 2 and 2. The variance calculation shows that a pooled summary can encode context. We could broadcast that summary back to every row. The Set Transformer gives each row another option: ask for a different mix of the available context.\n\nRecall that attention uses a query to score keys and then takes a softmax-weighted average of their values. In self-attention, the readings supply all three. Each reading can then ask a different question of the whole record. Without row-position signals, rearranging the inputs rearranges the queries and their outputs together. It also rearranges the keys and values together, which has no effect on any one query's weighted average. That makes the block equivariant. The cost is one score per pair of rows, per head.\n\nThe induced set attention block reduces that cost by routing the exchange through a smaller bank of learned queries called **inducing points**. Write $I$ for that bank and keep $X$ for the input rows. Let $\\operatorname{Att}(Q,Y)$ stand for an attention block with query rows $Q$ and key and value rows drawn from $Y$. Call the intermediate summaries $H$ and the updated input rows $Z$. The two passes go in opposite directions:\n\n$$H=\\operatorname{Att}(I,X),\\qquad Z=\\operatorname{Att}(X,H).$$\n\nThe first pass produces one summary per inducing point. Its output stays fixed when the input rows are shuffled. The second pass produces one update per input row, so its outputs follow the input shuffle. In a simplified example, one inducing point gives equal weight to readings 0 and 2. Its summary is 1. Both readings receive that same summary on the return pass because there is only one summary to attend to. The query-side residual keeps each original reading available. A row-wise map can now subtract 1 from it, giving deviations of −1 and +1. With several summaries, different rows can retrieve different mixtures. The actual block learns the projections and row-wise maps; it does not prescribe subtraction.\n\nIf there are $n$ readings and $m$ inducing points, the two passes score $2nm$ query–key pairs per head instead of the $n^2$ pairs in one full self-attention pass. This is linear in the number of readings at fixed $m$. The saving comes with a restriction: all cross-row communication in that block passes through those $m$ summaries. If many distinct groups need separate context, too few inducing points can mix evidence the next pass needs to distinguish.\n\nFor a prediction about the entire record, the Set Transformer can finish with **pooling by multihead attention**. A fixed number of learned output queries attend to the updated rows. Shuffling the rows leaves these query outputs unchanged. The encoder gives each row context; the pooling stage decides which of those contextual features to collect."
+        "text": "Set Transformer allows an element's representation to depend on the other elements before an invariant set-level readout (Lee et al. 2018). Standard attention uses query–key scores to form a row-normalized weighted sum of value vectors. Let $Q$, $K$, and $V$ denote the projected query, key, and value matrices, respectively, and let $d_k$ be the key dimension. With softmax applied across keys in each query row, the single-head attention operator $A$ satisfies\n\n$$A(Q,K,V)=\\operatorname{softmax}(QK^\\top/\\sqrt{d_k})V,\\qquad A(Q,PK,PV)=A(Q,K,V).$$\n\nPermuting keys permutes the softmax weights in each row, and permuting values by the same amount cancels that change in the weighted sum. Permuting queries instead reorders the output rows. These identities hold head by head and survive shared row-wise transformations and residual connections on the query side. Thus a self-attention encoder, which takes queries, keys, and values from the same rows, is equivariant. The argument assumes that padding masks or other row-associated features are permuted with those rows; absolute indices tied to the input array invalidate the symmetry.\n\nWith $n$ input rows, full self-attention computes $n^2$ query–key scores per head. Lee et al. (2018) replace that interaction with an **induced set attention block**. Write $B(U,W)$ for a multihead attention block with queries and query-side residuals from $U$, keys and values from $W$, and shared row-wise transformations. A learned matrix $I$ with $m$ rows supplies the inducing points:\n\n$$H=B(I,X),\\qquad Y=B(X,H).$$\n\nThe first cross-attention, in which queries and key–value rows come from different arrays, produces $m$ input-dependent summaries $H$. The second lets each input row query those summaries. Permuting $X$ leaves $H$ unchanged and reorders $Y$, so the block still returns one contextualized representation per element. The two score matrices together contain $2nm$ entries per head, linear in $n$ when $m$ is fixed. All communication between different input rows within the block goes through $H$, while the return block retains a direct path from each original query row. A fixed $m$ therefore imposes a constraint on communication, not a guarantee that full self-attention has been faithfully approximated. The set-level readout can use **Pooling by Multihead Attention**, which applies a fixed bank of learned queries to the contextualized rows and is invariant by the same key–value permutation identity."
        },
        {
         "type": "check",
         "kind": "concept",
-        "prompt": "In an induced set attention block, you reverse the input rows but leave the inducing queries in place. What changes?",
+        "prompt": "What changes if an induced set attention block's return step is removed and its intermediate summaries are passed directly to a set-level head?",
         "choices": [
-         "The summaries stay fixed, and the updated rows reverse.",
-         "The summaries reverse, and the updated rows stay fixed.",
-         "The summaries stay fixed, and the updated rows stay fixed."
+         "The intermediate summaries remain invariant, but input-aligned contextual outputs are dropped.",
+         "The intermediate summaries become equivariant, but input-aligned contextual outputs are dropped.",
+         "The intermediate summaries remain invariant, and input-aligned contextual outputs are retained."
         ],
         "answer": 0,
         "feedbackByChoice": [
-         "The first pass uses fixed queries, while the second uses the reordered input queries.",
-         "Summary order follows the inducing queries, not the ordering of the input keys.",
-         "The second pass emits one output per input query, so its rows follow those queries."
+         "The first step uses fixed query rows; only the second step produces outputs indexed by the input rows.",
+         "Reordering inputs permutes the keys and values together and leaves each summary row fixed.",
+         "A set-level head can use the summaries, but the omitted step is what maps their information back to each input row."
         ],
-        "misconception": "An invariant intermediate summary makes the entire encoder invariant."
+        "misconception": "Fixed-query cross-attention returns contextual features indexed by input elements."
        }
       ]
      },
      {
-      "heading": "Perceiver keeps the expensive processing off the input rows",
+      "heading": "Perceiver: computation in a fixed-size latent array",
       "blocks": [
        {
         "type": "text",
-        "text": "For a whole-record prediction, you may not need updated versions of all the readings. Perceiver starts with learned rows that query the input, much like the first pass of induced attention. Instead of immediately sending the summaries back to the input rows, it runs self-attention among the summaries. These internal rows are called **latents**. Later cross-attention passes can read the input again using queries that have already exchanged information in latent space.\n\nEven a tiny read shows why the queries matter. Suppose two latent queries attend to readings 0 and 2, using the readings themselves as values. Give the first query weights of three quarters on 0 and one quarter on 2. Its output is 0.5. Reverse the weights for the second query and its output is 1.5. The gap between the outputs is 1. On the record containing 1 and 1, both outputs are 1 whatever the weights, so the gap is 0. A latent block can use that difference without writing a result back to either sensor. If both queries instead average uniformly, the two records yield the same latent values. Processing those values more deeply cannot recover the difference. Another input read can help only if it extracts a different statistic.\n\nSuppose the input has 4,096 rows and the model uses 64 latent rows. One input read scores 262,144 pairs per head, compared with about 16.8 million for full input self-attention. Each subsequent latent self-attention layer scores 4,096 pairs per head. These are score counts, not runtime measurements. Repeated input reads still pay the cross-attention cost each time. The design pays off when a small latent collection retains the evidence needed by the task and most layers can work on that collection.\n\nFor a set, omit features tied to the storage order. For an image stored as a collection of pixels, attach the actual coordinates to each pixel. Shuffle the coordinate and value together, and the output remains invariant to storage order while still seeing spatial layout. If you remove the coordinates, two images with the same collection of pixel values become indistinguishable."
+        "text": "Perceiver keeps the fixed-size output of a cross-attention read and performs subsequent self-attention on that array, rather than returning to one representation per observation. Let $Z_0$ be a learned array with $\\ell$ latent rows, and let $T$ denote a stack of latent self-attention blocks. One read followed by latent processing has the form\n\n$$Z=T\\bigl(B(Z_0,X)\\bigr).$$\n\nThe first read is invariant to input row permutations because the latent queries are fixed. Later reads can query $X$ with the current latent state instead of $Z_0$: if that state is invariant, the simultaneous permutation of keys and values again cancels. This preserves invariance while making later queries depend on earlier evidence. Kimura et al. (2024) review Perceiver and its extensions; Perceiver IO adds output queries that read from the latent array to produce structured outputs.\n\nFor $r$ input reads and $L$ latent self-attention layers, the number of scores per head scales as $O(rn\\ell+L\\ell^2)$ at fixed feature widths. The useful regime has $\\ell\\ll n$ and relatively few input reads. Unlike an induced block, Perceiver need not maintain contextual states at input resolution throughout the network. That difference matters when the input is so large that even repeated linear passes or per-element hidden states dominate the budget. It also changes the failure mode: a distinction missed by the first read cannot be recovered by latent self-attention alone, although a later read can retrieve it if the latent state supplies an appropriate query.\n\nNormalized cross-attention has a specific blind spot. Uniformly replicating the key–value rows copies each score and value by the same factor, so it divides each copy's softmax weight by that factor and leaves the weighted sum unchanged. With no explicit size feature, input preprocessing that preserves replication, and fixed initial latents, even repeated reads preserve this blindness. The model can respond to changes in relative multiplicity, but not to a change in total count at fixed relative multiplicities. An explicit cardinality feature or an unnormalized sum branch changes that property without requiring a larger latent array."
        }
       ]
      },
      {
-      "heading": "The value of richer pooling depends on the features it receives",
+      "heading": "Evidence for allocating capacity between backbone and pooling",
       "blocks": [
-       {
-        "type": "text",
-        "text": "A pooling layer only sees the rows the encoder hands it. If those rows already contain useful context, a simple average may be enough. If they contain little more than raw coordinates, a richer description of their distribution may make a larger difference. The way to tell is to vary pooling and the encoder separately while holding the training protocol fixed."
-       },
        {
         "type": "experiment",
-        "title": "Kothapalli et al. (2023) crossed encoders with pooling layers",
+        "title": "Backbone–pooling factorial comparison by Kothapalli et al. (2023)",
         "source": "kothapalli2023",
-        "question": "Does the benefit of a richer pooling layer depend on the encoder and the amount of training data?",
-        "design": "The authors crossed seven encoders with eleven pooling methods on ModelNet40, ScanObjectNN, and ShapeNetPart. They sampled 1,024 points per object, used a shared training protocol, and repeated each configuration with three seeds. On ModelNet40 they also trained on random subsets containing 5%, 10%, and 25% of the training data.",
-        "result": "Attention-based pooling and pooling based on matching feature distributions often improved results most with simpler encoders. The gains generally shrank with more complex encoders on the full data. On the restricted ModelNet40 splits, pooling differences became more pronounced even for complex encoders.",
-        "logic": "Crossing the two components lets the reader compare pooling methods with the encoder fixed, then see whether the comparison changes across encoders. The shared protocol removes differences in training procedure as an explanation for those comparisons. It does not match every model's compute budget or establish the same ranking for other tasks or input sizes."
+        "question": "How does the effect of invariant pooling on point-cloud classification depend on the equivariant backbone and the amount of training data?",
+        "design": "The study crossed seven backbones with eleven pooling rules on ModelNet40, ScanObjectNN, and ShapeNetPart. Each object was represented by 1,024 sampled points. The 77 pairings were evaluated with a common training protocol and classifier design, with three seeds per pairing and dataset. A separate ModelNet40 comparison used 5%, 10%, and 25% of the training data.",
+        "result": "Attention-based and transport-based pooling often improved test accuracy most with simpler backbones; the advantage generally narrowed with more complex backbones at full data. Pooling differences remained appreciable for complex backbones in the restricted-data comparison. With the shared MLP backbone, sliced-Wasserstein pooling was less sensitive to the training fraction than the global and multiresolution attention poolers examined.",
+        "logic": "Crossing the two factors under a common protocol permits within-backbone comparisons and shows that the ranking of pooling choices cannot be inferred from backbone complexity alone. The study does not equalize the computational cost of every pairing or vary the number of points at inference, so it does not establish the best pooler under an equal budget or under cardinality shift."
        }
       ]
      }
     ],
     "models": {
-     "process": "Use a set model when the storage order is arbitrary but the rows jointly determine an answer. Decide first whether you need a single prediction or one prediction per row. Then decide whether counts, rare extremes, or relationships between particular rows carry the evidence. Keep coordinates or timestamps as row features if they have meaning independent of storage order.",
+     "process": "Use a set model when row order is incidental and the target is defined by some property of the collection. Determine whether multiplicity is signal or a sampling artifact, and whether outputs are set-level or input-aligned. Physical coordinates can travel with each observation; permutation invariance by itself imposes no invariance to coordinate transformations.",
      "biases": [
       {
-       "name": "Order is arbitrary",
-       "why": "The architecture treats all reorderings as equivalent. If order contains information and you omit the features that identify it, the model cannot learn an order-dependent target."
+       "name": "Row order is incidental",
+       "why": "An invariant head cannot recover distinctions that exist only in presentation order. If the target depends on time or spatial location, carry the relevant coordinate as an observation attribute rather than using the array index."
       },
       {
-       "name": "Pooling preserves the right evidence",
-       "why": "Mean pooling ignores uniform replication, while max pooling ignores all changes in multiplicity that leave the maxima fixed. A larger readout cannot resolve either collision."
+       "name": "The pooler's collisions are acceptable",
+       "why": "Inputs with the same pooled state receive the same prediction. If the target varies within one such class, enlarging the readout cannot fix the error."
       },
       {
-       "name": "A small summary is enough",
-       "why": "Inducing points and latents keep attention costs down by limiting how many rows carry shared context. If the task requires many separate details, those details may interfere in the summaries."
+       "name": "A fixed interaction budget is sufficient",
+       "why": "Inducing points constrain information exchanged between observations, and Perceiver latents constrain the information available after each read. As the number of relevant structures grows, a fixed budget can fail even when permutation invariance remains exact."
       }
      ],
      "tools": [
       {
        "name": "Deep Sets",
-       "how": "A shared feature map and a sum feed a readout. A constant feature lets the readout recover cardinality.",
-       "breaks": "A narrow sum can merge records that differ on the target. A sum also changes scale when input size changes, so test outside the training size range."
+       "how": "Applies a shared element encoder and sums features before a set-level readout.",
+       "breaks": "A narrow sum may merge inputs that require different predictions, and the scale of summed features can shift with cardinality."
       },
       {
        "name": "Set Transformer",
-       "how": "Attention builds contextual features for each row. Inducing points reduce the cost, and learned pooling queries produce a whole-record output.",
-       "breaks": "Full self-attention becomes expensive on long inputs. Too few inducing points can erase distinctions that full attention would have had access to."
+       "how": "Uses equivariant attention to contextualize each element and learned query pooling for invariant outputs.",
+       "breaks": "Full attention has quadratic score cost; induced attention can suppress distinctions when too many independent interactions must pass through a small inducing array."
       },
       {
        "name": "Perceiver",
-       "how": "Input cross-attention reads into a latent array, where most of the self-attention takes place.",
-       "breaks": "If the input reads miss a rare signal, more latent processing alone cannot restore it."
+       "how": "Reads a large input into a smaller latent array and runs self-attention in that array.",
+       "breaks": "A small latent array or too few reads can miss target-relevant detail; normalized reads alone also discard total multiplicity under uniform replication."
       }
      ],
-     "design": "Start with a shared row encoder and sum pooling. Add a count-aware mean baseline if the input size varies. Keep the task loss and training split fixed when changing the encoder or pooling layer. Test shuffled rows, including a corresponding shuffle of any padding mask. Then evaluate by input size, and use paired cases that preserve the mean but change count or spread. If performance drops on cases that require interactions, compare induced attention with full attention on inputs small enough to run both. For large inputs, sweep the latent count and the number of input reads. Track task error, peak memory, and latency rather than treating attention score counts as runtime."
+     "design": "Start with a shared encoder and compare sum with mean plus explicit count, holding the readout and training protocol fixed. Test joint permutations of features and masks, then test uniform replication separately: one probes a required symmetry, the other an information loss. If errors concentrate on targets requiring contextual interactions, vary the number of inducing points and compare against full attention at sizes where it fits. For very large inputs, sweep Perceiver latent count and read frequency while measuring peak memory, latency, and target error by input cardinality. A widening head is informative only after ruling out collisions in the representation it receives."
     },
     "ideas": [
      {
-      "title": "Put the latent budget where it helps",
-      "idea": "Extend the fixed latent budget in Jaegle et al.'s Perceiver with a second input read that runs only when the first read predicts high error.",
-      "test": "Train on simulated sensor records in which a rare pair of nearby spikes changes the label. Compare against one-read and always-two-read models at matched average score counts. Report error separately on rare-pair records, along with measured latency.",
-      "risk": "A first read that misses both spikes may also report high confidence, so the gate may skip the cases that need it most."
+      "title": "Count-aware inference under cardinality shift",
+      "idea": "Add a count feature to a normalized latent reader and use a precision-parameterized head to predict the posterior of a Gaussian location parameter.",
+      "test": "Generate independent sets across disjoint training and test cardinality ranges. Compare the count-aware reader, a reader without count, and a sum model with a constant feature against the analytic posterior, measuring mean error and interval coverage separately.",
+      "risk": "The count-aware model can infer the right statistic and still extrapolate poorly if its readout does not preserve the additive precision law."
      },
      {
-      "title": "Separate sampling density from shape",
-      "idea": "Extend the pooling comparison of Kothapalli et al. by testing whether giving the readout a separate count channel improves generalization when point clouds are sampled at different densities.",
-      "test": "Train on point clouds sampled from simple geometric shapes. At test time, vary the point count and oversample selected regions. Compare sum, mean, and mean plus count with the same encoder. Evaluate shape classification and point-count prediction separately.",
-      "risk": "A count channel exposes the number of samples but cannot correct uneven coverage. It can also become a shortcut if training counts correlate with shape labels."
+      "title": "Inducing budget versus the number of relevant regions",
+      "idea": "Separate raw input cardinality from interaction complexity by varying the number of well-separated components in point sets drawn from Gaussian mixtures.",
+      "test": "Predict a statistic of the component centers, using the generating parameters to define the target. Compare induced attention and Perceiver across matched score budgets, with full attention on small inputs and a moment-based sum model as baselines. Independently vary the number of points and the number of components.",
+      "risk": "Overlapping components can make the target poorly determined by the observations, creating error unrelated to the inducing or latent budget."
      }
     ],
     "glossary": [
      {
-      "term": "Multiset",
-      "definition": "An unordered collection that records how many times each distinct value occurs."
+      "term": "Multiset and cardinality",
+      "definition": "A multiset is an unordered collection in which repeated entries retain their multiplicities. Cardinality counts all entries, including repeats."
      },
      {
       "term": "Permutation invariance",
-      "definition": "Reordering the input rows leaves the output unchanged."
+      "definition": "Reordering the input rows does not change the output."
      },
      {
       "term": "Permutation equivariance",
-      "definition": "Reordering input rows reorders their corresponding output rows in the same way."
+      "definition": "Reordering input rows induces the same reordering of input-aligned output rows."
      },
      {
-      "term": "Deep Sets and sum-decomposition",
-      "definition": "Deep Sets applies a shared feature map to each row, sums the features, and passes the sum to a readout. A function has a sum-decomposition if it can be written in this form."
+      "term": "Sum decomposition",
+      "definition": "A shared element map is summed over the collection, and a readout is applied to the sum."
      },
      {
-      "term": "Pooling",
-      "definition": "An operation that combines rows into a fixed-size summary. Common choices include sums, means, and coordinatewise maxima."
+      "term": "Power sum",
+      "definition": "The power sum of degree $k$ adds the $k$th powers of the scalar entries."
      },
      {
-      "term": "Attention",
-      "definition": "Each query scores keys and uses those scores to weight the associated values. In self-attention, the queries, keys, and values come from the same rows; in cross-attention, the queries come from a different collection."
+      "term": "Empirical distribution",
+      "definition": "The probability measure that assigns equal mass to each observation and combines those masses at repeated values."
      },
      {
-      "term": "Inducing points",
-      "definition": "Learned queries that gather a small set of summaries from the input. In an induced set attention block, the input rows then query those summaries to receive context."
+      "term": "Self-attention and cross-attention",
+      "definition": "Self-attention obtains queries, keys, and values from the same representation array. Cross-attention uses one array for queries and another for keys and values."
      },
      {
-      "term": "Pooling by multihead attention",
-      "definition": "A Set Transformer readout that uses a fixed number of learned queries to collect information from the encoded rows."
+      "term": "Induced set attention block",
+      "definition": "An equivariant block that first uses learned inducing points to query input rows, then uses the input rows to query those intermediate summaries."
      },
      {
-      "term": "Latents",
-      "definition": "In Perceiver, these are internal rows that read the input through cross-attention and exchange information through self-attention."
+      "term": "Pooling by Multihead Attention",
+      "definition": "An invariant readout in which a fixed bank of learned queries attends to set-element representations."
      },
      {
-      "term": "Newton's identities",
-      "definition": "Relations that let you recover a polynomial's coefficients from sums of powers of its roots, provided you have enough power sums for its degree."
+      "term": "Latent array",
+      "definition": "A fixed-size collection of internal representation rows that receives information from the input through cross-attention and can be processed independently of input length."
      }
     ],
     "sources": [
      {
       "id": "zaheer2017",
-      "locator": "Abstract: invariant set functions and sum-decomposition",
+      "locator": "Permutation invariance and sum decomposition",
       "role": "landmark"
      },
      {
       "id": "lee2018",
-      "locator": "Abstract: Set Transformer and induced attention",
+      "locator": "Attention-based set encoder and inducing-point computation",
       "role": "landmark"
      },
      {
       "id": "kimura2024",
-      "locator": "Sections 2, 3, and 5: symmetry, architectures, and sum-decomposability",
+      "locator": "Sections 2–3 and 5.1: symmetry, pooling, sum decomposition, and Perceiver",
       "role": "review"
      },
      {
       "id": "kothapalli2023",
-      "locator": "Sections 3 and 4: backbone and pooling comparisons",
+      "locator": "Sections 3–4: controlled backbone and pooling comparisons",
       "role": "frontier"
      }
     ],
     "recap": [
-     "Permutation invariance removes row order; it does not require ignoring count, position, or relationships.",
-     "An invariant readout can use only what survives pooling, so a collision between inputs with different targets is an architectural failure.",
-     "Induced set attention returns context to the input rows, while Perceiver does most of its processing in a smaller latent array.",
-     "Choose the pooling rule and attention budget by testing the distinctions the task needs under realistic input sizes."
+     "A symmetric pooling rule guarantees invariance, but the pooled representation determines which targets remain identifiable.",
+     "Sum-decomposition results depend on the domain, continuity requirements, and available feature width.",
+     "Induced attention routes interaction through learned summaries and then returns contextual states to the input rows.",
+     "Perceiver retains and processes the latent summaries, making deep attention independent of the input length once a read is complete."
     ],
     "quiz": [
      {
       "kind": "recall",
-      "prompt": "Why do the first several power sums suffice to recover a bounded-size collection of scalar readings in the construction?",
+      "prompt": "Which step in the bounded scalar construction establishes that the power-sum summary is injective?",
       "choices": [
-       "They recover a polynomial whose roots are the padded readings.",
-       "They recover each reading as a separate coordinate before pooling.",
-       "They recover the original row order from the highest power sum."
+       "The moments determine a polynomial whose roots recover the padded tuple.",
+       "The moments preserve the order of the entries in the sorted tuple.",
+       "The moments yield an orthogonal basis that identifies the padded tuple."
       ],
       "answer": 0,
       "feedbackByChoice": [
-       "Newton's identities yield the coefficients, and the roots retain the values and multiplicities.",
-       "Each coordinate pools a power across all readings; no coordinate belongs to a particular reading.",
-       "The sums are invariant to row order, so none of them can recover it."
+       "The first $N$ power sums determine the polynomial coefficients, and its roots recover the entries with multiplicity.",
+       "Power sums do not retain an ordering; uniqueness comes from recovery of the entire root multiset.",
+       "Orthogonality is not required; Newton's identities relate the power sums to the polynomial coefficients."
       ],
-      "explanation": "A polynomial of the known padded degree is determined by the recovered coefficients. Its roots encode the multiset, and zero padding is distinguishable from shifted readings."
+      "explanation": "The polynomial encodes all entries, with zeros identifying padding because zero lies outside the input interval."
      },
      {
       "kind": "apply",
-      "prompt": "Each portfolio row gives the realized gain on one trade. Twice as many identical trades should give twice the predicted total, including for sizes unseen in training. Which design enforces that rule?",
+      "prompt": "A point classifier assigns a score to each point, and the scores must reorder with the points. Which design supplies that property without discarding input alignment?",
       "choices": [
-       "Average the gains and apply a learned scalar readout.",
-       "Sum the gains and return the resulting scalar directly.",
-       "Take the maximum gain and append the trade count."
-      ],
-      "answer": 1,
-      "feedbackByChoice": [
-       "The average is unchanged by replication, so the readout has no way to double its prediction.",
-       "Every additional copy contributes its gain again, giving exact scaling under replication.",
-       "The count is visible, but a maximum and a count cannot determine the total for mixed gains."
-      ],
-      "explanation": "When the target is known to be additive over rows, a direct sum builds the required extrapolation into the model."
-     },
-     {
-      "kind": "transfer",
-      "prompt": "A tile classifier must distinguish a red tile immediately above a blue tile from one immediately below it. The input rows may arrive in any order. Which change preserves that distinction and the intended symmetry?",
-      "choices": [
-       "Attach each tile's grid coordinates, then pool the encoded rows.",
-       "Attach each tile's current list index, then pool the encoded rows.",
-       "Drop positions and increase the depth of the latent stack."
+       "Run induced set attention and apply a shared scoring head to the returned rows.",
+       "Run induced set attention and apply a scoring head to the inducing rows.",
+       "Run fixed-query pooling and broadcast the resulting scores over the input rows."
       ],
       "answer": 0,
       "feedbackByChoice": [
-       "Grid coordinates carry the needed spatial relation and follow the tile when the rows are shuffled.",
-       "List indices reflect storage order, which can change independently of the grid layout.",
-       "The unordered tile values are identical across the two cases, so depth cannot recover their layout."
+       "The return step carries input row indices through its queries, and the shared head preserves their permutation.",
+       "Inducing rows have their own fixed indices, so their scores are not aligned with the original points.",
+       "Broadcasting can satisfy equivariance trivially, but it discards distinctions between input rows."
       ],
-      "explanation": "Storage order and spatial position are different variables. The classifier should ignore the former while keeping the latter."
+      "explanation": "Equivariance alone allows a constant broadcast; the input-indexed return step also permits distinct scores for distinct points."
+     },
+     {
+      "kind": "transfer",
+      "prompt": "A scientific image is represented as patches paired with two-dimensional coordinates. Which encoding preserves the geometry while making the prediction invariant to the order used to pack the patches?",
+      "choices": [
+       "Attach physical coordinates to patches and permute the paired rows together.",
+       "Attach packed-array indices to patches and recompute them after every permutation.",
+       "Remove positional attributes from patches and infer geometry solely from their content."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "The coordinate remains a property of the patch under row permutation, so the model can use geometry without depending on presentation order.",
+       "Recomputed array indices change which position is assigned to a patch when the packing order changes.",
+       "Removing coordinates preserves packing invariance, but patch content alone need not identify its location."
+      ],
+      "explanation": "Permutation invariance concerns reindexing observations, not removing coordinates that are part of those observations."
      }
     ],
     "reviewItems": [
      {
       "kind": "recall",
       "difficulty": 1,
-      "prompt": "What is the difference between the permutation rule for a whole-record label and the rule for one label per reading?",
-      "answer": "The whole-record label should stay unchanged when rows are shuffled. The labels for individual readings should shuffle with their rows.",
-      "explanation": "The output has no row correspondence in the first case and has a row correspondence in the second."
+      "prompt": "What distinguishes the role of inducing rows in Set Transformer from the role of latent rows in Perceiver?",
+      "answer": "An induced set attention block uses the inducing rows as intermediate summaries that input rows query to regain contextualized input-aligned states. Perceiver retains the latent rows as the representation on which its self-attention stack operates.",
+      "explanation": "Both use cross-attention to read the input, but the index set on which subsequent computation takes place differs."
      },
      {
       "kind": "apply",
       "difficulty": 2,
-      "prompt": "A Perceiver keeps its latent count and number of input reads fixed while the number of input rows triples. How do its input-read and latent self-attention score counts change?",
-      "answer": "The input-read score count triples. The latent self-attention score count stays the same because neither of its axes is indexed by input rows.",
-      "explanation": "Cross-attention pairs each latent query with each input key. Latent self-attention pairs latent rows only."
+      "prompt": "A distance-based objective depends on the sum of squared pairwise distances among vectors. Which pooled statistics are sufficient for an exact readout?",
+      "answer": "Pool the count $n$, the vector sum $s=\\sum_i x_i$, and the sum of squared norms $q=\\sum_i\\|x_i\\|^2$. The sum over unordered pairs is $nq-\\|s\\|^2$.",
+      "explanation": "Expanding the squared differences separates the norm terms from the dot products; the latter are recovered from the squared norm of the vector sum."
      },
      {
       "kind": "critique",
       "difficulty": 3,
-      "prompt": "A researcher cites the countable-domain Deep Sets result as evidence that a single floating-point latent coordinate can reliably encode any finite set of real readings. What is wrong with that inference?",
-      "answer": "The result concerns exact encodings for finite subsets of a countable universe, with no numerical stability guarantee. A one-dimensional continuous summary cannot even encode every pair of freely varying real readings injectively.",
-      "explanation": "An injective code in ideal arithmetic does not establish continuous representability or finite-precision reliability on a different domain."
+      "prompt": "Why does the countable-domain scalar construction not justify using a width-one continuous sum encoder for arbitrary targets on real-valued multisets?",
+      "answer": "The scalar code distinguishes discrete subsets in exact arithmetic and makes no continuity claim. For fixed cardinality greater than one, a continuous scalar encoder cannot embed the open region of strictly ordered tuples, so a shared encoder must merge inputs separated by some continuous target.",
+      "explanation": "An exact combinatorial encoding is a different guarantee from continuous preservation of information on a domain of higher dimension."
      },
      {
       "kind": "diagnose",
       "difficulty": 3,
-      "prompt": "A Perceiver matches a full-attention classifier on ordinary records but misses records with several small, widely separated clusters. Which ablation best tests whether its read is losing cluster information?",
+      "prompt": "A padded attention model passes a shuffle test on full-length inputs but fails on shorter inputs. What implementation fault most directly explains that pattern?",
       "choices": [
-       "Increase the latent count and compare error by cluster count.",
-       "Increase latent depth and compare mean error across all records.",
-       "Increase classifier width and compare mean error across all records."
+       "The validity mask remains in its original row order after input rows are permuted.",
+       "The key and value projections use distinct learned matrices shared across input rows.",
+       "The learned pooling queries remain fixed across the evaluation permutations."
       ],
       "answer": 0,
       "feedbackByChoice": [
-       "More latent queries let the model gather more separate summaries, and stratifying by cluster count targets the observed failure.",
-       "Depth adds computation after the read and the overall mean can conceal errors on the affected records.",
-       "Classifier width changes the readout, not the collection of evidence, and aggregate error may hide the failure."
+       "A stale mask can admit padding and exclude valid keys after a shuffle; full-length inputs have no such distinction.",
+       "Distinct projections preserve equivariance as long as each projection is applied identically to all rows.",
+       "Fixed queries are compatible with invariance to simultaneous permutations of keys and values."
       ],
-      "explanation": "Change the capacity of the read rather than only the capacity of downstream processing. Compare against a depth increase at similar cost if the goal is to separate bottleneck size from total compute."
-     },
-     {
-      "kind": "transfer",
-      "difficulty": 2,
-      "prompt": "An inspection model should flag one faulty component in a crate. The same measurement can be normal for one crate and faulty for another. Why can a contextual encoder help when a shared row-wise classifier fails?",
-      "answer": "The row-wise classifier assigns the same score to the same measurement regardless of the crate. A contextual encoder can compare that measurement with the other components before producing a score tied to each row.",
-      "explanation": "The target depends on relationships inside the collection, while the outputs still need to follow their corresponding inputs."
+      "explanation": "The mask is part of the row-associated input to attention and must transform with the keys it describes."
      }
     ]
    }
   },
   "review": {
-   "at": "2026-12-31T13:06:00.636Z",
+   "at": "2027-01-01T02:40:25.911Z",
    "model": "opencode/deepseek-v4.1-flash",
-   "tokens": 42696,
+   "tokens": 46935,
    "usage": {
     "requests": 1,
-    "in": 22647,
-    "out": 20049,
+    "in": 22606,
+    "out": 24329,
     "usd": 0,
-    "allowance": 0.0092
+    "allowance": 0.0216
    },
    "out": {
-    "verdict": "publish",
-    "summary": "The lesson is accurate and self-contained; no substantive factual, attribution, answer-key, or unexplained-term errors were found.",
-    "comments": []
+    "verdict": "revise",
+    "summary": "The core mathematical and source-based claims are sound, but one quiz question admits a second answer and several technical terms or theorems are used before being introduced.",
+    "comments": [
+     {
+      "where": [
+       "quiz[1]"
+      ],
+      "comment": "Choice 2 also produces one score per input row that reorders with the input, since a constant broadcast is permutation equivariant; the prompt rules out discarding alignment but does not require different points to be able to receive different scores. Only the later explanation adds that stronger requirement.",
+      "fix": "Sharpen the question to require that the classifier preserve point-specific distinctions or allow different points to receive different scores, or replace choice 2."
+     },
+     {
+      "where": [
+       "sections[0].blocks[0]"
+      ],
+      "comment": "Unexplained: the width lower bound invokes “invariance of domain” without stating what the theorem says, so its claimed contradiction is not verifiable from the lesson.",
+      "fix": "State that invariance of domain says a continuous injective map from an open subset of R^N into R^N must have an open image, whereas an image confined to a proper coordinate subspace is not open."
+     },
+     {
+      "where": [
+       "sections[3].heading",
+       "sections[3].blocks[0]"
+      ],
+      "comment": "Unexplained: the study is described in terms of a “backbone” and a “shared MLP backbone,” but neither the role of the backbone nor the acronym MLP has been introduced.",
+      "fix": "At first use, say that the backbone is the equivariant per-element feature extractor preceding pooling, and expand MLP as multilayer perceptron (a shared feed-forward network)."
+     },
+     {
+      "where": [
+       "sections[3].blocks[0]"
+      ],
+      "comment": "Unexplained: the result compares transport-based pooling, sliced-Wasserstein pooling, and global and multiresolution attention poolers without introducing these methods; a reader cannot tell what is being compared.",
+      "fix": "Briefly define optimal-transport pooling and its sliced-Wasserstein embedding, and indicate what global versus multiresolution attention pooling means before reporting the comparison."
+     },
+     {
+      "where": [
+       "sections[1].blocks[0]"
+      ],
+      "comment": "Unexplained: the attention derivation first relies on residual connections and then on a multihead attention block without stating that a residual adds the block input or how multiple attention heads are combined.",
+      "fix": "Introduce residual addition and multihead attention before the equivariance claim, noting that each head is row-wise and that permutation-equivariant heads remain so when combined and passed through row-wise transforms."
+     }
+    ]
+   }
+  },
+  "revise": {
+   "at": "2027-01-01T02:41:25.199Z",
+   "model": "codex/gpt-6.2-sol",
+   "tokens": 10953,
+   "usage": {
+    "requests": 1,
+    "in": 8083,
+    "out": 2870,
+    "usd": 0,
+    "allowance": 0
+   },
+   "out": {
+    "changes": [
+     {
+      "where": "sections[0].blocks[0]",
+      "value": "Let $X=(x_1,\\ldots,x_n)$ be a row representation of an unordered collection with cardinality $n$. A permutation matrix $P$ reorders its rows. A set-level predictor is **permutation invariant** if $f(PX)=f(X)$, whereas a row-aligned map $g$ is **permutation equivariant** if $g(PX)=Pg(X)$. If repeated observations are meaningful, the domain is a multiset: permuting rows preserves multiplicities, but removing duplicates does not. The standard Deep Sets construction of Zaheer et al. (2017) uses a shared element map $\\phi$ into $\\mathbb R^d$ and a readout $\\rho$:\n\n$$f(X)=\\rho(h(X)),\\qquad h(X)=\\sum_{i=1}^n\\phi(x_i).$$\n\nInvariance follows from commutativity of addition for any feature width $d$. The converse requires a domain specification. For finite subsets of a countable alphabet, enumerate the alphabet with indices $j\\geq 1$ and assign item $j$ the scalar feature $3^{-j}$. Two distinct subsets differ at a first index, and the weight at that index exceeds the sum of all subsequent weights. Their sums are therefore distinct. Every set function can be recovered by defining $\\rho$ on these distinct codes, but this argument uses exact arithmetic and imposes no regularity on the readout. It also relies on the restriction to subsets, so each weight occurs at most once.\n\nFor a continuous construction, consider scalar multisets in $[1,2]$ with at most $N$ elements, where $N$ is fixed. Give each cardinality its own component of the domain, and within each component use the topology induced by representing the multiset as a sorted tuple. Pad to length $N$ with zeros, which lie outside the observation interval. Define $p_k$ as the $k$th power sum; the padding contributes nothing:\n\n$$h(X)=(p_1(X),\\ldots,p_N(X)),\\qquad p_k(X)=\\sum_{i=1}^n x_i^k.$$\n\nNewton's identities recursively recover the elementary symmetric coefficients of the padded tuple from these power sums. Those coefficients specify a monic polynomial whose roots are the padded entries, including their multiplicities. Consequently, $h$ recovers the multiset and its cardinality. The encoder is continuous and injective on a compact domain, so its inverse on the image is continuous. Every continuous target therefore has a continuous readout on that image and can be uniformly approximated by a neural readout. The argument concerns bounded scalar inputs; it does not give a fixed-width construction for unbounded cardinality or require numerical inversion of the moments during training.\n\nThe width requirement depends on what the summary must preserve. At fixed cardinality $N$, the strictly increasing tuples in $(1,2)$ form an open subset of $\\mathbb R^N$. Suppose a continuous summary into $\\mathbb R^d$ with $d<N$ were injective there. Appending zeros to its output would give a continuous injective map from that open subset into $\\mathbb R^N$. Invariance of domain says such a map must have an open image, but this image lies in a proper coordinate subspace and is not open. Thus a single continuous summary narrower than $N$ cannot retain enough information for every continuous readout target. A target-specific summary may be much smaller. For example, a nonlinear readout of the first two power sums and the count can recover the sum of squared differences over all unordered pairs, so the absence of interactions before pooling does not preclude relational targets."
+     },
+     {
+      "where": "sections[1].blocks[0]",
+      "value": "Set Transformer allows an element's representation to depend on the other elements before an invariant set-level readout (Lee et al. 2018). Standard attention uses query–key scores to form a row-normalized weighted sum of value vectors. Let $Q$, $K$, and $V$ denote the projected query, key, and value matrices, respectively, and let $d_k$ be the key dimension. With softmax applied across keys in each query row, the single-head attention operator $A$ satisfies\n\n$$A(Q,K,V)=\\operatorname{softmax}(QK^\\top/\\sqrt{d_k})V,\\qquad A(Q,PK,PV)=A(Q,K,V).$$\n\nPermuting keys permutes the softmax weights in each row, and permuting values by the same amount cancels that change in the weighted sum. Permuting queries instead reorders the output rows. Multihead attention runs several heads with separate projections. Each head produces one output vector per query row; the block concatenates the heads' outputs within each row and projects the result. A residual connection adds the block input to its output, using the query-side input for the attention step. If every head's output reorders with the queries, so do their combined output, the result of shared row-wise transformations, and the sum with the reordered query input. Thus a self-attention encoder, which takes queries, keys, and values from the same rows, is equivariant. The argument assumes that padding masks or other row-associated features are permuted with those rows; absolute indices tied to the input array invalidate the symmetry.\n\nWith $n$ input rows, full self-attention computes $n^2$ query–key scores per head. Lee et al. (2018) replace that interaction with an **induced set attention block**. Write $B(U,W)$ for a multihead attention block with queries and query-side residuals from $U$, keys and values from $W$, and shared row-wise transformations. A learned matrix $I$ with $m$ rows supplies the inducing points:\n\n$$H=B(I,X),\\qquad Y=B(X,H).$$\n\nThe first cross-attention, in which queries and key–value rows come from different arrays, produces $m$ input-dependent summaries $H$. The second lets each input row query those summaries. Permuting $X$ leaves $H$ unchanged and reorders $Y$, so the block still returns one contextualized representation per element. The two score matrices together contain $2nm$ entries per head, linear in $n$ when $m$ is fixed. All communication between different input rows within the block goes through $H$, while the return block retains a direct path from each original query row. A fixed $m$ therefore imposes a constraint on communication, not a guarantee that full self-attention has been faithfully approximated. The set-level readout can use **Pooling by Multihead Attention**, which applies a fixed bank of learned queries to the contextualized rows and is invariant by the same key–value permutation identity."
+     },
+     {
+      "where": "sections[3].heading",
+      "value": "How feature extraction shapes the gains from pooling"
+     },
+     {
+      "where": "sections[3].blocks[0]",
+      "value": "The **backbone** is the permutation-equivariant feature extractor that produces one representation per input element before pooling. A shared multilayer perceptron (MLP) is a feed-forward network applied with the same weights to each element. A backbone that lets points interact can send context into the pooler; a shared MLP sends features computed from each point on its own. Comparing poolers with the backbone held fixed separates the choice of aggregation from the choice of features being aggregated.\n\nOptimal-transport pooling treats the feature rows as a distribution and summarizes it by how its mass can be moved to match a reference distribution at minimum cost. A sliced-Wasserstein embedding compares the input and reference along one-dimensional projections, where transport can be computed by matching quantiles, and combines the projected comparisons into a feature vector. Global attention pooling attends over the full collection to build a summary. Multiresolution attention pooling combines summaries formed at different resolutions."
+     },
+     {
+      "where": "sections[3].blocks[1]",
+      "value": {
+       "type": "experiment",
+       "title": "Backbone–pooling factorial comparison by Kothapalli et al. (2023)",
+       "source": "kothapalli2023",
+       "question": "How does the effect of invariant pooling on point-cloud classification depend on the backbone and the amount of training data?",
+       "design": "The study crossed seven backbones with eleven pooling rules on ModelNet40, ScanObjectNN, and ShapeNetPart. Each object was represented by 1,024 sampled points. The 77 pairings were evaluated with a common training protocol and classifier design, with three seeds per pairing and dataset. A separate ModelNet40 comparison used 5%, 10%, and 25% of the training data.",
+       "result": "Attention-based and transport-based pooling often improved test accuracy most with simpler backbones; the advantage generally narrowed with more complex backbones at full data. Pooling differences remained appreciable for complex backbones in the restricted-data comparison. With the shared MLP backbone, sliced-Wasserstein pooling was less sensitive to the training fraction than the global and multiresolution attention poolers examined.",
+       "logic": "Crossing the two factors under a common protocol permits within-backbone comparisons and shows that the ranking of pooling choices cannot be inferred from backbone complexity alone. The study does not equalize the computational cost of every pairing or vary the number of points at inference, so it does not establish the best pooler under an equal budget or under cardinality shift."
+      }
+     },
+     {
+      "where": "glossary[1]",
+      "value": {
+       "term": "Permutation invariance and equivariance",
+       "definition": "An invariant map leaves its output unchanged when input rows are reordered. An equivariant map reorders its input-aligned outputs in the same way as its inputs."
+      }
+     },
+     {
+      "where": "glossary[2]",
+      "value": {
+       "term": "Invariance of domain",
+       "definition": "A continuous injective map from an open subset of $\\mathbb R^N$ into $\\mathbb R^N$ has an open image."
+      }
+     },
+     {
+      "where": "glossary[6]",
+      "value": {
+       "term": "Attention heads and residual connections",
+       "definition": "Self-attention takes queries, keys, and values from the same array, while cross-attention takes queries from one array and keys and values from another; each head forms a weighted sum of values per query, and multihead attention concatenates and projects the heads' outputs row by row. A residual connection adds a block's input to its output."
+      }
+     },
+     {
+      "where": "glossary[7]",
+      "value": {
+       "term": "Induced set attention and latent arrays",
+       "definition": "An induced set attention block uses learned inducing points to read the input and then lets each input row query those intermediate summaries. A Perceiver latent array retains a fixed number of internal rows after reading the input, so subsequent processing of those rows does not depend on input length."
+      }
+     },
+     {
+      "where": "glossary[8]",
+      "value": {
+       "term": "Attention and optimal-transport pooling",
+       "definition": "Pooling by Multihead Attention uses fixed learned queries to summarize a set; global attention pooling attends over the full collection, while multiresolution pooling combines summaries at different resolutions. Optimal-transport pooling represents features by how their distribution matches a reference, and a sliced-Wasserstein embedding builds that representation from transport along one-dimensional projections."
+      }
+     },
+     {
+      "where": "glossary[9]",
+      "value": {
+       "term": "Backbone and shared multilayer perceptron (MLP)",
+       "definition": "The backbone is the equivariant per-element feature extractor that runs before pooling. A shared multilayer perceptron is a feed-forward network that applies the same weights to every element."
+      }
+     },
+     {
+      "where": "quiz[1]",
+      "value": {
+       "kind": "apply",
+       "prompt": "A point classifier needs one score per input point. The scores must reorder with the points, and different points in the same cloud must be able to receive different scores. Which design meets both requirements?",
+       "choices": [
+        "Run induced set attention and apply a shared scoring head to the returned rows.",
+        "Run induced set attention and apply a shared scoring head to the inducing rows.",
+        "Run fixed-query pooling and broadcast one shared score to all the input rows."
+       ],
+       "answer": 0,
+       "feedbackByChoice": [
+        "The return step produces a feature row for each point, and a shared head can give different scores to different row features.",
+        "Inducing rows have their own fixed indices, so different inducing scores do not supply scores aligned to the input points.",
+        "Broadcasting gives an equivariant score vector, but every point in the same cloud receives the same score."
+       ],
+       "explanation": "The input-indexed return step preserves point-specific features, and the shared head scores them without depending on their presentation order."
+      }
+     }
+    ]
+   }
+  },
+  "format": {
+   "at": "2027-01-01T02:42:08.374Z",
+   "model": "codex/gpt-6.2-sol",
+   "tokens": 10290,
+   "usage": {
+    "requests": 1,
+    "in": 8225,
+    "out": 2065,
+    "usd": 0,
+    "allowance": 0
+   },
+   "out": {
+    "changes": [
+     {
+      "where": "sections[0].blocks[1]",
+      "value": {
+       "type": "check",
+       "kind": "predict",
+       "prompt": "Two datasets have the same relative frequencies of observed values, but the second contains more measurements. A Gaussian location model treats all measurements within each dataset as conditionally independent and uses the same prior and known observation variance. What changes for the second dataset?",
+       "choices": [
+        "The pooled mean changes, and the posterior variance is smaller.",
+        "The pooled mean stays fixed, and the posterior variance is smaller.",
+        "The pooled mean stays fixed, and the posterior variance stays fixed."
+       ],
+       "answer": 1,
+       "feedbackByChoice": [
+        "Equal relative frequencies give equal pooled means, even though the larger dataset contributes more precision to the posterior.",
+        "A mean depends on relative frequencies, while each conditionally independent measurement adds precision to the posterior.",
+        "The mean is unchanged, but the posterior variance depends on the number of conditionally independent measurements as well."
+       ],
+       "misconception": "A normalized summary preserves how much independent evidence produced it."
+      }
+     },
+     {
+      "where": "sections[2].blocks[0]",
+      "value": "Perceiver keeps the fixed-size output of a cross-attention read and performs subsequent self-attention on that array, rather than returning to one representation per observation. Let $Z_0$ be a learned array with $\\ell$ latent rows, and let $T$ denote a stack of latent self-attention blocks. Using $B$ to denote a cross-attention block, one read followed by latent processing has the form\n\n$$Z=T\\bigl(B(Z_0,X)\\bigr).$$\n\nThe first read is invariant to input row permutations because the latent queries are fixed and each key moves with its value. Coordinates can travel with each observation, so the model can use location without depending on row order. Later reads can query $X$ with the current latent state instead of $Z_0$. If that state is invariant, permuting the keys and values together again leaves the read unchanged. Kimura et al. (2024) review Perceiver and its extensions. Perceiver IO adds output queries that read from the latent array to produce structured outputs; those outputs are indexed by the output queries, not by the packing order of the inputs.\n\nFor $r$ input reads and $L$ latent self-attention layers, the total number of query–key scores per head scales as $O(rn\\ell+L\\ell^2)$. When $\\ell\\ll n$, each input read uses fewer scores than full input self-attention, and adding latent layers does not add passes over the input. This is a count of attention scores, not a bound on total memory or runtime: the model still needs access to the input for each read. Unlike an induced block, Perceiver does not return a contextual state for every input row after each read. If two inputs produce the same latent state, latent self-attention alone cannot distinguish them. A later read can still separate them if a query applied to both inputs returns different results.\n\nNormalized cross-attention has a specific blind spot. Uniformly replicating the key–value rows copies each score and value by the same factor, so it divides each copy's softmax weight by that factor and leaves the weighted sum unchanged. With no explicit size feature, input preprocessing that preserves replication, and fixed initial latents, even repeated reads preserve this blindness. Changing relative multiplicities can change the result, but changing total count at fixed relative multiplicities cannot. An explicit cardinality feature or a sum of constant-one features makes that count available without requiring a larger latent array."
+     },
+     {
+      "where": "sections[3].blocks[1]",
+      "value": {
+       "type": "text",
+       "text": "A point-cloud classifier has two chances to preserve a useful distinction: the backbone can encode it in the point features, and the pooler can pass it to the classifier. Consider two clouds whose points have similar local features but differ in how frequently those features occur. A coordinatewise max can erase that difference if it sees only the local features. The same max can preserve it if the backbone has already given points a feature that encodes frequency. The question is not just what the pooler can represent on raw inputs, but what it can recover from the features it actually receives.\n\nThat is why the comparisons by Kothapalli et al. (2023) matter for model design. Swapping the pooler while keeping the backbone fixed tests whether a different summary helps with that choice of feature extractor. Repeating the comparison with other backbones and training fractions tests whether the ranking carries over. Their fixed point count leaves a different question open: whether the same model works when the number of sampled points changes. To test that, shuffle rows to check the required symmetry, resample the same objects at different point counts to test sensitivity to sampling, and duplicate every row to check whether total multiplicity is visible. These tests probe different properties, even when all three use the same objects."
+      }
+     },
+     {
+      "where": "models.design",
+      "value": "Start with a shared encoder and compare sum with mean plus explicit count under the same training protocol and comparable readout capacity. Test joint permutations of features and masks, then test uniform replication separately: one probes a required symmetry, the other probes sensitivity to multiplicity. If errors concentrate on targets requiring contextual interactions, vary the number of inducing points and compare against full attention at sizes where it fits. For very large inputs, vary the Perceiver latent count and read frequency while measuring peak memory, latency, and target error by input cardinality. If two inputs with different targets have the same representation, change the encoder or pooler rather than widening the head."
+     },
+     {
+      "where": "quiz[1]",
+      "value": {
+       "kind": "apply",
+       "prompt": "A materials model uses coordinatewise max over independently encoded grains. Adding another copy of an existing grain should increase the predicted total mass. Which change makes that distinction available to the readout?",
+       "choices": [
+        "Append a sum of the estimated mass contributions across grains.",
+        "Append a mean of the estimated mass contributions across grains.",
+        "Append a maximum of the estimated mass contributions across grains."
+       ],
+       "answer": 0,
+       "feedbackByChoice": [
+        "The sum adds the copied grain's positive mass contribution again, so it makes the increase visible.",
+        "The mean describes mass per grain, not total mass; duplicating grains with equal mass leaves it unchanged.",
+        "The maximum measures the largest mass contribution, so repeating an existing grain leaves it unchanged."
+       ],
+       "explanation": "The target is additive. A sum preserves repeated contributions that a max discards, while a mean can erase an increase in total mass."
+      }
+     },
+     {
+      "where": "reviewItems[0]",
+      "value": {
+       "kind": "recall",
+       "difficulty": 1,
+       "prompt": "Why does permuting the key and value rows together leave a fixed query's attention output unchanged?",
+       "answer": "Permuting the keys reorders the query's softmax weights. The same permutation moves each value with its weight, so the weighted sum stays the same.",
+       "explanation": "The attention row depends on which weight is paired with which value, not on the order in which the pairs are summed."
+      }
+     },
+     {
+      "where": "glossary[2]",
+      "value": {
+       "term": "Injectivity and invariance of domain",
+       "definition": "An injective map gives distinct inputs distinct outputs. Invariance of domain says that a continuous injective map from an open subset of $\\mathbb R^N$ into $\\mathbb R^N$ has an open image."
+      }
+     },
+     {
+      "where": "glossary[3]",
+      "value": {
+       "term": "Pooling and sum decomposition",
+       "definition": "Pooling combines a collection of feature rows into a summary, and a readout maps that summary to a prediction. A sum decomposition pools by adding the outputs of a shared element map."
+      }
+     },
+     {
+      "where": "glossary[4]",
+      "value": {
+       "term": "Power sums and Newton's identities",
+       "definition": "The power sum of degree $k$ adds the $k$th powers of the scalar entries. Newton's identities relate those sums to the coefficients of the monic polynomial whose roots are the entries."
+      }
+     },
+     {
+      "where": "glossary[5]",
+      "value": {
+       "term": "Empirical distribution and Gaussian precision",
+       "definition": "The empirical distribution assigns equal mass to each observation and combines those masses at repeated values. A Gaussian distribution's precision is the reciprocal of its variance."
+      }
+     }
+    ]
+   }
+  },
+  "settled": {
+   "at": "2027-01-01T02:42:12.885Z",
+   "model": "opencode/deepseek-v4.1-flash",
+   "tokens": 4898,
+   "usage": {
+    "requests": 1,
+    "in": 4347,
+    "out": 551,
+    "usd": 0,
+    "allowance": 0.0012
+   },
+   "out": {
+    "comments": [
+     {
+      "n": 0,
+      "settled": true,
+      "why": "Quiz replaced with mass-duplication task; choices no longer rely on the ambiguous constant-score case."
+     },
+     {
+      "n": 1,
+      "settled": true,
+      "why": "Text now states invariance of domain and applies it to the coordinate-subspace image."
+     },
+     {
+      "n": 2,
+      "settled": true,
+      "why": "Glossary defines backbone as equivariant per-element extractor and expands shared MLP."
+     },
+     {
+      "n": 3,
+      "settled": true,
+      "why": "Glossary defines optimal-transport, sliced-Wasserstein, global attention, and multiresolution pooling."
+     },
+     {
+      "n": 4,
+      "settled": true,
+      "why": "Text now explains multihead combination and residual addition before claiming equivariance."
+     }
+    ]
    }
   }
  },
  "attempts": {
-  "sources": 1,
   "draft": 1,
-  "review": 1
+  "review": 1,
+  "revise": 1,
+  "format": 1,
+  "settled": 1
  },
  "status": "published",
  "usage": {
-  "requests": 6,
-  "in": 57283,
-  "out": 27197,
+  "requests": 11,
+  "in": 122605,
+  "out": 63500,
   "usd": 0,
-  "allowance": 0.0115
+  "allowance": 0.0343
  },
  "problems": [],
- "published": "2026-12-31"
+ "published": "2027-01-01"
 }

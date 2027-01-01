@@ -1,778 +1,585 @@
 {
  "id": "ml-041",
- "spec": "b66e13f301c2",
+ "spec": "eb771e9a2cbf",
  "stages": {
   "sources": {
-   "at": "2026-12-30T10:55:44.779Z",
+   "at": "2027-01-01T02:04:11.105Z",
    "model": "opencode/glm-5.3-flash",
    "tokens": null,
    "usage": {
     "requests": 4,
-    "in": 12625,
-    "out": 720,
+    "in": 12234,
+    "out": 739,
     "usd": 0,
-    "allowance": 0.0023
+    "allowance": 0.0022
    },
    "out": {
     "ids": [
-     "luo2022",
-     "pavasovic2025",
-     "zheng2023",
-     "liu2023b"
+     "zhao2025",
+     "ref2022d",
+     "dhariwal2021",
+     "nichol2021b"
     ],
-    "gaps": "No dedicated treatment of the original classifier-guidance paper's perspective on adversarial robustness of classifier gradients (work [1] is a niche robustness patch); the diversity-fidelity trade-off is only covered indirectly via CFG-scale analysis rather than as a standalone topic."
+    "gaps": "Image conditioning beyond spatial controls (e.g., image prompts) is only touched on indirectly; Murphy's chapter would fill in the probabilistic framing, which none of these papers does explicitly."
    }
   },
   "draft": {
-   "at": "2026-12-30T10:57:32.633Z",
-   "model": "opencode/glm-5.3",
-   "tokens": 70967,
+   "at": "2027-01-01T02:06:33.294Z",
+   "model": "codex/gpt-6.2-sol",
+   "tokens": 20887,
    "usage": {
     "requests": 1,
-    "in": 42352,
-    "out": 28615,
+    "in": 13900,
+    "out": 6987,
     "usd": 0,
-    "allowance": 0.0552
+    "allowance": 0
    },
    "out": {
-    "question": "What distribution does diffusion guidance actually sample, why does it work in high dimension, and how can the diversity–fidelity trade-off be controlled rather than suffered?",
-    "hook": "You have trained a diffusion model over single-cell expression profiles, conditioned on which gene a CRISPR screen knocked out. Sampled plainly, the conditional model hedges: generated cells lean toward the perturbed state, but weakly, as if the model averaged over many half-hearted responses. So you turn the guidance knob past one, extrapolating the conditional denoiser away from the unconditional one. The cells snap into focus, and the knockout's downstream program appears clearly. Turn further and every sample becomes the same exaggerated cell, a phenotype no measured cell ever had. The knob works, and yet the samples no longer come from the distribution you trained on. This lesson is about what that knob actually selects, and how to control it.",
+    "question": "How do classifier guidance and classifier-free guidance steer conditional diffusion, and when does stronger steering sacrifice coverage of the target distribution?",
+    "hook": "Conditional diffusion models must satisfy a specified condition while retaining the range of outputs compatible with it. A conditional denoiser targets the corresponding data distribution, but it offers no separate control over how strongly the sampler favors outputs that express the condition unambiguously. Guidance supplies that control by modifying the score used during sampling. The modification is exact at unit scale under a shared forward process and compatible score estimates; stronger guidance instead changes the sampling dynamics, and its effect on the final distribution is not specified by a simple temperature. The distinction explains how guidance can improve alignment with a class label, text prompt or reference image while reducing coverage, and when an explicit observation model is preferable to increasing the guidance scale.",
     "sections": [
      {
-      "heading": "Guidance tilts the target distribution",
+      "heading": "Posterior score decomposition under shared corruption",
       "blocks": [
        {
         "type": "text",
-        "text": "The problem guidance solves is hedging. A conditional denoiser must spread its probability over every way a condition can be realized, and when cells per condition are scarce its estimate of the conditional score blurs further. Sampling that score gives technically correct but weakly committed samples. Guidance changes what is sampled, not how the model is trained: it edits the score, or the velocity, at sampling time. It applies to whichever network you trained, because a diffusion model's three targets — the clean data, the noise, or the score — are reparameterizations of one another (Luo 2022).\n\nClassifier guidance was the first construction (Dhariwal and Nichol, 2021). Write the one-step posterior you want as $p_\\theta(x_{t-1} \\mid x_t)\\,p_\\phi(y \\mid x_{t-1})$: the denoiser's proposal times how well the proposal matches the condition. If the denoising step is Gaussian, $\\mathcal{N}(\\mu, \\Sigma)$, multiplying by a likelihood shifts the mean and leaves the covariance alone (exactly for a Gaussian likelihood, to first order otherwise):\n\n$$\\hat{\\mu} \\;=\\; \\mu \\;+\\; \\Sigma\\,\\nabla_{x}\\log p_\\phi(y \\mid x)\\Big|_{x=\\mu}$$\n\nRead it back: the step moves where the log-likelihood of $y$ increases, scaled by the uncertainty the denoiser still carries. In score language the same statement is Bayes' rule, $\\nabla\\log p(x_t \\mid y) = \\nabla\\log p(x_t) + \\nabla\\log p(y \\mid x_t)$; guidance scales the second term above one, which tilts the target toward $y$ the way tempering tilts a posterior. The catch is that $p_\\phi(y \\mid x_t)$ must be evaluated at every noise level, and a predictor trained on clean data is out of its depth on a heavily noised input.\n\nThere are two escape routes from that catch. Liu and colleagues (2023) show the classifier can be anything differentiable that scores the match: a CLIP-style text–image similarity for language guidance, feature-map alignment when you want structure preserved, Gram-matrix alignment for style. They inject it into a pretrained unconditional model without retraining the generative network, after finetuning the encoder on noised inputs with the timestep as a conditioning signal. The other route removes the auxiliary model entirely. Classifier-free guidance (Ho and Salimans, 2022) trains one network with the condition dropped at random, so the same network supplies both $S_t(x \\mid y)$ and $S_t(x)$, and at sampling extrapolates:\n\n$$S_t^{\\mathrm{CFG}}(x, y) \\;=\\; S_t(x \\mid y) \\;+\\; \\omega\\,\\big[S_t(x \\mid y) - S_t(x)\\big]$$\n\nBeware the two conventions for the knob: here $\\omega = 0$ is off, while Zheng et al. (2023) write $(1-\\omega)\\,u_{\\mathrm{uncond}} + \\omega\\,u_{\\mathrm{cond}}$ with $\\omega = 1$ off. What the extrapolation selects is a tempered distribution, not the conditional:\n\n$$\\tilde q(x \\mid y) \\;\\propto\\; q(x \\mid y)^{1+\\omega}\\, q(x)^{-\\omega}$$\n\nRaising the conditional to a power above one and dividing out the marginal up-weights profiles that are much more likely under $y$ than on average: typical of the perturbation, atypical of the population. That is the honest description of the target. Whether the sampler reaches it is the next question."
-       },
-       {
-        "type": "text",
-        "text": "One property makes CFG cheap and one makes it deep. Cheap: the difference $S_t(x \\mid y) - S_t(x)$ is exactly the direction in which the condition matters, estimated by a single network. Deep: because the target is a tempering, nothing guarantees the guided sampler lands on it, and in low dimensions it provably does not."
+        "text": "Classifier guidance uses a discriminative model to supply the part of the reverse dynamics that depends on the condition. As in score matching and the SDE view, the score is the gradient of the log density with respect to the noisy state, and the reverse stochastic differential equation uses the score at each noise level. Let $X_0$ denote the clean target, $C$ the condition, and $X_t$ the target at forward time $t$. Write $p_t(x)$ and $p_t(x\\mid c)$ for the marginal and conditional densities of $X_t$, and $s_u$ and $s_c$ for their scores. Bayes' rule writes the posterior for a fixed $c$ as the conditional density times the prior for $c$, divided by the marginal density. Taking a gradient in $x$ removes the prior, which does not depend on $x$:\n\n$$s_c(x,t)=s_u(x,t)+\\nabla_x\\log p(C=c\\mid X_t=x).$$\n\nThe posterior term is a density in $c$ if the condition is continuous. The derivative measures how a local change in the noisy target changes support for the specified condition. Where the condition is independent of $X_t$, the posterior term vanishes even if the clean target and condition are strongly dependent. This is why a classifier trained only on clean inputs does not generally supply the required gradient: it estimates a posterior for a different observation model.\n\nThe score identity is a statement about a joint distribution at one time. Its application to reverse transitions also requires that the forward transition depend only on the current noisy state, not on the condition. Let $Y=X_{t+h}$ for a positive step $h$. If $Y$ and $C$ are conditionally independent given $X_t$, then $p(c\\mid x,y)=p(c\\mid x)$, and Bayes' rule gives\n\n$$p(X_t=x\\mid Y=y,C=c)=\\frac{p(X_t=x\\mid Y=y)\\,p(C=c\\mid X_t=x)}{p(C=c\\mid Y=y)}.$$\n\nThe equality holds for the true reverse transition of a shared Markov corruption process. If the corruption also depends on $C$, the numerator needs $p(c\\mid x,y)$, and substituting a classifier on $x$ alone need not be valid. Even with shared corruption, a learned Gaussian reverse step with a classifier-gradient mean correction is not generally an exact finite-step draw from the reweighted transition. Nor does the identity ensure that separately fitted models agree. An exact reverse process also needs the correct conditional terminal law; a common Gaussian initialization approximates it only when the terminal corruption has erased the condition dependence.\n\nDhariwal and Nichol (2021) use a noise-level-dependent classifier to estimate the posterior gradient and multiply it by a sampling-time guidance scale $w$:\n\n$$s_w(x,t)=s_u(x,t)+w\\,\\nabla_x\\log p(C=c\\mid X_t=x).$$\n\nAt $w=0$, the condition has no effect; at $w=1$, the exact terms recover the conditional score. At $w>1$, the sampler increases the influence of the posterior gradient, including any error in its estimation. Dhariwal and Nichol report FID, a discrepancy between the first two moments of real and generated image features, of 4.59 on ImageNet at 256 × 256 with classifier guidance, and 3.94 when combined with diffusion upsampling. The latter comparison concerns a different generation pipeline and does not isolate the effect of the guidance scale."
        }
       ]
      },
      {
-      "heading": "The overshoot that dimensionality heals",
+      "heading": "Conditional and unconditional denoising as a posterior-gradient estimator",
       "blocks": [
        {
         "type": "text",
-        "text": "What the tempering does is computable exactly in a mixture of two Gaussians with means $\\pm \\mathbf m$ and isotropic variance, both scores exact. Analyses by Chidambaram et al. (2024) and Wu et al. (2024), which Pavasovic et al. (2025) build on, found that with positive weight the generated law is sharper than the target conditional: its mean is pushed past the class mean toward the boundary between classes, and its variance shrinks. The mechanism is visible in the exact score. The difference $S_t(x \\mid c) - S_t(x)$ points along $\\mathbf m$ and is proportional to $c - \\tanh(\\mathbf x \\cdot \\mathbf m\\, e^{-t} / \\Gamma_t)$, where $\\Gamma_t$ is the noise scale at time $t$. The guidance push is largest for trajectories that are undecided or headed to the wrong class, and it fades as a trajectory settles. Settling under an extra push means overshooting, and the added term also curves the effective potential, which confines the samples more."
+        "text": "Classifier-free guidance (CFG) estimates the same posterior-gradient term by subtracting two scores. Ho and Salimans (2022) jointly train conditional and unconditional denoisers; a single network can implement both by replacing the observed condition with a dedicated null input on randomly selected training examples. When replacement is independent of the training pair, the null branch sees the full target marginal in expectation. The conditional branch sees the paired distribution. The basic DDPM loss regresses the injected Gaussian noise on the noisy input; providing a condition changes the inputs to that regression, not its target.\n\nFor Gaussian corruption $X_t=a_t X_0+\\sigma_t\\epsilon$, $a_t$ is the signal coefficient, $\\sigma_t>0$ is the noise standard deviation, and $\\epsilon$ is standard Gaussian noise. Differentiating the Gaussian corruption kernel in the density integral gives the conditional score as $-\\mathbb E[\\epsilon\\mid X_t=x,C=c]/\\sigma_t$; the unconditional calculation omits $C$. If $\\hat\\epsilon_c$ and $\\hat\\epsilon_u$ are the two noise estimates evaluated at the same $x,t$, the shared conversion factor yields\n\n$$\\hat\\epsilon_w=\\hat\\epsilon_u+w(\\hat\\epsilon_c-\\hat\\epsilon_u)=\\hat\\epsilon_c+(w-1)(\\hat\\epsilon_c-\\hat\\epsilon_u).$$\n\nThe second form makes the scale convention explicit: an implementation that adds a multiple of the difference to the conditional prediction uses a multiplier of $w-1$. Unit scale uses only the conditional prediction. Above unit scale, the estimate extrapolates from the unconditional prediction through the conditional prediction. The score difference equals a posterior gradient for the true pair of scores, but separately inaccurate branches need not define a coherent posterior. If their score errors are $e_c$ and $e_u$, the combined error is $we_c+(1-w)e_u$; common errors persist, whereas disagreement between the errors is amplified by extrapolation. CFG also requires both branch evaluations at each guided step, although they can be batched."
        },
+       {
+        "type": "check",
+        "kind": "concept",
+        "prompt": "Conditioning is dropped more frequently for one class than for the others. What distribution does the ideal null branch learn?",
+        "choices": [
+         "The original target marginal, because the loss no longer receives a class label.",
+         "A target marginal reweighted by class-specific probabilities of dropping the condition.",
+         "A class-balanced target marginal, because all dropped labels share one embedding."
+        ],
+        "answer": 1,
+        "feedbackByChoice": [
+         "Removing the input label does not undo selection into the subset used to train the null branch.",
+         "The null branch learns the target law given that dropout occurred, so frequently dropped classes receive greater weight.",
+         "Sharing an embedding merges the selected examples but does not equalize their class frequencies."
+        ],
+        "misconception": "An input that carries no label need not be trained on the unconditional target population."
+       },
+       {
+        "type": "text",
+        "text": "The representation of the condition determines what the conditional score can distinguish. A class label can enter through a learned embedding, whereas text can enter as a sequence of token representations read by cross-attention. A reference image can enter as a spatially aligned input when pixel correspondence matters, or through encoded features when only selected attributes should transfer. A model given only an embedding learns the distribution conditional on that embedding; it cannot distinguish conditions that the encoder maps to the same representation. In image editing, if the reference or mask remains present in the null branch, the reference or mask is held fixed in both evaluations: the difference guides only the condition that was dropped.\n\nNichol et al. (2021) compared classifier-free guidance with guidance based on gradients of CLIP image–text compatibility in GLIDE. Human evaluators preferred CFG in that comparison for both photorealism and caption similarity. The study also demonstrated inpainting after fine-tuning. These findings support joint denoising for the text-conditioning setup tested in GLIDE; they do not establish that a learned text score enforces an exact image constraint."
+       }
+      ]
+     },
+     {
+      "heading": "Likelihood guidance for a known image observation model",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "A known observation process changes which component should be estimated. A paired denoiser is useful when the relation between a reference image and the target is learned from examples. For a calibrated linear measurement, however, the desired condition is defined by the measurement likelihood. Let $Y=AX_0+\\eta$, where $A$ is a known linear operator and $\\eta$ is independent Gaussian noise with positive-definite covariance $R$. Assume the diffusion corruption and measurement noise are independent given $X_0$. For additive diffusion $X_t=X_0+\\sqrt{t}\\,\\epsilon$, the appropriate classifier replacement is the measurement likelihood averaged over the clean state:\n\n$$p(y\\mid X_t=x)=\\int \\mathcal N(y;Az,R)\\,p(X_0=z\\mid X_t=x)\\,dz.$$\n\nThis integral follows by conditioning on $X_0$: after the clean state is fixed, the measurement no longer depends on the noisy diffusion state. The integral distinguishes a noisy-state likelihood from a likelihood evaluated at a denoised point prediction. For an analytically tractable prior $X_0\\sim\\mathcal N(0,\\Sigma)$ with positive-definite $\\Sigma$, Gaussian conditioning gives $X_0\\mid X_t=x\\sim\\mathcal N(B_tx,V_t)$, where $B_t=\\Sigma(\\Sigma+tI)^{-1}$, $I$ is the identity, and $V_t=\\Sigma-B_t\\Sigma$. The measurement averaged under that posterior has mean $AB_tx$ and covariance $R+AV_tA^\\top$. Differentiating its log density gives\n\n$$\\nabla_x\\log p(y\\mid X_t=x)=B_t^\\top A^\\top(R+AV_tA^\\top)^{-1}(y-AB_tx).$$\n\nThe residual enters through the sensitivity of the posterior measurement mean to $x$. Its weight depends on uncertainty from both the instrument and the unresolved clean state. Replacing the clean posterior by its mean keeps the same residual but drops $AV_tA^\\top$; it therefore overstates measurement precision in directions with unresolved signal. As $t$ approaches zero, the diffusion uncertainty vanishes and the ordinary clean-state likelihood gradient is recovered. For a non-Gaussian prior the integral still applies, but a Gaussian approximation can miss alternative clean states compatible with the same measurement. The relevant diagnostic is then posterior coverage as well as residual size."
+       }
+      ]
+     },
+     {
+      "heading": "Noise-level tilting and the loss of conditional coverage",
+      "blocks": [
        {
         "type": "check",
         "kind": "predict",
-        "prompt": "Pavasovic et al. keep the class signal per coordinate fixed ($|\\mathbf m|^2/d$ constant) and grow $d$, with both scores exact and a fixed positive guidance weight. What happens to the mean overshoot and the variance shrinkage as $d \\to \\infty$?",
+        "prompt": "At a fixed noise level, two equally likely classes have Gaussian densities with equal variance and opposite means. For the requested class with positive mean, where is the exact log-posterior gradient largest?",
         "choices": [
-         "Both grow, because extrapolating a score difference that lives in more coordinates compounds the distortion.",
-         "Both vanish: guided paths realign before the class commits, and the guidance term switches itself off after.",
-         "The mean overshoot persists and only the variance shrinkage heals.",
-         "Both persist unchanged, because the tempered target $q(x \\mid y)^{1+\\omega} q(x)^{-\\omega}$ does not depend on $d$."
+         "On the negative side, where the requested class has the lower posterior probability.",
+         "At the midpoint, where the classifier's posterior probabilities are most ambiguous.",
+         "On the positive side, where the requested class has the higher posterior probability."
         ],
-        "answer": 1,
+        "answer": 0,
         "feedbackByChoice": [
-         "The signal per coordinate is held fixed, so nothing compounds; the projection onto the class direction behaves like one well-scaled coordinate, not a growing one.",
-         "This is their blessing-of-dimensionality result: realignment before speciation erases the head start, and the tanh term saturates to zero once the class is decided.",
-         "Realignment erases the mean discrepancy as well; the overshoot is of relative order $1/\\sqrt{d}$ and fades with the shrinkage.",
-         "The target tilt indeed does not depend on $d$, but the sampler's trajectories do, and in high dimension those trajectories forget the guidance before the class forms."
+         "The log-posterior derivative is proportional to one minus the requested-class posterior, so it is larger on the negative side.",
+         "The midpoint maximizes the derivative of the posterior probability, rather than the derivative of its logarithm.",
+         "The log posterior saturates as the requested-class probability approaches one, so its derivative decreases on the positive side."
         ],
-        "misconception": "CFG is inherently a distortion of the conditional, so no change in the data geometry can make it faithful."
+        "misconception": "The steepest change in posterior probability need not coincide with the strongest log-posterior guidance."
        },
        {
         "type": "text",
-        "text": "To see whether the distortion is a law of nature or an artifact of small examples, Pavasovic et al. turn to dimension. Biroli, Mézard and colleagues had shown that backward diffusion from noise has two regimes. In Regime I the mixture still looks like a single blob and no trajectory has committed. In Regime II the classes have separated into non-overlapping lumps, and the fine structure of the data is generated. The transition is the speciation time, and in this mixture it has a clean form: the class signal along $\\mathbf m$ has size $e^{-t}|\\mathbf m| \\sim e^{-t}\\sqrt{d}$ against noise of order one, so commitment happens when $e^{-2t} d \\gtrsim 1$, at $t_s = \\tfrac{1}{2}\\log d$.\n\nThree results follow. In Regime I, guidance adds a potential that pushes toward the target class and corrects atypical trajectories hardest. Just before speciation, guided paths realign with unguided ones, because the backward SDE forgets its recent past exponentially fast: whatever head start guidance gave is erased, and by commitment time the trajectory's statistics match the unguided conditional. After speciation the tanh saturates at $c$, so the guidance term is exactly zero and Regime II proceeds untouched. In high dimension, guidance is a commitment accelerator, not a distribution distorter."
-       },
-       {
-        "type": "diagram",
-        "template": "flow",
-        "data": {
-         "steps": [
-          {
-           "label": "Pure noise",
-           "detail": "Conditional and unconditional scores nearly coincide, so guidance has almost nothing to act on."
-          },
-          {
-           "label": "Regime I",
-           "detail": "The class is undecided; the score difference points along the class direction and guidance pushes undecided or stray trajectories toward the target."
-          },
-          {
-           "label": "Speciation",
-           "detail": "The class signal beats the noise, at half the log of the dimension in the Gaussian-mixture model; guided paths realign with unguided ones."
-          },
-          {
-           "label": "Regime II",
-           "detail": "Classes have separated; the score difference vanishes, guidance switches itself off, and within-class diversity is generated untouched."
-          }
-         ]
-        },
-        "caption": "Where along the backward process guidance acts, in the high-dimensional picture of Pavasovic et al. (2025).",
-        "alt": "A chain of four stages: pure noise where guidance is inert, Regime I where guidance pushes toward the class, speciation where guided and unguided paths realign, and Regime II where guidance switches itself off and diversity is generated."
-       },
-       {
-        "type": "text",
-        "text": "At finite $d$ the healing is partial. The mean overshoot is of relative order $1/\\sqrt{d}$, and the extra confinement of the potential leaves a variance shrinkage. In the simulations of Pavasovic et al. both effects are obvious at $d = 2$ and practically absent at $d = 200$.\n\nEverything so far assumes the scores are exact. The theory therefore cannot explain the observation that motivated CFG in the first place, that distorted samples look better, and Pavasovic et al. say so plainly: they hypothesize that the practical benefit of guidance is tied to the imperfect score estimators used in practice, and they leave the mechanism open. Treat a positive guidance weight as error correction with a distributional cost, not as exact sampling."
+        "text": "For the two equal-variance Gaussian classes, the log odds are affine in $x$ because the quadratic terms cancel. If the means are $\\pm m$ with $m>0$ and the common noisy variance is $v$, the log odds for the positive class are $2mx/v$. Differentiating the log of the corresponding logistic probability gives $(2m/v)(1-p(C=+\\mid X_t=x))$. Guidance therefore pushes toward the requested side and weakens once the state lies in a region of high confidence. The calculation does not predict that the gradient peaks at the decision boundary, where the two posteriors are equal. It does explain why the guidance term suppresses ambiguous outputs, including outputs that are legitimate under the target conditional distribution.\n\nThe scale has a density interpretation at each noise level. With exact scores and a finite normalizer $Z_t$, $s_w$ is the score of\n\n$$q_{t,w}(x)=Z_t^{-1}p_t(x)\\,p(c\\mid x)^w\\;\\propto\\;p_t(x)^{1-w}p_t(x\\mid c)^w.$$\n\nThe density formula does not identify the final sampling law. The family $q_{t,w}$ would need to arise by applying the original forward corruption to $q_{0,w}$ for the usual exact reverse-process argument to apply. Tilting and corruption need not commute, even in the linear-Gaussian observation model. Take scalar prior and measurement variances both equal to one, set $A=1$, and choose $w=2$. Under additive diffusion the marginal variance is $1+t$ and the conditional variance is $1/2+t$, so tilting gives precision $2/(1/2+t)-1/(1+t)$. At time zero the tilted variance is $1/3$; at $t=1$ the tilted variance is $6/5$, whereas forward corruption of the tilted clean law gives $4/3$. Consequently, even exact score components do not justify a general claim that guided sampling draws from a clean posterior raised to a power. The obstruction is a mismatch across noise levels, not just numerical integration error."
        },
        {
         "type": "experiment",
-        "title": "Pavasovic et al. (2025): does CFG heal in high dimensions?",
-        "source": "pavasovic2025",
-        "question": "Does classifier-free guidance reproduce the target conditional as the data dimension grows, and can guidance be reshaped to keep fidelity without sacrificing diversity?",
-        "design": "A two-Gaussian mixture in $d$ dimensions with the class signal per coordinate held fixed, exact scores, and the backward SDE simulated under CFG for $d = 2$ and $d = 200$ over 10,000 trajectories, projecting samples onto the class direction. Then a nonlinear power-law guidance, with weight scaling as the score difference raised to a power $\\alpha$, applied to class-conditional image models (DiT, EDM2) on ImageNet at 256 and 512 pixels and to text-to-image diffusion and flow-matching models up to 1.6 billion parameters.",
-        "result": "At $d = 2$ the generated mean overshot the class mean and the variance shrank; at $d = 200$ both effects were practically absent, and guided trajectories realigned with unguided ones before the class committed. Power-law guidance with $\\alpha$ near 0.9 improved FID and recall over standard CFG and over strong alternatives, and was robust to the choice of guidance weight.",
-        "logic": "With exact scores, low-dimensional CFG provably distorts the target, so any fidelity in high dimension comes from dimensionality itself, through realignment and self-switch-off, not from CFG being an exact conditional sampler. The image experiments show the nonlinear guidance family transfers to real models. What stays open is why reshaped or distorted guidance improves perceptual quality at all, which a perfect-score theory cannot explain."
-       }
-      ]
-     },
-     {
-      "heading": "Guidance rides any vector field",
-      "blocks": [
-       {
-        "type": "text",
-        "text": "Flow matching trains a velocity field whose ODE carries noise to data, and for Gaussian probability paths the velocity and the score are locked together (Lemma 1 of Zheng et al. 2023):\n\n$$u_t(x \\mid y) \\;=\\; a_t\\, x \\;+\\; b_t\\, \\nabla_x \\log p_t(x \\mid y)$$\n\nwith $a_t = \\dot\\alpha_t/\\alpha_t$ and $b_t = (\\dot\\alpha_t \\sigma_t - \\alpha_t \\dot\\sigma_t)\\,\\sigma_t/\\alpha_t$ fixed by the noise schedule. Because the relation is linear and the coefficients are shared, the CFG combination of velocities is the velocity of the geometric mixture of paths, $\\tilde p_t \\propto p_t(x)^{1-\\omega} p_t(x \\mid y)^{\\omega}$, the same object the probability-flow ODE of CFG tracks. Guidance is a property of the path, not of the sampler: any model that linearly reveals a score can be guided."
-       },
-       {
-        "type": "check",
-        "kind": "concept",
-        "prompt": "Under the velocity–score lemma and exact learning, what does the guided flow $(1-\\omega)\\,u_{\\mathrm{uncond}} + \\omega\\,u_{\\mathrm{cond}}$ with $\\omega = 2$ deliver at $t = 1$?",
-        "choices": [
-         "The exact conditional $q(x \\mid y)$, because the conditional velocity field is exact.",
-         "The geometric mixture $q(x)^{-1}\\, q(x \\mid y)^{2}$, provided the tilted path stays close to the true marginal of that mixture.",
-         "The unconditional $q(x)$, because extrapolating past the conditional cancels the condition.",
-         "No well-defined distribution, because summing velocity fields breaks the ODE."
-        ],
-        "answer": 1,
-        "feedbackByChoice": [
-         "Guidance with weight above one deliberately leaves the conditional; the lemma converts the velocity combination into a score of a tilted path, not of the conditional itself.",
-         "The linear lemma turns the velocity combination into the score of $\\tilde p_t \\propto p_t^{1-\\omega} p_t(\\cdot \\mid y)^{\\omega}$, and the end-point guarantee holds only if that tilted path tracks the actual marginal of the mixture, which the authors flag as unverified.",
-         "The condition is amplified, not cancelled; weight one, not two, recovers the plain conditional.",
-         "The sum of velocity fields is still a velocity field; the ODE is well posed and defines a distribution."
-        ],
-        "misconception": "Guidance is a way to sample the conditional exactly once the underlying fields are learned exactly."
+        "title": "Classifier substitution in one-dimensional diffusion, Zhao and Schwing (2025)",
+        "source": "zhao2025",
+        "question": "How strongly do the classifier and guidance scale determine the reverse trajectories when the diffusion model is fixed?",
+        "design": "Zhao and Schwing used two one-dimensional Gaussian classes with means at −1 and 1 and variance 0.05. They kept the unconditional diffusion model and initial noise fixed, varied the noisy-input classifier and the guidance scale, and plotted the reverse trajectories alongside the classifiers’ validation accuracies across noise levels.",
+        "result": "Changing the classifier produced different trajectories even at unit scale. Larger scales deflected the paths farther from the decision boundary near zero. Separate one-dimensional CFG experiments showed a similar avoidance of ambiguous regions.",
+        "logic": "Holding the base model and initialization fixed isolates an effect of the learned classifier on the trajectories. The unit-scale differences show that the learned classifier matters without extrapolation; they do not contradict the identity for exact, compatible scores. The one-dimensional result does not establish where guidance acts in high-dimensional image spaces."
        },
        {
         "type": "text",
-        "text": "What flows buy is straightness, hence fewer sampling steps. In Zheng et al.'s conditional image generation, guidance took FID from 2.54 to 1.68 on ImageNet-64 at 200 ODE steps. In offline reinforcement learning, where the model plans state sequences conditioned on a target return, 10 ODE steps already matched the return of 200, while the diffusion baselines needed 100, roughly a tenfold compute saving at equal performance, and guided flows beat unguided ones across the D4RL locomotion tasks they tried. One observation deserves a biologist's attention: conditioning on a return of 0.8 when the training dataset's maximum was 0.61 still produced sensible plans. Guidance extrapolated to a conditioning value the model never saw, empirically and without a guarantee."
-       },
-       {
-        "type": "code",
-        "language": "python",
-        "source": "# Training (Zheng et al. 2023): one network, condition dropout\nb = torch.bernoulli(torch.full((n,), p_uncond))\ny_in = torch.where(b.bool()[:, None], y_null, y)        # dropped -> null token\nloss = ((vel_net(x_t, y_in, t) - x_dot) ** 2).mean()    # x_dot = a'*x1 + s'*x0\n\n# Sampling: guided velocity; omega = 1 means no guidance here\nv = (1 - omega) * vel_net(x_t, y_null, t) + omega * vel_net(x_t, y, t)\nx_t = x_t + v * dt                                      # integrate the ODE",
-        "explain": [
-         "Condition dropout at training gives both the conditional and the unconditional velocity from one network, so no auxiliary model is needed.",
-         "Guidance itself is a single line at sampling time, in the convention where weight 1 is off.",
-         "The training target $x_dot$ is the straight-line velocity of the Gaussian path between noise $x0$ and data $x1$."
-        ],
-        "note": "Assumes a Gaussian path scheduler $(\\alpha_t, \\sigma_t)$ and a null conditioning token. The guarantee that this samples the geometric mixture holds only if the tilted path stays close to the true marginal, which is unverified in practice."
-       }
-      ]
-     },
-     {
-      "heading": "One knob is one point on a control surface",
-      "blocks": [
-       {
-        "type": "text",
-        "text": "The trade-off has been measured since CFG's introduction. Ho and Salimans reported quality rising and diversity falling as the weight grows, and the ablation of Liu et al. shows the same shape for semantic guidance: as the scaling factor increases, retrieval of the generated image against its guidance gets better while LPIPS diversity between samples sharing a guidance gets worse. One constant knob moves you along a one-dimensional frontier.\n\nThe high-dimensional theory says why a constant knob is crude. The score difference is a hump in time: near zero at pure noise, where both scores are essentially the noise score; large in the middle, where the class is being decided; near zero again after commitment. Guidance only matters on that hump. Kynkäänniemi et al. restrict guidance to a time interval and Wang et al. schedule the weight (both as cited by Pavasovic et al.), and Pavasovic et al. unify the whole design space:\n\n$$S_t^{\\mathrm{NL}}(x, y) \\;=\\; S_t(x \\mid y) \\;+\\; \\big[S_t(x \\mid y) - S_t(x)\\big]\\;\\phi_t\\!\\big(\\big|S_t(x \\mid y) - S_t(x)\\big|\\big)$$\n\nAny $\\phi_t$ with $s\\,\\phi_t(s) \\to 0$ as $s \\to 0$ keeps the high-dimensional correctness, because guidance then switches itself off when the score difference dies, which is exactly what happens after commitment. Constant weight is one member of the family; interval and scheduled guidance are linear members. The power-law choice $\\phi_t(s) = \\omega\\, s^{\\alpha}$ with $\\alpha > 0$ fades the push when the difference is small and strengthens it when a trajectory is far off course."
-       },
-       {
-        "type": "check",
-        "kind": "concept",
-        "prompt": "Why does a positive exponent $\\alpha$ in power-law guidance reduce the overshoot compared with constant-weight CFG?",
-        "choices": [
-         "It restores linearity in the score difference, which is the only case the theory covers.",
-         "It lowers the average guidance strength, which amounts to just choosing a smaller weight.",
-         "It fades the push precisely where the score difference is small, near commitment, while keeping full correction for far-off trajectories.",
-         "It flattens the effective potential, which cancels the variance shrinkage directly."
-        ],
-        "answer": 2,
-        "feedbackByChoice": [
-         "The theory covers the whole nonlinear family; linearity is the special case, not the requirement.",
-         "A smaller constant weight would also weaken the correction of far-off trajectories; the power law weakens only the late, nearly-settled push that causes overshoot.",
-         "Near speciation the score difference shrinks toward zero, and $\\alpha > 0$ suppresses exactly that residual push while amplifying guidance where the difference, and the need for correction, is large.",
-         "The potential curvature changes only through the reshaped push; nothing in the construction directly cancels confinement."
-        ],
-        "misconception": "Nonlinear guidance is just a reparameterized constant weight."
-       },
-       {
-        "type": "text",
-        "text": "The empirical payoff supports the reshaping. With $\\alpha$ near 0.9, Pavasovic et al. found improved FID and recall, quality and diversity together, over standard CFG on class-conditional ImageNet models and on a 1.6-billion-parameter text-to-image flow-matching model, and the results were robust to the choice of weight, which constant CFG is notoriously not. For a model builder, the lesson is that the guidance weight is a function of time and of the score difference, and the constant default is merely its least flexible member."
+        "text": "Fidelity and coverage must be assessed separately because a quality metric can respond to both. Zhao and Schwing (2025) trained a nearest-neighbor-based flow postprocessor that transports generated samples toward nearby real examples in a chosen representation. For their CFG-compatible EDM on CIFAR-10 at guidance scale 2.25, FID fell from 8.016 to 5.821 after postprocessing. The intervention was indirect: it changed the proximity of samples to real examples, so the FID improvement did not by itself localize errors to class boundaries or demonstrate restored within-class coverage. The authors did not obtain satisfactory postprocessing results on ImageNet at 512 × 512 and found that different feature distances selected substantially different neighbors. The comparison limits the use of nearest-neighbor distance as a general measure of ambiguity or fidelity."
        }
       ]
      }
     ],
     "models": {
-     "process": "Perturbation-response generation is where guidance meets transcriptomics most directly: a generative model over expression profiles, or their latent embeddings, conditioned on a CRISPR target, a drug and dose, or a cell type, asked to sample the post-perturbation population. The pathology that makes guidance matter is that conditions are combinatorial and replicates are scarce, so the conditional score for any one condition is estimated from few cells and comes out blurred, which is exactly the hedging guidance exists to correct. Conditioning signals also vary in kind: discrete (knocked-out gene), continuous (dose, time since stimulus), and relational (a reference profile of the same cell type). That variety is why the semantic-guidance construction, where any differentiable matching score can drive the sampler, is the natural bridge, and why the guided-flow result that out-of-range return values still produced sensible plans invites testing dose extrapolation.",
+     "process": "Use guidance when conditional generation is already viable and the application needs a sampling-time control over alignment. Use classifier guidance when a relevant discriminative model can be fitted at the generator’s noise levels and the base denoiser should remain fixed. Use CFG when paired training data are available and the condition is easier to represent in a denoiser than as an explicit likelihood. For calibrated measurements, use the observation model to define the likelihood and account for the uncertainty in the clean state.",
      "biases": [
       {
-       "name": "Exact-score assumption",
-       "why": "Both the geometric-mixture target and the high-dimensional healing assume perfect scores. CFG extrapolates the difference of two estimates, so per-condition data scarcity multiplies the error exactly where biology needs the correction most."
+       "name": "Matched corruption",
+       "why": "The classifier must estimate a posterior for the generator’s noisy states. A mismatched noise schedule can produce a plausible classifier whose input gradients have the wrong magnitude or direction at the sampling noise level."
       },
       {
-       "name": "Effective dimension does the work",
-       "why": "The healing requires the class signal spread across many coordinates, with $|\\mathbf m|^2/d$ fixed, and leaves an overshoot of relative order $1/\\sqrt{d}$. Expression vectors live on low-dimensional manifolds, so the dimension that counts is the intrinsic one, and Pavasovic et al. note the regime analysis extends to manifold-supported data only with that caveat."
+       "name": "Representative null branch",
+       "why": "Independent dropout preserves the training marginal in the null branch. Selective dropout or retained context changes the baseline and therefore changes what the guidance difference estimates."
       },
       {
-       "name": "One global weight",
-       "why": "Default CFG applies the same weight at every step. In Regime II, where within-condition diversity of cell states is generated, that weight is pure distortion with no corrective role."
-      },
-      {
-       "name": "Guidance must see noise levels",
-       "why": "Classifier or semantic guidance functions are evaluated on heavily noised inputs. A predictor trained on clean profiles is out of distribution at high noise; Liu et al. had to finetune their encoder on noised inputs with timestep conditioning for exactly this reason."
+       "name": "Posterior confidence as a fidelity proxy",
+       "why": "High posterior confidence favors features that distinguish the condition from alternatives. It need not preserve valid but ambiguous outputs, and a misestimated posterior gradient can reward features that do not improve alignment."
       }
      ],
      "tools": [
       {
-       "name": "Guided Flows (Zheng et al. 2023)",
-       "how": "Condition dropout at training and a guided velocity $(1-\\omega)u_{\\mathrm{uncond}} + \\omega u_{\\mathrm{cond}}$ at sampling, inheriting flow matching's few-step sampling: 10 ODE steps matched 200 in their planning experiments.",
-       "breaks": "The guarantee that the guided flow samples the geometric mixture holds only if the tilted path stays close to the true marginal, which the authors could not verify. Out-of-distribution conditioning worked empirically, with no guarantee."
+       "name": "Dhariwal and Nichol’s guided diffusion",
+       "how": "A noisy-image classifier contributes its target-class log-posterior gradient to the reverse update.",
+       "breaks": "The method depends on classifier gradients across noise levels; accuracy on clean images does not establish their reliability."
       },
       {
-       "name": "Semantic Diffusion Guidance (Liu et al. 2023)",
-       "how": "Injects the gradient of an arbitrary matching score, text similarity or feature and Gram-matrix alignment, into a pretrained unconditional model, with no retraining of the generative network.",
-       "breaks": "The guidance encoder must be finetuned on noised inputs with timestep conditioning, and its gradients are least reliable at high noise, where guidance has the most time to act. A mis-specified function controls the wrong factor."
+       "name": "GLIDE",
+       "how": "A text-conditional diffusion model supports classifier-free guidance, and fine-tuning enables inpainting.",
+       "breaks": "Caption guidance is learned from paired data and does not by itself impose a specified pixel-level observation equation."
       },
       {
-       "name": "Power-law CFG (Pavasovic et al. 2025)",
-       "how": "Replaces the constant weight with $\\omega\\,|\\delta S|^{\\alpha}$, which switches itself off as the score difference dies; $\\alpha$ near 0.9 was robust and improved quality and diversity together on image benchmarks.",
-       "breaks": "Validated on images, with theory built on Gaussian mixtures and exact scores. Untested on count data, latent embeddings, or the low-effective-dimension manifolds typical of single-cell data."
+       "name": "EDM with conditioning dropout",
+       "how": "Zhao and Schwing retrained EDM on CIFAR-10 with condition dropout to obtain both predictions required for CFG.",
+       "breaks": "The pretrained checkpoint they started from lacked a trained null branch; substituting a null input at inference would not provide the required marginal estimate."
       }
      ],
-     "design": "During training, drop the condition with a Bernoulli mask so one network gives both scores. After training, log the norm of the conditional-minus-unconditional velocity along sampling time on validation conditions; you should see a hump, small at pure noise and after commitment, large in between. Concentrate guidance weight on that interval, per condition if the hump differs. Always evaluate as a pair: fidelity by a held-out classifier of the condition applied to generated cells, or recovery of known marker-gene effects, and diversity by per-condition variance of marker genes and the effective rank of the sample covariance. Report the frontier over the weight, and over $\\alpha$ if you go nonlinear, rather than a single operating point. If you condition on a continuous scalar such as dose, test explicitly at values outside the training range: the offline-RL observation of Zheng et al. suggests guidance may extrapolate there, but it must be verified on held-out conditions."
+     "design": "Start with unit-scale conditional sampling. Hold solver, step budget and initial seeds fixed while varying guidance scale, then repeat at a finer step budget to separate a change in the vector field from integration error. Measure alignment with an evaluator independent of the guiding model, and report within-condition coverage against held-out data rather than relying on aggregate FID. For spatial conditioning, evaluate consistency in the observed region and variation in the unobserved region separately. If a constant scale loses coverage, compare a scale applied only over selected noise levels at matched alignment before changing the training objective."
     },
     "ideas": [
      {
-      "title": "Time-gated guidance for perturbation response",
-      "idea": "Estimate the commitment interval per perturbation from the score-difference hump, apply guidance only before it, and let the post-commitment phase generate within-condition diversity untouched, as the Regime I/II theory prescribes.",
-      "test": "On a single-cell perturbation dataset (a genetic screen with transcriptomic readout), compare gated against full-interval CFG at matched fidelity, where fidelity is a held-out perturbation-effect classifier's accuracy on generated cells, and measure diversity as per-condition marker-gene variance and covariance effective rank.",
-      "risk": "Perturbation effects are graded rather than class-like, so commitment may be a smooth crossover with no sharp interval to gate."
+      "title": "Noise-window guidance at matched alignment",
+      "idea": "Fit a piecewise-constant guidance scale that acts only over selected noise intervals, and test whether any interval yields a better alignment–coverage trade-off than constant guidance.",
+      "test": "Use a labeled Gaussian mixture with known conditional component weights, then a CIFAR-10 checkpoint with CFG. Compare constant and windowed guidance with the same solver and denoiser evaluation budget; match alignment and measure component coverage in the mixture and within-class feature recall on CIFAR-10.",
+      "risk": "A schedule optimized at one solver resolution may exploit discretization rather than identify a useful noise interval."
      },
      {
-      "title": "Guidance for conditions the model never saw",
-      "idea": "Use a perturbation-effect predictor as a semantic guidance function on an unconditional cell-state model, in the spirit of Liu et al.'s CLIP guidance, aiming to generate responses to perturbations absent from training.",
-      "test": "Train on a screen covering a subset of targets, hold out perturbations, and compare guided generation against a conditionally trained model on recovery of the measured post-perturbation profiles, for instance distance in a held-out embedding.",
-      "risk": "The predictor must be trained on noised expression vectors at every timestep, and it may be uninformative exactly at high noise, where guidance has the longest time to act."
-     },
-     {
-      "title": "Map when guidance corrects score error",
-      "idea": "Pavasovic et al. state their theory uses perfect scores and hypothesize that CFG's practical benefit comes from imperfect estimation. Make that measurable: degrade the conditional score by subsampling cells per condition and track where guidance starts to help or hurt.",
-      "test": "Run a controlled two-Gaussian testbed with estimated scores first, then a real perturbation model, plotting fidelity and diversity against per-condition sample size for several weights, with unguided conditional sampling as the baseline.",
-      "risk": "Conclusions from Gaussian mixtures may not transfer to manifold-structured expression data, so the real-data leg is the evidence that counts."
+      "title": "Uncertainty-aware measurement guidance",
+      "idea": "Replace the point estimate in likelihood guidance with a clean-state mean and covariance estimate, and test whether the covariance correction improves conditional calibration.",
+      "test": "Use linear Gaussian measurements of a Gaussian mixture, for which the exact posterior is available. Compare point-estimate, covariance-corrected and exact likelihood gradients on conditional mode frequencies, credible-region coverage and measurement residuals.",
+      "risk": "A moment-matched Gaussian can assign weight between separated modes even when its mean and covariance are accurate."
      }
     ],
     "glossary": [
      {
+      "term": "Score",
+      "definition": "The gradient of the log density with respect to the diffusion state. The conditional score uses the state density given the condition."
+     },
+     {
+      "term": "Reverse stochastic differential equation",
+      "definition": "The continuous-time stochastic dynamics that reverse the forward diffusion when supplied with its exact time-dependent scores and terminal law."
+     },
+     {
       "term": "Classifier guidance",
-      "definition": "A sampling-time modification that multiplies the denoiser's proposal by a likelihood of the condition and shifts the denoising mean by the covariance times the gradient of that log-likelihood."
+      "definition": "Sampling with a score augmented by a scaled gradient of the log posterior of the requested condition at the current noise level."
      },
      {
-      "term": "Classifier-free guidance (CFG)",
-      "definition": "Extrapolating the conditional denoiser away from the unconditional one, with both supplied by a single network trained with the condition randomly dropped."
+      "term": "Guidance scale",
+      "definition": "The multiplier on the posterior-gradient term when guidance is written relative to the unconditional score. Unit scale gives the conditional score when the estimates are exact."
      },
      {
-      "term": "Guidance weight",
-      "definition": "The extrapolation strength. Two conventions exist: Ho and Salimans use a weight of zero for off, while Zheng et al. use one for off."
+      "term": "Classifier-free guidance",
+      "definition": "Guidance that estimates the posterior-gradient term as the difference between conditional and unconditional denoiser scores."
      },
      {
-      "term": "Geometric mixture",
-      "definition": "The tempered target $q(x)^{1-\\omega} q(x \\mid y)^{\\omega}$ that guided flows, and CFG's probability-flow ODE, track along the sampling path."
+      "term": "Null branch",
+      "definition": "The denoiser evaluated with a dedicated missing-condition input. Its training distribution determines the baseline score it estimates."
      },
      {
-      "term": "Speciation time",
-      "definition": "The moment in the backward process when trajectories commit to one class; in the equal-signal two-Gaussian model it is half the logarithm of the dimension."
+      "term": "Decision boundary",
+      "definition": "A set where the classifier changes its predicted class. For two classes under a maximum-posterior rule, their posterior probabilities are equal there."
      },
      {
-      "term": "Regime I and Regime II",
-      "definition": "The phases of backward diffusion before and after speciation: class undecided, where guidance acts, and classes separated, where guidance switches itself off."
+      "term": "Noise-level tilt",
+      "definition": "The reweighted density at a fixed noise level whose score is the exact guided score. Tilted densities across time need not be marginals of the original forward diffusion."
      },
      {
-      "term": "Power-law guidance",
-      "definition": "A nonlinear CFG form whose weight scales as the score difference raised to a power, fading the guidance as the difference dies."
+      "term": "Conditional coverage",
+      "definition": "The extent to which generated samples represent the range of outputs supported by the data distribution for a fixed condition."
      },
      {
-      "term": "Semantic guidance",
-      "definition": "Guidance driven by the gradient of any differentiable matching score, such as text similarity or feature alignment, rather than a class posterior."
+      "term": "Fréchet Inception Distance",
+      "definition": "A discrepancy computed by fitting Gaussians to real and generated Inception features and comparing their means and covariances."
      }
     ],
     "sources": [
      {
-      "id": "luo2022",
-      "locator": "Unified variational and score views of diffusion; equivalence of the three training targets; guidance as conditional learning",
-      "role": "textbook"
-     },
-     {
-      "id": "pavasovic2025",
-      "locator": "High-dimensional analysis of CFG, dynamical regimes, speciation, nonlinear and power-law guidance, ImageNet and text-to-image experiments",
-      "role": "frontier"
-     },
-     {
-      "id": "zheng2023",
-      "locator": "Guided flow matching, velocity–score lemma, geometric-mixture target, image, speech and offline-RL experiments",
-      "role": "frontier"
-     },
-     {
-      "id": "liu2023b",
-      "locator": "Classifier-guidance mean shift, semantic guidance with CLIP and image signals, scaling-factor ablation on FFHQ and LSUN",
+      "id": "dhariwal2021",
+      "locator": "Classifier guidance and ImageNet results",
       "role": "landmark"
+     },
+     {
+      "id": "ref2022d",
+      "locator": "Joint denoising and classifier-free guidance",
+      "role": "landmark"
+     },
+     {
+      "id": "nichol2021b",
+      "locator": "GLIDE guidance comparison and inpainting",
+      "role": "landmark"
+     },
+     {
+      "id": "zhao2025",
+      "locator": "Trajectory controls and image postprocessing",
+      "role": "frontier"
      }
     ],
     "recap": [
-     "Guidance does not sample the conditional: it targets a tempering, $q(x \\mid y)^{1+\\omega} q(x)^{-\\omega}$, and even that only under exactness assumptions about the path.",
-     "With exact scores in high dimension, CFG's distortions vanish: guided paths realign before class commitment, and the guidance term switches itself off after it.",
-     "The residual overshoot is of relative order $1/\\sqrt{d}$, so the dimension that matters is the effective one, which is bad news for data on low-dimensional manifolds.",
-     "Guidance extends beyond diffusion scores, to flow-matching velocities and to arbitrary differentiable matching scores, because all of them linearly reveal a score.",
-     "Fidelity and diversity trade along the guidance weight, but the weight need not be constant in time or linear in the score difference; nonlinear forms improved both at once on image benchmarks."
+     "The difference between the exact conditional and marginal scores is the input gradient of the noisy-state log posterior.",
+     "Replacing the posterior in a finite reverse transition by a function of the earlier state requires condition-independent forward transitions.",
+     "Unit-scale CFG recovers the conditional branch, whereas larger scales amplify both conditional steering and differences in branch error.",
+     "A valid density tilt at every noise level does not identify the endpoint law unless those densities are consistent with the forward process.",
+     "Conditional alignment and coverage measure different properties and should be evaluated separately."
     ],
     "quiz": [
      {
       "kind": "recall",
-      "prompt": "In a low-dimensional Gaussian-mixture model with exact scores, what does classifier-free guidance with positive weight do to the generated distribution?",
+      "prompt": "Why does the condition prior make no direct contribution to the classifier-guidance term?",
       "choices": [
-       "It samples the exact conditional, because the score combination is mathematically exact.",
-       "It produces a sharper law whose mean overshoots the class mean toward the class boundary, with shrunk variance.",
-       "It produces a broader, more diverse law with the correct mean and enlarged variance.",
-       "It leaves the law unchanged and only accelerates the sampling trajectory."
+       "The prior is independent of the noisy state differentiated by the score.",
+       "The prior is replaced by a uniform class distribution during reverse sampling.",
+       "The prior enters the forward transition and cancels only at terminal noise."
       ],
-      "answer": 1,
+      "answer": 0,
       "feedbackByChoice": [
-       "The score combination is exact as a field, but it is the score of a tempered distribution, not of the conditional, and in low dimension the sampler overshoots.",
-       "This is the finding of Chidambaram et al. and Wu et al., on which Pavasovic et al. build: sharpening, mean overshoot toward the boundary, and variance shrinkage.",
-       "The added potential is more confining, so variance shrinks rather than grows; diversity falls, which is the practical complaint about strong guidance.",
-       "Acceleration happens, but the distribution also changes in low dimension; the field itself is a different distribution's score."
+       "For fixed $c$, $\\log p(c)$ is constant in $x$, so its gradient vanishes.",
+       "No uniform prior is required; the gradient removes any prior that is constant in $x$.",
+       "The prior drops out at every noise level by differentiation, not by a terminal approximation."
       ],
-      "explanation": "Low-dimensional analyses of Gaussian mixtures with exact scores show CFG yields a sharper, shifted, over-concentrated version of the target conditional."
+      "explanation": "Taking the state gradient of Bayes’ rule eliminates the prior term without eliminating the effect of class frequencies on the marginal density."
      },
      {
       "kind": "apply",
-      "prompt": "You log the norm of the difference between conditional and unconditional velocities in a cell-state model. It is near zero at the highest noise, large in a middle interval, and near zero once generated profiles clearly belong to one condition. Where should guidance weight be concentrated to preserve within-condition diversity?",
+      "prompt": "A sampler adds a multiple of the conditional-minus-unconditional prediction to the conditional prediction. Which multiple reproduces scale $w=3$ relative to the unconditional prediction?",
       "choices": [
-       "Uniformly across all steps, so the condition is enforced consistently.",
-       "At the highest-noise end only, where the trajectory is most free.",
-       "In the middle interval, where the score difference is large and the class is being decided.",
-       "After commitment, where the fine structure of the cell state forms."
+       "A multiplier of three, because both implementations use the same difference.",
+       "A multiplier of four, because the conditional baseline uses one extra unit.",
+       "A multiplier of two, because the conditional baseline already includes one unit."
       ],
       "answer": 2,
       "feedbackByChoice": [
-       "Uniform weight keeps pushing after commitment, where the theory says guidance is pure distortion and diversity is destroyed.",
-       "At the highest noise both scores nearly coincide, so guidance there acts on almost nothing and wastes the budget.",
-       "This matches the hump: guidance matters where the class is undecided, and switching it off afterwards lets diversity form untouched.",
-       "After commitment the score difference dies, and pushing there is exactly what produces overshoot and collapse of variance."
+       "Using the same multiplier with a conditional baseline yields scale four from the unconditional baseline.",
+       "The extra unit is already present in the conditional baseline, so it must be subtracted rather than added.",
+       "The conditional prediction differs from the unconditional one by one copy of the difference; two more copies give three."
       ],
-      "explanation": "The score difference is a hump in time; guidance belongs on the hump, in the commitment phase, not before or after it."
-     },
-     {
-      "kind": "apply",
-      "prompt": "In guided flow matching with exact learning, the guided velocity $(1-\\omega)u_{\\mathrm{uncond}} + \\omega u_{\\mathrm{cond}}$ with $\\omega = 2$ corresponds, under the path-closeness assumption, to sampling which distribution at $t = 1$?",
-      "choices": [
-       "The exact conditional $q(x \\mid y)$, since the conditional field is exact.",
-       "The geometric mixture $q(x)^{-1}\\, q(x \\mid y)^{2}$, provided the tilted path tracks the true marginal.",
-       "The unconditional $q(x)$, since extrapolation cancels the condition.",
-       "A distribution with no closed-form description in terms of $q$."
-      ],
-      "answer": 1,
-      "feedbackByChoice": [
-       "Weight one, not two, recovers the plain conditional; weight two deliberately leaves it.",
-       "The linear velocity–score lemma converts the combination into the score of the tilted path, whose end point is the geometric mixture, with the marginal-closeness caveat the authors state.",
-       "The condition is amplified, not removed; the mixture over-weights what is typical of $y$.",
-       "The mixture has a closed form in $q$ and $q(\\cdot \\mid y)$; the uncertainty is whether the sampler reaches it, not how to write it."
-      ],
-      "explanation": "Guided flows track the geometric mixture $q(x)^{1-\\omega} q(x \\mid y)^{\\omega}$ along the path, and the end-point guarantee is conditional on the tilted path staying near the true marginal."
+      "explanation": "Guidance scales are comparable only after specifying the baseline prediction."
      },
      {
       "kind": "transfer",
-      "prompt": "Zheng et al. found that guided flows in offline RL still produced sensible plans when conditioned on return values above the dataset maximum. A colleague proposes conditioning a perturbation model on doses beyond the training range and trusting the same extrapolation. What is the soundest position?",
+      "prompt": "A spectrogram diffusion model is conditioned on linear measurements with known Gaussian noise. A likelihood evaluated at the denoised mean produces underdispersed reconstructions. Which change addresses the likelihood approximation directly?",
       "choices": [
-       "Trust it, because the RL result shows guidance extrapolates to unseen conditioning values.",
-       "Treat it as a hypothesis: the RL observation is empirical, so held-out dose conditions must be tested directly.",
-       "Reject it, because the geometric mixture is undefined off the training support.",
-       "Accept it only if the dose is discretized into class labels first."
+       "Decrease the assumed measurement variance to favor smaller observed residuals.",
+       "Average the measurement likelihood over uncertainty in the clean spectrogram.",
+       "Increase the number of reverse steps while retaining the same likelihood gradient."
       ],
       "answer": 1,
       "feedbackByChoice": [
-       "One empirical observation in a different domain is a reason to test, not a guarantee; the authors themselves offer no assurance for out-of-range conditioning.",
-       "This is the right epistemic stance: the finding invites a controlled test on held-out doses rather than trust by analogy.",
-       "The mixture is defined for any conditioning value; the question is whether the learned fields generalize there, not whether the formula applies.",
-       "Continuous conditioning worked in the RL setting; discretization is neither required nor obviously helpful."
+       "Reducing measurement variance increases precision and can aggravate the underdispersion.",
+       "The average accounts for clean-state uncertainty at the current diffusion noise level.",
+       "Finer integration reduces discretization error but does not correct the point approximation."
       ],
-      "explanation": "The out-of-range return result is an empirical observation in one domain; extrapolation to unseen doses is a testable hypothesis, not a property the theory guarantees."
+      "explanation": "The guidance term needs the measurement likelihood given the noisy state, not given a single inferred clean state."
      }
     ],
     "reviewItems": [
      {
       "kind": "recall",
       "difficulty": 1,
-      "prompt": "What does condition dropout during training buy for classifier-free guidance?",
-      "choices": [
-       "It regularizes the network so the conditional score is smoother.",
-       "It lets one network supply both the conditional and the unconditional denoisers, so guidance needs no auxiliary model.",
-       "It balances the classes so the unconditional score is unbiased.",
-       "It reduces the variance of the training loss."
-      ],
-      "answer": 1,
-      "feedbackByChoice": [
-       "Dropout here is not regularization; its purpose is to teach the network the null condition as well as the real ones.",
-       "With the condition randomly replaced by a null token, the same network evaluates both fields, and the guidance difference comes from one model.",
-       "Class balance is a data property, not something condition dropout enforces.",
-       "Any loss-variance effect is incidental; the construction exists to serve sampling."
-      ],
-      "explanation": "Condition dropout trains a single network to handle both the condition and a null token, giving both scores needed for guidance."
+      "prompt": "What does unit-scale classifier-free guidance return when the conditional and unconditional predictions differ?",
+      "answer": "It returns the conditional prediction exactly, since adding the difference to the unconditional prediction cancels the unconditional term.",
+      "explanation": "The equality is algebraic and does not require either prediction to be accurate."
      },
      {
       "kind": "apply",
       "difficulty": 2,
-      "prompt": "The high-dimensional theory predicts a mean overshoot of relative order $1/\\sqrt{d}$. Roughly what effective dimension keeps the overshoot near 10%, and what does that imply for single-cell data?",
-      "answer": "Solving $1/\\sqrt{d} \\approx 0.1$ gives $d \\approx 100$. Single-cell expression vectors have tens of thousands of coordinates but often an effective dimension in the tens or low hundreds, so the overshoot can be substantial even though the ambient dimension is huge.",
-      "explanation": "The dimension entering the correction is the effective one over which the class signal is spread, not the raw feature count."
+      "prompt": "An editing model receives a reference image and text. Only the text is removed from the null evaluation. What contrast is estimated by subtracting the null score from the fully conditioned score?",
+      "answer": "The contrast estimates the gradient of the log text posterior given the noisy target and the retained reference image, assuming exact compatible scores. It does not estimate the contribution of the reference image itself.",
+      "explanation": "Bayes’ rule is applied within the distribution that already conditions on the reference image."
+     },
+     {
+      "kind": "diagnose",
+      "difficulty": 2,
+      "prompt": "The forward transition adds class-dependent noise even after the earlier state is fixed. Which posterior belongs in the Bayes reweighting of the unconditional reverse transition?",
+      "choices": [
+       "The class posterior conditioned on the earlier state alone.",
+       "The class posterior conditioned on the later state alone.",
+       "The class posterior conditioned on both noisy states."
+      ],
+      "answer": 2,
+      "feedbackByChoice": [
+       "The later state can supply additional class evidence because its transition depends on class.",
+       "The later-state posterior is the normalizer; it cannot reweight candidate earlier states on its own.",
+       "Bayes’ rule uses the posterior given both states, divided by the posterior given the later state."
+      ],
+      "explanation": "Class-dependent corruption breaks the conditional independence used to drop the later state from the numerator."
+     },
+     {
+      "kind": "critique",
+      "difficulty": 3,
+      "prompt": "A paper identifies the exact guided score with the gradient of a tilted density at every time. What additional property is needed to invoke the usual reverse-diffusion argument for sampling the tilted endpoint?",
+      "answer": "The tilted densities must be time marginals of the claimed forward diffusion started at the tilted endpoint, and the reverse process must start from the corresponding terminal density.",
+      "explanation": "The reverse-time construction assumes a single compatible forward evolution, not an arbitrary collection of individually normalized densities."
      },
      {
       "kind": "diagnose",
       "difficulty": 3,
-      "prompt": "A perturbation generator with strong CFG produces cells in which the knocked-out gene's pathway is suppressed far beyond any measured cell, while weaker guidance looks blurry. Diagnose the failure and propose two fixes.",
-      "answer": "This is mean overshoot on a low-effective-dimension data manifold, with guidance still active around or after commitment. Fixes: lower the weight, or gate guidance to the pre-commitment interval read off the score-difference hump, or use a power-law form with positive exponent so the guidance fades as the score difference dies.",
-      "explanation": "The blur-versus-exaggeration pattern is the diversity–fidelity frontier; the exaggeration is the finite-dimensional overshoot, worse when the effective dimension is small."
-     },
-     {
-      "kind": "critique",
-      "difficulty": 2,
-      "prompt": "A paper claims that CFG improves sample quality because it sharpens the conditional distribution toward class-typical samples. What do the exact-score results of Pavasovic et al. say against this?",
-      "answer": "With exact scores in high dimension, CFG reproduces the target conditional unchanged and only accelerates class commitment; in low dimension its distortions, sharpening and overshoot, are not obviously quality-improving. Pavasovic et al. themselves hypothesize the practical benefit comes from imperfect score estimation, so the sharpening story is at best incomplete.",
-      "explanation": "The perfect-score theory leaves the quality gains unexplained, which is precisely the open problem the authors state."
-     },
-     {
-      "kind": "recall",
-      "difficulty": 1,
-      "prompt": "Why does classifier guidance require the classifier or guidance function to be trained or finetuned on noised inputs?",
-      "answer": "The guidance gradient is evaluated on $x_t$ at every noise level along the sampling path. A predictor trained only on clean data is out of distribution at high noise, so its gradients are unreliable there; Liu et al. finetuned their CLIP encoder on noised images with timestep conditioning for exactly this reason.",
-      "explanation": "The guidance signal must remain informative across the whole noising trajectory, not just at the clean end."
+      "prompt": "Stronger class guidance raises confidence under an independent classifier and lowers FID. What additional result would directly support preservation of conditional coverage?",
+      "answer": "Held-out within-class subgroups or reference modes should retain comparable representation and relative frequencies across scales. A decrease in aggregate FID and an increase in confidence can both occur while legitimate modes disappear.",
+      "explanation": "Coverage is a property of the distribution within each condition, not a consequence of better aggregate feature moments or stronger class recognition."
      }
     ]
    }
   },
   "review": {
-   "at": "2026-12-30T10:59:18.677Z",
+   "at": "2027-01-01T02:09:07.610Z",
    "model": "opencode/deepseek-v4.1-flash",
-   "tokens": 63187,
+   "tokens": 41460,
    "usage": {
     "requests": 1,
-    "in": 44796,
-    "out": 18391,
+    "in": 15035,
+    "out": 26425,
     "usd": 0,
-    "allowance": 0.0107
+    "allowance": 0.0217
    },
    "out": {
     "verdict": "revise",
-    "summary": "The lesson is broadly sound, but it reverses the direction of the finite-dimensional mean overshoot and overstates the exactness and covariance preservation of the classifier-guidance Gaussian update.",
+    "summary": "No substantive mathematical or empirical claim in the lesson contradicts the sources, but several equations use symbols before explaining them and several technical models and metrics are invoked without introduction.",
     "comments": [
      {
       "where": [
-       "sections[1].blocks[0]",
-       "quiz[0]"
+       "sections[1].blocks[0]"
       ],
-      "comment": "The low-dimensional result pushes the generated mean to larger magnitude along the target-class direction, further beyond the class mean and away from the separating boundary; the lesson reverses this by saying toward the boundary between classes and repeats the wrong direction in quiz[0]'s keyed choice and feedback.",
-      "fix": "Say that the mean overshoots outward, increasing its magnitude and moving farther from the boundary between classes; reword the quiz choice and feedback accordingly."
+      "comment": "Unexplained: The Gaussian-corruption equation uses $a_t$, $\\sigma_t$ and $\\epsilon$ before any words identify them; their meanings are supplied only in the following clause.",
+      "fix": "State before the equation that $a_t$ is the signal coefficient, $\\sigma_t$ the noise standard deviation, and $\\epsilon$ standard Gaussian noise."
+     },
+     {
+      "where": [
+       "sections[2].blocks[0]"
+      ],
+      "comment": "Unexplained: $Y=AX_0+\\eta$ uses $A$ and $\\eta$ before the text says that $A$ is a linear operator and $\\eta$ is Gaussian measurement noise.",
+      "fix": "Introduce $A$ and $\\eta$ in words before displaying the measurement equation."
+     },
+     {
+      "where": [
+       "sections[2].blocks[0]"
+      ],
+      "comment": "Unexplained: $B_t$ and $V_t$ appear in the Gaussian conditional distribution before their formulas or meanings as posterior mean coefficient and covariance are given.",
+      "fix": "State what $B_t$ and $V_t$ represent before giving $X_0\\mid X_t=x\\sim\\mathcal N(B_tx,V_t)$."
      },
      {
       "where": [
        "sections[0].blocks[0]"
       ],
-      "comment": "Multiplying the Gaussian denoising proposal by a Gaussian likelihood generally does not leave the covariance unchanged: the product's covariance shrinks or otherwise changes. The displayed mean-shift formula is a local first-order approximation around the proposal mean, not exact for a general Gaussian likelihood.",
-      "fix": "Say that the formula approximates the updated mean by linearizing log p(y|x) around the proposal mean and ignoring curvature; a Gaussian likelihood also changes the covariance unless that curvature is neglected or an artificial fixed covariance is imposed."
+      "comment": "Unexplained: “score matching” is named as an analogy without the lesson ever saying what the method is.",
+      "fix": "Briefly identify score matching before invoking it, or remove the unexplained reference."
+     },
+     {
+      "where": [
+       "sections[1].blocks[0]"
+      ],
+      "comment": "Unexplained: The “basic DDPM loss” is named before DDPM has been expanded or introduced; only its regression target is described afterward.",
+      "fix": "Introduce DDPM and state what the loss is before naming it."
+     },
+     {
+      "where": [
+       "sections[1].blocks[2]",
+       "models.tools[1]"
+      ],
+      "comment": "Unexplained: Cross-attention, CLIP and GLIDE are introduced only by name or in passing; the lesson never first explains what these methods/models are.",
+      "fix": "Briefly introduce cross-attention, CLIP compatibility scoring and GLIDE before relying on them."
+     },
+     {
+      "where": [
+       "sections[3].blocks[3]",
+       "models.tools[2]"
+      ],
+      "comment": "Unexplained: EDM is named as the model used on CIFAR-10 without ever being expanded or introduced.",
+      "fix": "Identify EDM before referring to the CFG-compatible EDM checkpoint."
+     },
+     {
+      "where": [
+       "sections[2].blocks[0]",
+       "ideas[0]",
+       "ideas[1]"
+      ],
+      "comment": "Unexplained: “posterior coverage,” “within-class feature recall,” and “credible-region coverage” are invoked as evaluation criteria without defining the metrics.",
+      "fix": "Define each metric or express the proposed evaluation in terms already introduced."
      }
     ]
    }
   },
   "revise": {
-   "at": "2026-12-30T10:59:35.654Z",
-   "model": "opencode/glm-5.3",
-   "tokens": 16260,
+   "at": "2027-01-01T02:10:22.784Z",
+   "model": "codex/gpt-6.2-sol",
+   "tokens": 12178,
    "usage": {
     "requests": 1,
-    "in": 11027,
-    "out": 5233,
+    "in": 8571,
+    "out": 3607,
     "usd": 0,
-    "allowance": 0.0115
+    "allowance": 0
    },
    "out": {
     "changes": [
      {
       "where": "sections[0].blocks[0]",
-      "value": "{\"type\": \"text\", \"text\": \"The problem guidance solves is hedging. A conditional denoiser must spread its probability over every way a condition can be realized, and when cells per condition are scarce its estimate of the conditional score blurs further. Sampling that score gives technically correct but weakly committed samples. Guidance changes what is sampled, not how the model is trained: it edits the score, or the velocity, at sampling time. It applies to whichever network you trained, because a diffusion model's three targets — the clean data, the noise, or the score — are reparameterizations of one another (Luo 2022).\\n\\nClassifier guidance was the first construction (Dhariwal and Nichol, 2021). Write the one-step posterior you want as $p_\\\\theta(x_{t-1} \\\\mid x_t)\\\\,p_\\\\phi(y \\\\mid x_{t-1})$: the denoiser's proposal times how well the proposal matches the condition. If the denoising step is Gaussian, $\\\\mathcal{N}(\\\\mu, \\\\Sigma)$, the classic mean-shift formula approximates the updated mean by linearizing $\\\\log p_\\\\phi(y \\\\mid x)$ around the proposal mean $\\\\mu$ and ignoring curvature:\\n\\n$$\\\\hat{\\\\mu} \\\\;=\\\\; \\\\mu \\\\;+\\\\; \\\\Sigma\\\\,\\\\nabla_{x}\\\\log p_\\\\phi(y \\\\mid x)\\\\Big|_{x=\\\\mu}$$\\n\\nThe approximation is not innocent: multiplying the Gaussian proposal by a Gaussian likelihood generally changes the covariance too, shrinking it or otherwise reshaping it, unless that curvature is neglected or an artificial fixed covariance is imposed. Read the formula back with that caveat: the step moves where the log-likelihood of $y$ increases, scaled by the uncertainty the denoiser still carries. In score language the same statement is Bayes' rule, $\\\\nabla\\\\log p(x_t \\\\mid y) = \\\\nabla\\\\log p(x_t) + \\\\nabla\\\\log p(y \\\\mid x_t)$; guidance scales the second term above one, which tilts the target toward $y$ the way tempering tilts a posterior. The catch is that $p_\\\\phi(y \\\\mid x_t)$ must be evaluated at every noise level, and a predictor trained on clean data is out of its depth on a heavily noised input.\\n\\nThere are two escape routes from that catch. Liu and colleagues (2023) show the classifier can be anything differentiable that scores the match: a CLIP-style text–image similarity for language guidance, feature-map alignment when you want structure preserved, Gram-matrix alignment for style. They inject it into a pretrained unconditional model without retraining the generative network, after finetuning the encoder on noised inputs with the timestep as a conditioning signal. The other route removes the auxiliary model entirely. Classifier-free guidance (Ho and Salimans, 2022) trains one network with the condition dropped at random, so the same network supplies both $S_t(x \\\\mid y)$ and $S_t(x)$, and at sampling extrapolates:\\n\\n$$S_t^{\\\\mathrm{CFG}}(x, y) \\\\;=\\\\; S_t(x \\\\mid y) \\\\;+\\\\; \\\\omega\\\\,\\\\big[S_t(x \\\\mid y) - S_t(x)\\\\big]$$\\n\\nBeware the two conventions for the knob: here $\\\\omega = 0$ is off, while Zheng et al. (2023) write $(1-\\\\omega)\\\\,u_{\\\\mathrm{uncond}} + \\\\omega\\\\,u_{\\\\mathrm{cond}}$ with $\\\\omega = 1$ off. What the extrapolation selects is a tempered distribution, not the conditional:\\n\\n$$\\\\tilde q(x \\\\mid y) \\\\;\\\\propto\\\\; q(x \\\\mid y)^{1+\\\\omega}\\\\, q(x)^{-\\\\omega}$$\\n\\nRaising the conditional to a power above one and dividing out the marginal up-weights profiles that are much more likely under $y$ than on average: typical of the perturbation, atypical of the population. That is the honest description of the target. Whether the sampler reaches it is the next question.\"}"
+      "value": "Classifier guidance uses a discriminative model to supply the part of the reverse dynamics that depends on the condition. Recall that score matching trains a model to estimate the score, the gradient of the log density with respect to the noisy state. The reverse stochastic differential equation uses that score at each noise level. Let $X_0$ denote the clean target, $C$ the condition, and $X_t$ the target at forward time $t$. Write $p_t(x)$ and $p_t(x\\mid c)$ for the marginal and conditional densities of $X_t$, and $s_u$ and $s_c$ for their scores. Bayes' rule writes the posterior for a fixed $c$ as the conditional density times the prior for $c$, divided by the marginal density. Taking a gradient in $x$ removes the prior, which does not depend on $x$:\n\n$$s_c(x,t)=s_u(x,t)+\\nabla_x\\log p(C=c\\mid X_t=x).$$\n\nThe posterior term is a density in $c$ if the condition is continuous. The derivative measures how a local change in the noisy target changes support for the specified condition. Where the condition is independent of $X_t$, the posterior term vanishes even if the clean target and condition are strongly dependent. This is why a classifier trained only on clean inputs does not generally supply the required gradient: it estimates a posterior for a different observation model.\n\nThe score identity is a statement about a joint distribution at one time. Its application to reverse transitions also requires that the forward transition depend only on the current noisy state, not on the condition. Let $Y=X_{t+h}$ for a positive step $h$. If $Y$ and $C$ are conditionally independent given $X_t$, then $p(c\\mid x,y)=p(c\\mid x)$, and Bayes' rule gives\n\n$$p(X_t=x\\mid Y=y,C=c)=\\frac{p(X_t=x\\mid Y=y)\\,p(C=c\\mid X_t=x)}{p(C=c\\mid Y=y)}.$$\n\nThe equality holds for the true reverse transition of a shared Markov corruption process. If the corruption also depends on $C$, the numerator needs $p(c\\mid x,y)$, and substituting a classifier on $x$ alone need not be valid. Even with shared corruption, a learned Gaussian reverse step with a classifier-gradient mean correction is not generally an exact finite-step draw from the reweighted transition. Nor does the identity ensure that separately fitted models agree. An exact reverse process also needs the correct conditional terminal law; a common Gaussian initialization approximates it only when the terminal corruption has nearly erased the condition dependence and the terminal marginal is nearly Gaussian.\n\nDhariwal and Nichol (2021) use a noise-level-dependent classifier to estimate the posterior gradient and multiply it by a sampling-time guidance scale $w$:\n\n$$s_w(x,t)=s_u(x,t)+w\\,\\nabla_x\\log p(C=c\\mid X_t=x).$$\n\nAt $w=0$, the condition has no effect; at $w=1$, the exact terms recover the conditional score. At $w>1$, the sampler increases the influence of the posterior gradient, including any error in its estimation. Dhariwal and Nichol report a Fréchet Inception Distance (FID), a discrepancy based on the means and covariances of real and generated image features, of 4.59 on ImageNet at 256 × 256 with classifier guidance, and 3.94 when combined with diffusion upsampling. The latter comparison concerns a different generation pipeline and does not isolate the effect of the guidance scale."
      },
      {
       "where": "sections[1].blocks[0]",
-      "value": "{\"type\": \"text\", \"text\": \"What the tempering does is computable exactly in a mixture of two Gaussians with means $\\\\pm \\\\mathbf m$ and isotropic variance, both scores exact. Analyses by Chidambaram et al. (2024) and Wu et al. (2024), which Pavasovic et al. (2025) build on, found that with positive weight the generated law is sharper than the target conditional: its mean overshoots outward, past the class mean and farther from the boundary between classes, and its variance shrinks. The mechanism is visible in the exact score. The difference $S_t(x \\\\mid c) - S_t(x)$ points along $\\\\mathbf m$ and is proportional to $c - \\\\tanh(\\\\mathbf x \\\\cdot \\\\mathbf m\\\\, e^{-t} / \\\\Gamma_t)$, where $\\\\Gamma_t$ is the noise scale at time $t$. The guidance push is largest for trajectories that are undecided or headed to the wrong class, and it fades as a trajectory settles. Settling under an extra push means overshooting, and the added term also curves the effective potential, which confines the samples more.\"}"
+      "value": "Classifier-free guidance (CFG) estimates the same posterior-gradient term by subtracting two scores. Ho and Salimans (2022) jointly train conditional and unconditional denoisers; a single network can implement both by replacing the observed condition with a dedicated null input on randomly selected training examples. When replacement is independent of the training pair, the null branch sees the full target marginal in expectation. The conditional branch sees the paired distribution. A denoising diffusion probabilistic model (DDPM) learns to reverse a sequence of Gaussian corruption steps. In the noise-prediction form used here, training minimizes the squared difference between the predicted noise and the noise actually added. Providing a condition changes the inputs to that regression, not its target.\n\nLet $a_t$ be the signal coefficient, $\\sigma_t>0$ the noise standard deviation, and $\\epsilon$ standard Gaussian noise independent of the clean target and condition. The noisy target is\n\n$$X_t=a_t X_0+\\sigma_t\\epsilon.$$\n\nDifferentiating the Gaussian corruption kernel in the density integral gives the conditional score as $-\\mathbb E[\\epsilon\\mid X_t=x,C=c]/\\sigma_t$; the unconditional calculation omits $C$. If $\\hat\\epsilon_c$ and $\\hat\\epsilon_u$ are the two noise estimates evaluated at the same $x,t$, the shared conversion factor yields\n\n$$\\hat\\epsilon_w=\\hat\\epsilon_u+w(\\hat\\epsilon_c-\\hat\\epsilon_u)=\\hat\\epsilon_c+(w-1)(\\hat\\epsilon_c-\\hat\\epsilon_u).$$\n\nThe second form makes the scale convention explicit: an implementation that adds a multiple of the difference to the conditional prediction uses a multiplier of $w-1$. Unit scale uses only the conditional prediction. Above unit scale, the estimate extrapolates from the unconditional prediction through the conditional prediction. The score difference equals a posterior gradient for the true pair of scores, but separately inaccurate branches need not define a coherent posterior. If their score errors are $e_c$ and $e_u$, the combined error is $we_c+(1-w)e_u$; common errors persist, whereas disagreement between the errors is amplified by extrapolation. CFG also requires both branch evaluations at each step where both predictions have nonzero weights, although they can be batched."
      },
      {
-      "where": "sections[2].blocks[1]",
-      "value": "{\"type\": \"check\", \"kind\": \"concept\", \"prompt\": \"Under the velocity–score lemma and exact learning, what does the guided flow $(1-\\\\omega)\\\\,u_{\\\\mathrm{uncond}} + \\\\omega\\\\,u_{\\\\mathrm{cond}}$ with $\\\\omega = 2$ deliver at $t = 1$?\", \"choices\": [\"The exact conditional $q(x \\\\mid y)$, because the conditional velocity field is exact.\", \"The geometric mixture $q(x)^{-1}\\\\, q(x \\\\mid y)^{2}$, if the tilted path stays near the marginal.\", \"The unconditional $q(x)$, because extrapolating past the conditional cancels the condition.\", \"No well-defined distribution, because summing velocity fields breaks the ODE.\"], \"answer\": 1, \"feedbackByChoice\": [\"Guidance with weight above one deliberately leaves the conditional; the lemma converts the velocity combination into a score of a tilted path, not of the conditional itself.\", \"The linear lemma turns the velocity combination into the score of $\\\\tilde p_t \\\\propto p_t^{1-\\\\omega} p_t(\\\\cdot \\\\mid y)^{\\\\omega}$, and the end-point guarantee holds only if that tilted path tracks the actual marginal of the mixture, which the authors flag as unverified.\", \"The condition is amplified, not cancelled; weight one, not two, recovers the plain conditional.\", \"The sum of velocity fields is still a velocity field; the ODE is well posed and defines a distribution.\"], \"misconception\": \"Guidance is a way to sample the conditional exactly once the underlying fields are learned exactly.\"}"
+      "where": "sections[1].blocks[2]",
+      "value": "The representation of the condition determines what the conditional score can distinguish. A class label can enter through a learned embedding, while text can enter as a sequence of token representations. Cross-attention lets each image feature read a weighted combination of those tokens, with the weights depending on the image feature and the tokens. A reference image can enter as a spatially aligned input when pixel correspondence matters, or through encoded features when only selected attributes should transfer. A model given only an embedding learns the distribution conditional on that embedding; it cannot distinguish conditions that the encoder maps to the same representation. In image editing, if the reference or mask remains present in the null branch, it is held fixed in both evaluations: the difference guides only the condition that was dropped.\n\nGLIDE is a diffusion model that generates images from text. Nichol et al. (2021) used it to compare CFG with a separate way of steering the image toward the caption. That method used CLIP, a model that represents images and text in a shared feature space and scores compatibility by comparing their representations. Its guidance term came from differentiating a CLIP compatibility score with respect to the noisy image. Human evaluators preferred CFG in that comparison for both photorealism and caption similarity. The study also demonstrated inpainting, or filling a specified image region, after fine-tuning. These findings support joint denoising for the text-conditioning setup tested in GLIDE; they do not establish that a learned text score enforces an exact image constraint."
      },
      {
-      "where": "sections[3].blocks[1]",
-      "value": "{\"type\": \"check\", \"kind\": \"concept\", \"prompt\": \"Why does a positive exponent $\\\\alpha$ in power-law guidance reduce the overshoot compared with constant-weight CFG?\", \"choices\": [\"It restores linearity in the score difference, which is the only case the theory covers.\", \"It lowers the average guidance strength, which amounts to just choosing a smaller weight.\", \"It suppresses the small, late push near commitment while correcting far-off trajectories.\", \"It flattens the effective potential, which cancels the variance shrinkage directly.\"], \"answer\": 2, \"feedbackByChoice\": [\"The theory covers the whole nonlinear family; linearity is the special case, not the requirement.\", \"A smaller constant weight would also weaken the correction of far-off trajectories; the power law weakens only the late, nearly-settled push that causes overshoot.\", \"Near speciation the score difference shrinks toward zero, and $\\\\alpha > 0$ suppresses exactly that residual push while amplifying guidance where the difference, and the need for correction, is large.\", \"The potential curvature changes only through the reshaped push; nothing in the construction directly cancels confinement.\"], \"misconception\": \"Nonlinear guidance is just a reparameterized constant weight.\"}"
+      "where": "sections[2].blocks[0]",
+      "value": "A known observation process changes which component should be estimated. A paired denoiser is useful when the relation between a reference image and the target is learned from examples. For a calibrated linear measurement, however, the desired condition is defined by the measurement likelihood. Let $A$ be a known linear operator and $\\eta$ be zero-mean Gaussian measurement noise with positive-definite covariance $R$, independent of the clean target. The measurement is\n\n$$Y=AX_0+\\eta.$$\n\nAssume the diffusion corruption and measurement noise are independent given $X_0$. For additive diffusion $X_t=X_0+\\sqrt{t}\\,\\epsilon$, the appropriate classifier replacement is the measurement likelihood averaged over the clean state. Writing $p(z\\mid x)$ for the conditional density of the clean target at $z$ given $X_t=x$, this gives\n\n$$p(y\\mid X_t=x)=\\int \\mathcal N(y;Az,R)\\,p(z\\mid x)\\,dz.$$\n\nThis integral follows by conditioning on $X_0$: after the clean state is fixed, the measurement no longer depends on the noisy diffusion state. The integral distinguishes a noisy-state likelihood from a likelihood evaluated at a denoised point prediction. For a Gaussian prior $X_0\\sim\\mathcal N(0,\\Sigma)$ with positive-definite covariance $\\Sigma$, let $I$ be the identity matrix. Gaussian conditioning gives the posterior mean coefficient $B_t=\\Sigma(\\Sigma+tI)^{-1}$, which maps $x$ to the posterior mean, and the posterior covariance $V_t=\\Sigma-B_t\\Sigma$. The clean target then has conditional law\n\n$$X_0\\mid X_t=x\\sim\\mathcal N(B_tx,V_t).$$\n\nThe measurement averaged under that posterior has mean $AB_tx$ and covariance $R+AV_tA^\\top$. Differentiating its log density gives\n\n$$\\nabla_x\\log p(y\\mid X_t=x)=B_t^\\top A^\\top(R+AV_tA^\\top)^{-1}(y-AB_tx).$$\n\nThe residual enters through the sensitivity of the posterior measurement mean to $x$. Its weight depends on uncertainty from both the instrument and the unresolved clean state. Replacing the clean posterior by its mean keeps the same residual but drops $AV_tA^\\top$; it therefore overstates measurement precision in directions with unresolved signal. As $t$ approaches zero, the diffusion uncertainty vanishes and the ordinary clean-state likelihood gradient is recovered. For a non-Gaussian prior the integral still applies, but a Gaussian approximation can miss alternative clean states compatible with the same measurement. A small residual only shows that a reconstruction fits the measurement. Where the exact posterior is available, also check whether the sampler represents its distinct solutions in the proportions the posterior assigns them."
      },
      {
-      "where": "quiz[0]",
-      "value": "{\"kind\": \"recall\", \"prompt\": \"In a low-dimensional Gaussian-mixture model with exact scores, what does classifier-free guidance with positive weight do to the generated distribution?\", \"choices\": [\"It samples the exact conditional, because the score combination is mathematically exact.\", \"A sharper law whose mean overshoots the class mean away from the boundary, with shrunk variance.\", \"It produces a broader, more diverse law with the correct mean and enlarged variance.\", \"It leaves the law unchanged and only accelerates the sampling trajectories themselves.\"], \"answer\": 1, \"feedbackByChoice\": [\"The score combination is exact as a field, but it is the score of a tempered distribution, not of the conditional, and in low dimension the sampler overshoots.\", \"This is the finding of Chidambaram et al. and Wu et al., on which Pavasovic et al. build: sharpening, a mean pushed past the class mean and farther from the class boundary, and variance shrinkage.\", \"The added potential is more confining, so variance shrinks rather than grows; diversity falls, which is the practical complaint about strong guidance.\", \"Acceleration happens, but the distribution also changes in low dimension; the field itself is a different distribution's score.\"], \"explanation\": \"Low-dimensional analyses of Gaussian mixtures with exact scores show CFG yields a sharper, shifted, over-concentrated version of the target conditional, with the mean pushed outward past the class mean.\"}"
+      "where": "sections[3].blocks[3]",
+      "value": "Fidelity and coverage must be assessed separately because a quality metric can respond to both. Zhao and Schwing (2025) trained a nearest-neighbor-based flow postprocessor that transports generated samples toward nearby real examples in a chosen representation. Their CIFAR-10 generator used Elucidating the Design Space of Diffusion-Based Generative Models (EDM), a diffusion framework that separates choices about denoiser scaling, training and sampling. With their CFG-compatible EDM model at guidance scale 2.25, FID fell from 8.016 to 5.821 after postprocessing. The intervention was indirect: it changed the proximity of samples to real examples, so the FID improvement did not by itself localize errors to class boundaries or demonstrate that the samples represented more of the variation within each class. The authors did not obtain satisfactory postprocessing results on ImageNet at 512 × 512 and found that different feature distances selected substantially different neighbors. The comparison limits the use of nearest-neighbor distance as a general measure of ambiguity or fidelity."
      },
      {
-      "where": "quiz[1]",
-      "value": "{\"kind\": \"apply\", \"prompt\": \"You log the norm of the difference between conditional and unconditional velocities in a cell-state model. It is near zero at the highest noise, large in a middle interval, and near zero once generated profiles clearly belong to one condition. Where should guidance weight be concentrated to preserve within-condition diversity?\", \"choices\": [\"Uniformly across all steps, so the condition is enforced consistently everywhere.\", \"At the highest-noise end only, where the trajectory is most free to move.\", \"In the middle interval, where the difference is large and the class is undecided.\", \"After commitment, where the fine structure of the cell state gets generated.\"], \"answer\": 2, \"feedbackByChoice\": [\"Uniform weight keeps pushing after commitment, where the theory says guidance is pure distortion and diversity is destroyed.\", \"At the highest noise both scores nearly coincide, so guidance there acts on almost nothing and wastes the budget.\", \"This matches the hump: guidance matters where the class is undecided, and switching it off afterwards lets diversity form untouched.\", \"After commitment the score difference dies, and pushing there is exactly what produces overshoot and collapse of variance.\"], \"explanation\": \"The score difference is a hump in time; guidance belongs on the hump, in the commitment phase, not before or after it.\"}"
-     },
-     {
-      "where": "quiz[2]",
-      "value": "{\"kind\": \"apply\", \"prompt\": \"In guided flow matching with exact learning, the guided velocity $(1-\\\\omega)u_{\\\\mathrm{uncond}} + \\\\omega\\\\,u_{\\\\mathrm{cond}}$ with $\\\\omega = 2$ corresponds, under the path-closeness assumption, to sampling which distribution at $t = 1$?\", \"choices\": [\"The exact conditional $q(x \\\\mid y)$, since the conditional field is exact and learned well.\", \"The geometric mixture $q(x)^{-1}\\\\, q(x \\\\mid y)^{2}$, under the path-closeness assumption.\", \"The unconditional $q(x)$, since extrapolating past the conditional cancels the condition.\", \"A distribution with no closed-form description in terms of $q$ at the end point.\"], \"answer\": 1, \"feedbackByChoice\": [\"Weight one, not two, recovers the plain conditional; weight two deliberately leaves it.\", \"The linear velocity–score lemma converts the combination into the score of the tilted path, whose end point is the geometric mixture, with the marginal-closeness caveat the authors state.\", \"The condition is amplified, not removed; the mixture over-weights what is typical of $y$.\\\"\", \"The mixture has a closed form in $q$ and $q(\\\\cdot \\\\mid y)$; the uncertainty is whether the sampler reaches it, not how to write it.\"], \"explanation\": \"Guided flows track the geometric mixture $q(x)^{1-\\\\omega} q(x \\\\mid y)^{\\\\omega}$ along the path, and the end-point guarantee is conditional on the tilted path staying near the true marginal.\"}"
-     },
-     {
-      "where": "quiz[3]",
-      "value": "{\"kind\": \"transfer\", \"prompt\": \"Zheng et al. found that guided flows in offline RL still produced sensible plans when conditioned on return values above the dataset maximum. A colleague proposes conditioning a perturbation model on doses beyond the training range and trusting the same extrapolation. What is the soundest position?\", \"choices\": [\"Trust it, because the RL result shows guidance extrapolates to unseen conditioning values.\", \"Treat it as a hypothesis: the RL observation is empirical and needs testing on held-out doses.\", \"Reject it, because the geometric mixture is undefined off the training data support.\", \"Accept it only if the dose is discretized into class labels before conditioning.\"], \"answer\": 1, \"feedbackByChoice\": [\"One empirical observation in a different domain is a reason to test, not a guarantee; the authors themselves offer no assurance for out-of-range conditioning.\", \"This is the right epistemic stance: the finding invites a controlled test on held-out doses rather than trust by analogy.\", \"The mixture is defined for any conditioning value; the question is whether the learned fields generalize there, not whether the formula applies.\", \"Continuous conditioning worked in the RL setting; discretization is neither required nor obviously helpful.\"], \"explanation\": \"The out-of-range return result is an empirical observation in one domain; extrapolation to unseen doses is a testable hypothesis, not a property the theory guarantees.\"}"
-     },
-     {
-      "where": "reviewItems[0]",
-      "value": "{\"kind\": \"recall\", \"difficulty\": 1, \"prompt\": \"What does condition dropout during training buy for classifier-free guidance?\", \"choices\": [\"It regularizes the network so that the conditional score comes out smoother.\", \"It lets one network supply both scores, so guidance needs no auxiliary model.\", \"It balances the classes so the unconditional score is unbiased overall.\", \"It reduces the variance of the training loss across minibatches.\"], \"answer\": 1, \"feedbackByChoice\": [\"Dropout here is not regularization; its purpose is to teach the network the null condition as well as the real ones.\", \"With the condition randomly replaced by a null token, the same network evaluates both fields, and the guidance difference comes from one model.\", \"Class balance is a data property, not something condition dropout enforces.\", \"Any loss-variance effect is incidental; the construction exists to serve sampling.\"], \"explanation\": \"Condition dropout trains a single network to handle both the condition and a null token, giving both scores needed for guidance.\", \"id\": \"ml-041:r1\"}"
-     }
-    ]
-   }
-  },
-  "format": {
-   "at": "2026-12-30T10:59:50.259Z",
-   "model": "opencode/glm-5.3",
-   "tokens": 15692,
-   "usage": {
-    "requests": 1,
-    "in": 10935,
-    "out": 4757,
-    "usd": 0,
-    "allowance": 0.0108
-   },
-   "out": {
-    "changes": [
-     {
-      "where": "sections[0].blocks[0]",
+      "where": "models.tools[1]",
       "value": {
-       "type": "text",
-       "text": "The problem guidance solves is hedging. A conditional denoiser must spread its probability over every way a condition can be realized, and when cells per condition are scarce its estimate of the conditional score blurs further. Sampling that score gives technically correct but weakly committed samples. Guidance changes what is sampled, not how the model is trained: it edits the score, or the velocity, at sampling time. It applies to whichever network you trained, because a diffusion model's three targets — the clean data, the noise, or the score — are reparameterizations of one another (Luo 2022).\n\nClassifier guidance was the first construction (Dhariwal and Nichol, 2021). Write the one-step posterior you want as $p_\\theta(x_{t-1} \\mid x_t)\\,p_\\phi(y \\mid x_{t-1})$: the denoiser's proposal times how well the proposal matches the condition. If the denoising step is Gaussian, $\\mathcal{N}(\\mu, \\Sigma)$, the classic mean-shift formula approximates the updated mean by linearizing $\\log p_\\phi(y \\mid x)$ around the proposal mean $\\mu$ and ignoring curvature:\n\n$$\\hat{\\mu} \\;=\\; \\mu \\;+\\; \\Sigma\\,\\nabla_{x}\\log p_\\phi(y \\mid x)\\Big|_{x=\\mu}$$\n\nThe approximation is not innocent: multiplying the Gaussian proposal by a Gaussian likelihood generally changes the covariance too, shrinking it or otherwise reshaping it, unless that curvature is neglected or an artificial fixed covariance is imposed. Read the formula back with that caveat: the step moves where the log-likelihood of $y$ increases, scaled by the uncertainty the denoiser still carries. In score language the same statement is Bayes' rule, $\\nabla\\log p(x_t \\mid y) = \\nabla\\log p(x_t) + \\nabla\\log p(y \\mid x_t)$; guidance scales the second term above one, which tilts the target toward $y$ the way tempering tilts a posterior. The catch is that $p_\\phi(y \\mid x_t)$ must be evaluated at every noise level, and a predictor trained on clean data is out of its depth on a heavily noised input.\n\nThere are two escape routes from that catch. Liu and colleagues (2023) show the classifier can be anything differentiable that scores the match: a CLIP-style text–image similarity for language guidance, feature-map alignment when you want structure preserved, Gram-matrix alignment for style. They inject it into a pretrained unconditional model without retraining the generative network, after finetuning the encoder on noised inputs with the timestep as a conditioning signal. The other route removes the auxiliary model entirely. Classifier-free guidance (Ho and Salimans, 2022) trains one network with the condition dropped at random, so the same network supplies both $S_t(x \\mid y)$ and $S_t(x)$, and at sampling extrapolates:\n\n$$S_t^{\\mathrm{CFG}}(x, y) \\;=\\; S_t(x \\mid y) \\;+\\; \\omega\\,\\big[S_t(x \\mid y) - S_t(x)\\big]$$\n\nBeware the two conventions for the knob: here $\\omega = 0$ is off, while Zheng et al. (2023) write $(1-\\omega)\\,u_{\\mathrm{uncond}} + \\omega\\,u_{\\mathrm{cond}}$ with $\\omega = 1$ off. What the extrapolation selects is a tempered distribution, not the conditional:\n\n$$\\tilde q(x \\mid y) \\;\\propto\\; q(x \\mid y)^{1+\\omega}\\, q(x)^{-\\omega}$$\n\nRaising the conditional to a power above one and dividing out the marginal up-weights profiles that are much more likely under $y$ than on average: typical of the perturbation, atypical of the population. That is the honest description of the target. Whether the sampler reaches it is the next question."
+       "name": "GLIDE",
+       "how": "GLIDE generates images from text with a diffusion denoiser. It can steer sampling with classifier-free guidance, and Nichol et al. demonstrated that fine-tuning lets it fill specified image regions.",
+       "breaks": "Caption guidance is learned from paired data and does not by itself impose a specified pixel-level observation equation."
       }
      },
      {
-      "where": "sections[1].blocks[0]",
+      "where": "models.tools[2]",
       "value": {
-       "type": "text",
-       "text": "What the tempering does is computable exactly in a mixture of two Gaussians with means $\\pm \\mathbf m$ and isotropic variance, both scores exact. Analyses by Chidambaram et al. (2024) and Wu et al. (2024), which Pavasovic et al. (2025) build on, found that with positive weight the generated law is sharper than the target conditional: its mean overshoots outward, past the class mean and farther from the boundary between classes, and its variance shrinks. The mechanism is visible in the exact score. The difference $S_t(x \\mid c) - S_t(x)$ points along $\\mathbf m$ and is proportional to $c - \\tanh(\\mathbf x \\cdot \\mathbf m\\, e^{-t} / \\Gamma_t)$, where $\\Gamma_t$ is the noise scale at time $t$. The guidance push is largest for trajectories that are undecided or headed to the wrong class, and it fades as a trajectory settles. Settling under an extra push means overshooting, and the added term also curves the effective potential, which confines the samples more."
+       "name": "EDM with conditioning dropout",
+       "how": "EDM is a framework for choosing how a diffusion denoiser is scaled, trained and sampled. Zhao and Schwing retrained it on CIFAR-10 with condition dropout to obtain both predictions required for CFG.",
+       "breaks": "The pretrained checkpoint they started from lacked a trained null branch; substituting a null input at inference would not provide the required marginal estimate."
       }
      },
      {
-      "where": "sections[2].blocks[1]",
+      "where": "ideas[0]",
       "value": {
-       "type": "check",
-       "kind": "concept",
-       "prompt": "Under the velocity–score lemma and exact learning, what does the guided flow $(1-\\omega)\\,u_{\\mathrm{uncond}} + \\omega\\,u_{\\mathrm{cond}}$ with $\\omega = 2$ deliver at $t = 1$?",
-       "choices": [
-        "The exact conditional $q(x \\mid y)$, because the conditional velocity field is exact.",
-        "The geometric mixture $q(x)^{-1}\\,q(x \\mid y)^{2}$, if the tilted path tracks its true marginal.",
-        "The unconditional $q(x)$, because extrapolating past the conditional cancels the condition.",
-        "No well-defined distribution, because summing velocity fields breaks the ODE."
-       ],
-       "answer": 1,
-       "feedbackByChoice": [
-        "Guidance with weight above one deliberately leaves the conditional; the lemma converts the velocity combination into a score of a tilted path, not of the conditional itself.",
-        "The linear lemma turns the velocity combination into the score of $\\tilde p_t \\propto p_t^{1-\\omega} p_t(\\cdot \\mid y)^{\\omega}$, and the end-point guarantee holds only if that tilted path tracks the actual marginal of the mixture, which the authors flag as unverified.",
-        "The condition is amplified, not cancelled; weight one, not two, recovers the plain conditional.",
-        "The sum of velocity fields is still a velocity field; the ODE is well posed and defines a distribution."
-       ],
-       "misconception": "Guidance is a way to sample the conditional exactly once the underlying fields are learned exactly."
+       "title": "Noise-window guidance at matched alignment",
+       "idea": "Fit a piecewise-constant guidance scale that extrapolates beyond the conditional prediction only over selected noise intervals, and test whether any interval yields a better alignment–coverage trade-off than constant guidance.",
+       "test": "Use a labeled Gaussian mixture with known conditional component weights, then a CIFAR-10 checkpoint with CFG. Compare constant and windowed guidance with the same solver and denoiser evaluation budget. At matched alignment, compare the sampled mixture proportions with the known weights. For CIFAR-10, use the same image representation and distance cutoff for both samplers, and compare the fraction of held-out images in each class that have a generated image of that class within the cutoff.",
+       "risk": "A schedule optimized at one solver resolution may exploit discretization rather than identify a useful noise interval."
       }
      },
      {
-      "where": "sections[3].blocks[1]",
+      "where": "ideas[1]",
       "value": {
-       "type": "check",
-       "kind": "concept",
-       "prompt": "Why does a positive exponent $\\alpha$ in power-law guidance reduce the overshoot compared with constant-weight CFG?",
-       "choices": [
-        "It restores linearity in the score difference, which is the only case the theory covers.",
-        "It lowers the average guidance strength, which amounts to just choosing a smaller weight.",
-        "It fades the push near commitment, where the difference is small, but corrects far-off paths fully.",
-        "It flattens the effective potential, which cancels the variance shrinkage directly."
-       ],
-       "answer": 2,
-       "feedbackByChoice": [
-        "The theory covers the whole nonlinear family; linearity is the special case, not the requirement.",
-        "A smaller constant weight would also weaken the correction of far-off trajectories; the power law weakens only the late, nearly-settled push that causes overshoot.",
-        "Near speciation the score difference shrinks toward zero, and $\\alpha > 0$ suppresses exactly that residual push while amplifying guidance where the difference, and the need for correction, is large.",
-        "The potential curvature changes only through the reshaped push; nothing in the construction directly cancels confinement."
-       ],
-       "misconception": "Nonlinear guidance is just a reparameterized constant weight."
+       "title": "Uncertainty-aware measurement guidance",
+       "idea": "Replace the point estimate in likelihood guidance with a clean-state mean and covariance estimate, and test whether the covariance correction brings samples closer to the exact posterior.",
+       "test": "Use linear Gaussian measurements of a Gaussian mixture, for which the exact posterior is available. Compare point-estimate, covariance-corrected and exact likelihood gradients. For each measurement, compare how often the samplers visit each posterior mode and how often they land in a region chosen to contain a fixed fraction of exact posterior probability. Report measurement residuals separately, since a good fit to the measurement does not imply the right spread of solutions.",
+       "risk": "A moment-matched Gaussian can assign weight between separated modes even when its mean and covariance are accurate."
       }
      },
      {
-      "where": "quiz[0]",
+      "where": "glossary[0]",
       "value": {
-       "kind": "recall",
-       "prompt": "In a low-dimensional Gaussian-mixture model with exact scores, what does classifier-free guidance with positive weight do to the generated distribution?",
-       "choices": [
-        "It samples the exact conditional, because the score combination is mathematically exact.",
-        "It produces a sharper law whose mean overshoots the class mean, with shrunk variance.",
-        "It produces a broader, more diverse law with the correct mean and enlarged variance.",
-        "It leaves the law unchanged and only accelerates the sampling trajectory."
-       ],
-       "answer": 1,
-       "feedbackByChoice": [
-        "The score combination is exact as a field, but it is the score of a tempered distribution, not of the conditional, and in low dimension the sampler overshoots.",
-        "This is the finding of Chidambaram et al. and Wu et al., on which Pavasovic et al. build: sharpening, mean overshoot toward the boundary, and variance shrinkage.",
-        "The added potential is more confining, so variance shrinks rather than grows; diversity falls, which is the practical complaint about strong guidance.",
-        "Acceleration happens, but the distribution also changes in low dimension; the field itself is a different distribution's score."
-       ],
-       "explanation": "Low-dimensional analyses of Gaussian mixtures with exact scores show CFG yields a sharper, shifted, over-concentrated version of the target conditional."
+       "term": "Score and score matching",
+       "definition": "The score is the gradient of the log density with respect to the diffusion state, using the density given the condition for a conditional score. Score matching trains a model to estimate this gradient."
       }
      },
      {
-      "where": "quiz[1]",
+      "where": "glossary[1]",
       "value": {
-       "kind": "apply",
-       "prompt": "You log the norm of the difference between conditional and unconditional velocities in a cell-state model. It is near zero at the highest noise, large in a middle interval, and near zero once generated profiles clearly belong to one condition. Where should guidance weight be concentrated to preserve within-condition diversity?",
-       "choices": [
-        "Uniformly across all steps, so the condition is enforced consistently.",
-        "At the highest-noise end only, where the trajectory is most free.",
-        "In the middle interval, where the class commits and the difference is large.",
-        "After commitment, where the fine structure of the cell state forms."
-       ],
-       "answer": 2,
-       "feedbackByChoice": [
-        "Uniform weight keeps pushing after commitment, where the theory says guidance is pure distortion and diversity is destroyed.",
-        "At the highest noise both scores nearly coincide, so guidance there acts on almost nothing and wastes the budget.",
-        "This matches the hump: guidance matters where the class is undecided, and switching it off afterwards lets diversity form untouched.",
-        "After commitment the score difference dies, and pushing there is exactly what produces overshoot and collapse of variance."
-       ],
-       "explanation": "The score difference is a hump in time; guidance belongs on the hump, in the commitment phase, not before or after it."
+       "term": "Reverse stochastic differential equation and DDPM",
+       "definition": "The reverse stochastic differential equation reverses a continuous-time diffusion given its exact scores and terminal law. A denoising diffusion probabilistic model (DDPM) learns to reverse discrete Gaussian corruption steps, often by training a network to predict the added noise."
       }
      },
      {
-      "where": "quiz[2]",
+      "where": "glossary[5]",
       "value": {
-       "kind": "apply",
-       "prompt": "In guided flow matching with exact learning, the guided velocity $(1-\\omega)u_{\\mathrm{uncond}} + \\omega\\,u_{\\mathrm{cond}}$ with $\\omega = 2$ corresponds, under the path-closeness assumption, to sampling which distribution at $t = 1$?",
-       "choices": [
-        "The exact conditional $q(x \\mid y)$, since the conditional field is exact.",
-        "The geometric mixture $q(x)^{-1}q(x\\mid y)^{2}$, under the path-closeness caveat.",
-        "The unconditional $q(x)$, since extrapolation cancels the condition.",
-        "A distribution with no closed-form description in terms of $q$."
-       ],
-       "answer": 1,
-       "feedbackByChoice": [
-        "Weight one, not two, recovers the plain conditional; weight two deliberately leaves it.",
-        "The linear velocity–score lemma converts the combination into the score of the tilted path, whose end point is the geometric mixture, with the marginal-closeness caveat the authors state.",
-        "The condition is amplified, not removed; the mixture over-weights what is typical of $y$.",
-        "The mixture has a closed form in $q$ and $q(\\cdot \\mid y)$; the uncertainty is whether the sampler reaches it, not how to write it."
-       ],
-       "explanation": "Guided flows track the geometric mixture $q(x)^{1-\\omega} q(x \\mid y)^{\\omega}$ along the path, and the end-point guarantee is conditional on the tilted path staying near the true marginal."
+       "term": "Null branch and cross-attention",
+       "definition": "The null branch evaluates the denoiser with a dedicated missing-condition input and estimates the baseline set by its training examples. Cross-attention lets features in one input, such as an image, read weighted combinations of features from another, such as text."
       }
      },
      {
-      "where": "quiz[3]",
+      "where": "glossary[6]",
       "value": {
-       "kind": "transfer",
-       "prompt": "Zheng et al. found that guided flows in offline RL still produced sensible plans when conditioned on return values above the dataset maximum. A colleague proposes conditioning a perturbation model on doses beyond the training range and trusting the same extrapolation. What is the soundest position?",
-       "choices": [
-        "Trust it, because the RL result shows guidance extrapolates to unseen conditioning values.",
-        "Treat it as a hypothesis: test held-out doses directly, since the RL result is empirical.",
-        "Reject it, because the geometric mixture is undefined off the training support.",
-        "Accept it only if the dose is discretized into class labels first."
-       ],
-       "answer": 1,
-       "feedbackByChoice": [
-        "One empirical observation in a different domain is a reason to test, not a guarantee; the authors themselves offer no assurance for out-of-range conditioning.",
-        "This is the right epistemic stance: the finding invites a controlled test on held-out doses rather than trust by analogy.",
-        "The mixture is defined for any conditioning value; the question is whether the learned fields generalize there, not whether the formula applies.",
-        "Continuous conditioning worked in the RL setting; discretization is neither required nor obviously helpful."
-       ],
-       "explanation": "The out-of-range return result is an empirical observation in one domain; extrapolation to unseen doses is a testable hypothesis, not a property the theory guarantees."
+       "term": "Decision boundary and inpainting",
+       "definition": "A decision boundary is where a classifier changes its prediction; for two classes classified by the larger posterior, the posteriors are equal there. Inpainting fills in a specified region of an image using the visible image as context."
       }
      },
      {
-      "where": "reviewItems[0]",
+      "where": "glossary[9]",
       "value": {
-       "kind": "recall",
-       "difficulty": 1,
-       "prompt": "What does condition dropout during training buy for classifier-free guidance?",
-       "choices": [
-        "It regularizes the network so the conditional score is smoother.",
-        "It lets one network supply both scores needed for guidance.",
-        "It balances the classes so the unconditional score is unbiased.",
-        "It reduces the variance of the training loss."
-       ],
-       "answer": 1,
-       "feedbackByChoice": [
-        "Dropout here is not regularization; its purpose is to teach the network the null condition as well as the real ones.",
-        "With the condition randomly replaced by a null token, the same network evaluates both the conditional and unconditional fields, so guidance needs no auxiliary model.",
-        "Class balance is a data property, not something condition dropout enforces.",
-        "Any loss-variance effect is incidental; the construction exists to serve sampling."
-       ],
-       "explanation": "Condition dropout trains a single network to handle both the condition and a null token, giving both scores needed for guidance."
+       "term": "Fréchet Inception Distance, CLIP, GLIDE and EDM",
+       "definition": "Fréchet Inception Distance compares means and covariances of real and generated Inception features, while CLIP scores image–text compatibility using representations in a shared feature space. GLIDE is a text-conditioned image diffusion model, while EDM (Elucidating the Design Space of Diffusion-Based Generative Models) separates denoiser scaling, training and sampling choices."
       }
      }
     ]
    }
   },
   "settled": {
-   "at": "2026-12-30T10:59:53.429Z",
-   "model": "opencode/qwen4-max",
-   "tokens": 3605,
+   "at": "2027-01-01T02:10:27.310Z",
+   "model": "opencode/deepseek-v4.1-flash",
+   "tokens": 4728,
    "usage": {
     "requests": 1,
-    "in": 3450,
-    "out": 155,
+    "in": 3912,
+    "out": 816,
     "usd": 0,
-    "allowance": 0.0235
+    "allowance": 0.0013
    },
    "out": {
     "comments": [
      {
       "n": 0,
-      "settled": false,
-      "why": "Section and quiz choice fixed, but quiz[0] feedback for the keyed choice still says \"mean overshoot toward the boundary\"."
+      "settled": true,
+      "why": "a_t, sigma_t, and epsilon are defined before the equation."
      },
      {
       "n": 1,
       "settled": true,
-      "why": "Text now labels the mean-shift a linearization ignoring curvature and states the covariance generally changes too."
-     }
-    ]
-   }
-  },
-  "revise2": {
-   "at": "2026-12-30T10:59:55.091Z",
-   "model": "opencode/glm-5.3",
-   "tokens": 10785,
-   "usage": {
-    "requests": 1,
-    "in": 10664,
-    "out": 121,
-    "usd": 0,
-    "allowance": 0.0046
-   },
-   "out": {
-    "changes": [
+      "why": "A and eta are introduced in words before Y=AX0+eta."
+     },
      {
-      "where": "quiz[0].feedbackByChoice[1]",
-      "value": "This is the finding of Chidambaram et al. and Wu et al., on which Pavasovic et al. build: sharpening, a mean that overshoots outward past the class mean and away from the boundary between classes, and variance shrinkage."
-     }
-    ]
-   }
-  },
-  "settled2": {
-   "at": "2026-12-30T10:59:57.558Z",
-   "model": "opencode/qwen4-max",
-   "tokens": 3468,
-   "usage": {
-    "requests": 1,
-    "in": 3383,
-    "out": 85,
-    "usd": 0,
-    "allowance": 0.0218
-   },
-   "out": {
-    "comments": [
-     {
-      "n": 0,
+      "n": 2,
       "settled": true,
-      "why": "Section, keyed choice, and feedback all now say the mean overshoots outward past the class mean, away from the boundary."
+      "why": "B_t and V_t are defined as posterior mean coefficient and covariance before use."
+     },
+     {
+      "n": 3,
+      "settled": true,
+      "why": "Score matching is now identified as training a model to estimate the gradient."
+     },
+     {
+      "n": 4,
+      "settled": true,
+      "why": "DDPM is expanded and introduced before its training objective is described."
+     },
+     {
+      "n": 5,
+      "settled": true,
+      "why": "Cross-attention, CLIP, and GLIDE are briefly explained before being used."
+     },
+     {
+      "n": 6,
+      "settled": true,
+      "why": "EDM is expanded and identified as a diffusion framework before reference."
+     },
+     {
+      "n": 7,
+      "settled": true,
+      "why": "The unnamed metrics are gone; evaluation is expressed operationally without undefined terms."
      }
     ]
    }
@@ -783,19 +590,16 @@
   "draft": 1,
   "review": 1,
   "revise": 1,
-  "format": 1,
-  "settled": 1,
-  "revise2": 1,
-  "settled2": 1
+  "settled": 1
  },
  "status": "published",
  "usage": {
-  "requests": 11,
-  "in": 139232,
-  "out": 58077,
+  "requests": 8,
+  "in": 53652,
+  "out": 38574,
   "usd": 0,
-  "allowance": 0.1404
+  "allowance": 0.0252
  },
  "problems": [],
- "published": "2026-12-30"
+ "published": "2027-01-01"
 }

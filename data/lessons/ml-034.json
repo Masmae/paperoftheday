@@ -2,512 +2,377 @@
  "schema": 2,
  "kind": "chapter",
  "id": "ml-034",
- "version": 1,
+ "version": 2,
  "track": "ml",
  "unit": "ml-u07",
  "title": "Likelihoods for Count Data",
- "minutes": 15,
- "question": "Which likelihood should a generative model place on UMI counts, and why does that choice matter more than the neural network around it?",
- "hook": "Take a PBMC dataset sequenced deeply, with a median 8288 UMIs per cell, and test each gene against a Poisson model while correcting for each cell's depth. Choudhary and Satija found that 97.6% of genes expressed above 1 UMI per cell failed the test. Then they downsampled the same data to 1000 UMIs per cell, a depth typical of ordinary experiments, and only 0.5% failed. The cells had not changed; the test had simply lost the power to see what was always there. When you choose a likelihood for your decoder, you are making this kind of bet: you claim to know how variance scales with mean. Bet wrong, and your model will absorb real biological noise into its latent variables. That bet does more work than your architecture.",
+ "minutes": 12,
+ "question": "When does changing the observation likelihood improve a count model more than increasing the capacity of its decoder?",
+ "hook": "A model for counts must estimate how often events occur and how their frequency varies across observations. These are distinct requirements: a model can estimate the expected count accurately while assigning too little probability to zeros or large counts. Poisson regression and Poisson latent factor models provide a natural starting point, but they tie the conditional variance and zero probability to the conditional mean. A deeper decoder relaxes the mapping from predictors to the mean without removing those constraints at fixed predictors and latent state. The negative binomial likelihood relaxes them by allowing unresolved variation in the rate, whereas a zero-inflated likelihood assigns additional probability directly to zero. The distinction determines which modification can correct a predictive failure and what can be inferred from the fitted model.",
  "sections": [
   {
-   "heading": "One molecule, one barcode: why counts are Poisson to first order",
+   "heading": "Conditional equidispersion under the Poisson likelihood",
    "blocks": [
     {
      "type": "text",
-     "text": "Start with one number in one cell. The cell carries some molecules of mRNA from one gene; the experiment tags each molecule with a unique molecular identifier (UMI), amplifies everything by PCR, and sequences. Because the tag travels with the molecule, PCR copies of the same molecule collapse into a single count, so amplification bias mostly drops out. What remains is capture: every molecule must survive lysis, reverse transcription, and sequencing, and each one fails on its own.\n\nSo model capture as thinning. If the cell holds $m$ molecules of the gene and each is detected independently with probability $p$, the count is $x \\mid m \\sim \\mathrm{Binomial}(m, p)$. For the regime that matters, thousands of molecules and capture rates well below one, the binomial converges to a Poisson:\n\n$$P(x = k) = \\binom{m}{k} p^k (1-p)^{m-k} \\;\\longrightarrow\\; e^{-\\mu} \\frac{\\mu^k}{k!}, \\qquad \\mu = pm.$$\n\nRead the limit back: the count only remembers the product $\\mu$, not how many molecules were present or how lossy the protocol was. A rich cell with a bad protocol and a poor cell with a good one leave the same trace. The Poisson also makes one sharp claim: $\\mathrm{Var}(x) = \\mu$. Mean and variance are a single number.\n\nThat claim is testable, and on the right data it passes. Choudhary and Satija ran a per-gene Poisson goodness-of-fit test across 59 datasets, correcting each cell for its sequencing depth, and the technical controls, droplets loaded with uniform RNA and spike-ins, were consistent with the Poisson model. The Poisson is an accurate model of the measurement. The open question is whether it is an accurate model of the cell."
-    }
-   ]
-  },
-  {
-   "heading": "Bursting turns the rate itself into a random variable",
-   "blocks": [
+     "text": "Let $Y$ be a nonnegative integer count, $x$ the observed predictors, $z$ a latent state, and $e>0$ the exposure, a known amount of observation opportunity. Let $f_\\theta(x,z)$ be a linear predictor or a neural network, with parameters $\\theta$. A Poisson decoder specifies $Y\\mid x,z,e\\sim\\operatorname{Poisson}(\\mu)$ with $\\log\\mu=\\log e+f_\\theta(x,z)$. The exposure term assumes that doubling the opportunity at fixed $x,z$ doubles the expected count. This assumption is appropriate for counts accumulated at a fixed rate over the observation window; if the rate changes systematically with window length, a fixed exposure coefficient can produce residual patterns that resemble dispersion. At fixed $x,z,e$, the variance is $\\mu$ and the zero probability is $\\exp(-\\mu)$, regardless of decoder depth."
+    },
     {
      "type": "check",
      "kind": "predict",
-     "prompt": "Before reading on: HEK293 cells from one dish, genetically identical, profiled deeply with 10X v2. What fraction of genes with mean expression above 1 UMI/cell do you expect to fail the depth-corrected Poisson test?",
+     "prompt": "Counts are Poisson at fixed exposure, with a common rate per unit exposure. What happens if counts from unequal exposures are pooled without retaining the exposure information?",
      "choices": [
-      "Almost none: identical cells transcribe each gene at a fixed rate, so only sampling noise remains.",
-      "A small minority: only genes whose expression tracks some hidden cell state should deviate.",
-      "Most genes fail: identical cells still transcribe in bursts, adding noise beyond Poisson sampling."
+      "The pooled variance exceeds the pooled mean because expected counts differ across exposures.",
+      "The pooled variance equals the pooled mean because the rate per unit exposure is common.",
+      "The pooled variance is below the pooled mean because exposure scales each conditional variance."
      ],
-     "answer": 2,
+     "answer": 0,
      "feedbackByChoice": [
-      "This assumes the Poisson premise, that the underlying rate is constant. The data say otherwise, which is the whole point of the Gamma mixture below.",
-      "Plausible, and the technical controls behave this way. But the deviation showed up in genes with no known state-dependence, at 93% of well-expressed genes in the HEK293 data.",
-      "Correct: Choudhary and Satija found 93% of genes with mean above 1 UMI/cell failed the Poisson test in the deeply sequenced HEK293 dataset, consistent with intrinsic transcriptional noise."
+      "Unequal exposures create variation in the conditional means, which adds to the average conditional variance.",
+      "A common rate per unit exposure does not give a common expected count over unequal exposures.",
+      "Exposure scales the conditional variance and mean together, and pooling adds a nonnegative between-exposure term."
      ],
-     "misconception": "Cellular homogeneity implies Poisson counts."
+     "misconception": "A pooled variance-to-mean ratio above one demonstrates that the conditional Poisson model is inadequate."
     },
     {
      "type": "text",
-     "text": "The prediction fails because identical cells do not transcribe at a fixed rate. Genes fire in stochastic bursts, and transcription and degradation are themselves noisy biochemical processes, so even two cells in the same state produce mRNA at different rates. Choudhary and Satija call this intrinsic noise, and it is a property of the gene, not the measurement.\n\nPut the randomness where it belongs, in the rate. Draw the true molecular abundance $\\lambda$ from a Gamma distribution with mean $\\mu$ and variance $\\mu^2/\\theta$, then draw the count as $x \\mid \\lambda \\sim \\mathrm{Poisson}(\\lambda)$. Marginalizing over $\\lambda$ with the law of total variance gives\n\n$$\\mathrm{Var}(x) = \\mathrm{Var}\\big(E[x \\mid \\lambda]\\big) + E\\big[\\mathrm{Var}(x \\mid \\lambda)\\big] = \\frac{\\mu^2}{\\theta} + \\mu,$$\n\nand the marginal distribution is the negative binomial,\n\n$$P(x=k) = \\frac{\\Gamma(\\theta+k)}{\\Gamma(\\theta)\\,k!}\\left(\\frac{\\theta}{\\theta+\\mu}\\right)^{\\theta}\\left(\\frac{\\mu}{\\theta+\\mu}\\right)^{k}.$$\n\nThe parameter $\\theta$ is the inverse dispersion. Large $\\theta$ means a tight Gamma over rates, and as $\\theta \\to \\infty$ the model collapses back to the Poisson. This nesting is why the NB is the safe default: on shallow data it can learn to be Poisson, while a Poisson model can never learn to be overdispersed."
-    },
-    {
-     "type": "code",
-     "language": "python",
-     "source": "import numpy as np\nrng = np.random.default_rng(0)\nmu, theta = 5.0, 4.0\nlam = rng.gamma(shape=theta, scale=mu / theta, size=200_000)\nx = rng.poisson(lam)\nprint(x.mean(), x.var())  # ~5, ~11.25 = mu + mu**2 / theta",
-     "explain": [
-      "The count is a two-step draw: a Gamma rate, then Poisson sampling given that rate.",
-      "The empirical variance is the sum of the two layers, $\\mu + \\mu^2/\\theta$, not the Poisson $\\mu$ alone."
-     ],
-     "note": "Shows the Gamma-Poisson mixture that defines the negative binomial; increase theta and the variance approaches the mean."
-    },
-    {
-     "type": "experiment",
-     "title": "Choudhary and Satija (2022): downsampling hides overdispersion",
-     "source": "choudhary2022",
-     "question": "Is the Poisson failure a property of the cells, or an artifact of how deeply we look?",
-     "design": "They took a Smart-seq3 PBMC dataset with a median 8288 UMI/cell, where 97.6% of genes with average expression above 1 UMI/cell failed a depth-corrected Poisson goodness-of-fit test, and artificially downsampled every cell to 1000 UMI/cell, a depth common in shallow experiments. They then repeated the same per-gene test.",
-     "result": "After downsampling, only 0.5% of genes failed the test. Across the 59 datasets, genes that still passed as Poisson were overwhelmingly lowly expressed, and in cell-line datasets the fraction of deviating genes grew with sequencing depth.",
-     "logic": "The generating process did not change between the two versions of the data, only the sampling depth. That rules out the explanation that deep datasets contain extra biological heterogeneity, and shows instead that shallow depth masks overdispersion by destroying the statistical power to detect it. It leaves open how much overdispersion is intrinsic noise versus unmodeled state, but the practical conclusion stands: a model that looks Poisson-compatible on shallow data has not been tested."
-    },
-    {
-     "type": "text",
-     "text": "How much overdispersion, then? No single number works. Choudhary and Satija fit $\\theta$ per gene per dataset with a negative binomial GLM, using library size as an offset, and found the estimates varied widely across datasets and systems while replicates agreed with each other. A fixed $\\theta = 100$ for all genes, a setting some tools use, left clear heteroskedasticity in several datasets: residual variance still tracked gene abundance, which lets highly expressed genes dominate any downstream embedding. They also confirmed what bulk RNA-seq workflows have long seen, that $\\theta$ rises with gene abundance, and showed this relation survives the estimation bias that plagues sparse genes. Their updated procedure, sctransform v2, fits per-gene parameters, regularizes them by pooling genes of similar abundance, fixes the depth slope to its analytic value, sets genes with $\\mu < 0.001$ or $\\sigma^2 \\le \\mu$ to Poisson ($\\theta = \\infty$), and floors the residual variance so a stray molecule cannot produce an enormous Pearson residual. The lesson for a model builder is not this exact recipe; it is that $\\theta$ is a per-gene, per-dataset quantity that must be learned under constraints, not a hyperconstant."
+     "text": "The distinction between pooled and conditional variation follows from the law of total variance. Write $C$ for the information retained when issuing a prediction and $\\Lambda$ for the possibly random Poisson intensity after conditioning on $C$. If $Y\\mid\\Lambda,C\\sim\\operatorname{Poisson}(\\Lambda)$, then\n\n$$\\operatorname{Var}(Y\\mid C)=\\mathbb E[\\Lambda\\mid C]+\\operatorname{Var}(\\Lambda\\mid C).$$\n\nThe first term equals the predictive mean; the second is the variance of the conditional mean. Mixing over latent states, pooling exposures, and omitting predictors can all produce overdispersion, meaning variance above the mean at the conditioning level under discussion. Mixing rates also raises the zero probability above that of a Poisson variable with the same mean: $\\mathbb E[e^{-\\Lambda}\\mid C]\\ge e^{-\\mathbb E[\\Lambda\\mid C]}$ by convexity. Thus both a large variance and many zeros can arise in a model with no separate zero component.\n\nMaximum likelihood fits the parameters by maximizing the observed-data log probability. For a Poisson model with observed predictors and no latent variables, the derivative of the log probability with respect to $\\eta=\\log\\mu$ is $Y-\\mu$. Its conditional expectation vanishes at the true mean even when the count law is not Poisson. A correctly specified mean function can therefore give consistent mean estimates under standard estimation conditions while Poisson predictive intervals and model-based standard errors remain invalid. Mean accuracy alone is consequently a weak criterion for choosing a count likelihood."
     }
    ]
   },
   {
-   "heading": "Two stories about zeros: inflation versus a hurdle",
+   "heading": "Residual rate variation under the negative binomial likelihood",
    "blocks": [
     {
      "type": "text",
-     "text": "Roughly nine of ten entries in a 10X PBMC count matrix are zero, about 87% in the subset Van den Berge et al. analyzed. Before adding machinery for zeros, ask whether your count law already predicts them. An NB with $\\mu = 0.05$ puts the vast majority of its mass at zero for any $\\theta$; those are sampling zeros, and they cost the likelihood nothing. The modeling question is only about excess zeros, the ones the count law cannot explain.\n\nTwo standard stories exist, and they are different models. A zero-inflated model says zeros have two origins: a point mass at zero with probability $\\pi$ (structural zeros), plus the ordinary count law, which still contributes sampling zeros:\n\n$$P(y=0) = \\pi + (1-\\pi)\\,p_{\\mathrm{NB}}(0; \\mu, r).$$\n\nA hurdle model says all zeros come from one source and the positive counts follow a truncated count law:\n\n$$P(y=0) = p_i, \\qquad P(y=k) = \\frac{(1-p_i)\\,p_{\\mathrm{NB}}(k; \\mu)}{1 - p_{\\mathrm{NB}}(0; \\mu)}, \\;\\; k \\ge 1.$$\n\nFeng (2021) worked out where they part ways. The zero-inflated form can only add zeros: $P(y=0)$ is always at least $p_{\\mathrm{NB}}(0)$, so wherever the data have fewer zeros than the count law predicts, a state called zero deflation, the fitted $\\pi$ diverges. The hurdle model allows $p_i$ below $p_{\\mathrm{NB}}(0)$, so it can express zero deflation. Her simulations showed the two models fit almost identically when the data had no zero-deflated points and the two kinds of zeros arose from similar processes; the hurdle won exactly where zero deflation existed, and the zero-inflated model won only when structural and sampling zeros came from substantially different processes, which in her settings required continuous covariates acting on both components."
+     "text": "The negative binomial decoder introduces rate variation that remains after the shared latent state and the observed predictors have been fixed. In a factor model, shared latent coordinates govern the expected counts of multiple features and can induce dependence among them. An independent rate multiplier for each count instead changes its conditional uncertainty without introducing additional dependence at fixed $x,z,e$. Let $U$ denote such a multiplier, and let $r>0$ be its Gamma shape and rate. The conditional hierarchy and the resulting count variance are\n\n$$U\\sim\\operatorname{Gamma}(r,\\text{rate }r),\\qquad Y\\mid U\\sim\\operatorname{Poisson}(\\mu U),\\qquad \\operatorname{Var}(Y)=\\mu+\\mu^2/r.$$\n\nHere and below in this section, the decoder inputs are held fixed. Since $U$ has mean one and variance $1/r$, the mean remains $\\mu$ and the additional variance grows quadratically with $\\mu$. This is the NB2 parameterization: fixed $r$ assumes that the relative variation of the unresolved intensity is constant as the expected count changes. If rate variation averages out across independent subwindows, fixed $r$ across window lengths may be inappropriate; the dispersion should then be tied to the aggregation process.\n\nMultiplying the Poisson mass by the Gamma density gives a kernel proportional to $u^{y+r-1}e^{-(r+\\mu)u}$ for an observed count $y$. Integrating it using the Gamma normalization yields\n\n$$p_{\\mathrm{NB}}(y\\mid\\mu,r)=\\frac{\\Gamma(y+r)}{\\Gamma(r)\\Gamma(y+1)}\\left(\\frac{r}{r+\\mu}\\right)^r\\left(\\frac{\\mu}{r+\\mu}\\right)^y.$$\n\nAt fixed $\\mu$, $r\\to\\infty$ removes the intensity variation and recovers Poisson. At finite $r$, the probability at zero is $(1+\\mu/r)^{-r}$, above the Poisson probability at the same mean. The ratio of successive masses tends to $\\mu/(r+\\mu)>0$ as the count grows, whereas the Poisson ratio tends to zero. Extra zero mass and slower tail decay are therefore linked; adjusting $r$ to match zeros can worsen the fit to large positive counts.\n\nIn a variational autoencoder, the encoder maps the observed count $Y$ and inputs $x,e$ to an approximate posterior distribution for $z$. This distribution approximates $p(z\\mid Y,x,e)$ and supplies samples of the latent state. The model maximizes the ELBO, which balances expected decoder log probability against the KL divergence from the approximate posterior to the prior. With conditionally independent coordinates $Y_j$, the reconstruction term averages $\\sum_j\\log p_\\theta(Y_j\\mid z,x,e)$ over the encoder distribution. The reparameterization trick differentiates this average through samples of the continuous latent state. The Gamma multipliers need not be sampled because they have already been integrated out. Differentiating the negative binomial log mass with respect to $\\eta=\\log\\mu$ at fixed $r$ gives $(Y-\\mu)/(1+\\mu/r)$ rather than the Poisson score $Y-\\mu$. The likelihood changes the learning signal for both decoder and encoder. Adding layers can improve shared structure and alter variation after integrating out $z$, but does not change the Poisson variance or score at fixed decoder inputs."
     },
     {
+     "type": "experiment",
+     "title": "Held-out word prediction in Zhao et al. (2019)",
+     "source": "zhao2019",
+     "question": "Does an explicit overdispersed likelihood improve prediction in sparse document count models, and how does the improvement compare with changing architecture?",
+     "design": "Zhao et al. compared negative binomial VAEs with multinomial VAEs and Bayesian factor models, including single-layer negative binomial factor analysis, on 20 Newsgroups, Reuters Corpus Volume, and Wikipedia. They varied widths and used one- and two-hidden-layer VAE configurations. They evaluated the models using held-out per-word perplexity: the exponential of the negative log probability assigned to the held-out words divided by the number of those words, with the division performed before exponentiation. Lower perplexity is better because it means the model assigned more probability to the held-out words.",
+     "result": "The negative binomial VAE variants achieved lower perplexity than the reported baselines. The single-layer negative binomial factor model was competitive with single-layer multinomial VAEs, while additional layers also improved the VAE results.",
+     "logic": "The shallow factor model's performance argues against explaining the gains by depth alone. The result concerns held-out word prediction; it does not establish absolute count calibration or isolate a universal likelihood effect, since the comparisons also include differences in model structure and inference."
+    }
+   ]
+  },
+  {
+   "heading": "Separate zero probability under a mixture likelihood",
+   "blocks": [
+    {
      "type": "text",
-     "text": "Where does scRNA-seq sit? Van den Berge et al. (2018) argued it depends on the protocol. For full-length protocols without UMIs, excess zeros are real and harmful: added zeros forced NB regression to overestimate dispersion, visible as striped mean-variance plots, and their ZINB-WaVE posterior weights, plugged into edgeR and DESeq2 as observation weights, recovered the mean-variance trend and dominated both bespoke single-cell tools and unweighted bulk methods on the deeply zero-inflated datasets. For UMI-based 10X data the picture changed: their simulation found at least one excess zero in only about 8% of genes, and the weighted methods reduced to their unweighted versions. UMI counts looked close to a plain NB, consistent with earlier evidence they cite that zero inflation is less of a problem for UMI protocols. One honest caveat from the same paper: these weights cannot tell a technical dropout from a biologically silent gene, so any interpretation of the zero component as \"dropout\" is a modeling convention, not an inference."
+     "text": "A zero-inflated decoder is appropriate when a single count law cannot jointly fit the zero frequency and the positive-count distribution at the relevant predictors and exposure. A mixture marginalizes an unobserved component assignment; here a Bernoulli indicator $W$ with $P(W=1)=\\pi$ selects a component that emits only zero. When $W=0$, the baseline count law $b(y)$ applies and can itself emit zero. Holding the decoder inputs fixed gives\n\n$$p(y)=\\pi\\,\\mathbf 1_{\\{y=0\\}}+(1-\\pi)b(y),\\qquad p(y\\mid Y>0)=\\frac{b(y)}{1-b(0)}\\quad(y>0).$$\n\nA Poisson baseline gives zero-inflated Poisson (ZIP); a negative binomial baseline gives zero-inflated negative binomial (ZINB). Raising $\\pi$ at fixed baseline reduces the chance of a positive observation without changing its size distribution conditional on being positive. It also reduces the overall mean to $(1-\\pi)\\mu$, where $\\mu$ remains the baseline mean. An effect on the overall mean can therefore act through either head, so a coefficient in the count head alone does not describe the effect on observed counts."
     },
     {
      "type": "check",
      "kind": "concept",
-     "prompt": "In your data, one gene's observed zeros at high expression are fewer than its fitted NB mean would predict. Which decoder can represent this gene?",
+     "prompt": "Two strata have different fitted zero probabilities and the same fitted baseline distribution. What does the zero-inflated model imply at fixed decoder inputs?",
      "choices": [
-      "A zero-inflated NB, because its extra component gives it full flexibility over zeros.",
-      "A hurdle NB, because its zero mass can sit below the count law's own zero probability.",
-      "Either one, since both are two-component mixtures on the same support.",
-      "Neither, because a count likelihood cannot produce fewer zeros than its mean implies."
+      "Their unconditional upper-tail probabilities coincide because the gate emits only zero.",
+      "Their positive-count distributions coincide after conditioning on a positive count.",
+      "Their overall means coincide because the baseline means have been held fixed."
      ],
      "answer": 1,
      "feedbackByChoice": [
-      "The zero-inflated form only adds zeros: its zero probability is $\\pi + (1-\\pi)p_{NB}(0)$, which is never below $p_{NB}(0)$. Here the data need the opposite.",
-      "Correct: the hurdle zero mass $p_i$ is a free parameter and can be smaller than $p_{NB}(0)$, so it handles zero deflation where the zero-inflated model cannot.",
-      "They are both two-component, but the zero-inflated mixture is constrained to be zero-inflated at every covariate value; the hurdle is not.",
-      "A count likelihood can produce fewer zeros than a plain NB at the same mean, but only the hurdle parameterization can express it."
+      "The gate multiplies every positive tail probability by the baseline-component probability.",
+      "Conditioning on a positive count cancels the baseline-component probability from numerator and denominator.",
+      "The overall mean includes the probability of entering the baseline component, which differs between strata."
      ],
-     "misconception": "Zero-inflated models are the most general way to handle zeros."
-    }
-   ]
-  },
-  {
-   "heading": "The likelihood is the decoder",
-   "blocks": [
-    {
-     "type": "text",
-     "text": "The previous two lessons built a VAE: an approximate posterior $q(z \\mid x)$, a decoder, and the ELBO. Write the reconstruction term out and this lesson's material reappears verbatim:\n\n$$\\mathcal{L}(x) = E_{q(z \\mid x)}\\big[\\log p_\\theta(x \\mid z)\\big] - KL\\big(q(z \\mid x)\\,\\|\\,p(z)\\big).$$\n\nThe first term is a sum of per-gene count log-likelihoods, and the likelihood family you choose is the decoder's output distribution. Architecture only shapes the mean function $\\mu(z)$; the likelihood family decides what counts as fitting the mean well. That is the precise sense in which the likelihood choice dominates: it sets the metric that every gradient of the ELBO descends.\n\nRun the failure modes through the ELBO. With a Poisson decoder on deep data, the variance the data actually carry, $\\mu + \\mu^2/\\theta$, has to be produced by the only lever available, the mean. So the encoder is pushed to route the per-cell noise of highly expressed genes like `TPT1` and `RPS19` into $z$, and the latent space gains axes of intrinsic noise that no downstream method asked for. At the other extreme, an unconstrained richer model overfits in the opposite direction: Hafemeister and Satija showed that unconstrained NB regression collapsed genuine bimodal structure in markers like `S100A9` and `CD74`, with parameter estimates that were not reproducible across bootstrap subsamples, and they warned explicitly that adding a zero-inflation parameter exacerbates this risk. Too poor a likelihood manufactures structure; too flexible an unregularized one erases it."
-    },
-    {
-     "type": "diagram",
-     "template": "flow",
-     "data": {
-      "steps": [
-       {
-        "label": "Bursting promoter",
-        "detail": "The gene's true abundance $\\lambda$ is drawn from a Gamma with mean $\\mu$ and variance $\\mu^2/\\theta$."
-       },
-       {
-        "label": "Poisson capture",
-        "detail": "Each molecule is detected independently, thinning $\\lambda$ to a Poisson count."
-       },
-       {
-        "label": "UMI count",
-        "detail": "The observed $x$ is negative binomial with variance $\\mu + \\mu^2/\\theta$."
-       },
-       {
-        "label": "Optional dropout",
-        "detail": "A zero-inflation or hurdle layer adds or reweights zeros, needed only where the NB underpredicts them."
-       }
-      ]
-     },
-     "caption": "The generative hierarchy behind a UMI count, as a decoder likelihood would encode it.",
-     "alt": "Four stages: a Gamma-distributed transcription rate, Poisson thinning by capture, a negative binomial count, and an optional zero-inflation layer on top."
+     "misconception": "A component that emits only zero can change the probability of zero without changing the unconditional probabilities of positive counts."
     },
     {
      "type": "text",
-     "text": "The empirical work turns this into a design spec. Choudhary and Satija recommend a negative binomial observation model, with parameters learned per dataset rather than fixed, and with $\\theta$ allowed to vary across genes as a function of abundance; the scvi-tools suite they surveyed supports nine different parameterizations of the error model, which is itself evidence that the field has been treating a claim about data as a free hyperparameter. Their sctransform v2 benchmark shows how much the parameterization alone is worth: in PBMC datasets, a median 1712 of the top 3000 variable genes it selected were also top marker genes, against 1035 for a fixed $\\theta = 100$ and 860 for the unregularized v1; and when they downsampled identical cells to 20% depth and compared the two halves, sctransform v2 found no differentially expressed genes while v1 found 4747 and log-normalization found 415. Same data, same downstream test, different error model: the difference is the likelihood."
+     "text": "Consider adapting a negative binomial factor decoder whose held-out positive counts fit within exposure strata but whose zero probabilities remain too low. Keep the shared latent prior, count head, and encoder initially fixed in architecture, and add a gate with a small set of predictors and a logistic output for $\\pi$. Bayes' rule normalizes the component contributions to the observed mass. At fixed decoder inputs, the probability that an observation belongs to the zero-only component is\n\n$$P(W=1\\mid Y=y)=\\mathbf 1_{\\{y=0\\}}\\frac{\\pi}{\\pi+(1-\\pi)b(0)}.$$\n\nThe zero contribution to the log likelihood is the log of the sum of the two component masses. Its derivative with respect to the count-head parameters is the baseline zero score multiplied by the posterior probability of being in the baseline component. Positive counts retain their baseline score because their component is known. This posterior probability is the component responsibility used by EM, which alternates computing expected assignments and fitting the resulting weighted model. In a VAE the gate can instead be summed out exactly at each latent draw; the objective and the continuous latent inference procedure keep their form.\n\nSeparation is weak when most baseline counts are themselves zero. For example, in ZIP with small baseline mean $\\mu$, the probability of a positive count is approximately $(1-\\pi)\\mu$, so a lower baseline rate and a higher gate probability have nearly the same first-order effect. At high exposure, a different signature is available: if the baseline mean grows proportionally to exposure, the negative binomial size stays fixed, and the gate is exposure-invariant, the baseline zero mass vanishes while the mixture zero probability tends to $\\pi$. Positive-count calibration and exposure variation can help distinguish the explanations, but a fitted gate does not by itself establish why any particular zero occurred.\n\nPredictive model selection and inference after model selection require different validation. Campbell (2019) simulated count regressions with one random predictor and no true association. In one negative binomial setting with 50 observations, a sequential diagnostic-selection procedure rejected the null in 6.7% of replications at a nominal 5% level, compared with 5.6% for the prespecified negative binomial model. This result concerns the whole testing procedure in that setting. Choosing a likelihood on the same data and then treating it as prespecified need not preserve the advertised error rate."
     }
    ]
   }
  ],
  "models": {
-  "process": "This material meets the data at the count matrix: UMI counts, cells by genes, with library sizes ranging from a few hundred to tens of thousands of UMIs per cell and a mean-variance relation that the likelihood must express. Before committing a model, profile the data the way the sources did: run per-gene Poisson goodness-of-fit with library size as an offset, at the dataset's own depth and on a downsampled copy, to see where overdispersion is detectable; fit per-gene NB dispersion and plot fitted $\\theta$ against mean abundance to see whether a fixed value could ever suffice; and check whether zeros are in excess of the NB prediction gene by gene, since a matrix that is 90% zeros can still be pure NB. Choudhary and Satija explicitly caution that their conclusions are for scRNA-seq and do not transfer automatically to protein, chromatin accessibility, or DNA-interaction counts, so any new modality needs its own version of this profiling.",
+  "process": "Specify the predictive target before fitting: a total count, a vector of counts, or composition conditional on a fixed total. Start with a Poisson model using the correct exposure and conditioning information. On held-out data, compare predicted and observed zero frequencies, variation, and upper-tail frequencies within comparable exposure and predicted-mean strata. Add negative binomial dispersion if residual variability is too large; add a gate if a well-calibrated positive-count distribution still leaves systematic zero error.",
   "biases": [
    {
-    "name": "Poisson assumes a fixed rate",
-    "why": "A Poisson decoder claims $\\mathrm{Var} = \\mu$, so any burst-driven or intrinsic noise must be explained by the mean, which in a latent-variable model means encoding noise into $z$. Deep datasets reject the Poisson for the large majority of well-expressed genes."
+    "name": "Exposure proportionality",
+    "why": "A fixed log-exposure offset assumes proportional expected counts. Saturation or changing event rates across observation windows can invalidate the mean function before the observation likelihood is at issue."
    },
    {
-    "name": "Fixed dispersion assumes one dataset behaves like all",
-    "why": "Choudhary and Satija found $\\theta$ varies widely across datasets and rises with gene abundance; a single $\\theta$ leaves residual variance tracking abundance, which lets highly expressed genes dominate downstream embeddings."
+    "name": "Quadratic residual variance",
+    "why": "A shared NB2 size parameter imposes a fixed relative intensity variance. It cannot capture conditional underdispersion, and it can misfit the tails if dispersion scales differently with exposure."
    },
    {
-    "name": "Zero inflation assumes zeros are always in excess",
-    "why": "The zero-inflated form cannot represent zero deflation, where data have fewer zeros than the count law predicts, and Feng showed its parameter estimates blow up there. It also assumes structural and sampling zeros come from meaningfully different processes; when they do not, it buys nothing over a hurdle or plain NB."
+    "name": "Conditional independence",
+    "why": "Independent negative binomial emissions do not resolve residual dependence at fixed latent state. Dependence across held-out coordinates calls for a change to the shared latent structure or to the joint emission law."
    },
    {
-    "name": "Regularization assumes most genes are boring",
-    "why": "Pooling genes of similar abundance to stabilize parameters, as sctransform does, implicitly assumes the majority of genes do not carry strong biological variation. Hafemeister and Satija flag this assumption themselves; a very heterogeneous sample can distort the pooled trend."
+    "name": "Gate interpretation",
+    "why": "A flexible gate and baseline can trade off when there are few positive counts. Missing observations must be represented as missing rather than entered as zeros for the gate to explain."
    }
   ],
   "tools": [
    {
-    "name": "sctransform v2",
-    "how": "Fits a per-gene NB GLM with library size as a covariate, fixing the depth slope to its analytic value and estimating and kernel-regularizing the intercept and dispersion over gene abundance, fixes very-low-evidence genes to Poisson, and outputs Pearson residuals as variance-stabilized values.",
-    "breaks": "It assumes most genes lack biological variation, so strongly heterogeneous samples can bias the regularized trend; covariates like batch help only when the batch effect is shared across cell types."
+    "name": "Poisson factor analysis",
+    "how": "Uses nonnegative shared factors to construct Poisson intensities, with dependence induced by mixing over the factors.",
+    "breaks": "At fixed factors it has no separate source of residual overdispersion."
    },
    {
-    "name": "ZINB-WaVE",
-    "how": "Fits a ZINB model with the mean and the zero-inflation probability parameterized by known and latent covariates, under penalized maximum likelihood; posterior probabilities that a count came from the NB component serve as observation weights for edgeR, DESeq2, and limma.",
-    "breaks": "The penalty parameter is dataset-specific, and on shallow UMI data where excess zeros are rare the weights reduce to constants, so the machinery buys nothing; it also cannot distinguish technical from biological zeros."
+    "name": "NBVAE",
+    "how": "Zhao et al. (2019) use neural heads to parameterize independent negative binomial counts conditional on a shared Gaussian latent vector.",
+    "breaks": "The conditional zero probability remains tied to the count distribution; flexible dispersion heads can also be hard to estimate for rare features."
    },
    {
-    "name": "scVI-family decoders",
-    "how": "These VAEs place an NB or ZINB likelihood on counts with library size as an offset and learn the error-model parameters alongside the network; the next lesson covers them in detail. Choudhary and Satija note the scvi-tools suite supports nine error-model parameterizations.",
-    "breaks": "Hafemeister and Satija's overfitting results argue that unconstrained NB or ZINB error models can dampen real biological variance, and the choice among the nine parameterizations materially changes what the latent space contains."
-   },
-   {
-    "name": "edgeR and DESeq2 with observation weights",
-    "how": "Standard bulk NB pipelines accept gene- and cell-specific weights; ZINB-WaVE's posterior probabilities downweight excess zeros during dispersion estimation, recovering the mean-variance trend that excess zeros destroy.",
-    "breaks": "On datasets with little zero inflation the weights are uninformative and the methods reduce to their unweighted versions; computational cost is higher than unweighted pipelines."
+    "name": "Zero-inflated Poisson lognormal model",
+    "how": "Batardière et al. (2024) combine correlated Gaussian log intensities with a Bernoulli zero gate and compare variational approximations that either discard or retain local dependence between intensity and gate assignments.",
+    "breaks": "A factorized posterior approximation can miss the dependence between a low inferred intensity and a gate assignment among zero observations."
    }
   ],
-  "design": "Design the decoder as a likelihood first and a network second. Use an NB observation model with a log link, $\\log \\mu_{ij} = \\log s_i + f_\\theta(z_i)_j$, with $s_i$ the library-size offset, never leave the variance claim implicit in a Gaussian or Poisson. Make dispersion gene-specific but not free: tie $\\theta_j$ to abundance through a smooth, pooled function, following the sctransform v2 template, and let genes with $\\mu < 0.001$ or $\\sigma^2 \\le \\mu$ collapse to Poisson. Add zero inflation only after showing zeros are in excess of the NB fit, and consider a hurdle component if any region of the data is zero-deflated. To know it helps, measure three things: Pearson residuals should have approximately unit variance with no residual mean-variance trend; a downsampled split of identical cells should yield no differential expression; and the model's held-out per-molecule likelihood should be stable under artificial thinning of the data. Report the depth at which you tested, because a Poisson-looking fit at 300 UMIs per cell is not evidence of Poisson data."
+  "design": "Compare likelihoods on identical outputs and splits. Match latent dimension, encoder, and mean-head capacity, and tune each model under the same budget. Start with a shared or partially pooled dispersion parameter before allowing feature-level or input-dependent dispersion. Use held-out predictive log probability alongside calibration for zeros, positive counts, and aggregates; mean error alone cannot evaluate a predictive distribution. For a latent model, integrate over the latent information available at deployment rather than evaluating a decoder state inferred from the held-out target itself. Compare predictive probabilities rather than treating differences in ELBO as differences in log likelihood, since the variational gaps may differ."
  },
  "ideas": [
   {
-   "title": "Amortized dispersion regularization inside a VAE",
-   "idea": "Replace per-gene free dispersion parameters with a learned smooth map from mean abundance to $\\theta_j$, fit across the encoder's expectations and regularized toward monotonicity, so one model handles datasets with very different overdispersion without per-dataset refitting.",
-   "test": "Train on the spectrum of depths and systems Choudhary and Satija surveyed and check variance stabilization (Pearson residual variance near one, no abundance trend) against fixed-$\\theta$ decoders and per-gene MLE decoders, using their HVG-versus-marker-gene overlap as the downstream metric.",
-   "risk": "In a VAE the latent $z$ can also absorb overdispersion, so $\\theta_j$ and the encoder may be only weakly identifiable; the experiment needs a control where $z$ is forced low-dimensional to see whether $\\theta$ estimates stay stable."
+   "title": "Exposure variation as a gate diagnostic",
+   "idea": "Constrain a ZINB gate to be exposure-invariant and compare its extrapolation with an NB decoder whose dispersion depends on exposure.",
+   "test": "Simulate count panels with known exposures under each mechanism, train on the lower exposure range, and compare zero and positive-tail calibration on the upper range against fixed-dispersion NB and unconstrained ZINB.",
+   "risk": "If exposure predicts unmodeled shifts in the rate or the gate, extrapolation can favor the wrong mechanism."
   },
   {
-   "title": "An automatic NB-versus-zero-inflated decoder selector",
-   "idea": "Use randomized quantile residuals of the decoder likelihood on held-out cells as a per-dataset diagnostic that chooses between NB, zero-inflated, and hurdle decoders before training, replacing the current habit of treating zero inflation as a checkbox.",
-   "test": "On the Van den Berge simulation settings, the selector should choose a zero-inflated decoder for the full-length Islam-type data (about 65% zeros) and a plain NB for the 10X UMI setting (about 8% of genes with any excess zero), and each choice should beat the wrongly specified alternative in held-out likelihood.",
-   "risk": "Feng found randomized quantile residuals insensitive to small misspecification between hurdle and zero-inflated models, so the diagnostic may only catch gross errors and needs augmentation, for example with Vuong-style likelihood comparisons."
-  },
-  {
-   "title": "A thinning-invariant likelihood for counts",
-   "idea": "Parameterize the decoder so downsampling a cell by a factor $c$ is a tractable transformation of the likelihood rather than a distribution shift, by modeling the capture probability explicitly instead of conditioning on observed library size.",
-   "test": "Train at full depth on the deeply sequenced PBMC data of Choudhary and Satija, then evaluate held-out likelihood on copies downsampled to 1000 UMIs per cell; an invariant model should track the retrained-on-shallow baseline, while an NB decoder with a learned offset will not.",
-   "risk": "Library size correlates with real biology, since Hafemeister and Satija's megakaryocytes show low total UMI counts for biological reasons, so enforcing invariance could strip out signal rather than nuisance."
+   "title": "Separation of shared and residual variation",
+   "idea": "Use repeated multivariate observations to choose between increasing latent dimension and adding feature-level NB dispersion, extending the architecture–likelihood comparison of Zhao et al. (2019).",
+   "test": "Generate replicated count vectors from a factor model with both shared Gaussian log intensities and independent Gamma multipliers. Compare a deeper Poisson decoder with a shallower NB decoder using prediction of held-out replicates and covariance between different features.",
+   "risk": "With few replicates or mostly zero features, covariance estimates may be too noisy to localize the missing variation."
   }
  ],
  "recap": [
-  "A UMI count is a thinned sample of the cell's molecules, which makes Poisson sampling the correct model of the measurement and the wrong model of the cell once depth suffices to see bursting.",
-  "The negative binomial arises as a Gamma mixture over Poisson rates, with variance $\\mu + \\mu^2/\\theta$, and nests the Poisson at $\\theta \\to \\infty$, which is why it is the safe default for UMI data.",
-  "Overdispersion is depth-limited in detectability: downsample a deep dataset to 1000 UMIs per cell and genes that overwhelmingly failed a Poisson test at full depth nearly all pass, so a Poisson-looking fit on shallow data is uninformative.",
-  "Zero-inflated and hurdle models coincide except where the data are zero-deflated (hurdle wins) or structural and sampling zeros follow substantially different processes (zero inflation wins); UMI counts often need neither.",
-  "In a VAE the decoder likelihood sets the metric the ELBO descends, so a wrong variance model either manufactures latent structure out of intrinsic noise or, if over-flexible and unregularized, erases real biological signal; this choice outweighs encoder architecture."
+  "Poisson equidispersion is conditional, and variability in the conditional mean can produce overdispersion even under a correctly specified Poisson emission.",
+  "NB2 models independent residual intensity variation and links a higher zero probability to slower tail decay.",
+  "A zero-inflated gate changes the chance of a positive count while preserving the baseline distribution conditional on a positive count.",
+  "A likelihood swap changes conditional uncertainty and the training signal, whereas changing decoder depth changes the functions available to parameterize the likelihood."
  ],
  "quiz": [
   {
    "kind": "recall",
-   "prompt": "Which statement about the negative binomial as a model of UMI counts is correct?",
+   "prompt": "What is the interpretation of decreasing the NB2 size parameter while holding the mean fixed?",
    "choices": [
-    "A Poisson count with a Gamma rate; variance $\\mu+\\mu^2/\\theta$, near Poisson as $\\theta$ grows.",
-    "It requires a separate zero-inflation component to capture variance above the mean.",
-    "Its variance is always smaller than that of a Poisson with the same mean.",
-    "It cannot be derived as a mixture, only introduced as an extra-flexible count family."
+    "It increases the relative variation of the latent Poisson intensity.",
+    "It lowers the expected latent intensity while preserving its variance.",
+    "It increases the probability of selecting a zero-only component."
    ],
    "answer": 0,
    "feedbackByChoice": [
-    "Correct: this is the Gamma-Poisson construction, and the $\\theta \\to \\infty$ limit recovers the Poisson, which makes the NB safe on shallow data.",
-    "Zero inflation handles excess zeros, not overdispersion of the positive counts; the NB already carries variance above the mean.",
-    "The NB variance exceeds the Poisson's for every finite $\\theta$, by exactly $\\mu^2/\\theta$.",
-    "It is exactly a mixture: a Poisson likelihood with a Gamma prior on the rate, marginalized out."
+    "The multiplicative Gamma variable retains mean one and has variance equal to the reciprocal of size.",
+    "The Gamma shape and rate are changed together, keeping the expected intensity fixed.",
+    "The Gamma–Poisson mixture has no zero-only component; the zero mass changes through rate variation."
    ],
-   "explanation": "The NB is the marginal of a Poisson count under a Gamma rate, so its variance exceeds the mean by the rate's variance, and it degrades gracefully to Poisson when no overdispersion is detectable."
+   "explanation": "Size controls the spread of the rate mixture separately from its mean."
   },
   {
    "kind": "apply",
-   "prompt": "Two VAEs are identical except that one uses a Poisson decoder and the other an NB decoder with regularized gene-specific $\\theta$, both trained on a deep dataset with median 8000 UMIs per cell. What do you expect in the Poisson model's latent space?",
+   "prompt": "At matched expected counts, an NB2 model underpredicts zeros but already overpredicts large positive counts. Which change most directly addresses that conflict?",
    "choices": [
-    "The latent gains dimensions tracking intrinsic noise of highly expressed genes, because the mean is the only lever for variance.",
-    "The latent space is strictly better, since the simpler likelihood forces the encoder to learn a compact biological signal.",
-    "Both latent spaces are indistinguishable, because the encoder architecture, not the likelihood, determines what $z$ contains.",
-    "The Poisson latent space is emptier, because Poisson noise is smaller than NB noise at every mean."
+    "Reduce the NB2 size while retaining a single conditional count law.",
+    "Fit a zero gate and re-estimate the baseline using positive-count calibration.",
+    "Deepen the mean head while retaining the same conditional likelihood constraints."
    ],
-   "answer": 0,
+   "answer": 1,
    "feedbackByChoice": [
-    "Correct: with $\\mathrm{Var} = \\mu$ hard-coded, the observed variance $\\mu + \\mu^2/\\theta$ must be produced through the mean, so the encoder routes intrinsic noise into $z$.",
-    "The opposite happens: the misspecified variance claim pushes sampling noise into the representation, as the deep-data Poisson rejections predict.",
-    "The likelihood defines the reconstruction term of the ELBO, which is exactly what the encoder is trained against, so it strongly shapes $z$.",
-    "Poisson variance is below the NB's at every finite $\\theta$, which is why the data's extra variance leaks into the latent space."
+    "Reducing size raises zero mass but also slows tail decay, aggravating the competing error.",
+    "The gate can account for extra zeros while the baseline is adjusted to fit the shape of positive counts.",
+    "A deeper mean head does not separate zero mass from tail behavior at matched decoder inputs."
    ],
-   "explanation": "On deep data most well-expressed genes are overdispersed, so a Poisson decoder must explain that variance through $\\mu(z)$, contaminating the latent space with per-gene intrinsic noise."
+   "explanation": "The gate provides a parameter that is absent in a single NB2 emission: control of positivity at fixed positive-count shape."
   },
   {
    "kind": "transfer",
-   "prompt": "You are building the first generative model for a new count-based single-cell modality. Following the evidence from scRNA-seq, what is the sound first step?",
+   "prompt": "Independent increments are NB2 with the same mean and size. How should size change when predicting their sum under the same process?",
    "choices": [
-    "Profile the mean-variance relation with controls; adopt an overdispersed model only where it fails.",
-    "Adopt a negative binomial with $\\theta = 100$, since that setting has been published for scRNA-seq.",
-    "Add a zero-inflated component immediately, because the matrix is sparse and mostly zeros.",
-    "Assume Poisson throughout, since any UMI-like counting protocol removes amplification bias."
-   ],
-   "answer": 0,
-   "feedbackByChoice": [
-    "Correct: Choudhary and Satija explicitly restrict their conclusions to scRNA-seq and call for re-characterizing heterogeneity in new modalities; the testing protocol is the transferable part.",
-    "They showed no single $\\theta$ value generalizes even across scRNA-seq datasets and systems, so a borrowed constant is the least defensible choice.",
-    "Sparsity alone is not evidence: an NB at low mean predicts mostly zeros, and in the 10X UMI simulation of Van den Berge et al. only about 8% of genes had any excess zero.",
-    "UMIs justify a Poisson model of the measurement, not of the cell, and their deep scRNA-seq data rejected Poisson for the large majority of well-expressed genes."
-   ],
-   "explanation": "The transferable lesson is the diagnostic procedure, profile the mean-variance relation at the modality's own depth with proper controls, not any particular parameter value."
-  },
-  {
-   "kind": "apply",
-   "prompt": "A gene in your data has fewer zeros at high expression than a negative binomial with its fitted mean would predict. Which observation model can represent this gene?",
-   "choices": [
-    "A zero-inflated NB, since its mixture structure gives it complete freedom over the zero mass.",
-    "A plain NB with a smaller dispersion, which shifts zeros into the positive part of the support.",
-    "A hurdle NB, whose zero mass is a free parameter that may sit below the count law's own zero probability.",
-    "Neither, because every count model must place at least its sampling-zero mass at zero."
+    "It should remain fixed because the increments have the same size.",
+    "It should fall because the expected total increases with aggregation.",
+    "It should add because the independent Gamma intensities have the same rate."
    ],
    "answer": 2,
    "feedbackByChoice": [
-    "The zero-inflated zero probability is $\\pi + (1-\\pi)p_{NB}(0)$, which can never fall below $p_{NB}(0)$; it only inflates.",
-    "Dispersion changes the shape around the mean but the NB's zero probability is still fully determined by $\\mu$ and $\\theta$; it cannot be pushed below its fitted value by fiat.",
-    "Correct: the hurdle's zero mass $p_i$ is unconstrained and can represent zero deflation, which is precisely the scenario Feng identified as the hurdle's advantage.",
-    "The NB's own mass at zero is fixed by its parameters, but a hurdle layer replaces it with a free parameter, so a count model family can represent this pattern."
+    "Keeping size fixed would make the extra variance grow quadratically in the number of increments rather than add.",
+    "A lower size would increase relative rate variation, whereas independent rates average out.",
+    "Independent Gamma intensities with common rate add in shape, and independent Poisson counts add in intensity."
    ],
-   "explanation": "Zero deflation is the regime where the two zero stories part ways: the hurdle can express it and the zero-inflated model cannot, with its $\\pi$ estimate diverging there."
+   "explanation": "The aggregation rule depends on independent rate fluctuations; increments sharing one common multiplier would instead retain the same size."
   }
  ],
  "reviewItems": [
   {
    "kind": "recall",
    "difficulty": 1,
-   "prompt": "State the variance of a negative binomial with mean $\\mu$ and inverse dispersion $\\theta$, and what distribution it approaches as $\\theta$ grows.",
-   "choices": [
-    "Variance is $\\mu + \\mu^2/\\theta$, approaching Poisson as $\\theta \\to \\infty$.",
-    "Variance is $\\mu^2/\\theta$, approaching zero as $\\theta \\to \\infty$.",
-    "Variance is $\\mu(1 + \\mu\\theta)$, growing without bound as $\\theta$ grows.",
-    "Variance is $\\mu$, independent of $\\theta$ for all finite values."
-   ],
-   "answer": 0,
-   "feedbackByChoice": [
-    "Correct, and this is the Gamma-Poisson decomposition: sampling variance $\\mu$ plus rate variance $\\mu^2/\\theta$.",
-    "This is only the rate's variance, the extra component; the Poisson sampling layer still contributes $\\mu$.",
-    "This inverts the role of $\\theta$: it is an inverse dispersion, so large $\\theta$ means less overdispersion.",
-    "That is the Poisson, the limiting case, not the NB at finite $\\theta$."
-   ],
-   "id": "ml-034:r1",
-   "explanation": "The NB is the marginal of a Poisson count under a Gamma-distributed rate, so its variance is the Poisson sampling term $\\mu$ plus the rate's variance $\\mu^2/\\theta$, and the overdispersion vanishes as $\\theta \\to \\infty$."
-  },
-  {
-   "kind": "recall",
-   "difficulty": 2,
-   "prompt": "What did the downsampling experiment on the Smart-seq3 PBMC dataset demonstrate about Poisson goodness-of-fit testing?",
-   "answer": "At a median 8288 UMIs per cell, 97.6% of genes with mean expression above 1 UMI/cell failed the depth-corrected Poisson test; after downsampling to 1000 UMIs per cell only 0.5% failed. The generating process was unchanged, so the result shows that shallow depth destroys the statistical power to detect overdispersion, and a Poisson-compatible appearance on sparse data is not evidence of Poisson data.",
-   "id": "ml-034:r2",
-   "explanation": "The downsampling changed only sequencing depth, not the generating process, so the shift from 97.6% failing at 8288 UMIs per cell to 0.5% failing at 1000 UMIs per cell shows that shallow depth destroys the statistical power to detect overdispersion. A Poisson-compatible appearance on sparse data is therefore uninformative about the underlying count law."
-  },
-  {
-   "kind": "diagnose",
-   "difficulty": 2,
-   "prompt": "After fitting a decoder with a single shared dispersion parameter for all genes, you find that the Pearson residual variance of highly expressed genes grows with mean abundance. Diagnose the problem and prescribe a fix.",
-   "answer": "The shared $\\theta$ is too large for high-abundance genes, whose overdispersion the model cannot express, so the excess variance leaks into the residuals and highly expressed genes will dominate any downstream embedding. Fit gene-specific dispersion tied to abundance through a smooth, pooled regularization, as in the sctransform v2 template, since per-gene free estimates are unstable for sparse genes.",
-   "id": "ml-034:r3",
-   "explanation": "A single shared $\\theta$ must be too large for high-abundance genes, which Choudhary and Satija showed are the most overdispersed relative to a fixed value, so their excess variance appears in the residuals. The fix is gene-specific dispersion tied to abundance through smooth pooled regularization, as in sctransform v2, since free per-gene estimates are unstable for sparse genes."
-  },
-  {
-   "kind": "critique",
-   "difficulty": 3,
-   "prompt": "A colleague argues: single-cell matrices are about 90% zeros, so every model of this data needs a zero-inflated likelihood. Critique this claim.",
-   "answer": "Sparse does not mean zero-inflated: a negative binomial at low mean already predicts mostly zeros, and in the 10X UMI simulation of Van den Berge et al. only about 8% of genes had even one excess zero, with weighted methods reducing to their unweighted versions. Zero inflation also assumes zeros are in excess everywhere, cannot represent zero deflation where its parameter diverges, and adds a component that Hafemeister and Satija warned exacerbates overfitting. The decision needs a gene-by-gene comparison of observed zeros against the fitted count law, not the raw zero fraction.",
-   "id": "ml-034:r4",
-   "explanation": "The 90% figure is a raw zero fraction, not evidence of zero inflation: an NB at low mean already predicts mostly zeros, and Van den Berge et al.'s 10X UMI simulation found only about 8% of genes with even one excess zero, with weighted methods reducing to their unweighted versions. Zero inflation also cannot represent zero deflation, and Hafemeister and Satija warned it exacerbates overfitting. The defensible procedure is a gene-by-gene comparison of observed zeros against the fitted count law."
-  },
-  {
-   "kind": "transfer",
-   "difficulty": 3,
-   "prompt": "A team wants to port Choudhary and Satija's recommendations directly to single-cell protein counts. Which step is actually justified by their work?",
-   "choices": [
-    "Re-characterize the new modality's mean-variance relation with its own controls, treating the work as a procedure rather than parameter values.",
-    "Carry over the negative binomial with the same abundance-dispersion trend, since all single-cell count data share one generating process.",
-    "Assume Poisson, because protein measurements are also molecular counts amplified by PCR.",
-    "Use a hurdle model, since any new modality is sparser than scRNA-seq."
-   ],
-   "answer": 0,
-   "feedbackByChoice": [
-    "Correct: they state their conclusions apply to scRNA-seq and cannot be directly applied to protein, chromatin, or DNA-interaction modalities, which vary in sensitivity and sparsity and need their own characterization.",
-    "The trend they fit is empirical and varies across datasets and systems even within scRNA-seq; assuming it transfers is exactly the assumption they decline to make.",
-    "Their deep scRNA-seq data rejected Poisson for most well-expressed genes, and nothing in their work supports Poisson for protein counts.",
-    "Sparsity alone never licenses a hurdle or any other zero model; the fitted count law's own zero predictions must be compared first."
-   ],
-   "id": "ml-034:r5",
-   "explanation": "Choudhary and Satija restrict their conclusions to scRNA-seq and explicitly say they do not transfer directly to protein, chromatin, or DNA-interaction modalities, which vary in sensitivity and sparsity. What generalizes is the diagnostic procedure, characterizing the mean-variance relation with the modality's own technical controls, not any fitted parameter value."
+   "prompt": "Why can a mixed Poisson model predict more zeros than a Poisson distribution with the same mean?",
+   "answer": "The zero probability is the expectation of $e^{-\\Lambda}$ over the random intensity. Convexity makes it at least $e^{-\\mathbb E[\\Lambda]}$, with strict inequality for a nonconstant intensity.",
+   "explanation": "Averaging over rate heterogeneity changes the zero probability even without a point mass at zero.",
+   "id": "ml-034:r1"
   },
   {
    "kind": "apply",
    "difficulty": 2,
-   "prompt": "You must fix one decoder parameterization for a shallow UMI dataset with median 300 UMIs per cell before any diagnostics complete. Which choice is most defensible?",
+   "prompt": "What responsibility should a zero-only component receive for a positive count, and why?",
+   "answer": "Its responsibility is zero because its likelihood at a positive count is zero. The positive observation contributes the baseline count score and evidence against assignment to the zero-only component.",
+   "explanation": "Component assignment is uncertain only for observations in the overlap of the two supports.",
+   "id": "ml-034:r2"
+  },
+  {
+   "kind": "diagnose",
+   "difficulty": 2,
+   "prompt": "A factor decoder calibrates each feature's predictive distribution but underpredicts positive covariance between features. Which modification directly targets this error?",
    "choices": [
-    "A negative binomial with gene-specific dispersion learned under smooth regularization over abundance.",
-    "A Poisson decoder, since shallow data showed almost no genes failing the Poisson test after downsampling.",
-    "A zero-inflated negative binomial, since shallow data have the highest zero fractions.",
-    "A negative binomial with $\\theta$ fixed to 100 for all genes and datasets."
+    "Increase independent Gamma variance in each feature's observation law.",
+    "Change the shared latent structure that couples the feature intensities.",
+    "Add independent zero gates to match each feature's zero frequency."
    ],
-   "answer": 0,
+   "answer": 1,
    "feedbackByChoice": [
-    "Correct: the NB nests the Poisson, so it can learn near-Poisson behavior where no overdispersion is detectable, while retaining the ability to express it where depth allows.",
-    "The downsampling result shows shallow data lack the power to detect overdispersion, not that overdispersion is absent; a Poisson decoder cannot express it either way.",
-    "High zero fraction at low mean is what any NB predicts; excess zeros were rare in the shallow UMI setting of Van den Berge et al.'s simulation.",
-    "Choudhary and Satija found no single fixed $\\theta$ stabilized variance across datasets, and a fixed value leaves abundance-dependent residual variance."
+    "Independent rate multipliers change marginal variance without supplying a source of cross-feature covariance.",
+    "A shared latent structure changes how feature means vary together across predictions.",
+    "Independent gates target marginal zero probabilities, which are already calibrated."
    ],
-   "id": "ml-034:r6",
-   "explanation": "The NB nests the Poisson at $\\theta \\to \\infty$, so with gene-specific regularized dispersion it can learn near-Poisson behavior wherever no overdispersion is detectable while retaining the ability to express it. The downsampling result showed shallow data lack power to detect overdispersion, not that it is absent, and no fixed $\\theta$ value stabilized variance across datasets in Choudhary and Satija's survey."
+   "explanation": "Calibrated marginals do not determine a joint distribution; the error lies in how counts vary together.",
+   "id": "ml-034:r3"
+  },
+  {
+   "kind": "critique",
+   "difficulty": 3,
+   "prompt": "A negative binomial VAE has a higher held-out ELBO than a Poisson VAE. Why does this not establish a higher marginal predictive log probability?",
+   "answer": "Each ELBO subtracts a model-specific posterior KL gap from the log probability. The ranking can change if one model's approximate posterior is closer to its true posterior, so the predictive probabilities require a separate comparison.",
+   "explanation": "An ELBO comparison confounds the generative distribution with the quality of approximate inference.",
+   "id": "ml-034:r4"
+  },
+  {
+   "kind": "transfer",
+   "difficulty": 3,
+   "prompt": "When documents are modeled conditional on their observed token totals, what can an improvement in held-out composition prediction establish about total-count calibration?",
+   "answer": "It establishes nothing about total-count calibration by itself. Conditioning on the total removes its probability law from the prediction task; predicting length requires a separate model or an unconditional count comparison.",
+   "explanation": "Conditional composition and the distribution of the total are different predictive targets.",
+   "id": "ml-034:r5"
   }
  ],
  "glossary": [
   {
-   "term": "UMI count",
-   "definition": "The number of distinct molecular barcodes observed for a gene in a cell. Because each barcode marks one original molecule, PCR amplification bias largely cancels, leaving capture and sampling as the main technical noise."
+   "term": "Exposure and log-exposure offset",
+   "definition": "Exposure is the known amount of opportunity over which a count is observed. A log-exposure offset puts its logarithm in the predictor with a fixed coefficient of one, making the expected count proportional to exposure."
   },
   {
-   "term": "Thinning",
-   "definition": "Keeping each of many items independently with a small probability. Thinning a large number of molecules at a low capture rate yields a binomial that converges to a Poisson count."
+   "term": "Encoder",
+   "definition": "In a variational autoencoder, the encoder maps an observation and its inputs to an approximate posterior distribution. Samples from that distribution represent plausible latent states for the observation."
+  },
+  {
+   "term": "Conditional equidispersion",
+   "definition": "Equality of variance and mean after fixing the inputs on which the distribution is conditioned."
   },
   {
    "term": "Overdispersion",
-   "definition": "Count variance exceeding the mean, which a Poisson model forbids. In scRNA-seq it appears once sequencing depth is sufficient to detect it and is attributed largely to intrinsic noise such as transcriptional bursting."
+   "definition": "Variance above that implied by a reference count law at the same conditioning level; for Poisson the reference variance is the mean."
   },
   {
-   "term": "Negative binomial (as Gamma-Poisson)",
-   "definition": "The marginal distribution of a Poisson count whose rate is Gamma-distributed. With mean $\\mu$ and inverse dispersion $\\theta$ its variance is $\\mu + \\mu^2/\\theta$, and as $\\theta \\to \\infty$ it returns to the Poisson."
+   "term": "Score",
+   "definition": "The derivative of the log likelihood with respect to a specified parameter."
   },
   {
-   "term": "Inverse dispersion parameter ($\\theta$)",
-   "definition": "The parameter controlling how much the negative binomial's variance exceeds its mean. Empirically it varies across datasets and rises with gene abundance, so it must be learned with regularization rather than fixed."
+   "term": "NB2",
+   "definition": "The mean–size parameterization of the negative binomial with variance $\\mu+\\mu^2/r$. Smaller size $r$ gives greater dispersion at fixed mean."
   },
   {
-   "term": "Intrinsic noise",
-   "definition": "Cell-to-cell variation in mRNA levels produced by the biochemistry of transcription and degradation itself, such as stochastic bursting, rather than by measurement error or cell-state differences."
+   "term": "Zero inflation",
+   "definition": "Additional probability at zero relative to a baseline count distribution, modeled here by mixing that distribution with a point mass at zero."
   },
   {
-   "term": "Zero-inflated model",
-   "definition": "A mixture of a point mass at zero and an ordinary count distribution, so zeros have both structural and sampling origins. It can only add zeros beyond the count law's own, never remove them."
+   "term": "Baseline count law",
+   "definition": "The probability law of the count in the mixture component that can emit positive values. It may also emit zeros."
   },
   {
-   "term": "Hurdle model",
-   "definition": "A two-part model with a free zero mass and a truncated count distribution for positive values. Unlike a zero-inflated model it can represent zero deflation, where zeros are fewer than the count law predicts."
+   "term": "Component responsibility",
+   "definition": "The posterior probability that a given mixture component produced an observation."
   },
   {
-   "term": "Zero deflation",
-   "definition": "Having fewer zeros than an ordinary count distribution would predict at a given covariate value. Zero-inflated models cannot fit such points; hurdle models can."
-  },
-  {
-   "term": "Pearson residuals",
-   "definition": "Observed counts minus fitted means, divided by the fitted standard deviation. If the error model is right, they have roughly unit variance and no remaining dependence on gene abundance or sequencing depth."
-  },
-  {
-   "term": "Randomized quantile residuals",
-   "definition": "Residuals for discrete outcomes made by randomizing within the gap of the CDF at the observed value and mapping through the normal quantile function. If the model is correct they are approximately standard normal."
+   "term": "Held-out per-word perplexity",
+   "definition": "This is the exponential of the negative log probability per word on held-out data. Lower values indicate better prediction of the held-out words."
   }
  ],
  "sources": [
   {
-   "id": "choudhary2022",
-   "title": "Choudhary & Satija (2022) Comparison and evaluation of statistical error models for scRNA-seq. Genome Biology 23:27",
-   "url": "https://doi.org/10.1186/s13059-021-02584-9",
-   "locator": "Poisson goodness-of-fit across 59 datasets, downsampling experiment, overdispersion varying with abundance, sctransform v2 benchmarks and recommendations",
+   "id": "zhao2019",
+   "title": "Zhao et al. (2019) Variational Autoencoders for Sparse and Overdispersed Discrete Data. arXiv:1905.00616",
+   "url": "https://arxiv.org/abs/1905.00616",
+   "locator": "Negative binomial decoder, variational inference, and text benchmarks",
    "role": "landmark"
   },
   {
-   "id": "hafemeister2019",
-   "title": "Hafemeister & Satija (2019) Normalization and variance stabilization of single-cell RNA-seq data using regularized negative binomial regression. Genome Biology 20:296",
-   "url": "https://doi.org/10.1186/s13059-019-1874-1",
-   "locator": "Regularized NB regression, overfitting of unconstrained NB and caution on zero inflation, Pearson residuals, marker-gene examples",
-   "role": "landmark"
+   "id": "campbell2019",
+   "title": "Campbell (2019) The consequences of checking for zero-inflation and overdispersion in the analysis of count data. arXiv:1911.00115",
+   "url": "https://arxiv.org/abs/1911.00115",
+   "locator": "Zero-inflated count regressions and post-selection simulation",
+   "role": "resource"
   },
   {
-   "id": "feng2021",
-   "title": "Feng (2021) A comparison of zero-inflated and hurdle models for modeling zero-inflated count data. Journal of statistical distributions and applications",
-   "url": "https://doi.org/10.1186/s40488-021-00121-4",
-   "locator": "Zero-inflated versus hurdle generating processes, zero deflation, simulation comparison, randomized quantile residuals",
-   "role": "textbook"
-  },
-  {
-   "id": "van2018",
-   "title": "Van den Berge et al. (2018) Observation weights unlock bulk RNA-seq tools for zero inflation and single-cell applications. Genome biology",
-   "url": "https://doi.org/10.1186/s13059-018-1406-4",
-   "locator": "Excess zeros and dispersion inflation, ZINB-WaVE weights for bulk pipelines, UMI versus full-length zero inflation",
+   "id": "batardiere2024",
+   "title": "Batardière et al. (2024) Zero-inflation in the Multivariate Poisson Lognormal Family. arXiv:2405.14711",
+   "url": "https://arxiv.org/abs/2405.14711",
+   "locator": "Correlated log intensities and variational zero-gate inference",
    "role": "frontier"
   }
  ],
  "meta": {
-  "created": "2026-12-30",
+  "created": "2027-01-01",
   "models": {
    "sources": "opencode/glm-5.3-flash",
-   "draft": "opencode/glm-5.3",
-   "review": "opencode/glm-5.3-flash",
-   "revise": "opencode/glm-5.3",
-   "format": "opencode/glm-5.3",
-   "format2": "opencode/glm-5.3",
-   "settled": "opencode/glm-5.3-flash"
+   "draft": "codex/gpt-6.2-sol",
+   "review": "opencode/deepseek-v4.1-flash",
+   "revise": "codex/gpt-6.2-sol",
+   "settled": "opencode/deepseek-v4.1-flash"
   },
   "usage": {
-   "requests": 13,
-   "in": 141708,
-   "out": 38303,
+   "requests": 12,
+   "in": 134323,
+   "out": 35439,
    "usd": 0,
-   "allowance": 0.0799
+   "allowance": 0.0323
   },
   "evidence": [
    {
-    "id": "choudhary2022",
+    "id": "zhao2019",
+    "use": "full text",
+    "licence": "cc0"
+   },
+   {
+    "id": "campbell2019",
     "use": "full text",
     "licence": "cc by"
    },
    {
-    "id": "hafemeister2019",
-    "use": "full text",
-    "licence": "cc by"
-   },
-   {
-    "id": "feng2021",
-    "use": "full text",
-    "licence": "cc by"
-   },
-   {
-    "id": "van2018",
+    "id": "batardiere2024",
     "use": "full text",
     "licence": "cc by"
    }
   ],
   "review": {
-   "model": "opencode/glm-5.3-flash",
+   "model": "opencode/deepseek-v4.1-flash",
    "verdict": "revise",
-   "summary": "A well-sequenced, source-faithful lesson: the Gamma-Poisson construction, the downsampling evidence, the zero-inflation/hurdle distinction, and all keyed quiz answers check out against the sources. Only two factual slips need fixing: one misattributed study result and one description of sctransform v2 that contradicts the lesson's own text and the source.",
+   "summary": "The lesson's statistical statements and keyed answers are sound; the only real faults are technical terms used before introduction, most clearly the predictor and parameter symbols in the first equation, the encoder, and perplexity.",
    "comments": [
     {
-     "serious": true,
      "where": [
-      "quiz[2]"
+      "sections[0].blocks[0]"
      ],
-     "comment": "The feedback for the second choice states that Choudhary and Satija ran a 10X UMI simulation in which only about 8% of genes had any excess zero. That finding comes from Van den Berge et al. (2018) (their 10x Genomics PBMC simulation, ~8% of genes with at least one excess zero), not from Choudhary and Satija, who performed no such zero-inflation simulation. A reader would carry away a false attribution; the same fact is correctly credited elsewhere (sections[2].blocks[1], reviewItems[3]).",
-     "fix": "Reword the feedback to attribute the ~8% excess-zero figure to Van den Berge et al.'s 10X UMI simulation, e.g. 'and in the 10X UMI simulation of Van den Berge et al. only about 8% of genes had any excess zero.'"
+     "comment": "Unexplained: In the first formula, $f_\\theta$ and $\\theta$ appear before the text has said what they mean; the 'where' clause identifies them only afterwards.",
+     "fix": "State before the formula that $f_\\theta(x,z)$ is a linear predictor or neural network and that $\\theta$ denotes its parameters."
     },
     {
-     "serious": false,
      "where": [
-      "models.tools[0]",
-      "sections[1].blocks[4]"
+      "sections[1].blocks[0]"
      ],
-     "comment": "The sctransform v2 tool entry says the method 'regularizes slope, intercept, and dispersion by kernel regression over gene abundance.' This contradicts both the source and the lesson's own block sections[1].blocks[4]: in v2 the depth slope is fixed to its analytic value ln(10), and only the intercept and dispersion are estimated and regularized (kernel regression of all three parameters was the v1 procedure).",
-     "fix": "Change the tool description to say the slope is fixed to its analytic value and the intercept and dispersion are kernel-regularized over gene abundance."
+     "comment": "Unexplained: The text invokes the 'encoder', an 'encoder expectation', and 'continuous encoder samples' without first explaining that the encoder is the approximate-posterior distribution mapping an observation to samples of the latent state.",
+     "fix": "Introduce the encoder and its role in approximating $p(z\\mid Y,x,e)$ before using its expectation and samples."
+    },
+    {
+     "where": [
+      "sections[1].blocks[1]"
+     ],
+     "comment": "Unexplained: 'Perplexity' is used as the evaluation criterion and in the result without saying what it measures or that lower values are better.",
+     "fix": "Define held-out per-word perplexity as the exponentiated held-out negative log probability per word, and state that lower is better."
     }
    ]
   },

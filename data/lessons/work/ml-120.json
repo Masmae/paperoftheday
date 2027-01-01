@@ -24,397 +24,388 @@
    }
   },
   "draft": {
-   "at": "2026-12-31T13:01:58.000Z",
+   "at": "2027-01-01T02:44:15.677Z",
    "model": "codex/gpt-6.2-sol",
-   "tokens": 25297,
+   "tokens": 24962,
    "usage": {
     "requests": 1,
-    "in": 19008,
-    "out": 6289,
+    "in": 18956,
+    "out": 6006,
     "usd": 0,
     "allowance": 0
    },
    "out": {
-    "question": "When two networks learn from related data, what would count as learning the same representation?",
-    "hook": "Suppose two networks each turn a picture of a dot into two numbers. One reports the dot's horizontal and vertical positions. The other reports twice the horizontal position and leaves the vertical position alone. You can recover either pair of numbers exactly from the other. Yet if you use those numbers to decide which dots are close, the two networks can give different answers. That small disagreement matters when you compare real networks. You might want to know whether they make the same information available, whether they organize examples in the same way, or whether a layer from one can replace a layer in the other. Each question calls for a different test.",
+    "question": "Which properties of learned representations can be compared across networks, and what evidence would distinguish shared geometry from task compatibility or convergence to a common representation?",
+    "hook": "Independently trained networks can make similar predictions while assigning different coordinates, distances and neighborhoods to the same inputs. Distinguishing these forms of agreement matters when a representation is used to explain generalization, select a transferable layer or replace part of a model. Canonical correlation analysis compares linear projections after removing differences in feature coordinates, but that invariance makes it uninformative when wide layers span the entire centered sample space. Centered kernel alignment retains more of the geometry, while model stitching tests whether one network can use features produced by another. These comparisons support different conclusions. Rank conditions determine when shared predictions identify features up to a linear transformation, and scaling experiments test whether alignment increases without establishing that it has a unique limit.",
     "sections": [
      {
-      "heading": "The same directions can give different geometry",
+      "heading": "Coordinate invariance and the geometry retained by similarity measures",
       "blocks": [
        {
         "type": "text",
-        "text": "Imagine four images, each with a dot in a different corner of a square. Call the horizontal position $u$ and the vertical position $v$. Both take values −1 and 1, and all four combinations occur. Network A returns $(u,v)$ and network B returns $(2u,v)$. The numbers a network returns at the layer we inspect are its **representation** of the image.\n\nTo compare the two layers, put one image on each row and one feature in each column. Use the same row order for both networks. Call the resulting matrices $X$ and $Y$ after subtracting each column's mean. This subtraction is called **centering**. Here the means are already zero. Matching the rows is essential: the comparison should ask what the two networks do with the same image, rather than with unrelated images."
+        "text": "A representational comparison begins with paired observations. Let $X\\in\\mathbb R^{n\\times p}$ and $Y\\in\\mathbb R^{n\\times q}$ be feature matrices with $n$ matched rows, $p$ and $q$ feature coordinates, and each column centered across observations. Rows can correspond to the same input or to matched views of it. As with a learned metric on a manifold, a choice of metric determines which changes alter the geometry; the comparisons here concern sampled points, not geodesics. The first choice is whether changes in relative scale across feature directions should count as differences."
        },
        {
         "type": "check",
         "kind": "predict",
-        "prompt": "Suppose a comparison can form any linear combination of each network's columns before matching them. How many independent directions can it match perfectly?",
+        "prompt": "Two unrelated wide layers each span the full centered sample space on the same observations. What does unregularized sample CCA return when restricted to the nonzero singular directions of each layer?",
         "choices": [
-         "One direction, because only the vertical feature has the same scale.",
-         "Two directions, because the horizontal stretch can be undone.",
-         "Zero directions, because the stretch changes the overall geometry."
+         "A spectrum concentrated near zero because the feature coordinates are unrelated.",
+         "A spectrum of ones because both layers can realize the same centered projections.",
+         "A spectrum tracking the singular values because both layers span the same space."
         ],
         "answer": 1,
         "feedbackByChoice": [
-         "The vertical feature matches directly, and multiplying B's horizontal feature by one half recovers the other direction.",
-         "The horizontal feature matches after rescaling, and the vertical feature matches as given.",
-         "The geometry changes, but a comparison that can rescale each direction independently can undo that change."
+         "CCA can combine all feature coordinates, so weak coordinatewise correlations do not determine its spectrum.",
+         "Both layers realize every centered projection, so a common orthonormal basis gives unit correlation in every direction.",
+         "Standardizing each projection removes its scale, so the original singular values do not set the correlations."
         ],
-        "misconception": "A perfect match between linear directions requires the original features to have the same scales."
+        "misconception": "Chance agreement between individual coordinates prevents chance agreement between fitted linear projections."
        },
        {
         "type": "text",
-        "text": "**Canonical correlation analysis**, or CCA, finds a weighted sum of each layer's features so that the two resulting columns have the highest possible correlation. To see what it is matching, choose an orthonormal basis for each matrix's column space. Call the two basis matrices $U$ and $V$. Every unit-length column obtainable from the first layer has the form $Ua$, where $a$ is a unit vector of coefficients. The second layer gives $Vb$ in the same way, with coefficients $b$. Since the columns are centered, correlation between these unit-length columns is their dot product. The first canonical correlation is therefore\n\n$$\\max_{\\|a\\|_2=\\|b\\|_2=1} a^\\top U^\\top Vb.$$\n\nThe largest singular value of the overlap matrix $U^\\top V$ solves this maximization. Its remaining singular values give the correlations for subsequent pairs of directions, each orthogonal within its own layer to the directions already used. In the square example, both layers span the same two columns, so both canonical correlations are 1. An invertible linear change of features leaves the column space alone. CCA therefore ignores that change, and centering also removes any constant offset.\n\nThat freedom can make CCA uninformative. Four centered rows leave room for only three independent columns. If both layers have rank three on those rows, both span the entire space of centered columns. All three correlations are then 1 even if the layers would behave very differently on new images. Kornblith et al. (2019) explain why the problem extends to other scores that ignore every invertible linear change of features.\n\n**Singular vector canonical correlation analysis**, or SVCCA, changes the space before comparing it. PCA orders orthogonal directions by the variance they capture. SVCCA uses that ordering to keep high-variance directions in each layer, then runs CCA on what remains. For example, suppose each layer adds a third column with values $uv$. Now both layers span the full centered space, so ordinary CCA gives three perfect matches. If one layer triples the amplitude of $u$ and the other triples the amplitude of $v$, each puts nine elevenths of its variance into a different direction. Keeping enough directions to explain 80 percent retains only $u$ in one layer and only $v$ in the other. The resulting canonical correlation is 0. Truncation lets you ask whether the *dominant* directions agree, but it can discard useful low-variance features. It also means that SVCCA need not inherit CCA's full invariance: a rescaling can change what gets kept.\n\nIf you care about the geometry as the layer actually uses it, compare its **Gram matrix**, the array of dot products between pairs of examples. Let $K=XX^\\top$ and $L=YY^\\top$ be the Gram matrices of the two centered layers. **Centered kernel alignment**, or CKA, treats the matrices as lists of numbers and takes their cosine. Write $\\langle K,L\\rangle_F$ for the sum of their entrywise products and $\\|K\\|_F$, $\\|L\\|_F$ for their lengths. When both lengths are nonzero, linear CKA is\n\n$$\\operatorname{CKA}(K,L)=\\frac{\\langle K,L\\rangle_F}{\\|K\\|_F\\|L\\|_F}.$$\n\nReturn to the original two columns. The horizontal and vertical columns are orthogonal and have equal length. Their two contributions to the Gram matrix are therefore orthogonal and equally large before rescaling. Network A weights them 1 and 1. Network B weights them 4 and 1, because stretching a feature by 2 multiplies its contribution to a dot product by 4. The cosine is $5/\\sqrt{34}$, about 0.86, even though both canonical correlations are 1. Rotating or reflecting either layer leaves its Gram matrix unchanged, and scaling every feature together cancels in the denominator. Stretching just one direction generally changes the score."
+        "text": "Canonical correlation analysis (CCA) finds maximally correlated linear projections, with successive projected directions orthogonal within each representation. Because columns are centered, the sample correlation between projected vectors is their cosine. Let $Q_X$ and $Q_Y$ be orthonormal bases for the column spaces of $X$ and $Y$, respectively. Every unit-norm projection of $X$ can be written as $Q_Xu$ with $\\lVert u\\rVert_2=1$, and likewise for $Y$ with coefficient vector $v$. Thus the first maximization reduces to the leading singular value of a cross-basis matrix, and orthogonality gives the remaining singular values:\n\n$$\\max_{\\lVert u\\rVert_2=\\lVert v\\rVert_2=1}u^\\top Q_X^\\top Q_Yv=\\sigma_1(Q_X^\\top Q_Y),\\qquad \\rho_i=\\sigma_i(Q_X^\\top Q_Y).$$\n\nHere $\\sigma_i$ denotes the $i$th largest singular value, and $\\rho_i$ is the corresponding canonical correlation. Independent invertible feature transformations leave the two column spaces unchanged, so they leave every $\\rho_i$ unchanged; feature translations were already removed by centering. If both spaces have dimension $n-1$, they equal the entire subspace of centered vectors and every canonical correlation is one. Even before saturation, spaces of ranks $r_X$ and $r_Y$ must share at least $\\max(0,r_X+r_Y-(n-1))$ dimensions, because their sum fits inside the centered space. Each shared dimension forces a unit correlation regardless of how the features were generated. Kornblith et al. (2019) identify this loss of discrimination as a consequence of invertible-linear invariance, not a defect of a particular CCA implementation.\n\nSingular vector canonical correlation analysis (SVCCA) applies CCA after principal component analysis (PCA) truncation; PCA orders orthogonal directions by variance. The truncation can prevent sample-space saturation and keep poorly estimated low-variance directions out of the fit. CCA retains its invariance on the selected subspaces, but the selection need not survive a general invertible feature transformation: rescaling coordinates can move a direction across the variance cutoff. Raghu et al. (2017) introduced SVCCA and reported that lower layers stabilized earlier than upper layers in their training analyses. When the representation carries predictive information in low-variance directions, a stable SVCCA score can describe the retained variance while missing changes relevant to prediction.\n\nCentered kernel alignment (CKA) compares centered Gram matrices, whose entries encode pairwise inner products between centered feature vectors. For the linear kernel, set $K=XX^\\top$ and $L=YY^\\top$. Provided neither matrix is zero, linear CKA is their cosine under the Frobenius inner product, the sum of entrywise products. Cyclic permutation of the trace yields an equivalent expression in feature space:\n\n$$\\operatorname{CKA}(X,Y)=\\frac{\\langle K,L\\rangle_F}{\\lVert K\\rVert_F\\lVert L\\rVert_F}=\\frac{\\lVert X^\\top Y\\rVert_F^2}{\\lVert X^\\top X\\rVert_F\\lVert Y^\\top Y\\rVert_F}.$$\n\nOrthogonal feature transformations preserve each Gram matrix, and uniform nonzero feature scaling multiplies it by a positive constant that cancels on normalization. Anisotropic scaling generally changes the score because it changes relative distances. If both views are replaced by their orthonormal column bases, the formula reduces to $\\sum_i\\rho_i^2/\\sqrt{r_Xr_Y}$: whitening removes the variance weighting that distinguishes linear CKA from a subspace comparison. In particular, full sample rank does not determine the unwhitened Gram matrices, although a score can still be inflated if both Gram matrices are dominated by a common near-isotropic component in the centered sample space. Kornblith et al. (2019) found that CKA identified corresponding layers across different initializations. At a new sample size or width, shuffled row pairings provide a baseline for agreement that does not require matched observations."
        }
       ]
      },
      {
-      "heading": "A frozen network tests what a layer can replace",
+      "heading": "Rank conditions for linear identifiability and limits of stitching",
       "blocks": [
        {
         "type": "text",
-        "text": "Suppose network B's final stage predicts horizontal position by dividing its first feature by 2. Feed it network A's features directly and it predicts half the correct position. On the four images, the error has magnitude one half on every image, so the mean squared error is one quarter. Insert a map that doubles the first feature and leaves the second alone, and the error drops to zero.\n\nThis is **model stitching**. Freeze the source network up to the layer you want to export and freeze the target network after the layer you want to replace. Train only a small adapter between them, often an affine map. Judge the stitched network by the target task on held-out data, relative to the intact target network. A successful stitch says the source can supply what the frozen target needs through that adapter. It does not say the adapter recovers every target feature. In this example, discarding the vertical feature entirely still gives a perfect stitch for horizontal prediction.\n\nWhen would matching predictions force the features themselves to match up to a linear change? The following rank argument gives one case of **linear identifiability**. Imagine both networks emit the same table of predictions, one column per task. Each uses a linear head, and the common table has rank equal to the width of each hidden layer. Here, rank counts how many independent prediction columns the tasks require.\n\nEvery prediction column lies in the column space of its hidden layer, because the head forms linear combinations of the hidden columns. But the prediction table already has as many independent columns as either hidden layer can hold. So the predictions span both hidden column spaces. The two hidden matrices are bases of the same space, which means that one is an invertible linear change of the other on the inputs in the table. The conclusion applies to those inputs; extending it to unseen inputs requires assumptions about how the models behave there.\n\nIn the square example, predicting both $u$ and $v$ exactly gives two independent prediction columns. Two-feature layers with linear heads have no room left for an unrelated direction. If both heads predict only $u$, the prediction table has rank one, and the argument stops. A network can use the spare feature for $v$ or for $uv$ without changing the prediction. Exact stitching on the horizontal task cannot tell those two cases apart. Wider layers, nonlinear heads, and approximate agreement each remove an assumption of the rank argument; the same conclusion does not follow from task performance alone."
+        "text": "Linear identifiability means that the quantities constrained by the learning problem determine the features up to an invertible linear change of coordinates. A sufficient condition follows from a rank factorization. Suppose two centered representations $X$ and $Y$ each have $d$ coordinates, and their linear readouts, with weight matrices $W_X$ and $W_Y$, produce the same centered matrix $T$ of task predictions. Assume those predictions have rank $d$:\n\n$$T=XW_X=YW_Y,\\qquad \\operatorname{rank}(T)=d\\quad\\Longrightarrow\\quad \\operatorname{col}(X)=\\operatorname{col}(T)=\\operatorname{col}(Y),\\qquad Y=XA,\\quad A\\text{ invertible}.$$\n\nEach column of $T$ lies in the column space of both feature matrices. Since each of those spaces has dimension at most $d$, the rank assumption forces equality, and $A$ changes between two bases of the same space. The result holds on the observations used to establish equality; a claim on the input distribution requires the corresponding equality and rank condition for the feature functions on that distribution. If the task predictions have lower rank, the readouts can ignore distinct directions in the two representations. Additional tasks help only if they constrain directions not already tested. With approximate equality, weakly expressed prediction directions are difficult to distinguish from error, so nominal full rank alone is insufficient for robust identification. Even exact identification up to $A$ does not imply that $A$ preserves distances.\n\nModel stitching tests a weaker, directional property: whether a source layer can supply features to a frozen receiver suffix, the part of the receiver after the chosen layer. Write $x$ for a source feature vector, $g$ for the receiver suffix, $t$ for the task target and $\\ell$ for the task loss. An affine adapter with matrix $B$ and offset $b$ is fitted without updating either network:\n\n$$\\min_{B,b}\\;\\mathbb E\\big[\\ell(g(Bx+b),t)\\big].$$\n\nIn practice, the expectation is estimated on a training split, while compatibility is assessed on held-out data against the unstitched receiver. The adapter class determines how much computation can be supplied by the stitch itself; an expressive adapter can make success less informative about the source layer. A successful affine stitch shows that the source contains features usable by that suffix on that task and distribution. The reverse direction need not work, and scoring well does not require reconstructing receiver directions the suffix ignores. Huh et al. (2024) review experiments by Lenc and Vedaldi (2015) in which stitching worked across image classifiers trained on different datasets, with early convolutional layers more interchangeable than later layers."
        },
        {
         "type": "check",
         "kind": "concept",
-        "prompt": "The source layer keeps only horizontal position. The frozen target must now predict vertical position. The test set has both heights equally often at each horizontal position. What is the best squared-error result a deterministic adapter can achieve?",
+        "prompt": "An affine stitch from one layer into a frozen receiver suffix matches the unstitched receiver on held-out task loss. Which inference is warranted?",
         "choices": [
-         "Zero mean squared error, after fitting a flexible enough adapter.",
-         "One quarter mean squared error, after correcting the feature scale.",
-         "One mean squared error, by predicting zero at both horizontal positions."
+         "The source features support that receiver suffix through the fitted affine adapter on the evaluated task.",
+         "The source features reconstruct the full receiver layer through the fitted affine adapter on the evaluated inputs.",
+         "The receiver features support the source suffix through an inverse affine adapter on the evaluated task."
         ],
-        "answer": 2,
+        "answer": 0,
         "feedbackByChoice": [
-         "At each horizontal position the adapter sees identical input for two different targets, so flexibility cannot recover the missing height.",
-         "Rescaling corrects a change of units, but the source has discarded the vertical position altogether.",
-         "At either horizontal position the mean target is zero, and each true target is one unit away."
+         "The comparison directly measures task performance with the receiver suffix held fixed.",
+         "The suffix can ignore feature discrepancies, so task loss does not establish full activation recovery.",
+         "A successful forward adapter need not be invertible, and the reverse suffix was not tested."
         ],
-        "misconception": "A more expressive adapter can recover input information that the source representation discarded."
+        "misconception": "Task-level replaceability establishes symmetric equivalence of the full representations."
+       },
+       {
+        "type": "text",
+        "text": "Activation reconstruction and task stitching can select different rank-constrained adapters even in a linear-Gaussian model. Let $s$ and $u$ be independent standard Gaussian variables, let the source features be $x=(s,u)$, and let the receiver features be $y=(s,\\varepsilon u)$ with $0<\\varepsilon<1$. The frozen receiver outputs its second coordinate divided by $\\varepsilon$, so the target is $t=u$. A rank-one adapter trained to reconstruct $y$ by squared error chooses the $s$ axis: for any one-dimensional output space, the minimum reconstruction error is the variance outside that space, attained by orthogonal projection since $y$ is linear in $x$. The $s$ axis captures the larger variance and leaves the stitched receiver with no predictive signal. Replacing reconstruction with squared prediction error makes the objective $\\mathbb E[((Bx)_2/\\varepsilon-u)^2]$, where $(Bx)_2$ is the second adapted coordinate and the optimal offset is zero by centering. The rank-one map $Bx=(0,\\varepsilon u)$ now attains zero loss. The appropriate objective depends on whether the interface must serve one known suffix or preserve features for subsequent uses."
        }
       ]
      },
      {
-      "heading": "Growing agreement does not identify a shared endpoint",
+      "heading": "Scaling evidence and the conditions for a shared limit",
       "blocks": [
        {
         "type": "text",
-        "text": "Now pair each dot image with a caption naming its corner. Keep the image features $(2u,v)$. Suppose a text model starts with features $(u,2v)$ and a later text model uses $(3u,v)$. To compare pictures with captions, find the closest other image to each image, and the closest other caption to its caption. Then ask how often the two neighbors belong to the same pair.\n\nFrom the bottom-left corner, moving up costs 2 units in the image features and moving right costs 4. In the first text model, moving up costs 4 and moving right costs 2. The nearest neighbors disagree. The same argument holds at every corner, so agreement is 0 out of 4. In the later text model, moving up costs 2 and moving right costs 6. The nearest neighbors now agree at all four corners. This toy calculation uses Euclidean distance, but the distinction holds more broadly: identical neighbor choices need not mean identical distances. The captions also give no evidence about any image detail they leave out."
+        "text": "The Platonic Representation Hypothesis proposes that increasingly capable models converge toward representations of a common data-generating distribution (Huh et al., 2024). A mechanism consistent with the hypothesis is that more prediction tasks constrain more feature directions, as in the rank argument. That mechanism requires tasks to add independent constraints within a fixed class of representations; it does not imply that wider models have fewer unconstrained coordinates. Capacity can improve approximation of a shared optimum if one exists, and regularization can favor particular solutions among equally predictive ones. Neither condition follows from agreement of outputs. In a cross-modal comparison, a predictive factor that is inaccessible from one view also cannot be recovered from that view on a per-observation basis."
        },
        {
         "type": "experiment",
-        "title": "Image and caption neighborhoods across model suites, Huh et al. (2024)",
+        "title": "Cross-modal neighborhood alignment in Huh et al. (2024)",
         "source": "huh2024",
-        "question": "Do models trained separately on images and text organize paired examples more similarly as their performance improves?",
-        "design": "The authors embedded Wikipedia images with vision models and the corresponding captions with language models. Within each view, they used feature dot products as similarities. For each image–caption pair, they compared the two sets of nearest neighbors by counting shared pair indices and dividing by the neighborhood size.",
-        "result": "Better language models tended to align more closely with the vision models, and better vision models tended to align more closely with the language models. In a separate analysis of 78 vision models that varied in architecture, objective, and training data, models with high average transfer performance on VTAB showed tighter within-group alignment.",
-        "logic": "The paired test makes it possible to compare neighborhoods without requiring the networks to process the same kind of input or share feature coordinates. It shows agreement on the sampled pairs, but it does not isolate the effect of scale from other differences among models or establish that the trend persists on other data."
+        "question": "Do independently trained vision and language models agree more on which observations are similar as their modeling performance improves?",
+        "design": "The study embedded paired Wikipedia images and captions using models trained only on vision or only on language. Each model defined neighbors by feature inner products within its own modality. For each matched observation, the authors counted the overlap of the two sets of $k$ nearest neighbors, divided by $k$, and averaged across observations. They compared alignment across suites of vision and language models with different levels of performance.",
+        "result": "Language models with better language modeling performance tended to align more closely with vision models, and better-performing vision models tended to align more closely with language models.",
+        "logic": "Pairing assigns the two neighborhood systems a common observation index without requiring shared feature coordinates or a fitted adapter. The trend establishes increasing local agreement within the evaluated suites. It leaves open whether the trend persists under changes in training data, neighborhood size or evaluation distribution, and whether the models agree on factors not expressed by the captions."
        },
        {
         "type": "text",
-        "text": "Huh et al. call the proposed endpoint the **Platonic representation hypothesis**: models trained on different observations increasingly approximate a common statistical description of what generated them. More tasks could push models in that direction when the tasks impose distinct constraints. The square example shows why: predicting height adds a constraint that predicting horizontal position leaves open. Larger models might also approximate shared solutions better if those solutions exist and training finds them. Neither mechanism guarantees a unique representation. Extra tasks can be redundant, and extra capacity can leave more room for features the tasks never test.\n\nTraining also matters even within one model family. Morcos et al. (2018) found that CNNs that generalized were more similar than CNNs that memorized in their comparisons, while different learning rates could lead models with the same topology to distinct groups of representations. For a convergence claim, the practical question is whether greater alignment survives a change in examples, a change in how you measure similarity, or a task that depends on information absent from one view."
+        "text": "In a separate comparison, Huh et al. (2024) grouped 78 vision models by average transfer performance on VTAB and found that higher-performing groups had greater within-group alignment. Morcos et al. (2018), using a CCA variant that weights components by their contribution to the activations, found greater similarity among CNNs that generalized than among those that memorized. They also found that changing the learning rate at fixed topology could produce distinct clusters of representations. Together, the results motivate separating scale and competence from factors that vary alongside them, including training objectives and optimization settings. Evidence for a common limit would require agreement to persist across independently varied training conditions, on held-out distributions, and under measurements that distinguish shared neighborhoods from shared predictive features."
        }
       ]
      }
     ],
     "models": {
-     "process": "Start with paired inputs and decide what two layers would have to share for your purpose. Use CCA to compare linearly accessible directions, linear CKA to compare dot-product geometry, and a frozen stitch to test whether one layer can support a particular target task. Record the layer, how you turn its output into one feature vector per example, and the distribution of example pairs. Each choice changes what you are comparing.",
+     "process": "Use paired feature comparisons when correspondence between observations is defensible. Use CCA when invertible linear changes of feature coordinates are irrelevant and effective rank is small relative to the number of independent observations. Use linear CKA when relative distances in the learned coordinates matter, and use a frozen-suffix stitch when the decision is whether a layer can replace an interface for a specified task.",
      "biases": [
       {
-       "name": "Rank relative to sample count",
-       "why": "Ordinary CCA needs room to distinguish the two column spaces. When both fill the centered sample space, perfect training-set correlations are forced by rank."
+       "name": "Pairing and sampling",
+       "why": "All three comparisons are conditional on the sampled inputs, and kernel scores assign agreement through row correspondence. Repeated or systematically mismatched observations can distort the score; splits and resampling should respect the unit of dependence."
       },
       {
-       "name": "Variance as a filter",
-       "why": "SVCCA favors directions with large variance. If the information you care about is weak in amplitude, truncation can erase it even when it is reliably available."
+       "name": "Variance as a selection criterion",
+       "why": "SVCCA truncates using variance, while linear CKA reflects the geometry induced by feature scales. If a task depends on a weak direction, compare with task loss rather than interpreting a global score as evidence of task equivalence."
       },
       {
        "name": "Adapter capacity",
-       "why": "A restrictive adapter may miss a real relationship. A flexible adapter may learn to solve much of the task itself, making success weaker evidence that the frozen layers are interchangeable."
-      },
-      {
-       "name": "Coverage of the paired set",
-       "why": "Agreement describes the examples and variations that you actually sampled. A set dominated by one shared attribute can hide disagreement about other attributes."
+       "why": "A small adapter makes the stitch a test of an accessible interface. Increasing its capacity can improve performance by learning a new computation, while an overly restrictive adapter can fail even when the source contains sufficient information."
       }
      ],
      "tools": [
       {
-       "name": "Raghu et al.'s SVCCA",
-       "how": "It truncates each layer with a singular value decomposition before computing canonical correlations in the retained spaces.",
-       "breaks": "Results can depend on the variance threshold and on feature rescalings that change the retained space."
+       "name": "SVCCA (Raghu et al.)",
+       "how": "Projects each activation matrix onto leading singular directions before computing canonical correlations.",
+       "breaks": "Results can depend on the variance cutoff, and high retained ranks can still force sample-space overlap."
       },
       {
-       "name": "Kornblith et al.'s linear CKA",
-       "how": "It compares normalized centered Gram matrices even when the layers have different feature widths.",
-       "breaks": "Strong directions can dominate the score, so agreement about a weak but task-relevant direction may barely affect it."
+       "name": "Linear CKA (Kornblith et al.)",
+       "how": "Compares centered linear Gram matrices without fitting a feature-to-feature map.",
+       "breaks": "Dominant variance directions can obscure weak task-relevant disagreement, and small samples relative to width can raise the shuffled baseline."
       },
       {
-       "name": "Huh et al.'s nearest-neighbor overlap",
-       "how": "It compares which paired examples each model ranks as neighbors without matching their feature coordinates.",
-       "breaks": "The result depends on neighborhood size and can miss changes in distance that preserve neighbor membership."
+       "name": "Mutual nearest-neighbor alignment (Huh et al.)",
+       "how": "Averages the fraction of shared neighbors for matched observations.",
+       "breaks": "A single neighborhood size can miss disagreement at other scales; near-ties can make membership sensitive to small perturbations."
       }
      ],
-     "design": "For layers wider than your paired dataset, first check whether their centered ranks already force ordinary CCA to agree. To look for shared dominant directions, fit the SVCCA truncation and canonical weights on one split, then evaluate the resulting correlations on another. Compare several retained ranks and a baseline that shuffles the pairing before fitting. If a low-variance feature matters to a downstream task, test that task with the original and truncated features before treating the largest-variance directions as sufficient."
+     "design": "Report layer scores with sample counts, retained ranks, repeated subsamples and shuffled-pair baselines. For a learned comparison, fit projections or adapters on one split and evaluate on another. If reconstruction yields a poor stitch despite high CKA, keep the adapter class and frozen networks fixed and change the objective to receiver task loss. Compare with reconstruction-trained adapters, the unstitched receiver and a stitch fitted between matching layers of the receiver itself. Evaluate both directions and multiple receiver tasks before claiming broad interchangeability."
     },
     "ideas": [
      {
-      "title": "Test alignment after breaking a shortcut",
-      "idea": "Train small image and caption encoders at several widths on shape labels. In the training pairs, make the image background and a caption word correlate with shape.",
-      "test": "Measure CKA and neighbor overlap on held-out pairs with the original correlation and on pairs where the shortcut varies independently of shape. Compare scaling trends with encoders trained without the shortcut.",
-      "risk": "If the shortcut-free test is too difficult for all model sizes, a flat trend will not distinguish failed alignment from failed learning."
+      "title": "Rank of task constraints versus number of tasks",
+      "idea": "Train linear bottleneck models on Gaussian inputs while varying the rank of the target coefficient matrix independently of the number of target columns.",
+      "test": "Across initializations, compare held-out canonical spectra and stitch losses for independent and redundant task sets at matched prediction error. Test whether the spectrum tracks task rank rather than task count.",
+      "risk": "A strong shared regularizer may align unused directions across runs, obscuring the effect of task rank."
      },
      {
-      "title": "Separate replaceability from reconstruction",
-      "idea": "Train two models on images of moving dots. Give the source position and speed targets, and give the target position and direction targets.",
-      "test": "With equal affine adapter capacity, compare a stitch trained on the target task against an adapter trained to reconstruct target activations. Evaluate each target separately on held-out trajectories, using the intact target as the reference.",
-      "risk": "The source may retain direction incidentally. Vary its feature width and measure direction prediction directly before attributing success to the adapter."
+      "title": "Neighborhood convergence under controlled view disagreement",
+      "idea": "Construct paired Gaussian views with a shared latent block and view-specific blocks, then train separate predictors at multiple widths while varying which blocks the tasks require.",
+      "test": "Measure neighbor overlap across several neighborhood sizes and compare with shuffled pairs and an oracle using only the shared block. Test whether better prediction can coexist with flat or falling alignment when view-specific targets matter more.",
+      "risk": "Neighborhood overlap may be dominated by feature scale; comparisons with block-normalized features are needed to distinguish scale effects from changes in what the features encode."
      }
     ],
     "glossary": [
      {
-      "term": "Representation",
-      "definition": "The features a model produces for an input at the point being studied."
-     },
-     {
-      "term": "Centering",
-      "definition": "Subtracting the mean of each feature across examples."
+      "term": "Paired observations",
+      "definition": "Corresponding inputs or views assigned to the same row index in two representation matrices."
      },
      {
       "term": "Canonical correlation analysis (CCA)",
-      "definition": "A comparison that finds pairs of linear combinations with maximal correlation, subject to successive directions being uncorrelated within each view."
+      "definition": "A comparison based on successive pairs of maximally correlated linear projections, with orthogonality among the projected directions within each view."
+     },
+     {
+      "term": "Principal component analysis (PCA)",
+      "definition": "An orthogonal decomposition of centered features into directions ordered by the variance of their projections."
      },
      {
       "term": "Singular vector canonical correlation analysis (SVCCA)",
-      "definition": "CCA applied after each representation has been reduced to its retained high-variance directions."
+      "definition": "CCA applied after retaining leading singular directions separately in each representation."
      },
      {
-      "term": "Gram matrix",
-      "definition": "A matrix whose entry for two examples is the dot product of their feature vectors."
+      "term": "Centered Gram matrix",
+      "definition": "A matrix of pairwise inner products after subtracting the feature mean from each observation."
      },
      {
       "term": "Centered kernel alignment (CKA)",
-      "definition": "The normalized inner product of two centered Gram matrices. Linear CKA uses feature dot products to build the matrices."
-     },
-     {
-      "term": "Model stitching",
-      "definition": "Connecting the early part of one model to the later part of another through an adapter, then measuring the combined model's task performance."
+      "definition": "The Frobenius cosine between centered kernel matrices. The Frobenius inner product sums products of corresponding matrix entries."
      },
      {
       "term": "Linear identifiability",
-      "definition": "Under the stated assumptions, the observable predictions determine the representation up to an invertible linear change of coordinates."
+      "definition": "Determination of a representation up to an invertible linear change of feature coordinates."
      },
      {
-      "term": "Nearest-neighbor overlap",
-      "definition": "The fraction of neighbors that two representations select in common for a paired example, averaged across pairs."
+      "term": "Model stitching",
+      "definition": "A test that inserts a fitted adapter between one model's features and a frozen receiver suffix, meaning the receiver's computation after the cut layer."
      },
      {
-      "term": "Platonic representation hypothesis",
-      "definition": "The proposal that models trained on different observations increasingly approximate a shared statistical description of the process that generated them."
+      "term": "Mutual nearest-neighbor alignment",
+      "definition": "The mean fraction of shared neighbors across matched observations in two views, for a specified neighborhood size."
+     },
+     {
+      "term": "Platonic Representation Hypothesis",
+      "definition": "The hypothesis that increasingly capable models converge toward shared representations of a common data-generating distribution."
      }
     ],
     "sources": [
      {
       "id": "raghu2017",
-      "locator": "SVCCA and representation comparison",
+      "locator": "SVCCA and layer stabilization",
       "role": "landmark"
      },
      {
       "id": "kornblith2019",
-      "locator": "Invertible invariance, sample-rank limits, and CKA",
+      "locator": "Invertible-linear invariance and CKA",
       "role": "landmark"
      },
      {
       "id": "morcos2018",
-      "locator": "Generalization and learning-rate differences in CNNs",
+      "locator": "Projection weighting, generalization and learning-rate clusters",
       "role": "landmark"
      },
      {
       "id": "huh2024",
-      "locator": "Model stitching survey, paired alignment, and scaling hypothesis",
+      "locator": "Sections 2–3: stitching, scaling and cross-modal alignment",
       "role": "frontier"
      }
     ],
     "recap": [
-     "CCA compares sample-space directions, so an invertible feature transformation leaves its canonical correlations unchanged.",
-     "SVCCA changes the comparison by selecting directions by variance before fitting CCA.",
-     "Linear CKA preserves sensitivity to relative feature scales by comparing centered dot-product geometry.",
-     "A frozen stitch tests whether the source supplies what the target task needs through the chosen adapter.",
-     "Increasing alignment on paired examples supports a convergence trend without establishing a unique shared endpoint."
+     "CCA compares projection subspaces, so directions forced to coincide by the sample rank contribute unit canonical correlations.",
+     "Linear CKA preserves differences in anisotropic feature scale that CCA discards.",
+     "Rank-saturating shared linear predictions identify a feature basis up to an invertible transformation, whereas successful stitching establishes task-specific compatibility.",
+     "Greater cross-model alignment with performance supports a scaling trend within the evaluated setting, not a unique limiting representation."
     ],
     "quiz": [
      {
       "kind": "recall",
-      "prompt": "Why does multiplying all features of one centered layer by the same nonzero number leave linear CKA unchanged?",
+      "prompt": "Why can SVCCA change under an invertible rescaling of feature coordinates?",
       "choices": [
-       "The multiplication leaves every centered dot product unchanged.",
-       "The multiplication scales the Gram matrix and its norm equally.",
-       "The multiplication is removed by centering each feature column."
-      ],
-      "answer": 1,
-      "feedbackByChoice": [
-       "Each dot product is multiplied by the square of the feature multiplier.",
-       "The same squared multiplier appears in the numerator and denominator and cancels.",
-       "Centering removes a constant offset, but it does not undo feature scaling."
-      ],
-      "explanation": "Linear CKA compares the directions of the centered Gram matrices, so multiplying one by a positive scalar does not change the cosine."
-     },
-     {
-      "kind": "apply",
-      "prompt": "Two five-feature layers with linear heads agree exactly on a prediction table of rank four. What does the rank argument allow you to conclude?",
-      "choices": [
-       "Their column spaces share the four-dimensional prediction space.",
-       "Their full column spaces coincide because their predictions agree.",
-       "Their remaining feature directions must be orthogonal to each other."
+       "The rescaling changes which variance directions survive the truncation.",
+       "The rescaling changes the untruncated column space in sample coordinates.",
+       "The rescaling prevents CCA from normalizing the projected variates."
       ],
       "answer": 0,
       "feedbackByChoice": [
-       "Linear heads place all prediction columns inside both feature spaces.",
-       "Rank four does not use up the capacity of a five-feature layer.",
-       "The rank argument places no orthogonality constraint on unused directions."
+       "The CCA stage is invariant on fixed subspaces, but the variance-based selection can change those subspaces.",
+       "Invertible feature rescaling preserves the untruncated column space.",
+       "CCA still normalizes projections; the change occurs before that stage."
       ],
-      "explanation": "The output table identifies a common subspace. It does not identify either layer's extra direction."
+      "explanation": "The cutoff depends on the variance spectrum, which is not invariant to general invertible transformations."
      },
      {
-      "kind": "transfer",
-      "prompt": "Two music-free game agents have high CKA on common game screens. You want to replace one agent's layer with the other's for choosing actions in rare situations. What would test that claim most directly?",
+      "kind": "apply",
+      "prompt": "Two equal-width linear bottlenecks exactly match predictions for a large collection of redundant tasks. What additional property gives the rank-factorization argument for linear identifiability on the evaluated observations?",
       "choices": [
-       "Recompute CKA on a larger set of common game screens.",
-       "Compute CCA on rare screens without running the action head.",
-       "Evaluate a frozen stitch on held-out rare game situations."
+       "The number of task outputs exceeds the bottleneck width.",
+       "The Gram matrices of both feature sets have full feature rank.",
+       "The shared prediction matrix has rank equal to bottleneck width."
       ],
       "answer": 2,
       "feedbackByChoice": [
-       "More common screens can sharpen the geometry estimate without testing rare decisions.",
-       "CCA on rare screens compares available linear directions but does not test their use by the action head.",
-       "A frozen stitch tests whether the replacement can support the actual actions on the cases of interest."
+       "Redundant outputs can increase the number of columns without increasing rank.",
+       "Full feature rank allows both layers to contain independent directions that their readouts ignore.",
+       "The shared predictions then span the entire feature column space in each model."
       ],
-      "explanation": "Functional replacement is a task-specific claim. The evaluation must run the recipient's frozen action head on the relevant cases."
+      "explanation": "The relevant constraint is the dimension of the span of predictions, not the number of readouts."
+     },
+     {
+      "kind": "transfer",
+      "prompt": "For paired speech and transcript embeddings, a model change increases overlap at small neighborhood sizes but leaves linear CKA unchanged. Which interpretation is supported?",
+      "choices": [
+       "The shared predictive information increased, with compensating losses in global linear alignment.",
+       "The local neighbor agreement increased, with no measured change in centered Gram alignment.",
+       "The global geometry became more similar, with linear CKA unable to detect orthogonal reorientation."
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "Neighbor agreement does not establish how much predictive information is shared.",
+       "The two statistics probe different properties and can change independently.",
+       "Orthogonal reorientation preserves the linear Gram geometry, so it cannot explain a change in that geometry."
+      ],
+      "explanation": "Neighbor overlap checks membership at a specified scale, whereas CKA aggregates inner-product agreement over all pairs."
      }
     ],
     "reviewItems": [
      {
       "kind": "recall",
       "difficulty": 1,
-      "prompt": "What does CCA preserve when the columns of one centered feature matrix undergo an invertible change of coordinates?",
-      "answer": "It preserves the canonical correlations because the change leaves the column space unchanged. CCA compares the directions available in those spaces.",
-      "explanation": "The coefficients that express a direction may change even though the available direction stays the same."
-     },
-     {
-      "kind": "apply",
-      "difficulty": 2,
-      "prompt": "A layer appends an exact copy of every feature. How do rank-aware CCA and linear CKA compare the original and doubled layer, assuming nonzero centered features?",
-      "answer": "All canonical correlations are 1 because the column spaces are identical. Linear CKA is also 1 because duplicating every column doubles the Gram matrix, which cancels in the normalization.",
-      "explanation": "The metrics agree here for different reasons: unchanged accessible directions and unchanged normalized geometry."
+      "prompt": "Why does a uniform feature rescaling leave linear CKA unchanged?",
+      "answer": "Uniform rescaling multiplies the entire Gram matrix by a positive scalar, which cancels in the Frobenius normalization.",
+      "explanation": "Anisotropic scaling generally does not produce a single common multiplier."
      },
      {
       "kind": "diagnose",
       "difficulty": 2,
-      "prompt": "CCA gives perfect agreement for two wide layers on a small dataset, even after shuffling one layer's rows. What would you check first?",
-      "answer": "Check whether both centered activation matrices have rank equal to the sample count minus one. If they do, both span every centered column, so the perfect score is forced even with shuffled rows.",
-      "explanation": "Row shuffling preserves the full centered column space in this case while breaking the pairing the comparison was meant to test."
+      "prompt": "A CCA spectrum acquires more unit values as the number of paired observations decreases while layer widths stay fixed. What diagnostic distinguishes structural saturation from evidence of shared features?",
+      "answer": "Compare the number of unit values with the overlap forced by the two sample ranks, and repeat with more independent observations or on held-out projections. A shuffled-pair baseline tests how much agreement persists without the correct pairing.",
+      "explanation": "Shrinking the centered sample space increases the overlap required by dimension alone."
      },
      {
-      "kind": "transfer",
+      "kind": "apply",
       "difficulty": 2,
-      "prompt": "A linear stitch preserves a weather model's temperature forecasts but fails on wind forecasts from the same frozen target trunk. What two explanations should you distinguish?",
-      "answer": "The source may lack wind information, or the affine adapter may be unable to put available wind information into the form the frozen target uses. Test a wind predictor on the source features and confirm that the intact target can forecast wind on the same cases.",
-      "explanation": "Stitch failure concerns a particular task and adapter. It does not by itself establish that the source has discarded the needed information."
+      "prompt": "An activation-reconstruction adapter has lower held-out squared reconstruction error than a task-trained adapter but worse held-out stitching loss. What difference between their objectives can account for the ordering?",
+      "answer": "Reconstruction weights discrepancies by squared feature error, while task loss weights them through the frozen suffix. The task-trained adapter can preserve a weak predictive direction at the cost of larger errors in directions the suffix ignores.",
+      "explanation": "The ordering is compatible with both adapters generalizing on their respective objectives."
      },
      {
       "kind": "critique",
       "difficulty": 3,
-      "prompt": "A study reports increasing image–caption neighbor overlap with model size and concludes that the models are approaching the same full representation. What does the result support, and what experiment would sharpen the claim?",
-      "answer": "It supports increasing agreement about which paired examples are near one another. Compare scaling trends on controlled pairs where the captions omit an image attribute and where they explicitly name it, and test whether alignment depends on which attribute is shared.",
-      "explanation": "A neighborhood trend does not determine all distances or establish agreement on information available to only one model."
+      "prompt": "Larger models agree more on neighborhoods within a single benchmark. What additional comparison would distinguish shared statistical structure from increasing agreement on a benchmark-specific factor?",
+      "answer": "Repeat a controlled scaling comparison on a held-out distribution where the benchmark-specific factor varies independently of other shared predictive structure. Test alignment across neighborhood sizes and measure transfer on tasks that cannot rely on the benchmark-specific factor.",
+      "explanation": "Agreement on one input distribution can increase because a common factor dominates that distribution, without implying agreement under shifts that separate the factors."
      }
     ]
    }
   },
   "review": {
-   "at": "2026-12-31T13:05:58.078Z",
+   "at": "2027-01-01T02:46:55.670Z",
    "model": "opencode/deepseek-v4.1-flash",
-   "tokens": 53665,
+   "tokens": 46308,
    "usage": {
     "requests": 1,
-    "in": 19580,
-    "out": 34085,
+    "in": 19603,
+    "out": 26705,
     "usd": 0,
-    "allowance": 0.014
+    "allowance": 0.0228
    },
    "out": {
     "verdict": "revise",
-    "summary": "The lesson is conceptually sound but has an inconsistent SVCCA worked example inherited from the preceding scaled layers and an unexplained CNN abbreviation.",
+    "summary": "The substantive claims and keyed answers are sound; only two uses of unexplained technical notation or vocabulary occur before their introduction.",
     "comments": [
      {
       "where": [
        "sections[0].blocks[2]"
       ],
-      "comment": "This continues from A=(u,v) and B=(2u,v), so tripling one axis in each layer cannot give both layers nine-elevenths variance in the tripled direction; the stated 80% retention and resulting zero correlation also depend on which layer is tripled. The 9/11 calculation is valid only for fresh layers (3u,v,uv) and (u,3v,uv).",
-      "fix": "Say explicitly to reset both layers to (u,v) before adding uv, or use the layers (3u,v,uv) and (u,3v,uv) for this SVCCA example."
+      "comment": "Unexplained: In the displayed CCA formula, sigma_i and rho_i are used before the text states what they denote; the sentence beginning 'Here' defines them only after the equation. The requirement is to introduce symbols before their first use.",
+      "fix": "Before the displayed equation, define sigma_i as the ith largest singular value of the cross-basis matrix and rho_i as the corresponding canonical correlation."
      },
      {
       "where": [
-       "sections[2].blocks[2]"
+       "sections[0].blocks[0]"
       ],
-      "comment": "Unexplained: CNNs are named in passing without ever identifying them as convolutional neural networks or introducing that model class.",
-      "fix": "Write “convolutional neural networks (CNNs)” at the first mention."
+      "comment": "Unexplained: 'learned metric on a manifold' and 'geodesics' are technical terms introduced in passing without prior explanation and are unnecessary for the sampled-point comparison. A reader has not been told what these terms mean before they are used.",
+      "fix": "State directly that the choice of metric determines which changes count as geometric differences, and omit the manifold/geodesic analogy or explain those terms first."
      }
     ]
    }
   },
   "revise": {
-   "at": "2026-12-31T13:06:23.250Z",
+   "at": "2027-01-01T02:47:19.516Z",
    "model": "codex/gpt-6.2-sol",
-   "tokens": 8562,
+   "tokens": 8646,
    "usage": {
     "requests": 1,
-    "in": 7399,
-    "out": 1163,
+    "in": 7544,
+    "out": 1102,
     "usd": 0,
     "allowance": 0
    },
    "out": {
     "changes": [
      {
-      "where": "sections[0].blocks[2]",
-      "value": "**Canonical correlation analysis**, or CCA, finds a weighted sum of each layer's features so that the two resulting columns have the highest possible correlation. To see what it is matching, choose an orthonormal basis for each matrix's column space. Call the two basis matrices $U$ and $V$. Every unit-length column obtainable from the first layer has the form $Ua$, where $a$ is a unit vector of coefficients. The second layer gives $Vb$ in the same way, with coefficients $b$. Since the columns are centered, correlation between these unit-length columns is their dot product. The first canonical correlation is therefore\n\n$$\\max_{\\|a\\|_2=\\|b\\|_2=1} a^\\top U^\\top Vb.$$\n\nThe largest singular value of the overlap matrix $U^\\top V$ solves this maximization. Its remaining singular values give the correlations for subsequent pairs of directions, each orthogonal within its own layer to the directions already used. In the square example, both layers span the same two columns, so both canonical correlations are 1. An invertible linear change of features leaves the column space alone. CCA therefore ignores that change, and centering also removes any constant offset.\n\nThat freedom can make CCA uninformative. Four centered rows leave room for only three independent columns. If both layers have rank three on those rows, both span the entire space of centered columns. All three correlations are then 1 even if the layers would behave very differently on new images. Kornblith et al. (2019) explain why the problem extends to other scores that ignore every invertible linear change of features.\n\n**Singular vector canonical correlation analysis**, or SVCCA, changes the space before comparing it. PCA orders orthogonal directions by the variance they capture. SVCCA uses that ordering to keep high-variance directions in each layer, then runs CCA on what remains. For this example, use two new layers, $(3u,v,uv)$ and $(u,3v,uv)$. Both span the full centered space, so ordinary CCA gives three perfect matches. The columns are orthogonal, and in each layer their variances are 9 in the tripled direction and 1 in each of the other two directions. The tripled direction thus accounts for nine elevenths of the total variance. Keeping enough directions to explain 80 percent retains only $u$ in the first layer and only $v$ in the second. The resulting canonical correlation is 0. Truncation lets you ask whether the *dominant* directions agree, but it can discard useful low-variance features. It also means that SVCCA need not inherit CCA's full invariance: a rescaling can change what gets kept.\n\nIf you care about the geometry as the layer actually uses it, compare its **Gram matrix**, the array of dot products between pairs of examples. Let $K=XX^\\top$ and $L=YY^\\top$ be the Gram matrices of the two centered layers. **Centered kernel alignment**, or CKA, treats the matrices as lists of numbers and takes their cosine. Write $\\langle K,L\\rangle_F$ for the sum of their entrywise products and $\\|K\\|_F$, $\\|L\\|_F$ for their lengths. When both lengths are nonzero, linear CKA is\n\n$$\\operatorname{CKA}(K,L)=\\frac{\\langle K,L\\rangle_F}{\\|K\\|_F\\|L\\|_F}.$$\n\nReturn to the original two columns. The horizontal and vertical columns are orthogonal and have equal length. Their two contributions to the Gram matrix are therefore orthogonal and equally large before rescaling. Network A weights them 1 and 1. Network B weights them 4 and 1, because stretching a feature by 2 multiplies its contribution to a dot product by 4. The cosine is $5/\\sqrt{34}$, about 0.86, even though both canonical correlations are 1. Rotating or reflecting either layer leaves its Gram matrix unchanged, and scaling every feature together cancels in the denominator. Stretching just one direction generally changes the score."
+      "where": "sections[0].blocks[0]",
+      "value": "A representational comparison begins with paired observations. Let $X\\in\\mathbb R^{n\\times p}$ and $Y\\in\\mathbb R^{n\\times q}$ be feature matrices with $n$ matched rows, $p$ and $q$ feature coordinates, and each column centered across observations. Rows can correspond to the same input or to matched views of it. The choice of metric determines which changes count as geometric differences among the sampled points. The first choice is whether changes in relative scale across feature directions should count as differences."
      },
      {
-      "where": "sections[2].blocks[2]",
-      "value": "Huh et al. call the proposed endpoint the **Platonic representation hypothesis**: models trained on different observations increasingly approximate a common statistical description of what generated them. More tasks could push models in that direction when the tasks impose distinct constraints. The square example shows why: predicting height adds a constraint that predicting horizontal position leaves open. Larger models might also approximate shared solutions better if those solutions exist and training finds them. Neither mechanism guarantees a unique representation. Extra tasks can be redundant, and extra capacity can leave more room for features the tasks never test.\n\nTraining also matters even within one model family. Morcos et al. (2018) found that convolutional neural networks (CNNs) that generalized were more similar than CNNs that memorized in their comparisons, while different learning rates could lead models with the same topology to distinct groups of representations. For a convergence claim, the practical question is whether greater alignment survives a change in examples, a change in how you measure similarity, or a task that depends on information absent from one view."
+      "where": "sections[0].blocks[2]",
+      "value": "Canonical correlation analysis (CCA) finds maximally correlated linear projections, with successive projected directions orthogonal within each representation. Because columns are centered, the sample correlation between projected vectors is their cosine. Let $Q_X$ and $Q_Y$ be orthonormal bases for the column spaces of $X$ and $Y$, respectively. Every unit-norm projection of $X$ can be written as $Q_Xu$ with $\\lVert u\\rVert_2=1$, and likewise for $Y$ with coefficient vector $v$. Let $\\sigma_i(Q_X^\\top Q_Y)$ denote the $i$th largest singular value of the cross-basis matrix $Q_X^\\top Q_Y$, and let $\\rho_i$ be the corresponding canonical correlation. The first maximization gives the largest singular value, and requiring each successive pair of projections to be orthogonal to the earlier ones gives the rest in order:\n\n$$\\max_{\\lVert u\\rVert_2=\\lVert v\\rVert_2=1}u^\\top Q_X^\\top Q_Yv=\\sigma_1(Q_X^\\top Q_Y),\\qquad \\rho_i=\\sigma_i(Q_X^\\top Q_Y).$$\n\nIndependent invertible feature transformations leave the two column spaces unchanged, so they leave every $\\rho_i$ unchanged; feature translations were already removed by centering. If both spaces have dimension $n-1$, they equal the entire subspace of centered vectors and every canonical correlation is one. Even before saturation, spaces of ranks $r_X$ and $r_Y$ must share at least $\\max(0,r_X+r_Y-(n-1))$ dimensions, because their sum fits inside the centered space. Each shared dimension forces a unit correlation regardless of how the features were generated. Kornblith et al. (2019) identify this loss of discrimination as a consequence of invertible-linear invariance, not a defect of a particular CCA implementation.\n\nSingular vector canonical correlation analysis (SVCCA) applies CCA after principal component analysis (PCA) truncation; PCA orders orthogonal directions by variance. The truncation can prevent sample-space saturation and keep poorly estimated low-variance directions out of the fit. CCA retains its invariance on the selected subspaces, but the selection need not survive a general invertible feature transformation: rescaling coordinates can move a direction across the variance cutoff. Raghu et al. (2017) introduced SVCCA and reported that lower layers stabilized earlier than upper layers in their training analyses. When the representation carries predictive information in low-variance directions, a stable SVCCA score can describe the retained variance while missing changes relevant to prediction.\n\nCentered kernel alignment (CKA) compares centered Gram matrices, whose entries encode pairwise inner products between centered feature vectors. For the linear kernel, set $K=XX^\\top$ and $L=YY^\\top$. Provided neither matrix is zero, linear CKA is their cosine under the Frobenius inner product, the sum of entrywise products. Cyclic permutation of the trace yields an equivalent expression in feature space:\n\n$$\\operatorname{CKA}(X,Y)=\\frac{\\langle K,L\\rangle_F}{\\lVert K\\rVert_F\\lVert L\\rVert_F}=\\frac{\\lVert X^\\top Y\\rVert_F^2}{\\lVert X^\\top X\\rVert_F\\lVert Y^\\top Y\\rVert_F}.$$\n\nOrthogonal feature transformations preserve each Gram matrix, and uniform nonzero feature scaling multiplies it by a positive constant that cancels on normalization. Anisotropic scaling generally changes the score because it changes relative distances. If both views are replaced by their orthonormal column bases, the formula reduces to $\\sum_i\\rho_i^2/\\sqrt{r_Xr_Y}$: whitening removes the variance weighting that distinguishes linear CKA from a subspace comparison. In particular, full sample rank does not determine the unwhitened Gram matrices, although a score can still be inflated if both Gram matrices are dominated by a common near-isotropic component in the centered sample space. Kornblith et al. (2019) found that CKA identified corresponding layers across different initializations. At a new sample size or width, shuffled row pairings provide a baseline for agreement that does not require matched observations."
      }
     ]
    }
   },
   "settled": {
-   "at": "2026-12-31T13:06:25.037Z",
+   "at": "2027-01-01T02:47:21.424Z",
    "model": "opencode/deepseek-v4.1-flash",
-   "tokens": 1611,
+   "tokens": 1545,
    "usage": {
     "requests": 1,
-    "in": 1446,
-    "out": 165,
+    "in": 1354,
+    "out": 191,
     "usd": 0,
-    "allowance": 0.0002
+    "allowance": 0.0004
    },
    "out": {
     "comments": [
      {
       "n": 0,
       "settled": true,
-      "why": "Now explicitly uses fresh layers (3u,v,uv) and (u,3v,uv), making the 9/11 and zero-correlation calculation valid."
+      "why": "Sigma_i and rho_i are defined before the displayed equation."
      },
      {
       "n": 1,
       "settled": true,
-      "why": "First mention now spells out “convolutional neural networks (CNNs),” explaining the acronym and model class."
+      "why": "The manifold and geodesic terms are removed; the metric's role is stated plainly."
      }
     ]
    }
   }
  },
  "attempts": {
-  "sources": 1,
   "draft": 1,
   "review": 1,
   "revise": 1,
@@ -422,12 +413,12 @@
  },
  "status": "published",
  "usage": {
-  "requests": 8,
-  "in": 59812,
-  "out": 42436,
+  "requests": 12,
+  "in": 107269,
+  "out": 76440,
   "usd": 0,
-  "allowance": 0.0164
+  "allowance": 0.0396
  },
  "problems": [],
- "published": "2026-12-31"
+ "published": "2027-01-01"
 }

@@ -2,490 +2,353 @@
  "schema": 2,
  "kind": "chapter",
  "id": "ml-040",
- "version": 1,
+ "version": 2,
  "track": "ml",
  "unit": "ml-u08",
  "title": "Score Matching and the SDE View",
- "minutes": 13,
- "question": "Why is the score function the single unknown in reversing a diffusion, how does denoising train it, and what do the reverse-time SDE and probability-flow ODE each buy?",
- "hook": "Take a vector of pure Gaussian noise and integrate one ordinary differential equation; at the end stands something that looks like a cell. The same trained network also denoises a noisy measurement, assigns an exact likelihood to a held-out sample, and can help fill in genes you never measured. None of this is extra machinery: all four capabilities are one object read in different directions. That object is the gradient of the log-density of a noised version of your data, called the score. This lesson derives why the score is the only unknown in reversing a diffusion, why denoising trains it without ever showing it, why DDPM is the same story discretized, and what the deterministic probability-flow ODE adds.",
+ "minutes": 12,
+ "question": "How does denoising identify the score needed to reverse a diffusion, and in what sense do the reverse-time SDE, the probability-flow ODE, and DDPM implement the same generative construction?",
+ "hook": "Diffusion models construct a tractable sampling problem from an intractable data distribution by progressively adding noise. The basic DDPM objective, recalled here, trains a network to predict the Gaussian noise used to corrupt a data sample at a sampled timestep. The discrete construction specifies a training target and a reverse Markov chain, but does not by itself explain which aspects of that chain are necessary to recover the data distribution or whether reversal must be stochastic. A continuous-time description isolates the required quantity: the score, the spatial gradient of the log density at each noise level. Denoising identifies that field without access to the density, and the same field defines two different reverse dynamics with common one-time distributions. Their relationship to DDPM distinguishes what follows from an exact score from what depends on a prior approximation, a transition family, or a numerical solver.",
  "sections": [
   {
-   "heading": "Reversing a process built to forget",
+   "heading": "Identification of the marginal score by denoising",
    "blocks": [
     {
      "type": "text",
-     "text": "The forward half of a diffusion model is easy by design. Pick a drift $f$ and a scalar diffusion $g(t)$ so that two things hold: the conditional law of $X_t$ given a clean $X_0$ has a closed form, and by $t=1$ the data signal is nearly gone. The workhorse is the variance-preserving (VP) process $dX_t=-\\tfrac{1}{2}\\beta(t)X_t\\,dt+\\sqrt{\\beta(t)}\\,dW_t$, whose conditionals are Gaussian with mean $e^{-\\frac{1}{2}\\int_0^t\\beta}X_0$ — the continuous relative of DDPM's chain.\n\nGeneration means running this film backward: set $Y_\\tau = X_{1-\\tau}$. A classical result on time reversal of diffusions (Anderson 1982, presented by Tang and Zhao 2025) says the backward process is again a diffusion, with reversed drift and one added term:\n\n$$dY_\\tau=\\Big(-f(Y_\\tau,1-\\tau)+g(1-\\tau)^2\\,\\nabla\\log p_{1-\\tau}(Y_\\tau)\\Big)\\,d\\tau+g(1-\\tau)\\,d\\bar W_\\tau,\\qquad Y_0\\sim p_1$$\n\nThe derivation is one match of equations. Densities under the SDE evolve by the Fokker–Planck equation; the reversed density $p_{1-\\tau}$ satisfies the same equation with the time derivative's sign flipped, which flips the drift but leaves the second-order diffusion term untouched. For a backward diffusion to reproduce that evolution, its drift must absorb a correction, and matching term by term forces the correction to be $g^2$ times the gradient of $\\log p$. In words: run the drift backward, keep the noise strength, and add a pull toward regions where the current density is large.\n\nThat pull is the score, $s_t(x)=\\nabla\\log p_t(x)$. Two design consequences follow. The normalizing constant of $p_t$ dies under $\\nabla\\log$, so no partition function is ever needed. And everything in the reverse SDE except $s$ is fixed by construction, so the entire data dependence of generation lives in one vector field. The formula does need the $p_t$ to be smooth densities; the injected noise guarantees this for $t>0$, a quiet reason diffusive corruption is convenient (Ranganath et al. 2026).\n\nOne approximation enters immediately: sampling starts from $\\mathcal{N}(0,I)$ rather than the true $p_1$. Tang and Zhao (2025) note this is why state-dependent $g$ is usually avoided — it prevents decoupling $X_0$ from the law of $X_T$ given $X_0$, so no fixed noise distribution is a good proxy. The closer $p_1$ is to $\\mathcal{N}(0,I)$, the smaller this bias, which is why schedules are pushed to erase all signal."
+     "text": "Let $X_0\\in\\mathbb R^d$ have the data law, and let $X_t=a_tX_0+\\sigma_t Z$, where $Z\\sim\\mathcal N(0,I)$ is independent of $X_0$, $I$ is the identity matrix, and $a_t$ and $\\sigma_t>0$ are deterministic at each time $t>0$. Write $q_t(x\\mid x_0)$ for the Gaussian corruption density and $p_t(x)=\\mathbb E[q_t(x\\mid X_0)]$ for the marginal density of $X_t$. Gaussian corruption makes $p_t$ positive and smooth even when the data law is supported on a lower-dimensional set and has no ambient density. The target is the marginal score $s_t(x)=\\nabla_x\\log p_t(x)$; the score of the conditional corruption density is available analytically. Differentiating the marginal under the expectation and dividing by $p_t(x)$ gives\n$$s_t(x)=\\frac{\\mathbb E[\\nabla_x q_t(x\\mid X_0)]}{p_t(x)}=\\mathbb E[\\nabla_x\\log q_t(X_t\\mid X_0)\\mid X_t=x]=-\\frac{1}{\\sigma_t}\\mathbb E[Z\\mid X_t=x].$$\nThe middle equality uses Bayes' rule: the factor $q_t(x\\mid X_0)/p_t(x)$ reweights the data law to the posterior given $X_t=x$. A single noise draw therefore does not determine the score at the corrupted point. Its scaled negative is a regression target whose conditional mean is the score."
+    },
+    {
+     "type": "text",
+     "text": "Denoising score matching minimizes a squared error against that conditional target. Let $s_\\theta(x,t)$ be the model with parameters $\\theta$, let $Y=-Z/\\sigma_t$, and let $\\lambda(t)>0$ be the weight at a time sampled independently of the data and noise. Assuming finite integrated second moments, expansion around the conditional mean yields\n$$\\mathbb E[\\lambda(t)\\|s_\\theta(X_t,t)-Y\\|^2]=\\mathbb E[\\lambda(t)\\|s_\\theta(X_t,t)-s_t(X_t)\\|^2]+\\mathbb E[\\lambda(t)\\|Y-s_t(X_t)\\|^2].$$\nThe cross term vanishes because the first residual is fixed given $X_t,t$ and the second has conditional mean zero. The final term is irreducible target variance and cannot be improved by changing the model. For an unrestricted model, positive weighting leaves the optimum unchanged at almost every sampled time; for a shared finite-capacity network, weights and the time sampling law determine which errors the optimizer prioritizes. Setting $s_\\theta=-\\epsilon_\\theta/\\sigma_t$ and $\\lambda(t)=\\sigma_t^2$ gives ordinary noise-prediction regression for the network $\\epsilon_\\theta$. The loss can remain well scaled even when the corresponding absolute score error is amplified by $1/\\sigma_t$."
+    },
+    {
+     "type": "text",
+     "text": "The distinction between a score at positive noise and a score at zero noise is substantive. For data supported on an affine subspace, take the orthogonal coordinates relative to the scaled subspace at time $t$. Their distribution is Gaussian with covariance $\\sigma_t^2 I$ and is independent of the coordinates parallel to the subspace, because the orthogonal component comes entirely from independent corruption noise. The orthogonal score is consequently minus the orthogonal displacement divided by $\\sigma_t^2$, so typical magnitudes in each orthogonal direction grow as $1/\\sigma_t$. A positive lower noise cutoff regularizes that field, but stopping there samples a smoothed law unless a separate endpoint procedure is supplied. Song et al. (2019) used multiple Gaussian noise levels to estimate scores in this setting of potentially ill-defined data scores, and sampled by annealed Langevin dynamics, which alternates score-driven stochastic updates at fixed noise with decreases in the noise level."
+    }
+   ]
+  },
+  {
+   "heading": "Common marginal laws under stochastic and deterministic reversal",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Consider a forward stochastic differential equation (SDE) on $[0,T]$, $dX_t=f_t(X_t)\\,dt+g_t\\,dW_t$, with drift $f_t$, scalar state-independent diffusion coefficient $g_t$, and standard $d$-dimensional Brownian motion $W_t$. Assume the process is well posed and its densities are smooth and positive on the interior, with sufficient decay for integrations by parts. The Fokker–Planck equation, the evolution equation for those densities, is a conservation law. With $\\nabla\\cdot$ denoting spatial divergence, its probability current $J_t$ is the flux of probability density:\n$$\\partial_t p_t=-\\nabla\\cdot J_t,\\qquad J_t=f_t p_t-\\tfrac12g_t^2\\nabla p_t.$$"
     },
     {
      "type": "check",
      "kind": "predict",
-     "prompt": "Suppose you set the score to zero, $s\\equiv 0$, and ran the reversed VP process from $\\mathcal{N}(0,I)$. What would come out at $\\tau=1$?",
+     "prompt": "The backward clock runs forward from the terminal time, and the reverse SDE uses the same diffusion coefficient. Which drift produces exactly the negative of the forward probability current?",
      "choices": [
-      "A Gaussian wider than the start",
-      "Samples from the data distribution",
-      "A stationary Gaussian, as in OU",
-      "The starting noise, unchanged"
-     ],
-     "answer": 0,
-     "feedbackByChoice": [
-      "Correct: the reversed drift is $-f=+\\tfrac{1}{2}\\beta(1-\\tau)y$, an expanding, anti-OU drift. From $\\mathcal{N}(0,I)$ the variance obeys $V'=\\beta(1-\\tau)(V+1)$ and grows to $2e^{\\int_0^1\\beta(t)\\,dt}-1$, set by the total forward noise and nothing about your data.",
-      "The score term is the only place the data enters the dynamics; with it gone, no data information can appear.",
-      "The sign is flipped relative to OU relaxation: the drift pushes outward from the origin, so the law keeps widening rather than settling.",
-      "The process still moves under the reversed drift; it does not freeze."
-     ],
-     "misconception": "That the reverse dynamics somehow encodes the data beyond the score term, and that zeroing the score leaves a relaxing rather than an expanding process."
-    }
-   ]
-  },
-  {
-   "heading": "Denoising teaches a field it never sees",
-   "blocks": [
-    {
-     "type": "text",
-     "text": "The natural loss — explicit score matching, $\\mathbb{E}|s_\\theta(t,X)-\\nabla\\log p_t(X)|^2$ — is unusable because the target is the unknown. Hyvärinen's integration by parts replaces the score with a divergence: $\\mathbb{E}[|s_\\theta|^2+2\\nabla\\cdot s_\\theta]$, equal up to a constant. But evaluating $\\nabla\\cdot s_\\theta$ costs one backward pass per coordinate, linear in dimension $d$ (Tang and Zhao 2025). Sliced score matching fixes the cost with random projections, since $\\nabla\\cdot s_\\theta=\\mathbb{E}_v[v^\\top\\nabla s_\\theta v]$; empirically one projection per sample often suffices. The workhorse, though, is denoising.\n\nDenoising score matching (DSM) rests on one identity. The conditional score of the corruption, $\\nabla\\log p(X_t\\mid X_0)$, is an unbiased estimator of the marginal score: its posterior mean given $X_t=x$ is exactly $\\nabla\\log p_t(x)$ (Fu et al. 2026 prove it in two lines via the orthogonality of regressing onto a noisy target). Regressing on an unbiased but random target equals regressing on its mean plus a constant, so the minimizer is unchanged.\n\nFor Gaussian conditionals $X_t\\mid X_0\\sim\\mathcal{N}(\\mu_t(X_0),\\sigma_t^2 I)$, the conditional score is $(\\mu_t(X_0)-X_t)/\\sigma_t^2=-\\epsilon/\\sigma_t$, computable from the sampled pair. With the weighting $\\lambda(t)=\\sigma_t^2$ (motivated, as Tang and Zhao 2025 explain, by an ELBO on the KL between generated and true distributions), the objective becomes\n\n$$\\tilde J(\\theta)=\\mathbb{E}_{t,X_0,\\epsilon}\\,\\big\\|\\,\\sigma_t\\,s_\\theta\\big(t,\\mu_t(X_0)+\\sigma_t\\epsilon\\big)+\\epsilon\\big\\|^2$$\n\nSince $\\sigma_t s_\\theta$ approximates $-\\epsilon$, this is DDPM's predict-the-noise loss $\\|\\epsilon_\\theta-\\epsilon\\|^2$ once you define $\\epsilon_\\theta:=-\\sigma_t s_\\theta$; with the opposite sign, $\\epsilon_\\theta=+\\sigma_t s_\\theta$, the network would predict the negative of the noise. That is the equivalence: DDPM's $\\epsilon$-prediction and score-SDE training are one objective in two parameterizations; Fu et al. (2026) catalog the family ($x_0$, $\\epsilon$, $v$, velocity) as reparameterized score predictors differing only in time weighting.\n\nTweedie's formula closes the circle: $\\mathbb{E}[\\mu_t(X_0)\\mid X_t]=X_t+\\sigma_t^2\\nabla\\log p_t(X_t)$. The marginal score is the rescaled minimum-MSE denoiser at every noise level, which is why one trained network serves generation and denoising alike. What DSM cannot remove is the randomness of the conditional target at fixed $X_t$; its variance adds a model-independent floor to the loss, quantified in the experiment below."
-    },
-    {
-     "type": "check",
-     "kind": "concept",
-     "prompt": "At large $\\sigma_t$, many different clean cells could have produced the same noisy $x_t$. What does DSM train the network to output at that $x_t$?",
-     "choices": [
-      "The single clean cell paired with $x_t$ in training",
-      "The posterior average over all consistent clean cells",
-      "Zero, since the target is ambiguous there",
-      "The prior mean of the dataset, ignoring $x_t$"
+      "Negate the forward drift and add half the squared diffusion coefficient times the score.",
+      "Negate the forward drift and add the full squared diffusion coefficient times the score.",
+      "Negate the forward drift and subtract the full squared diffusion coefficient times the score."
      ],
      "answer": 1,
      "feedbackByChoice": [
-      "That partner is unknowable from $x_t$ alone, and trying to hit it is exactly what the loss floor measures; the network can only match the average.",
-      "Correct: the posterior mean of the conditional score is the marginal score, $\\mathbb{E}[\\mu_t(X_0)-x_t\\mid X_t=x_t]/\\sigma_t^2$, and that is the best the network can do pointwise.",
-      "Zero would hold only if no information survived; the posterior mean is nonzero whenever $x_t$ carries any signal.",
-      "The prior mean ignores $x_t$; the regression is conditional on the noisy input."
+      "The half correction does not reverse the current while Brownian diffusion is present; it would suffice for the reverse deterministic velocity.",
+      "The full correction both cancels the reverse process's diffusive current and supplies the opposite of the forward diffusive current.",
+      "Subtracting the correction reinforces diffusion down the density gradient rather than reversing its contribution to the net current."
      ],
-     "misconception": "That the network memorizes the specific clean partner of each noisy sample rather than the posterior average."
+     "misconception": "Confusing the drift of stochastic reversal with the velocity of deterministic probability transport."
+    },
+    {
+     "type": "text",
+     "text": "Write $u=T-t$ for the backward clock. A reverse diffusion still contributes $-\\tfrac12g_t^2\\nabla p_t$ to the current on that clock, because its increments still have positive covariance. Matching the negative of the forward current therefore requires the reverse drift to contribute $-f_t p_t+g_t^2\\nabla p_t$. Matching current gives the required marginals; identifying the actual time reversal also requires matching reverse transitions. For an interior point $x$, Bayes' rule gives the density of $X_{t-h}=y$ given $X_t=x$ proportional to $p_{t-h}(y)$ times the forward transition density from $y$ to $x$. Expanding its local moments for $h\\downarrow 0$ flips the forward displacement and tilts the leading Gaussian increment, of covariance $hg_t^2 I$, by $p_t(y)/p_t(x)$. The linear term of that tilt shifts the mean by $hg_t^2s_t(x)$ and leaves the leading covariance unchanged. Thus, with $\\bar X_u=X_{T-u}$ and reverse Brownian motion $\\bar W_u$, the reverse-time SDE is\n$$d\\bar X_u=\\big[-f_t(\\bar X_u)+g_t^2s_t(\\bar X_u)\\big]du+g_t\\,d\\bar W_u,\\qquad t=T-u.$$"
+    },
+    {
+     "type": "text",
+     "text": "The probability-flow ordinary differential equation (ODE) instead transports density with no Brownian term. A deterministic velocity $v_t$ has current $v_tp_t$, so equating this current to $J_t$ determines a particular velocity with the forward marginals:\n$$\\frac{dx_t}{dt}=v_t(x_t)=f_t(x_t)-\\tfrac12g_t^2s_t(x_t).$$\nThe ODE is integrated from $T$ toward the data endpoint for generation. With the exact score, the correct terminal law $p_T$, and well-posed evolution on the time interval used, the ODE and SDE have the same distribution at each time. Their joint laws across times differ: the ODE maps a terminal point deterministically to its subsequent states, whereas the SDE has random transitions when $g_t\\ne0$. With a learned score or a mismatched terminal law, the equality argument no longer applies, because the current identities used the score of the evolving density itself."
+    },
+    {
+     "type": "text",
+     "text": "For a regular deterministic flow with a known terminal density, the continuity equation gives $d\\log p_t(x_t)/dt=-\\nabla\\cdot v_t(x_t)$ along a trajectory. Integration therefore evaluates a density from the terminal log density and the integrated divergence. With a learned velocity, this is a likelihood for the ODE model under its chosen terminal law; it need not be the likelihood of the stochastic sampler or of the data law. The identity is exact for the continuous model, while numerical integration and any numerical divergence estimate can introduce error. A singular data endpoint has no ambient density to evaluate, so the smooth positive-time argument cannot justify an ordinary data likelihood there."
     }
    ]
   },
   {
-   "heading": "DDPM is a discretization, not a different idea",
+   "heading": "DDPM as a discretization with a finite-step variance choice",
    "blocks": [
     {
      "type": "text",
-     "text": "DDPM's forward chain $x_k=\\sqrt{1-\\beta_k}\\,x_{k-1}+\\sqrt{\\beta_k}\\,z_k$ becomes the VP SDE by Taylor expansion: with $\\beta_k=\\beta(t_k)\\Delta t$, $\\sqrt{1-\\beta\\Delta t}\\approx 1-\\tfrac{1}{2}\\beta\\Delta t$ and $\\sqrt{\\beta\\Delta t}\\,z$ is a Brownian increment, so the chain is an Euler–Maruyama step of the VP SDE (Fu et al. 2026; Ranganath et al. 2026). The match can be made exact on a grid: with $h_k=\\int\\beta$ over the interval, the one-step conditionals of chain and SDE coincide precisely when $a_k=e^{-h_k}$, $b_k=1-e^{-h_k}$ (Fu et al. 2026). Tang and Zhao (2025) draw the conclusion: there is no conceptual distinction — discrete models are discretizations of continuous ones, and continuous ones are their limits. Discretizing the reverse-time SDE gives DDPM's ancestral sampler; the $\\epsilon$-network is the reparameterized score.\n\nThe pair $(f,g)$ is a modeling choice, not a fixed recipe (Ranganath et al. 2026). The variance-exploding (VE) process injects pure noise, $dX_t=\\sqrt{d\\sigma^2/dt}\\,dW_t$, with $\\sigma$ typically geometric from very small to very large — suited to heavy-tailed data, which want a large $\\sigma_{\\max}$. Tang and Zhao (2025) record that large image models use VP while consistency models build on VE, and that the contractive variant CDPM forces contraction on the backward, generative process — equivalently its CVP forward SDE has positive drift $+\\tfrac{1}{2}\\beta(t)x$ and expands rather than shrinks — to narrow score-matching errors, paying with noise-approximation bias. The schedule is where you trade learning error against initialization bias."
-    }
-   ]
-  },
-  {
-   "heading": "Take the noise out of the sampler",
-   "blocks": [
+     "text": "The variance-preserving SDE specializes the drift and diffusion to $f_t(x)=-\\beta(t)x/2$ and $g_t=\\sqrt{\\beta(t)}$, with noise rate $\\beta(t)>0$. It preserves the standard Gaussian law if initialized at that law. Define $a_t=\\exp(-\\tfrac12\\int_0^t\\beta(r)\\,dr)$. Solving the linear SDE gives conditional mean $a_tX_0$ and conditional covariance $(1-a_t^2)I$: the drift decays the initial state, while the accumulated Brownian variance is $\\int_0^t\\beta(r)(a_t/a_r)^2\\,dr=1-a_t^2$. On a grid $0=t_0<\\cdots<t_K=T$, define $\\alpha_k=(a_{t_k}/a_{t_{k-1}})^2$ and $b_k=1-\\alpha_k$. Then the forward transition is exactly the DDPM kernel\n$$X_{t_k}\\mid X_{t_{k-1}}=y\\sim\\mathcal N(\\sqrt{\\alpha_k}\\,y,b_k I).$$\nThis is an exact correspondence for the forward chain, with $b_k$ determined by the integrated noise rate over the interval. At finite $T$, the contribution $a_TX_0$ generally remains, so replacing $p_T$ with a standard Gaussian is an approximation whose adequacy depends on the schedule and data scale."
+    },
     {
      "type": "text",
-     "text": "The reverse SDE can be slow and unstable because of its randomness (Tang and Zhao 2025). There is a deterministic process with the same one-time marginals. In Fokker–Planck, the diffusion term $\\tfrac{1}{2}g^2\\Delta p$ is second order; fold it into the drift by subtracting half of it:\n\n$$\\frac{d\\tilde X_t}{dt}=f(\\tilde X_t,t)-\\tfrac{1}{2}g(t)^2\\,\\nabla\\log p_t(\\tilde X_t)$$\n\nBoth processes push the same density along the same path: the continuity equation for this ODE equals the Fokker–Planck equation of the SDE once the correction sits in the drift, and with the same initial law, $\\tilde X_t$ and $X_t$ share the distribution $p_t$ at every $t$.\n\nThe marginals agree; the trajectories do not. The SDE and the ODE induce different laws over whole paths, and Ranganath et al. (2026) stress that every equivalence claim should be read at the level of one-time marginals only. What the ODE buys: exact likelihoods, since along a trajectory $\\tfrac{d}{dt}\\log\\rho_t(X_t)=-\\nabla\\cdot v$, making $\\log p_0$ a change of variables — the bridge back to the normalizing flows of the previous lesson. Tang and Zhao (2025) add a reparameterization trick: a score trained under VE can sample other models through the ODE, and consistency models distill the ODE's flow map into one-step generators.\n\nEach sampler pays differently. The ODE accumulates discretization error deterministically; the SDE injects fresh noise each step, which partially corrects score errors but adds variance. In inverse problems, where conditioning constrains the trajectory, small numerical errors get magnified and the sampler choice materially changes the reconstruction (Ranganath et al. 2026). Path, learned field, and sampler are three separate design decisions."
+     "text": "The correspondence also identifies what is exact in the reverse DDPM mean. Applying the conditional-score identity to one grid transition, with $X_{t_{k-1}}$ as the uncorrupted variable, gives $b_ks_{t_k}(x)=\\sqrt{\\alpha_k}\\,\\mathbb E[X_{t_{k-1}}\\mid X_{t_k}=x]-x$. Thus\n$$\\mathbb E[X_{t_{k-1}}\\mid X_{t_k}=x]=\\frac{x+b_ks_{t_k}(x)}{\\sqrt{\\alpha_k}}.$$ \nSubstitution of the noise-prediction parameterization gives the DDPM reverse mean. For a sufficiently fine grid, $b_k$ is the leading-order integrated noise rate, and expanding $1/\\sqrt{\\alpha_k}$ gives the reverse-SDE drift increment $b_k(x/2+s_{t_k}(x))$ to first order. A Gaussian update with variance $(b_k+o(b_k))I$ also matches the leading noise covariance at regular interior times. At finite step size, an exact conditional mean does not make the reverse transition Gaussian. The DDPM variational bound and the unweighted noise-prediction objective also need not weight timesteps alike; Ho et al. (2020) connected the weighted variational objective to denoising score matching, while the regression identity specifies exactly which score weighting any noise loss induces."
     },
     {
      "type": "check",
      "kind": "concept",
-     "prompt": "You want exact likelihoods on held-out profiles, and separately a robust conditional sampler for imputation where the score is only approximate. Which sampler for which job?",
+     "prompt": "A coarse-grid DDPM uses an exact score to set the reverse mean at every step. Which remaining modeling choice can still change the final law, even with the correct terminal distribution?",
      "choices": [
-      "ODE for likelihoods; SDE for conditional sampling",
-      "The probability-flow ODE for both jobs",
-      "The reverse-time SDE for both jobs",
-      "It cannot matter, since they are equivalent"
+      "The Gaussian reverse covariance, because conditional means do not determine reverse transition laws.",
+      "The training noise targets, because their conditional variance biases the exact reverse mean.",
+      "The positive training weights, because they move the population optimum away from the exact score."
      ],
      "answer": 0,
      "feedbackByChoice": [
-      "Correct: the ODE gives likelihoods by change of variables, while the SDE's per-step noise partially corrects score errors under conditioning.",
-      "The ODE's deterministic error accumulates and, under conditioning, can be amplified.",
-      "The SDE gives samples, not densities; likelihoods require the deterministic flow.",
-      "They are equivalent only in one-time marginals under an exact score; with approximate scores and conditioning their behavior differs."
+      "Even a Gaussian conditional law requires its covariance as well as its mean; a general conditional law may also have non-Gaussian structure.",
+      "Target variance affects regression difficulty, but the conditional expectation defining the exact mean is unaffected.",
+      "Positive weights can affect a restricted model's fitted score, but the premise already fixes the fitted field to the exact score."
      ],
-     "misconception": "Reading marginal equivalence of SDE and ODE as behavioral equivalence under approximate scores."
+     "misconception": "Identifying an exact score-based reverse mean with an exact finite-step reverse kernel."
     },
     {
-     "type": "diagram",
-     "template": "flow",
-     "data": {
-      "steps": [
-       {
-        "label": "Choose (f, g)",
-        "detail": "Fix a forward noising SDE with closed-form conditionals that ends near a known noise law."
-       },
-       {
-        "label": "Noise erases data",
-        "detail": "The forward SDE takes any dataset to approximately N(0, I) by t = 1."
-       },
-       {
-        "label": "Reversal needs the score",
-        "detail": "The reverse-time SDE drift contains the one unknown: the score of the noised marginal."
-       },
-       {
-        "label": "Denoising trains it",
-        "detail": "DSM regresses the network on the computable conditional score; Tweedie says this is the optimal denoiser."
-       },
-       {
-        "label": "Two samplers",
-        "detail": "The reverse SDE samples stochastically with error correction; the probability-flow ODE samples deterministically and gives exact likelihoods."
-       }
-      ]
-     },
-     "caption": "From a chosen corruption to two equivalent-marginal samplers, all hung on one learned score.",
-     "alt": "A chain of five steps: choose the forward SDE; it erases data; reversing it requires the score; denoising score matching trains the score; the score then drives both a stochastic reverse SDE and a deterministic probability-flow ODE with the same marginals."
+     "type": "text",
+     "text": "An anisotropic Gaussian data law isolates finite-step covariance error from score estimation error. Suppose the previous marginal is Gaussian with positive-definite covariance $C$ and the current state is produced by the DDPM kernel above. Conditioning on the current state adds $\\alpha_k I/b_k$ to the previous precision $C^{-1}$: the added term is the quadratic coefficient in the Gaussian transition log likelihood as a function of the previous state. The exact reverse covariance is therefore $(C^{-1}+\\alpha_k I/b_k)^{-1}$. A direction of previous variance $c$ has reverse variance $b_kc/(b_k+\\alpha_k c)$, which can be much smaller than $b_k$ when $c\\ll b_k/\\alpha_k$. Replacing the fixed isotropic variance by this covariance while retaining the exact mean makes the coarse Gaussian reverse step exact. For non-Gaussian data, covariance adaptation can correct second moments but cannot recover multiple conditional modes when a coarse step merges them."
     },
     {
      "type": "experiment",
-     "title": "The loss floor of denoising score matching (Raju et al. 2026)",
-     "source": "raju2026",
-     "question": "Is the DSM training loss a fair measure of model quality across noise schedules and weightings?",
-     "design": "They derived the gap between the DSM objective and the ideal marginal-score objective for general corruption kernels under mild regularity, and identified it as half the time-integral of the expected trace of the Fisher–Rao metric of the conditional endpoint family $p(y\\mid x,t)$. For corruption diffusions, that trace equals $-(2/D)\\,dI(y;x_t)/dt$, the rate at which the noisy state loses mutual information with the clean data. They then compared raw training losses across configurations.",
-     "result": "The gap is model-independent: a posterior-score identity makes the cross term vanish pointwise, so each configuration's loss carries its own additive floor. In their example, raw losses from different noise ranges ranked two models inconsistently, and subtracting the floor restored the correct ordering. In the Gaussian case the floor has a closed form and diverges at high signal-to-noise in a way tied to the information dimension of the data.",
-     "logic": "This settles that raw DSM losses are not comparable across schedules or weightings — benchmarking must match or subtract floors — and separates what the schedule controls (the weight $\\gamma(t)$) from what the data alone fixes (the information flow). It leaves open how to estimate the floor cheaply in high dimensions."
+     "title": "Unconditional CIFAR-10 generation with score SDEs (Song et al., 2021)",
+     "source": "arxiv-org-abs-2011-13456",
+     "question": "Can a generator based on learned continuous-time scores achieve competitive image synthesis on unconditional CIFAR-10?",
+     "design": "Song et al. estimated noise-dependent scores with neural networks and used numerical reverse dynamics for generation. Their framework included predictor–corrector sampling, which alternates a time-stepping update with a correction at the resulting noise level, and a probability-flow ODE for density evaluation. The reported system also incorporated architectural improvements.",
+     "result": "On unconditional CIFAR-10, Song et al. reported an Inception score of 9.89, a Fréchet Inception distance (FID) of 2.20, and a likelihood result of 2.99 bits/dim.",
+     "logic": "The reported results establish benchmark feasibility for the combined system: continuous-time score modeling supported both competitive sample metrics and tractable likelihood evaluation. They do not isolate a causal contribution from the sampler or architecture, and the mathematical equality of exact marginal laws does not imply equality of the learned samplers' benchmark scores."
     }
    ]
   }
  ],
  "models": {
-  "process": "Where this meets biology: single-cell expression profiles are vectors in $\\mathbb{R}^d$ with $d$ in the tens of thousands, and the score-SDE machinery applies wherever you can defensibly treat data as continuous vectors — log-normalized counts, protein-structure coordinates, or concatenated multiomic embeddings. Generation samples plausible cell states; Tweedie's formula turns the same score into a denoiser for dropout-affected measurements; the probability-flow ODE gives likelihoods usable for outlier detection and quality control; and Ranganath et al. (2026) describe the inverse-problem pattern — combine a learned prior score with a likelihood term — that underlies reconstruction from partial measurements, such as recovering unmeasured features. Raju et al. (2026) note molecular design as an established diffusion application domain.",
+  "process": "Use score-based diffusion when training samples are available, direct density estimation is difficult, and a tractable corruption process exposes informative regression targets at several noise scales. Choose the forward process and terminal prior together, train a time-conditioned field on analytic corruption targets, and select the reverse dynamics according to the required output. The ODE supplies a continuous-model likelihood; the SDE retains stochastic transitions. Neither choice eliminates the need to validate the terminal approximation, endpoint treatment, and numerical error.",
   "biases": [
    {
-    "name": "Continuous Euclidean data",
-    "why": "The Gaussian corruption assumes data are continuous vectors in Euclidean space. Raw UMI counts are discrete, nonnegative and sparse; on log-normalized data the assumption is defensible but the density smoothness the score needs comes entirely from the injected noise, and at small $\\sigma_t$ the data may sit on a low-dimensional manifold where the score is ill-behaved."
+    "name": "Terminal approximation",
+    "why": "The chosen prior must approximate the forward terminal marginal. If appreciable data signal survives at the terminal time, a perfect score and an accurate solver still start from the wrong law."
    },
    {
-    "name": "Noise-proxy initialization",
-    "why": "Sampling starts from $\\mathcal{N}(0,I)$ in place of the true $p_1$. If the schedule under-noises (for example a small $\\sigma_{\\max}$ against heavy-tailed expression), residual data structure at initialization biases generation; Tang and Zhao (2025) show this bias is the explicit price of contractive schedules."
+    "name": "Shared score capacity",
+    "why": "A single field must fit the relevant spatial scales over time. When capacity or coverage is inadequate, aggregate training loss can conceal errors near the data endpoint or in low-probability regions reached by the sampler."
    },
    {
-    "name": "Gaussian, state-independent corruption",
-    "why": "DSM needs the conditional $(X_t\\mid X_0)$ in closed form, which is what pins most models to isotropic Gaussian kernels. Raju et al. (2026) show the decomposition theorem holds for general kernels, so the theory generalizes, but each new kernel needs its own conditional score derived."
+    "name": "Spatially constant diffusion",
+    "why": "The stated current uses scalar, state-independent diffusion. If diffusion depends on position, differentiating the diffusion tensor times the density produces additional derivatives of the tensor; keeping the same score correction then gives the wrong current."
    },
    {
-    "name": "Loss floors in benchmarks",
-    "why": "Raju et al. (2026) show raw DSM losses carry configuration-dependent, model-independent floors, so loss comparisons across noise ranges or weightings on the same dataset can misrank models."
+    "name": "Finite-step transition family",
+    "why": "A Gaussian reverse kernel can represent the exact mean without representing the exact conditional law. Coarse steps exacerbate this limitation when the posterior over previous states is anisotropic or multimodal."
    }
   ],
   "tools": [
    {
-    "name": "Score-SDE framework (Song et al. 2021, as presented by Tang and Zhao 2025)",
-    "how": "Provides the VP and VE forward processes, the reverse-time SDE sampler, and the DSM training objective; VP is the continuous limit of DDPM.",
-    "breaks": "Assumes continuous data with smooth noised densities and a noise proxy close to $p_1$; state-dependent or non-Gaussian corruptions need new derivations of the reverse dynamics and targets."
+    "name": "DDPM (Ho et al., 2020)",
+    "how": "Predicts Gaussian corruption noise on a discrete schedule and uses it to set reverse Gaussian means.",
+    "breaks": "Aggressive timestep skipping can make the selected reverse Gaussian kernel inaccurate even if its mean is correct."
    },
    {
-    "name": "Probability-flow ODE sampler",
-    "how": "Turns the same learned score into a deterministic sampler with exact change-of-variables likelihoods, linking diffusion to normalizing flows (Ranganath et al. 2026).",
-    "breaks": "Accumulates discretization error deterministically; likelihood quality degrades wherever the score is least accurate, typically at the highest noise levels, and conditioning can amplify the error."
-   },
-   {
-    "name": "Consistency models (per Tang and Zhao 2025)",
-    "how": "Distill the VE probability-flow ODE's flow map into one- or few-step generators for fast sampling.",
-    "breaks": "Trade accuracy for speed; inherit every assumption of the underlying ODE flow and its score."
+    "name": "Score SDE framework (Song et al., 2021)",
+    "how": "Fits a time-dependent score and uses it in numerical SDE sampling or in the probability-flow ODE.",
+    "breaks": "Learned score error and prior mismatch can make the two marginal laws differ; large derivatives near low noise can also force small solver steps."
    }
   ],
-  "design": "Transform data so Gaussian corruption is defensible (log1p of normalized counts, highly variable gene subsets), and choose the schedule by checking empirically that $p_1$ is close to $\\mathcal{N}(0,I)$ — for heavy-tailed expression favor a VE-style geometric schedule with large $\\sigma_{\\max}$. Train with $\\epsilon$- or $v$-parameterization, remembering they are reparameterizations of the same score objective with different weightings. Evaluate with probability-flow ODE likelihoods on held-out cells rather than raw training losses, and correct or match loss floors before comparing across schedules. For imputation, use the inverse-problem pattern: corrupt partway, apply the Tweedie posterior mean, and measure against a held-out-gene baseline such as a matrix-factorization denoiser."
+  "design": "Treat noise parameterization, training emphasis, and integration as separate choices. Use noise prediction to scale the regression target, then inspect held-out error by time both in noise units and after conversion to score units. Start sampler validation on anisotropic Gaussian data with a known score and exact terminal law; compare generated covariance eigenvalues against the target while refining the grid. If errors are localized to low-variance directions on coarse grids, test a direction-dependent reverse covariance before increasing network capacity. On learned models, hold the network, prior, and endpoint fixed when comparing samplers at matched score-evaluation budgets, and check whether the metric of interest stabilizes under solver refinement."
  },
  "ideas": [
   {
-   "title": "A count-native corruption kernel",
-   "idea": "Replace Gaussian corruption with a Poisson or negative-binomial jump corruption on raw UMI counts, derive its conditional score as the DSM target (the Raju et al. 2026 decomposition holds for general kernels), and derive the corresponding reverse jump dynamics.",
-   "test": "Train on simulated negative-binomial counts and one real dataset; compare against Gaussian diffusion on log-transformed counts on count-calibrated metrics (e.g. Poisson likelihood of held-out counts) and sample quality.",
-   "risk": "Useful kernels may lack closed-form transitions or tractable conditional scores, and reversing a jump process is harder than reversing a diffusion."
+   "title": "Directional covariance for coarse reversal",
+   "idea": "Estimate a regularized direction-dependent reverse covariance from derivatives of the denoising field, retaining the conventional score-based mean.",
+   "test": "First recover the analytic reverse covariance for anisotropic Gaussian data. Then compare isotropic and adapted kernels on Gaussian mixtures with exact scores at matched score-evaluation budgets, measuring endpoint mode masses and covariance within each mode.",
+   "risk": "Estimating derivatives of a learned field can amplify error, and matching second moments cannot represent a multimodal reverse conditional."
   },
   {
-   "title": "Floor-corrected benchmarking for single-cell diffusion models",
-   "idea": "Estimate the Fisher-trace loss floor on single-cell data, via the mutual-information-rate identity or posterior second moments, and subtract it before comparing models trained with different schedules.",
-   "test": "Show on two schedules that raw losses misrank models while floor-corrected losses predict held-out ODE likelihood or sample quality; the ranking-inversion repair of Raju et al. (2026) is the template.",
-   "risk": "Floor estimation in $10^4$ dimensions may itself need approximations that reintroduce the bias being corrected."
-  },
-  {
-   "title": "Likelihood-based detection of novel cell states",
-   "idea": "Use probability-flow ODE likelihoods from a diffusion model trained on control cells to flag cells from perturbed or rare conditions as low-likelihood, as a principled novelty score for multiomic profiles.",
-   "test": "Compare ODE likelihoods of held-out control versus perturbed cells against an autoencoder-reconstruction baseline; the score should separate conditions the model never saw.",
-   "risk": "High-dimensional likelihoods can be dominated by schedule artifacts rather than biology, so the separation may not track functional novelty."
+   "title": "Marginal disagreement as a score diagnostic",
+   "idea": "Test whether persistent disagreement between ODE and SDE marginals after solver refinement can locate noise intervals where a learned score is inaccurate.",
+   "test": "Inject errors localized in time and direction into analytic Gaussian and mixture scores. Compare disagreement across checkpoints with ground-truth marginal error, using held-out denoising loss by time as a baseline and correct terminal initialization as a control.",
+   "risk": "Both dynamics can drift in similar directions, so low disagreement may miss substantial shared bias."
   }
  ],
  "recap": [
-  "Reversing a forward diffusion requires exactly one unknown quantity, the score $\\nabla\\log p_t$; the normalizing constant never matters because the gradient of the log kills it.",
-  "Denoising score matching works because the conditional score of the corruption is an unbiased estimator of the marginal score; with weighting $\\lambda(t)=\\sigma_t^2$ it is DDPM's $\\epsilon$-prediction loss.",
-  "DDPM's Markov chain is an Euler–Maruyama discretization of the VP SDE, and the match can be made exact on a grid, so discrete and continuous diffusion are one framework.",
-  "The probability-flow ODE shares the reverse SDE's one-time marginals but not its path law; it buys exact likelihoods at the price of deterministic error accumulation.",
-  "Raw DSM training losses contain schedule-dependent, model-independent floors, so they cannot rank models trained under different configurations without correction."
+  "The score of a Gaussian-smoothed law is the conditional expectation of the analytic corruption score given the corrupted observation.",
+  "The reverse-time SDE keeps Brownian diffusion, while the probability-flow ODE represents the same exact marginal evolution through deterministic transport.",
+  "DDPM forward transitions are exact grid transitions of a variance-preserving SDE, and its score-based reverse mean is exact when the score is exact.",
+  "Exact scores do not remove errors from a mismatched terminal prior, a singular endpoint, or an approximate finite-step reverse transition."
  ],
  "quiz": [
   {
    "kind": "recall",
-   "prompt": "In the reverse-time SDE, which term carries all the dependence on the data distribution?",
+   "prompt": "Which quantity sets the irreducible squared error when predicting Gaussian corruption noise from $X_t$ and $t$?",
    "choices": [
-    "The reversed drift $-f(1-\\tau,\\cdot)$",
-    "The diffusion coefficient $g(1-\\tau)$",
-    "The score term $g^2\\nabla\\log p_{1-\\tau}$",
-    "The initialization $Y_0\\sim\\mathcal{N}(0,I)$"
-   ],
-   "answer": 2,
-   "feedbackByChoice": [
-    "The drift $f$ is fixed when you design the forward process, before any data is seen.",
-    "The diffusion coefficient is likewise a design choice, data-independent here.",
-    "Correct: $f$ and $g$ are chosen by the modeler, so the score is the only channel through which the data enters the backward dynamics.",
-    "The initialization is an approximation to $p_1$; it does not encode the data in the dynamics."
-   ],
-   "explanation": "The forward process is chosen in advance, so all data dependence of generation must flow through the score."
-  },
-  {
-   "kind": "apply",
-   "prompt": "You use a VE forward process with $f=0$. What is the drift of the reverse-time SDE?",
-   "choices": [
-    "$g(1-\\tau)^2\\,\\nabla\\log p_{1-\\tau}$",
-    "$-g(1-\\tau)^2\\,\\nabla\\log p_{1-\\tau}$",
-    "$\\nabla\\log p_{1-\\tau}$ without any prefactor",
-    "Zero, since the forward drift vanishes"
-   ],
-   "answer": 0,
-   "feedbackByChoice": [
-    "Correct: the reversal flips the sign of $f$, which is zero here, and adds $+g^2$ times the score.",
-    "The sign flip applies to $f$, not to the score correction; this is the most common sign error.",
-    "The prefactor $g^2$ matters: it sets how strongly the score pulls relative to the noise, and dropping it changes the dynamics.",
-    "With a zero drift the reverse process would be pure noise and could never regenerate data."
-   ],
-   "explanation": "Substituting $f=0$ into the reversal formula leaves only the score term with its $g^2$ prefactor."
-  },
-  {
-   "kind": "apply",
-   "prompt": "A team has a trained DDPM $\\epsilon$-network and wants exact likelihoods on held-out data without retraining. What should they do?",
-   "choices": [
-    "Integrate the probability-flow ODE from the same score",
-    "Retrain with $x_0$-prediction for direct likelihoods",
-    "Sample many SDE trajectories and average them",
-    "Settle for a variational bound, since exact is impossible"
-   ],
-   "answer": 0,
-   "feedbackByChoice": [
-    "Correct: the ODE gives exact likelihoods via the instantaneous change-of-variables identity, using only the already-learned score.",
-    "Prediction parameterizations differ only in weighting; none yields likelihoods without the ODE.",
-    "SDE sampling produces draws from the model, not a density value at a given point.",
-    "Exact likelihoods are available in principle; only discretization error degrades them in practice."
-   ],
-   "explanation": "The parameterization is irrelevant: any of them reconstruct the score, and the score is all the probability-flow ODE needs."
-  },
-  {
-   "kind": "transfer",
-   "prompt": "Two diffusion models trained on the same single-cell dataset with different noise ranges have raw DSM losses 0.031 and 0.028. What can you conclude?",
-   "choices": [
-    "The second model fits the data better, since its loss is lower",
-    "Nothing yet: the losses carry different model-independent floors",
-    "The second model has a tighter ELBO by the same margin",
-    "The two models must have used identical schedules"
+    "The unconditional second moment of the noise drawn at each time.",
+    "The expected conditional variance of the noise given the corrupted state.",
+    "The variance across corrupted states of the posterior mean noise."
    ],
    "answer": 1,
    "feedbackByChoice": [
-    "The lower loss could reflect a smaller irreducible floor rather than a better score, which is exactly the failure Raju et al. (2026) exhibit.",
-    "Correct: the floor depends on noise range and weighting, so raw losses are not comparable until floors are matched or subtracted.",
-    "The ELBO link explains a particular weighting, not comparability across different noise ranges.",
-    "Different raw loss values with different floors are consistent with different schedules."
+    "The unconditional moment includes predictable signal as well as unexplained variation.",
+    "The optimal predictor subtracts the conditional mean, leaving exactly the average conditional variance, summed across coordinates.",
+    "Variation of the posterior mean is the part explained by the predictor, not the residual."
    ],
-   "explanation": "Raju et al. (2026) showed a ranking inversion across configurations that floor subtraction repaired, so raw loss orderings across schedules are uninformative."
+   "explanation": "Squared-error regression projects the target onto functions of the available inputs, leaving the conditional residual."
+  },
+  {
+   "kind": "apply",
+   "prompt": "Consider a regular probability-flow ODE with a learned score and a specified Gaussian terminal density. What does exact divergence integration along its trajectories evaluate?",
+   "choices": [
+    "The model density transported by the learned deterministic velocity from the specified terminal law.",
+    "The model density transported by the learned stochastic dynamics from the specified terminal law.",
+    "The true data density transported by the exact velocity from the true terminal law."
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "The change of variables follows the learned velocity and uses the terminal law supplied to that model.",
+    "A learned score need not equal the score of the evolving stochastic law, so the common-current argument does not ensure equality.",
+    "Exact numerical evaluation does not replace the learned field or the specified prior with their population counterparts."
+   ],
+   "explanation": "The divergence identity evaluates the density of the ODE that is actually defined."
+  },
+  {
+   "kind": "transfer",
+   "prompt": "A reverse sampler is fitted to a two-component Gaussian mixture. Across a large step, each of the two earlier components remains plausible given the same later observation. What can fail if the reverse kernel is a Gaussian fitted to the exact first two conditional moments?",
+   "choices": [
+    "The reverse conditional mean can shift toward the component with larger prior mass despite exact mean fitting.",
+    "The reverse conditional covariance can lose the between-component contribution despite exact covariance fitting.",
+    "The reverse conditional density can concentrate between components despite exact fitting of both conditional moments."
+   ],
+   "answer": 2,
+   "feedbackByChoice": [
+    "Exact mean fitting preserves the posterior-weighted conditional mean; it does not substitute prior weights.",
+    "The between-component contribution is already included in the full conditional covariance being matched.",
+    "A single Gaussian has its mode at the mean, which can lie in a low-density region between posterior components."
+   ],
+   "explanation": "Finite-step moment matching does not preserve the shape of a multimodal reverse conditional."
   }
  ],
  "reviewItems": [
   {
    "kind": "recall",
    "difficulty": 1,
-   "prompt": "Define the score function and explain why an unknown normalizing constant never blocks its estimation.",
-   "answer": "The score is $\\nabla\\log p_t(x)$. Since the normalizing constant $Z$ is independent of $x$, $\\nabla\\log(p/Z)=\\nabla\\log p$, so the score is determined by the unnormalized density alone.",
-   "explanation": "Because the gradient of the log kills additive constants, score estimation never touches the partition function that makes direct density fitting intractable.",
+   "prompt": "Why does Gaussian corruption permit score estimation for a data law without an ambient density?",
+   "answer": "At positive noise, the marginal density is a mixture of smooth, positive Gaussian densities. The required gradient is that of this density, and the regression target is computed from the corruption kernel rather than from a data density.",
+   "explanation": "Regularization occurs at the level of the distribution being differentiated.",
    "id": "ml-040:r1"
-  },
-  {
-   "kind": "recall",
-   "difficulty": 1,
-   "prompt": "State Tweedie's formula and say what it identifies the marginal score with.",
-   "answer": "$\\mathbb{E}[\\mu_t(X_0)\\mid X_t]=X_t+\\sigma_t^2\\nabla\\log p_t(X_t)$. It identifies the marginal score with the direction of the minimum-mean-square-error denoiser at noise level $\\sigma_t$.",
-   "explanation": "Tweedie ties the score to the optimal denoiser, so one trained field serves both generation and denoising at every noise level.",
-   "id": "ml-040:r2"
   },
   {
    "kind": "apply",
    "difficulty": 2,
-   "prompt": "For the VP SDE, give the conditional law of $X_t$ given $X_0=x$ and the corresponding DSM regression target at a sampled $X_t$.",
-   "answer": "$(X_t\\mid X_0=x)\\sim\\mathcal{N}\\big(e^{-\\frac{1}{2}\\int_0^t\\beta}x,\\,(1-e^{-\\int_0^t\\beta})I\\big)$, so the target is $\\nabla\\log p(X_t\\mid X_0)=(\\mu_t(x)-X_t)/\\sigma_t^2$.",
-   "explanation": "VP conditionals are Gaussian with closed-form mean and variance, which is what makes the DSM target computable from a sampled (data, noise) pair.",
-   "id": "ml-040:r3"
+   "prompt": "At an interior time, a variance-preserving diffusion has marginal $\\mathcal N(0,I)$. What do the probability-flow velocity and the reverse SDE drift become?",
+   "answer": "The score is $-x$, so the probability-flow velocity vanishes, while the reverse drift on the backward clock is $-\\beta(t)x/2$. The reverse SDE continues to move sample paths while preserving the marginal.",
+   "explanation": "The stationary Gaussian cancels the deterministic probability current, not the drift and Brownian motion separately.",
+   "id": "ml-040:r2"
   },
   {
    "kind": "critique",
    "difficulty": 2,
-   "prompt": "A colleague claims the probability-flow ODE and the reverse-time SDE produce identical trajectories because they have the same marginals. What is wrong?",
-   "choices": [
-    "Nothing; identical marginals imply identical paths",
-    "They share one-time marginals only, not path laws",
-    "They share trajectories but differ in marginals",
-    "Neither has well-defined marginals then"
-   ],
-   "answer": 1,
-   "feedbackByChoice": [
-    "Marginal equality constrains each time slice separately and says nothing about joint path behavior.",
-    "Correct: Ranganath et al. (2026) stress that all SDE/ODE equivalence statements hold at the level of one-time marginals only; the two processes induce different laws over whole paths.",
-    "The marginals are the part that does agree.",
-    "Marginals are well-defined regardless; the issue is path-level, not marginal-level."
-   ],
-   "explanation": "Equivalence of samplers is a statement about one-time laws, not about trajectories.",
-   "id": "ml-040:r4"
+   "prompt": "A report argues that identical exact marginal laws justify substituting ODE trajectories for SDE trajectories when estimating a statistic of intermediate paths. Identify the missing condition.",
+   "answer": "The statistic must depend only on marginal quantities, such as an expectation at a fixed time or an integral of such expectations. A statistic depending on the joint path law, such as a first-passage probability, need not agree.",
+   "explanation": "Marginal equality does not imply equality of cross-time dependence.",
+   "id": "ml-040:r3"
   },
   {
    "kind": "diagnose",
    "difficulty": 3,
-   "prompt": "A diffusion model on log-normalized single-cell data, trained with a modest $\\sigma_{\\max}$, generates cells that cluster near the dominant training population and miss rare cell types. Diagnose this with the concepts of the lesson.",
-   "answer": "The noise proxy is the likely culprit: with $\\sigma_{\\max}$ too small, $p_1$ still contains data structure, so starting from $\\mathcal{N}(0,I)$ mismatches the true reverse initialization and biases generation toward high-density regions. Remedies include a longer schedule or a VE-style geometric schedule with larger $\\sigma_{\\max}$, trading initialization bias against harder score matching at high noise.",
-   "explanation": "The noise proxy must match the forward endpoint; under-noising leaves data structure at initialization that biases sampling toward dominant populations.",
-   "id": "ml-040:r5"
-  },
-  {
-   "kind": "transfer",
-   "difficulty": 3,
-   "prompt": "Suppose you replace the Gaussian corruption with a Poisson corruption acting on raw counts. What must you re-derive before you can train and sample?",
-   "answer": "You need the conditional score of the new kernel as the regression target (the Raju et al. 2026 decomposition holds for general kernels under regularity), and the reverse dynamics of a jump process rather than a diffusion, plus a noise-proxy distribution for its endpoint. Everything downstream — the loss-floor structure and the marginal-score logic — carries over, but the reverse sampler is no longer the reverse-time SDE.",
-   "explanation": "A new corruption kernel needs its own conditional score as the target and its own reverse dynamics; the loss-floor and marginal-score logic carry over.",
-   "id": "ml-040:r6"
+   "prompt": "On a linear-Gaussian test, reverse ODE integration with an exact score converges under solver refinement, but the endpoint covariance stays wrong. What controlled comparison tests whether the terminal prior is responsible?",
+   "answer": "Keep the score, solver and time interval fixed and replace the approximate Gaussian prior with the analytic forward terminal marginal. If the refined solution now recovers the analytic marginal at the same endpoint, the discrepancy in the original test came from terminal initialization.",
+   "explanation": "Solver convergence establishes accuracy for the initialized evolution, not correctness of its initial distribution.",
+   "id": "ml-040:r4"
   }
  ],
  "glossary": [
   {
-   "term": "score function",
-   "definition": "The gradient of the log-density, $\\nabla\\log p_t(x)$. It points toward regions of higher probability and is independent of the normalizing constant."
+   "term": "Marginal score and conditional score",
+   "definition": "A score is the spatial gradient of a log density. The marginal score differentiates the density after averaging over clean inputs; the conditional score differentiates the corruption density at a fixed clean input."
   },
   {
-   "term": "time reversal (reverse-time SDE)",
-   "definition": "The result that a diffusion run backward is again a diffusion with drift $-f+g^2\\nabla\\log p$; the score is the only data-dependent term."
+   "term": "Denoising score matching",
+   "definition": "Regression against the known score of a corruption kernel. The population squared-error predictor is the marginal score at that corruption level."
   },
   {
-   "term": "denoising score matching (DSM)",
-   "definition": "Training the score by regressing on the conditional score of the corruption kernel, which is computable from (data, noise) pairs; shares its minimizer with the intractable marginal-score objective."
+   "term": "Stochastic differential equation (SDE)",
+   "definition": "An evolution with a drift and a random increment. In the SDE here, the scalar diffusion coefficient sets the magnitude of the Brownian increment."
   },
   {
-   "term": "Tweedie's formula",
-   "definition": "The identity $\\mathbb{E}[\\mu_t(X_0)\\mid X_t]=X_t+\\sigma_t^2\\nabla\\log p_t(X_t)$: the marginal score is the rescaled minimum-MSE denoiser."
+   "term": "Fokker–Planck equation and probability current",
+   "definition": "The Fokker–Planck equation describes how an SDE's density changes over time. The probability current is the flux whose negative divergence gives that change."
   },
   {
-   "term": "sliced score matching",
-   "definition": "A scalable score-matching objective that replaces the divergence of the network with its expectation under random projections."
+   "term": "Reverse-time SDE",
+   "definition": "The stochastic dynamics of the forward process viewed backward in time. For the state-independent diffusion considered here, the drift correction involves the marginal score."
   },
   {
-   "term": "probability-flow ODE",
-   "definition": "A deterministic ODE whose drift folds the diffusion term into the score correction; it shares the SDE's one-time marginals and enables exact likelihoods."
+   "term": "Probability-flow ODE",
+   "definition": "A deterministic differential equation with the same probability current as the corresponding forward SDE when constructed from its exact score. Under appropriate initialization and regularity it shares the SDE's one-time marginal laws."
   },
   {
-   "term": "variance-preserving (VP) SDE",
-   "definition": "The forward process $dX_t=-\\tfrac{1}{2}\\beta(t)X_t\\,dt+\\sqrt{\\beta(t)}\\,dW_t$; the continuous limit of DDPM."
+   "term": "Variance-preserving SDE",
+   "definition": "A linear diffusion in which the contraction rate and noise coefficient are balanced so that the standard Gaussian law is invariant."
   },
   {
-   "term": "variance-exploding (VE) SDE",
-   "definition": "A pure-noise-injection forward process with zero drift and growing variance, typically on a geometric noise schedule."
+   "term": "Annealed Langevin dynamics",
+   "definition": "Score-driven stochastic updates performed at successive noise levels, with the level decreased between stages."
   },
   {
-   "term": "loss floor",
-   "definition": "The model-independent excess of the denoising objective over the ideal marginal-score objective; the trace of a Fisher–Rao metric integrated along the corruption."
+   "term": "Predictor–corrector sampling",
+   "definition": "A reverse sampler that alternates an update advancing time with a correction at the new noise level."
   },
   {
-   "term": "Euler–Maruyama",
-   "definition": "The standard time-discretization of an SDE; DDPM's forward chain is an Euler–Maruyama step of the VP SDE."
+   "term": "Reverse kernel",
+   "definition": "The conditional distribution of an earlier state given a later state. A Gaussian reverse kernel is specified by both its conditional mean and conditional covariance."
   }
  ],
  "sources": [
   {
-   "id": "tang2025",
-   "title": "Tang et al. (2025) Score-based diffusion models via stochastic differential equations. arXiv:2402.07487",
-   "url": "https://arxiv.org/abs/2402.07487",
-   "locator": "Time-reversal formula and proof; VE/VP/subVP examples; sliced and denoising score matching; weighting and ELBO link; probability-flow ODE; consistency models; CDPM tradeoff",
-   "role": "review"
+   "id": "arxiv-org-abs-2011-13456",
+   "title": "Song et al., Score-Based Generative Modeling through SDEs",
+   "url": "https://arxiv.org/abs/2011.13456",
+   "locator": "Reverse SDE, probability-flow ODE, CIFAR-10",
+   "role": "landmark"
   },
   {
-   "id": "ref2026c",
-   "title": "Fu et al. (2026) Diffusion Theory Tutorial: Differential Equations and Jumping Rates. arXiv:2605.22586",
-   "url": "https://arxiv.org/abs/2605.22586",
-   "locator": "Fokker–Planck derivations of conditional and marginal SDEs; DSM equivalence via Fisher's identity; prediction-target reparameterizations; exact DDPM–VP grid matching",
-   "role": "textbook"
+   "id": "song2019",
+   "title": "Song et al. (2019) Generative Modeling by Estimating Gradients of the Data Distribution. arXiv:1907.05600",
+   "url": "https://arxiv.org/abs/1907.05600",
+   "locator": "Multiscale score estimation and annealed Langevin sampling",
+   "role": "landmark"
   },
   {
-   "id": "ranganath2026",
-   "title": "Ranganath et al. (2026) A Unified Measure-Theoretic View of Diffusion, Score-Based, and Flow Matching Generative Models. arXiv:2605.06829",
-   "url": "https://arxiv.org/abs/2605.06829",
-   "locator": "Unified path–field–sampler framework; marginals versus path measures; ODE likelihoods and CNF connection; inverse problems and sampler sensitivity",
-   "role": "review"
-  },
-  {
-   "id": "raju2026",
-   "title": "Raju et al. (2026) The Loss Floor of Denoising Score Matching: Fisher Geometry from Schrödinger Bridges. arXiv:2608.23916",
-   "url": "https://arxiv.org/abs/2608.23916",
-   "locator": "DSM loss floor as Fisher–Rao trace; mutual-information rate identity; ranking inversion repaired by floor subtraction",
-   "role": "frontier"
+   "id": "ref2020e",
+   "title": "Ho et al. (2020) Denoising Diffusion Probabilistic Models. arXiv:2006.11239",
+   "url": "https://arxiv.org/abs/2006.11239",
+   "locator": "DDPM and its denoising score matching connection",
+   "role": "landmark"
   }
  ],
  "meta": {
-  "created": "2026-12-30",
+  "created": "2027-01-01",
   "models": {
    "sources": "opencode/glm-5.3-flash",
-   "draft": "opencode/glm-5.3",
-   "review": "opencode/deepseek-v4.1-flash",
-   "revise": "opencode/glm-5.3",
-   "settled": "opencode/qwen4-max"
+   "draft": "codex/gpt-6.2-sol",
+   "review": "opencode/deepseek-v4.1-flash"
   },
   "usage": {
-   "requests": 8,
-   "in": 137410,
-   "out": 39814,
+   "requests": 14,
+   "in": 163265,
+   "out": 66170,
    "usd": 0,
-   "allowance": 0.1036
+   "allowance": 0.1208
   },
   "evidence": [
    {
-    "id": "tang2025",
-    "use": "full text",
-    "licence": "cc by"
+    "id": "arxiv-org-abs-2011-13456",
+    "use": "abstract",
+    "licence": null
    },
    {
-    "id": "ref2026c",
-    "use": "full text",
-    "licence": "cc by"
+    "id": "song2019",
+    "use": "abstract",
+    "licence": null
    },
    {
-    "id": "ranganath2026",
-    "use": "full text",
-    "licence": "cc by"
-   },
-   {
-    "id": "raju2026",
-    "use": "full text",
-    "licence": "cc by"
+    "id": "ref2020e",
+    "use": "abstract",
+    "licence": null
    }
   ],
   "review": {
    "model": "opencode/deepseek-v4.1-flash",
-   "verdict": "revise",
-   "summary": "The core exposition is sound, but one prediction question has an incorrect key and two sign/direction statements contradict the sources.",
-   "comments": [
-    {
-     "where": [
-      "sections[0].blocks[1]"
-     ],
-     "comment": "With the score set to zero, the reversed VP drift is $-f=+\\tfrac12\\beta(1-\\tau)y$, which is repelling, not an OU process relaxing to a stationary Gaussian. From $\\mathcal{N}(0,I)$ its variance obeys $V'=\\beta(1-\\tau)(V+1)$ and reaches $2e^{\\int_0^1\\beta(t)\\,dt}-1$, so the keyed choice is wrong (and 'diverge to infinity' is only colloquial unless the integral is unbounded).",
-     "fix": "Replace the keyed answer with an expanding, anti-OU Gaussian whose variance blows up with the total forward noise, independent of the data, and rekey the question; do not describe it as relaxing to stationarity."
-    },
-    {
-     "where": [
-      "sections[1].blocks[0]"
-     ],
-     "comment": "The conditional score for $X_t=\\mu_t(X_0)+\\sigma_t\\epsilon$ is $-\\epsilon/\\sigma_t$, so $\\sigma_t s_\\theta$ approximates $-\\epsilon$, not the added noise $\\epsilon$ that DDPM predicts. Thus the loss $\\|\\sigma_t s_\\theta+\\epsilon\\|^2$ becomes DDPM's predict-the-noise loss only with the opposite sign.",
-     "fix": "Define $\\epsilon_\\theta:=-\\sigma_t s_\\theta$ (equivalently write $\\|\\epsilon_\\theta-\\epsilon\\|^2$); with $\\epsilon_\\theta=+\\sigma_t s_\\theta$ the network predicts the negative noise."
-    },
-    {
-     "where": [
-      "sections[2].blocks[0]"
-     ],
-     "comment": "Tang and Zhao state that CDPM forces contraction on the backward/generative process to narrow score-matching errors. Its CVP forward SDE has positive drift $+\\tfrac12\\beta(t)x$ and expands rather than shrinking the forward process.",
-     "fix": "Say that CDPM introduces contraction in the backward process (equivalently an expanding forward process), paying with noise-approximation bias."
-    }
-   ]
+   "verdict": "publish",
+   "summary": "The lesson is mathematically sound, accurately credits the cited work, has unambiguous keyed answers, and introduces the necessary symbols and terminology before use.",
+   "comments": []
   },
-  "warnings": [
-   "the text says \"guarantees\": is it literally true?",
-   "the text says \"prove\": is it literally true?"
-  ]
+  "warnings": []
  }
 }

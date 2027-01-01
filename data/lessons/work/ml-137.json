@@ -24,406 +24,445 @@
    }
   },
   "draft": {
-   "at": "2027-01-01T01:34:03.935Z",
+   "at": "2027-01-01T02:58:36.961Z",
    "model": "codex/gpt-6.2-sol",
-   "tokens": 22300,
+   "tokens": 21953,
    "usage": {
     "requests": 1,
-    "in": 16138,
-    "out": 6162,
+    "in": 15850,
+    "out": 6103,
     "usd": 0,
     "allowance": 0
    },
    "out": {
-    "question": "When a variational posterior gives a poor account of uncertainty, how can you tell whether to change the posterior family, the encoder, or the training objective?",
-    "hook": "Variational inference makes a hard probability calculation easier by fitting a distribution that is simpler to work with. That trade can hide plausible explanations for an observation or make the answers look more certain than they are. A disappointing fit can also come from the way the approximation is trained, even when its family is a good choice. This lesson shows how to tell those failures apart. You will see why the direction of the fitting criterion matters, how to test what a shared inference network leaves on the table, and why a more accurate estimate of the data likelihood can give that network a weaker training signal.",
+    "question": "How can posterior geometry, limits of amortized inference, and importance-weighted training be distinguished when a variational posterior is inaccurate?",
+    "hook": "Approximate posterior inference determines both the uncertainty reported by a latent-variable model and the objective used to fit its parameters. Standard variational inference makes this computation tractable by maximizing an evidence lower bound over a restricted family, often with a shared encoder that predicts the posterior parameters from the observation. A poor posterior can then reflect a restriction of the family, a failure of the encoder to attain the best fit available in that family, or a training objective that gives the encoder little usable gradient. These mechanisms require different interventions. The analysis below separates the geometry of the reverse KL projection from the behavior of importance-weighted objectives, then develops a fixed-model procedure for identifying which limitation matters.",
     "sections": [
      {
-      "heading": "What the fitting direction does to uncertainty",
+      "heading": "Posterior geometry under reverse KL",
       "blocks": [
        {
         "type": "text",
-        "text": "Fix the observed data $x$ and the generative model. Call the unobserved quantity $z$, the exact posterior $p(z\\mid x)$, and a candidate approximation $q(z\\mid x)$. The evidence $p(x)$ is the model probability or density of the observation after integrating out $z$. The KL divergence averages a log density ratio under the distribution named first. The evidence lower bound, or ELBO, is the log evidence minus the KL divergence from the approximation to the posterior. Call the bound $\\mathcal L(q)$ and write $D_{\\mathrm{KL}}$ for the divergence. Then\n\n$$\\log p(x)-\\mathcal L(q)=D_{\\mathrm{KL}}\\big(q(z\\mid x)\\,\\|\\,p(z\\mid x)\\big).$$\n\nBayes' rule writes the posterior as the joint density divided by the evidence. Put that ratio into the KL and the log evidence comes out of the expectation as a constant. What remains, with the sign reversed, is the expected log joint minus the expected log approximation. You can compute that difference by sampling from $q$ and evaluating the joint, without knowing the evidence. That convenience is why the usual ELBO uses this direction, called **reverse KL**.\n\nReverse KL judges the approximation where the approximation puts its mass. If a single broad distribution puts mass between two separated posterior peaks, samples in the valley incur a large penalty. A narrow fit on one peak may do better because it avoids the valley and rarely pays directly for the peak it misses. This is what mode seeking means. **Forward KL** swaps the arguments. The posterior then supplies the samples, so any peak with substantial posterior mass contributes to the penalty if the approximation gives it little density. Directly fitting that criterion generally requires access to the posterior expectations that made inference hard in the first place.\n\nMissing a mode is one way to lose uncertainty. Dependence can cause the same problem even when there is only one peak. Suppose the exact posterior is a centered Gaussian in two coordinates, each with variance 1, and with correlation 0.8. Fit a **mean-field** Gaussian: the two coordinates are independent under the approximation, and their means and variances are free."
+        "text": "For an observation $x$ and latent variable $z$, let $p_\\theta(x,z)$ be the joint density at model parameters $\\theta$, let $\\pi(z)=p_\\theta(z\\mid x)$ be the posterior, and let $q(z)$ be its variational approximation. Bayes’ rule normalizes the joint by the evidence $p_\\theta(x)$. The evidence lower bound (ELBO) is the expected log joint minus the expected log variational density. The KL divergence averages a log density ratio under its first argument, so substitution of Bayes’ rule gives\n\n$$\\mathcal L_1(q)=\\mathbb E_q[\\log p_\\theta(x,z)-\\log q(z)]=\\log p_\\theta(x)-D_{\\mathrm{KL}}(q\\|\\pi).$$\n\nAt fixed $\\theta$, maximizing the ELBO therefore minimizes the reverse KL, $D_{\\mathrm{KL}}(q\\|\\pi)$, without requiring the posterior normalizing constant. Because the expectation is under $q$, assigning mass to regions where $\\pi$ is small can be costly, whereas omitting a region incurs no direct contribution there. A Gaussian fitted to well-separated posterior modes can consequently concentrate on one mode rather than put mass in the low-density region between them. The forward KL, $D_{\\mathrm{KL}}(\\pi\\|q)$, penalizes missing mass through its expectation under $\\pi$. For an unrestricted Gaussian with a positive-definite target covariance, minimizing the forward KL matches the target mean and covariance: the expected Gaussian negative log density depends on the target only through those two moments. Directly estimating this objective generally requires posterior samples or another way to approximate expectations under $\\pi$."
        },
        {
         "type": "check",
         "kind": "predict",
-        "prompt": "What happens to the two fitted marginal variances when you optimize the reverse KL in this example?",
+        "prompt": "A bivariate Gaussian posterior has fixed marginal variances and increasing absolute correlation. What happens to the coordinate variances of its reverse-KL-optimal diagonal Gaussian approximation?",
         "choices": [
-         "Both stay at 1 because the posterior marginals each have variance 1.",
-         "Both fall below 1 because independence places draws off the diagonal ridge.",
-         "Both rise above 1 because independence needs extra spread along the ridge."
+         "They decrease as absolute correlation increases.",
+         "They stay fixed at the marginal variances.",
+         "They increase as absolute correlation increases."
         ],
-        "answer": 1,
+        "answer": 0,
         "feedbackByChoice": [
-         "Matching the target marginals is what the forward direction does here. The reverse direction also penalizes where independent draws land jointly.",
-         "Yes. Shrinking the independent spreads reduces the number of draws far from the ridge.",
-         "Extra independent spread reaches farther along the ridge, but it also sends more draws across it, where posterior density falls sharply."
+         "The fitted coordinate variances are conditional variances, which decrease as absolute correlation increases.",
+         "Marginal variance matching is the forward-KL solution, not the reverse-KL solution.",
+         "The reverse-KL solution does not inflate axis-aligned variance to compensate for missing covariance."
         ],
-        "misconception": "Dropping covariance leaves the optimal marginal variances unchanged."
+        "misconception": "Underestimated variance requires competing posterior modes."
        },
        {
         "type": "text",
-        "text": "The fitted means are zero because the target's quadratic log density has its maximum there. Now call one fitted variance $v$. The target precision, which is the inverse covariance, has diagonal entries $1/(1-0.8^2)=1/0.36$. Independence makes the expected cross term zero. The part of the reverse KL that depends on $v$ is therefore $v/(2\\cdot0.36)-\\tfrac12\\log v$, up to a constant. The first term charges for spread in the target's quadratic log density. The second rewards the entropy of a wider approximation. Setting the derivative to zero gives $v=0.36$ for each coordinate. Each variance has shrunk from 1 to the target's conditional variance given the other coordinate. Forward KL instead fits each marginal separately: the expected negative log of the independent approximation splits into two univariate terms, each minimized by the matching Gaussian marginal. The two directions agree when the exact posterior fits in the chosen family. Reverse KL is not a general guarantee of variance underestimation.\n\nHere the direct fix is to let the coordinates move together. Write a **structured posterior** that first draws a standard normal coordinate, then draws the second with mean 0.8 times the first and independent noise of variance 0.36. The second coordinate now has variance $0.8^2+0.36=1$, and the covariance is 0.8. This gives the exact joint, so the reverse KL can reach zero. The ELBO derivation has not changed. Its log approximation term now adds a marginal log density and a *conditional* log density instead of two marginal ones. In a larger model, keeping dependent blocks buys this flexibility only within the structure you specify.\n\nThe same construction can be read as an invertible shear and scaling of two independent normal draws. A **normalizing flow** learns a sequence of invertible transformations and uses change of variables to keep the transformed density evaluable. This lets the ELBO fit curved dependence as well as linear correlation. Choose a flow when the dependence is hard to specify directly and the transformations remain cheap to evaluate. A smooth invertible flow of a full-support Gaussian cannot give exactly zero density on an open region separating two parts of the target support. If separated alternatives are the main problem, test a family that represents those alternatives explicitly."
+        "text": "Variance underestimation already occurs for a single Gaussian mode. Let $\\pi=\\mathcal N(m,\\Sigma)$ with positive-definite covariance $\\Sigma$ and precision $\\Lambda=\\Sigma^{-1}$. Restrict $q$ to $\\mathcal N(a,D)$ with diagonal covariance $D$, a Gaussian mean-field family. The expected posterior quadratic is $(a-m)^\\top\\Lambda(a-m)+\\operatorname{tr}(\\Lambda D)$, and the entropy of $q$ contributes $-\\tfrac12\\log\\det D$ to the reverse KL. Minimization in $a$ and differentiation in each $D_{jj}$ give\n\n$$a^*=m,\\qquad D^*_{jj}=\\Lambda_{jj}^{-1}=\\operatorname{Var}_\\pi(z_j\\mid z_{-j})\\leq\\Sigma_{jj}.$$\n\nHere $z_{-j}$ denotes all coordinates other than $j$. In the bivariate case with marginal variance $\\sigma_j^2$ and correlation $\\rho$, the fitted variance is $\\sigma_j^2(1-\\rho^2)$. The inequality concerns coordinate variances: removing a covariance can increase variance along a particular contrast. If the posterior precision is diagonal, the restriction costs nothing in this Gaussian case.\n\nA structured variational family retains selected dependencies. For the Gaussian target, replacing $D$ by a positive-definite covariance $S$ changes the covariance-dependent objective to $\\tfrac12[\\operatorname{tr}(\\Lambda S)-\\log\\det S]$ up to a constant. Its first variation vanishes at $S^{-1}=\\Lambda$, and strict convexity makes this the unique covariance optimum. Thus the adaptation recovers the posterior without changing the prior, likelihood, or objective. A dense covariance can be costly; a block-diagonal restriction is exact only when the target has no cross-block covariance. For non-Gaussian geometry, a normalizing flow transforms a tractable base draw $u\\sim q_0(\\cdot\\mid x)$ into $z=f_x(u)$ using a differentiable bijection with differentiable inverse. Change of variables gives\n\n$$\\log q(z\\mid x)=\\log q_0(u\\mid x)-\\log|\\det J_{f_x}(u)|,$$\n\nwhere $J_{f_x}$ is the Jacobian with respect to $u$. An affine flow with a nonsingular matrix suffices for the full-covariance Gaussian; nonlinear maps can represent curved dependence. The determinant must remain tractable, and an invertible map of a base with positive density everywhere cannot exactly represent a target with open regions of zero density within its domain. Greater expressiveness also leaves the direction of the KL and the difficulty of finding the optimum unchanged."
        }
       ]
      },
      {
-      "heading": "A local refit separates the encoder from its family",
+      "heading": "Importance weighting and encoder gradient quality",
       "blocks": [
        {
         "type": "text",
-        "text": "An **amortized encoder** is a shared function that reads an observation and outputs the parameters of its approximate posterior. It saves the cost of fitting a new distribution for each observation. But there are now two ways to arrive at a poor approximation. The family might lack the distribution you need, or the encoder might fail to return the best distribution the family can already express.\n\nFreeze the generative model so the target posterior cannot move during the test. For one observation, call the encoder's ELBO $A$, the highest ELBO attainable by independently fitting that same family $B$, and the exact log evidence $E$. Add and subtract $B$ to the encoder's shortfall:\n\n$$E-A=\\underbrace{E-B}_{\\text{approximation gap}}+\\underbrace{B-A}_{\\text{amortization gap}}.$$\n\nThe approximation gap survives even with the best fit in the family. The amortization gap is the part lost by using the encoder's output instead of that local fit. Suppose, for example, that $A=-4.0$, $B=-3.4$, and $E=-3.2$, with the optimum and evidence known in this small problem. Local fitting recovers 0.6 of the 0.8 shortfall. Only 0.2 remains out of reach of the original family. In this case, an encoder with better inputs or a few local updates at inference time is the first intervention to test. Changing the posterior family may help too, but the numbers tell you how much it can recover beyond the best fit already available.\n\nOn a real model, start a local ELBO optimization from the encoder output and use independent draws to evaluate the result. Give difficult examples extra starts and a longer optimization budget. An improvement is evidence of an amortization gap, but the improvement only lower-bounds the gap if the refit has not reached the optimum. Compare that refit against a locally optimized richer family under the same fixed model. If the richer family reliably wins, it has exposed room beyond the *achieved* baseline. First rule out a weak baseline optimizer before blaming the baseline family. Without a credible evidence reference, the two refits can guide a design decision, but they cannot give both gaps in absolute units."
+        "text": "Importance weighting changes the bound without requiring a different proposal family. Let $q_\\phi(z\\mid x)$ be the proposal predicted by a shared encoder with parameters $\\phi$; this reuse of one fitted map across observations is amortized inference. Assume the proposal covers the posterior support, and draw $K$ independent samples $z_1,\\ldots,z_K$ from it. With weights $w_i=p_\\theta(x,z_i)/q_\\phi(z_i\\mid x)$ and their mean $\\bar w_K$, the importance-weighted autoencoder (IWAE) objective is\n\n$$\\mathcal L_K=\\mathbb E[\\log\\bar w_K],\\qquad \\bar w_K=K^{-1}\\sum_{i=1}^K w_i,\\qquad \\mathcal L_1\\leq\\mathcal L_K\\leq\\mathcal L_{K+1}\\leq\\log p_\\theta(x).$$\n\nThe upper bound follows from Jensen’s inequality because $\\bar w_K$ is unbiased for the evidence. For monotonicity, form every size-$K$ subset of $K+1$ draws. The full mean is the average of those subset means, so its log is at least the average of their logs; exchangeability makes each subset’s expected log equal to $\\mathcal L_K$. When $q_\\phi=\\pi$, all weights equal the evidence and every bound is exact. Missing support instead makes the mean estimate only the joint mass covered by the proposal, and rare large weights can make finite-$K$ estimates unreliable even when support is adequate.\n\nThe same limit that tightens the objective can remove its dependence on $\\phi$. The reparameterization trick expresses samples as differentiable functions of parameter-free noise; consider the ordinary pathwise gradient obtained by differentiating the sampled log mean through that construction. Write $Z=p_\\theta(x)>0$, and assume enough moment and log-tail control for a second-order expansion in expectation and for differentiation of its remainder. A Taylor expansion about $Z$ has zero expected linear term and gives\n\n$$\\mathcal L_K=\\log Z-\\frac{\\operatorname{Var}(w_1)}{2KZ^2}+o(K^{-1}).$$\n\nAt fixed $\\theta$, $Z$ is independent of $\\phi$, so the first nonzero encoder gradient is generically of order $K^{-1}$ when the variance term has nonzero derivative. For the ordinary estimator, the differentiated sample mean of weights has zero expectation, but its fluctuations are generically of order $K^{-1/2}$, assuming finite derivative variance and a regular denominator. Thus the encoder gradient’s signal-to-noise ratio, the absolute mean divided by the standard deviation for a gradient component, can decline even as its absolute noise decreases. The model gradient can retain a nonzero likelihood term, $\\nabla_\\theta\\log Z$. The argument concerns a particular estimator and a regular asymptotic regime; it does not establish that every estimator degrades, or identify a useful $K$ when weights are heavy-tailed."
+       },
+       {
+        "type": "experiment",
+        "title": "Encoder and generative performance under importance weighting in M’Charrak et al. (2022)",
+        "source": "charrak2022",
+        "question": "Does increasing the number of importance samples benefit inference and generative learning in the same way?",
+        "design": "M’Charrak et al. (2022) implemented and extended the analysis of Rainforth et al. (2018), studied the effect of varying the importance sample count, and evaluated three variants that use importance weights differently on benchmarks including MNIST and Omniglot.",
+        "result": "Larger sample counts reduced the encoder gradient signal-to-noise ratio in the reported analysis. The variants were reported to approximate the posterior more closely than IWAE while matching, or in the case of PIWAE potentially improving, generative-network performance.",
+        "logic": "The comparisons show that evidence-bound tightness and posterior approximation quality need not improve together in these settings. They motivate varying the encoder objective or estimator independently of the generative update, but do not establish a universal sample count or ranking."
+       }
+      ]
+     },
+     {
+      "heading": "Fixed-model separation of inference gaps",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "An encoder’s ELBO alone cannot determine whether the encoder or its family limits inference. Freeze $\\theta$, choose an observation $x$, and let $\\mathcal Q$ be the variational family available to the encoder at that observation when its local parameters are free. Write $\\mathcal L_1^*=\\sup_{q\\in\\mathcal Q}\\mathcal L_1(q)$. Adding and subtracting this value gives\n\n$$\\log p_\\theta(x)-\\mathcal L_1(q_\\phi)=\\underbrace{\\log p_\\theta(x)-\\mathcal L_1^*}_{\\text{approximation gap}}+\\underbrace{\\mathcal L_1^*-\\mathcal L_1(q_\\phi)}_{\\text{amortization gap}}.$$\n\nThe approximation gap is the best reverse KL attainable in the family; the amortization gap is the additional loss from using the learned encoder. The latter can include incomplete encoder training and poor generalization as well as limited encoder capacity. For a practical estimate, optimize local parameters initialized at the encoder output, add independent restarts, and evaluate candidates using fresh draws under the same ELBO. A verified gain lower-bounds the amortization gap; a small gain does not certify a small gap because local optimization may have stalled. Compare the original family with a nested richer family, refining both locally. A gain beyond a credible original-family optimum implicates the family, whereas a larger bound from merely increasing $K$ measures neither gap in this decomposition."
        },
        {
         "type": "check",
         "kind": "concept",
-        "prompt": "A short same-family refit barely improves the ELBO. A richer local family improves it substantially. What should you check before attributing that gain to the richer family?",
+        "prompt": "With the generative model frozen, local refinement within the encoder’s existing family substantially improves a held-out observation’s ELBO. What does the gain establish?",
         "choices": [
-         "Check whether stronger optimization improves the original family's local fit.",
-         "Check whether retraining the decoder improves the original family's local fit.",
-         "Check whether using a tighter bound changes the richer family's reported score."
+         "An attainable improvement over the encoder in the same family.",
+         "An irreducible discrepancy between the family and the posterior.",
+         "An improvement in the marginal likelihood of the fitted model."
         ],
         "answer": 0,
         "feedbackByChoice": [
-         "Yes. A weak local fit can make an adequate family look limited, so first test the original family with a stronger solver.",
-         "Retraining the decoder changes the posterior being approximated. Keep that target fixed when testing the inference family.",
-         "Changing the scoring bound breaks the comparison. Evaluate both families with the same ELBO and check the baseline optimization."
+         "The refined candidate belongs to the same family, so its gain is a lower bound on the amortization gap.",
+         "Irreducible error depends on the best fit in the family and the exact evidence, neither of which the gain supplies.",
+         "The model is fixed, so the evidence does not change when the variational distribution changes."
         ],
-        "misconception": "Any local refit is a reliable estimate of the best result in its family."
-       }
-      ]
-     },
-     {
-      "heading": "A tighter bound can give the encoder less signal",
-      "blocks": [
-       {
-        "type": "text",
-        "text": "A variational autoencoder, or VAE, pairs a learned generative model with an amortized encoder and typically trains both with the ELBO. An **importance-weighted autoencoder**, or IWAE, changes the objective. For each observation, draw $K$ independent latent samples from the encoder. Call sample number $i$ by $z_i$, and call its importance weight $w_i$. The weight is the model's joint density at the observation and sample, divided by the encoder density there: $w_i=p(x,z_i)/q(z_i\\mid x)$. If the encoder covers the joint's support at this observation, the expected weight equals the evidence because the sampling density cancels the denominator. Write $\\mathbb E$ for expectation over the sampled batch and $\\mathcal L_K$ for the new bound:\n\n$$\\mathcal L_K=\\mathbb E\\!\\left[\\log\\!\\left(\\frac{1}{K}\\sum_{i=1}^K w_i\\right)\\right]\\leq\\log p(x).$$\n\nThe bound logs the average weight instead of averaging the log weights. Concavity of the log gives the inequality, and one draw gives the ordinary ELBO. To see why adding a draw cannot worsen the expected bound, take a batch and form every mean obtained by leaving out one draw. The average of those means is the full-batch mean. The log of the full mean is at least the average of their logs, and in expectation each of those logs gives the previous, smaller-batch bound.\n\nFor example, suppose one draw gives weight 0.2 or 0.8 with equal probability. The evidence is 0.5, whose log is about −0.693. The one-draw bound averages the two log weights to give about −0.916. With two draws, the mean weight is 0.2 or 0.8 each one quarter of the time, and 0.5 half the time. The new bound is about −0.805. The evidence estimate improved in this specific sense: its expected log moved closer to the log evidence. No encoder parameters changed.\n\nThat last distinction matters for training. With adequate support and regular weights, the expected log average approaches the log evidence as the sample count grows. The evidence depends on the generative model, so it can still reward a better model. It does not depend on the encoder. For the usual IWAE gradient estimator under regularity conditions, increasing the sample count can shrink the mean encoder gradient faster than it shrinks the gradient's standard deviation. The **signal-to-noise ratio**, the magnitude of the mean update relative to its random fluctuation, then falls even as the updates get less noisy in absolute terms. Compare training rules by gradient quality and posterior accuracy as well as by the bound. If the proposal misses a region of positive target mass entirely, no sample count recovers it. If it merely visits that region very rarely, a feasible sample count may still be too small."
-       },
-       {
-        "type": "experiment",
-        "title": "Encoder gradients under tighter bounds in M'Charrak et al. (2022)",
-        "source": "charrak2022",
-        "question": "Does increasing the number of importance samples help the generative model and inference network in the same way?",
-        "design": "M'Charrak and colleagues revisited the result of Rainforth and colleagues. They varied the importance sample count and studied three variants that use the importance weights differently, with experiments including MNIST and Omniglot.",
-        "result": "As the sample count rose, the true inference gradient shrank faster than the gradient estimator's standard deviation in the behavior they report. The variants produced posterior approximations closer to the target than standard IWAE in their comparisons, while matching or sometimes improving generative performance.",
-        "logic": "The gradient comparison separates a smaller absolute fluctuation from a better training signal. The variant comparisons show that a gain in generative performance did not require accepting the same inference behavior on those benchmarks. They do not establish a universal sample count or training rule."
+        "misconception": "Every improvement in a lower bound improves the model or proves that its posterior family is inadequate."
        },
        {
         "type": "text",
-        "text": "Burda and colleagues reported richer learned latent representations and better test log-likelihood on their density estimation benchmarks. That result and the gradient finding can both hold: the model can improve even when training its encoder becomes harder.\n\nTwo alternatives change which distributions supply the fitting signal. In classic **wake–sleep**, the wake phase updates the model on observed data using encoder samples, while the sleep phase trains the encoder to recover latents from model-generated pairs, giving a forward-KL fit averaged over model-generated observations. If those observations differ from real inputs, the sleep updates can emphasize the wrong cases. **Expectation propagation** instead revisits one model factor at a time, combines it with the current approximation to the other factors, and matches selected moments of that temporary distribution. The local fit can preserve moments the reverse direction would miss, but good local matches do not guarantee a good global approximation or convergence."
+        "text": "Exact evidence on a tractable reference model permits numerical estimation of both gaps when the family optimum is known. On a larger model, a high-$K$ estimate can be a useful cross-check, but it is not exact evidence; a proposal that rarely reaches a mode can produce deceptively stable repeated estimates. Report per-observation gains on training and held-out sets alongside posterior quantities that matter for the intended inference, such as directional variances or mode probabilities when a reliable reference is available. An accurate posterior under a frozen model does not establish that the model’s prior and likelihood describe the data; evaluating those choices requires separate predictive checks.\n\nTwo alternatives change the projection rather than simply enlarging the family. Wake–sleep fits the generative model on observed examples using encoder draws in the wake phase and trains the encoder on simulated joint pairs in the sleep phase, minimizing forward KL averaged over model-generated observations rather than over the observed data distribution. Expectation propagation approximates factors of the joint with tractable factors and repeatedly matches moments of a tilted distribution, formed by replacing one approximate factor with its exact counterpart; it is relevant when factorwise moments are tractable, but its updates need not converge or optimize an ELBO."
        }
       ]
      }
     ],
     "models": {
-     "process": "Use richer variational inference when latent uncertainty affects a prediction or decision and exact posterior inference is too costly. Start by checking the property that matters downstream, such as joint tail probabilities or the chance that two latent coordinates move together. Freeze the model and run local refits before changing the training objective.",
+     "process": "Use structured or flow-based inference when dependencies or non-Gaussian geometry affect posterior quantities of interest. Use importance weighting when evidence estimation or generative training is the objective and the proposal covers the regions that dominate the joint mass. Compare these interventions with local refinement before committing to a more expensive encoder.",
      "biases": [
       {
-       "name": "Restricted dependence",
-       "why": "Mean-field inference assumes posterior independence in the chosen coordinates. When strong dependence survives conditioning on the data, the fit can report narrow marginals and miss joint events."
+       "name": "Factorization",
+       "why": "Mean field restricts posterior dependence in the chosen coordinates. Under strong Gaussian correlation, its reverse-KL optimum substitutes conditional variances for marginal variances."
       },
       {
-       "name": "Shared inference",
-       "why": "Amortization assumes one learned mapping can produce good fits across observations. Check the distribution of local-refit gains on held-out data because the mean gain can hide cases where the mapping fails."
+       "name": "Encoder generalization",
+       "why": "A shared encoder must predict good local parameters on the observations where inference is used. A good training ELBO does not exclude a large local-refinement gain on held-out inputs."
       },
       {
        "name": "Proposal coverage",
-       "why": "Importance weighting needs the proposal to cover the target. Rare but large weights can make finite-sample results unstable even when mathematical support is adequate."
+       "why": "Unbiased importance estimation requires support coverage, and useful finite-sample estimates require more than support alone. Rare high-weight draws can dominate a valid estimator."
       }
      ],
      "tools": [
       {
-       "name": "Diagonal-Gaussian VAE",
-       "how": "An encoder predicts the means and variances of independent Gaussian latents for each input.",
-       "breaks": "A larger encoder still cannot produce a correlated Gaussian for a fixed input."
+       "name": "Gaussian VAE",
+       "how": "A VAE jointly trains a generative model and a recognition network under the ELBO; a diagonal Gaussian head gives inexpensive density evaluation and sampling.",
+       "breaks": "A diagonal Gaussian head cannot recover within-observation covariance even with an optimal encoder."
       },
       {
-       "name": "Flow-based VAE",
-       "how": "The encoder transforms simple draws with invertible maps and accounts for the changes in density in the ELBO.",
-       "breaks": "A flow adds computation, and extra transformations do not fix an inference optimizer that fails to reach a good fit."
+       "name": "IWAE",
+       "how": "The IWAE objective replaces one log weight with the log of a mean of independent importance weights.",
+       "breaks": "A large sample count can weaken the ordinary encoder gradient relative to its noise, and a poor proposal can leave weight estimates dominated by rare draws."
       },
       {
-       "name": "Importance-weighted autoencoder",
-       "how": "It trains on the expected log of an average of importance weights.",
-       "breaks": "The usual encoder gradient can lose signal at high sample counts, and weighting cannot recover regions the proposal never visits."
+       "name": "Expectation propagation",
+       "how": "Local moment projections incorporate exact joint factors one at a time into a tractable global approximation.",
+       "breaks": "Tilted moments may be intractable, and locally well-defined projections do not guarantee convergence."
       }
      ],
-     "design": "On the same held-out observations, compare the encoder output, a same-family local refit, and a richer local refit, all scored with the ordinary ELBO. If local refinement accounts for most of the gain, test an encoder change before adding posterior complexity. If a well-optimized baseline loses to a structured family, add the relevant dependencies. If increasing the importance sample count helps the generative model but hurts encoder training, keep the larger count for model updates and test a smaller count for encoder updates. Compare at matched compute and track a posterior statistic alongside held-out likelihood."
+     "design": "Run a fixed-model comparison of the encoder, same-family local refinement, and richer-family local refinement. If the first change dominates, compare encoder capacity and training against a short refinement budget at test time. If the second dominates after adequate optimization, choose covariance structure for linear dependence or a flow for nonlinear dependence. If the evidence estimate improves with sample count while inference deteriorates, compare separate encoder and generative sample counts at matched compute, tracking encoder gradient signal-to-noise ratio and posterior error as well as held-out evidence."
     },
     "ideas": [
      {
-      "title": "Refine only the inputs that need it",
-      "idea": "Train a small predictor of same-family refit gain and spend local optimization steps only on observations with high predicted gain.",
-      "test": "Use a held-out simulated sensor model with a tractable posterior. At equal inference cost, compare selective refinement with a fixed number of steps per input on true posterior KL and error in predictive intervals.",
-      "risk": "The predictor may miss unusual observations precisely because it saw few such cases during training."
+      "title": "Structure selection from refinement gains",
+      "idea": "Allocate off-diagonal covariance parameters only to blocks whose local expansion improves the ELBO beyond same-family refinement.",
+      "test": "Use linear-Gaussian models with known posterior precision, varying block strength and departures from block structure. Compare against diagonal and dense families at matched runtime, using exact reverse KL and directional variance error.",
+      "risk": "Single-block gains can miss dependencies that require jointly changing several blocks."
      },
      {
-      "title": "Choose separate sample budgets",
-      "idea": "Build on the split between encoder and model updates studied by M'Charrak and colleagues. Select the encoder's sample count using repeated gradient estimates, while tuning the generative model's count separately.",
-      "test": "Train on synthetic observations with enumerable latents. Compare against fixed-count IWAE at equal compute, measuring exact held-out log evidence and encoder posterior KL separately.",
-      "risk": "Measuring gradient quality may consume the compute the rule saves, and strong gradients may still favor a poor fit in a restricted family."
+      "title": "Decoupled sample counts for encoder and model updates",
+      "idea": "Extend the comparisons of M’Charrak et al. (2022) with a schedule that increases the encoder sample count only when repeated gradient estimates indicate adequate signal at the proposed count.",
+      "test": "Compare with fixed shared and fixed separate sample counts at matched joint-density evaluations, first on low-dimensional Gaussian mixtures with numerically checkable posteriors and then on MNIST. Track posterior error separately from held-out evidence estimates.",
+      "risk": "Measuring gradient signal can consume the compute saved by the schedule, and a scalar summary can hide weak gradients in important parameter directions."
      }
     ],
     "glossary": [
      {
-      "term": "Posterior and evidence",
-      "definition": "The posterior is the distribution of the latent variables given an observation. The evidence is the probability or density of the observation after integrating out those variables."
+      "term": "Evidence and evidence lower bound (ELBO)",
+      "definition": "Evidence is the marginal density of the observation under the model. The ELBO is the expected log joint minus expected log variational density; its gap to log evidence is the reverse KL."
      },
      {
-      "term": "Reverse KL and forward KL",
-      "definition": "KL divergence averages a log density ratio under its first argument. Relative to posterior fitting, the reverse direction puts the approximation first and the forward direction puts the target first."
+      "term": "Reverse and forward KL",
+      "definition": "Reverse KL averages the log approximation-to-posterior ratio under the approximation. Forward KL reverses both the ratio and the distribution used for averaging."
      },
      {
-      "term": "Evidence lower bound (ELBO)",
-      "definition": "The expected log joint minus the expected log approximation, with both expectations taken under the approximation. Its shortfall from log evidence is the reverse KL."
-     },
-     {
-      "term": "Mean-field and structured posteriors",
-      "definition": "A mean-field approximation factors over chosen coordinates or blocks. A structured approximation retains selected dependencies instead of factoring them away."
+      "term": "Mean-field and structured variational families",
+      "definition": "Mean field factors the approximation over chosen variables or groups. Structured families retain selected dependencies that the factorization would exclude."
      },
      {
       "term": "Normalizing flow",
-      "definition": "A sequence of invertible transformations that converts a simple random draw into a richer one while keeping its density computable by change of variables."
+      "definition": "An invertible transformation of a tractable base distribution with a density computed by change of variables."
      },
      {
-      "term": "Amortized encoder",
-      "definition": "A shared function that predicts the parameters of a variational posterior from an observation, avoiding a fresh fit for every input."
+      "term": "Amortized inference",
+      "definition": "Inference that uses a shared fitted map to predict variational parameters across observations instead of fitting independent parameters from scratch."
+     },
+     {
+      "term": "Importance-weighted bound",
+      "definition": "The expected log of a sample mean of joint-to-proposal density ratios. With one draw it is the ELBO."
+     },
+     {
+      "term": "Pathwise gradient and signal-to-noise ratio",
+      "definition": "A pathwise gradient differentiates through samples expressed as functions of parameter-free noise. For a gradient component, the signal-to-noise ratio is the absolute expected estimate divided by its standard deviation."
      },
      {
       "term": "Approximation and amortization gaps",
-      "definition": "The approximation gap is the log evidence minus the best ELBO in the family. The amortization gap is that best ELBO minus the encoder's ELBO."
+      "definition": "The approximation gap is the difference between log evidence and the best possible ELBO in the family. The amortization gap is the difference between that best ELBO and the encoder’s ELBO."
      },
      {
-      "term": "VAE and IWAE",
-      "definition": "A variational autoencoder pairs a learned generative model with an amortized encoder. Its importance-weighted variant averages joint-to-proposal density ratios before taking the log in the training bound."
+      "term": "Wake–sleep",
+      "definition": "A scheme that updates the generative model on observed inputs and trains the inference network on simulated pairs from the generative joint."
      },
      {
-      "term": "Gradient signal-to-noise ratio",
-      "definition": "The magnitude of an expected gradient component relative to the standard deviation of its estimate."
-     },
-     {
-      "term": "Wake–sleep and expectation propagation",
-      "definition": "Classic wake–sleep trains the model using observed inputs and the encoder using model-generated pairs. Expectation propagation approximates factors through repeated local moment matching."
+      "term": "Expectation propagation and tilted distribution",
+      "definition": "Expectation propagation updates tractable factors by local moment matching. The tilted distribution replaces the current approximate factor by the corresponding exact factor before computing those moments."
      }
     ],
     "sources": [
      {
       "id": "ganguly2023",
-      "locator": "ELBO identity, KL directions, structured and amortized inference",
+      "locator": "Reverse KL, structured families, and amortized inference",
       "role": "review"
      },
      {
       "id": "blei2016",
-      "locator": "Variational optimization and mean-field inference",
+      "locator": "Mean-field posterior approximation through optimization",
       "role": "review"
      },
      {
       "id": "burda2015",
-      "locator": "Importance-weighted objective and density estimation results",
+      "locator": "Importance-weighted autoencoder objective",
       "role": "landmark"
      },
      {
       "id": "charrak2022",
-      "locator": "Encoder gradient signal and benchmark comparisons",
-      "role": "frontier"
+      "locator": "Encoder gradient scaling and benchmark comparisons",
+      "role": "resource"
      }
     ],
     "recap": [
-     "Reverse KL penalizes low target density where the approximation puts mass, so a restricted family can lose modes or shrink uncertainty.",
-     "A structured posterior can repair dependence without changing the ELBO.",
-     "Compare same-family and richer local fits at a fixed model before assigning the inference error to the encoder or the family.",
-     "An importance-weighted bound can tighten while the usual encoder gradient loses signal relative to its noise."
+     "The reverse KL weights errors under the approximation, so missing modes and underestimated coordinate variances can arise for different reasons.",
+     "A structured family can recover posterior dependencies without changing the generative model or the ELBO.",
+     "A tighter evidence bound can provide a weaker relative training signal for the ordinary importance-weighted encoder gradient.",
+     "Same-family refinement tests for attainable encoder improvement; diagnosing approximation error also requires a credible within-family optimum."
     ],
     "quiz": [
      {
       "kind": "recall",
-      "prompt": "What permits Jensen's inequality to compare the importance-weighted objective with the log evidence?",
+      "prompt": "What justifies monotonicity of the expected importance-weighted bound with sample count?",
       "choices": [
-       "The sample mean of the weights has expectation equal to the evidence.",
-       "The log weight of each sample has expectation equal to the log evidence.",
-       "The largest weight in each batch has expectation equal to the evidence."
+       "Concavity applied to the mean of exchangeable subset averages.",
+       "Unbiasedness applied after taking the log of each average.",
+       "Pointwise growth of the sample mean after adding a draw."
       ],
       "answer": 0,
       "feedbackByChoice": [
-       "With proposal coverage, each weight averages to the evidence, so its sample mean does too.",
-       "The expected log weight gives the ordinary ELBO and is generally below the log evidence.",
-       "Taking the maximum favors large weights and does not preserve the evidence expectation."
+       "Exchangeability gives each subset the smaller-sample objective in expectation, and concavity bounds their mean log.",
+       "The average weight can be unbiased for evidence while its log remains biased for log evidence.",
+       "A new draw can lower the sample mean; the result is an ordering of expectations."
       ],
-      "explanation": "Apply concavity of the log to the unbiased average before taking its logarithm."
+      "explanation": "The larger sample mean is the average of the leave-one-out means, enabling Jensen’s inequality before taking expectations."
      },
      {
       "kind": "apply",
-      "prompt": "A sampler can draw from two of three regions with positive posterior mass. Within the regions it reaches, its importance weights are stable. What does the average weight approach as the sample count grows?",
+      "prompt": "A fixed linear-Gaussian model has strongly correlated, unimodal posteriors. Which modification can remove the diagonal-Gaussian approximation gap without changing the inference objective?",
       "choices": [
-       "The full evidence, since each evaluated weight uses the full joint density.",
-       "The joint mass of the covered regions, since samples never reach the third.",
-       "The joint mass of the highest-weight region, since weighting selects that region."
+       "Use a wider encoder with the same diagonal head.",
+       "Use a Gaussian head with a full covariance matrix.",
+       "Use more ELBO draws with the same diagonal head."
       ],
       "answer": 1,
       "feedbackByChoice": [
-       "Evaluating the full joint at a sampled point does not integrate the joint over unsampled regions.",
-       "The proposal cancels only on its own support, so the limit omits the third region's joint mass.",
-       "Averaging weights integrates over every covered region; it does not select a single region."
+       "A wider encoder can select diagonal parameters more accurately but cannot represent off-diagonal covariance.",
+       "The full-covariance family contains the exact posterior for each input.",
+       "More draws can reduce estimator noise but do not change the attainable posterior family."
       ],
-      "explanation": "Importance sampling cannot correct for a region to which the proposal assigns zero probability."
+      "explanation": "Removing the representational restriction eliminates this approximation gap even if the learned encoder still has an amortization gap."
      },
      {
       "kind": "transfer",
-      "prompt": "An image model has a posterior concentrated near a curved ridge. A full-covariance Gaussian still puts many draws off the ridge after a reliable local fit. Which change most directly targets the observed failure?",
+      "prompt": "A discrete latent-state proposal assigns zero mass to some paths with positive posterior probability. What does its mean importance weight converge to as the number of independent draws increases?",
       "choices": [
-       "Use a larger encoder to predict the same full-covariance Gaussian parameters.",
-       "Use more local optimization steps with the same full-covariance Gaussian family.",
-       "Use a nonlinear invertible transformation of the Gaussian as the posterior family."
+       "The full evidence after the sampled paths recur often enough.",
+       "The joint mass summed over paths outside the proposal support.",
+       "The joint mass summed over paths inside the proposal support."
       ],
       "answer": 2,
       "feedbackByChoice": [
-       "A better mapping to Gaussian parameters does not change the shape available at a fixed image.",
-       "A more thorough fit can select a better Gaussian, but it cannot bend a Gaussian ridge.",
-       "A nonlinear flow can bend the high-density region while keeping the density evaluable."
+       "Recurrence over sampled paths cannot recover mass from paths whose proposal probability is zero.",
+       "The omitted paths contribute to the discrepancy from the evidence, not to the limit of the weights.",
+       "Taking the expectation cancels the proposal probabilities only on paths with positive proposal mass."
       ],
-      "explanation": "The failure is a geometric constraint of the fitted family, so change what the family can represent."
+      "explanation": "The law of large numbers recovers the proposal expectation, which integrates the joint only over the covered paths."
      }
     ],
     "reviewItems": [
      {
       "kind": "recall",
       "difficulty": 1,
-      "prompt": "Why can reverse KL be small even when the approximation gives very little mass to one posterior peak?",
-      "answer": "Reverse KL averages under the approximation. A missed peak contributes little directly because the approximation rarely visits it, while placing mass in a low-density valley can be expensive.",
-      "explanation": "The distribution that supplies the expectation determines which mistakes receive direct weight."
+      "prompt": "Which gap is reduced by fitting better local parameters without enlarging the variational family or changing the generative model?",
+      "answer": "The discrepancy between the attained ELBO and the within-family optimum is reduced. The optimum itself and hence the approximation gap do not change.",
+      "explanation": "Local parameter improvement changes where inference lands within the family, not what the family can attain."
      },
      {
       "kind": "apply",
       "difficulty": 2,
-      "prompt": "On a tractable problem, the exact log evidence is −7.0, the best same-family ELBO is −7.2, and the encoder's ELBO is −8.0. Which gap is larger, and by how much?",
-      "answer": "The amortization gap is 0.8 and the approximation gap is 0.2, so the amortization gap is larger by 0.6.",
-      "explanation": "The best same-family fit separates the loss due to the family from the loss due to the encoder."
+      "prompt": "For a bivariate Gaussian posterior with equal marginal variances and positive correlation, can reverse-KL mean field overestimate variance along the difference of the coordinates?",
+      "answer": "Yes. In units of twice the common marginal variance, the posterior variance of the difference is $1-\\rho$, whereas the mean-field variance is $1-\\rho^2$, which is larger for $0<\\rho<1$.",
+      "explanation": "Dropping positive covariance removes a cancellation in the variance of the difference, even though both fitted coordinate variances decrease."
      },
      {
       "kind": "critique",
-      "difficulty": 2,
-      "prompt": "A colleague says doubling the importance sample count improved encoder training because the standard deviation of its gradient estimate decreased. What is missing?",
-      "answer": "They also need the magnitude of the mean encoder gradient. The signal-to-noise ratio can fall if the mean shrinks faster than the standard deviation.",
-      "explanation": "Absolute fluctuation and fluctuation relative to the training signal are different quantities."
+      "difficulty": 3,
+      "prompt": "An experiment finds that increasing the importance sample count lowers the standard deviation of encoder gradient estimates. Does this establish that the encoder receives a more useful gradient?",
+      "answer": "No. The magnitude of the expected gradient can fall faster than the standard deviation, decreasing signal relative to noise.",
+      "explanation": "For the ordinary pathwise estimator in the regular asymptotic regime, a tighter bound can approach an evidence value independent of the encoder."
      },
      {
       "kind": "diagnose",
       "difficulty": 3,
-      "prompt": "After joint retraining with a flow, held-out likelihood improves. What comparison would test whether the flow improved inference for the original model?",
-      "answer": "Freeze the original generative model and fit the original and flow-based posterior families locally on the same observations. Compare the same ELBO and, where a credible reference exists, the posterior quantities that matter for the task.",
-      "explanation": "Joint retraining changes the posterior target as well as the inference family. Freezing the model isolates the inference comparison."
+      "prompt": "An encoder’s ELBO is far below exact evidence on a tractable model, but a single local optimization run initialized at the encoder produces negligible gain. What additional test separates family restriction from failed refinement?",
+      "answer": "Establish a credible within-family optimum using an analytic solution where available or independent initializations with reliable objective evaluation. Compare that optimum with exact evidence, then test whether a nested richer family closes the remaining gap.",
+      "explanation": "One unsuccessful refinement run may indicate a poor local optimization route rather than proximity to the family optimum."
+     },
+     {
+      "kind": "transfer",
+      "difficulty": 2,
+      "prompt": "Why can sleep-phase encoder training succeed on its own objective while inference remains inaccurate on held-out observations?",
+      "answer": "The sleep objective averages over observations generated by the model. If that marginal differs from the held-out distribution, a capacity-limited encoder can fit regions favored by simulation while performing poorly where held-out observations concentrate.",
+      "explanation": "A pointwise posterior target under the model does not imply that the encoder is trained under the input distribution where it will be evaluated."
      }
     ]
    }
   },
   "review": {
-   "at": "2027-01-01T01:35:38.804Z",
+   "at": "2027-01-01T03:00:17.722Z",
    "model": "opencode/deepseek-v4.1-flash",
-   "tokens": 32510,
+   "tokens": 32613,
    "usage": {
     "requests": 1,
-    "in": 16104,
-    "out": 16406,
+    "in": 16031,
+    "out": 16582,
     "usd": 0,
-    "allowance": 0.0147
+    "allowance": 0.0148
    },
    "out": {
     "verdict": "revise",
-    "summary": "The lesson's substantive statements and answers are correct; its only issue is using the technical term “proposal” without first naming q as such.",
+    "summary": "The substantive claims are consistent, but several technical symbols and terms are used before being explained.",
     "comments": [
      {
       "where": [
-       "sections[2].blocks[0]",
-       "quiz[1].feedbackByChoice[1]",
-       "quiz[1].explanation",
-       "models.biases[2]",
-       "models.tools[2]"
+       "sections[0].blocks[2]"
       ],
-      "comment": "Unexplained: The term “proposal” is used for the encoder sampling distribution throughout the importance-weighting discussion, but q is never identified as the importance-sampling proposal when it is first introduced.",
-      "fix": "When q is first used to draw importance samples, state explicitly that q is the importance-sampling proposal, i.e. the sampling distribution, before relying on “the proposal” later."
+      "comment": "Unexplained: The symbol $z_{-j}$ appears in the displayed optimum before the text says it denotes all coordinates other than $j$; defining it only afterward is too late.",
+      "fix": "Introduce $z_{-j}$ in words before the display, for example, 'writing $z_{-j}$ for all coordinates other than $j$'."
+     },
+     {
+      "where": [
+       "sections[1].blocks[1]"
+      ],
+      "comment": "Unexplained: PIWAE is named as one of the three variants without ever being expanded or described as a method.",
+      "fix": "Identify it as the partially importance-weighted autoencoder (PIWAE) and briefly state how it treats the encoder and generative terms, or omit the acronym."
+     },
+     {
+      "where": [
+       "models.tools[0]"
+      ],
+      "comment": "Unexplained: The first appearance of VAE does not expand or introduce the variational autoencoder, while 'recognition network' and 'Gaussian head' are also technical terms used without prior explanation.",
+      "fix": "Expand VAE as variational autoencoder, identify the recognition network as the encoder/recognition model, and replace 'head' with an explicit description such as a diagonal Gaussian output distribution."
      }
     ]
    }
   },
   "revise": {
-   "at": "2027-01-01T01:36:02.621Z",
+   "at": "2027-01-01T03:00:49.631Z",
    "model": "codex/gpt-6.2-sol",
-   "tokens": 8724,
+   "tokens": 9274,
    "usage": {
     "requests": 1,
-    "in": 7655,
-    "out": 1069,
+    "in": 7826,
+    "out": 1448,
     "usd": 0,
     "allowance": 0
    },
    "out": {
     "changes": [
      {
-      "where": "sections[2].blocks[0]",
+      "where": "sections[0].blocks[2]",
+      "value": "Variance underestimation already occurs for a single Gaussian mode. Let $\\pi=\\mathcal N(m,\\Sigma)$ with positive-definite covariance $\\Sigma$ and precision $\\Lambda=\\Sigma^{-1}$. Restrict $q$ to $\\mathcal N(a,D)$ with diagonal covariance $D$, a Gaussian mean-field family. The expected posterior quadratic is $(a-m)^\\top\\Lambda(a-m)+\\operatorname{tr} Per(\\Lambda D)$, and the entropy of $q$ contributes $-\\tfrac12\\log\\det D$ to the reverse KL. Writing $z_{-j}$ for all coordinates other than $j$, minimizing in $a$ and differentiating in each $D_{jj}$ give\n\n$$a^*=m,\\qquad D^*_{jj}=\\Lambda_{jj}^{-1}=\\operatorname{Var}_\\pi(z_j\\mid z_{-j})\\leq\\Sigma_{jj}.$$\n\nIn the bivariate case with marginal variance $\\sigma_j^2$ and correlation $\\rho$, the fitted variance is $\\sigma_j^2(1-\\rho^2)$. The inequality concerns coordinate variances: removing a covariance can increase variance along a particular contrast. If the posterior precision is diagonal, the restriction costs nothing in this Gaussian case.\n\nA structured variational family retains selected dependencies. For the Gaussian target, replacing $D$ by a positive-definite covariance $S$ changes the covariance-dependent objective to $\\tfrac12[\\operatorname{tr}(\\Lambda S)-\\log\\det S]$ up to a constant. Its first variation vanishes at $S^{-1}=\\Lambda$, and strict convexity makes this the unique covariance optimum. Thus the adaptation recovers the posterior without changing the prior, likelihood, or objective. A dense covariance can be costly; a block-diagonal restriction is exact only when the target has no cross-block covariance. For non-Gaussian geometry, a normalizing flow transforms a tractable base draw $u\\sim q_0(\\cdot\\mid x)$ into $z=f_x(u)$ using a differentiable bijection with differentiable inverse. Change of variables gives\n\n$$\\log q(z\\mid x)=\\log q_0(u\\mid x)-\\log|\\det J_{f_x}(u)|,$$\n\nwhere $J_{f_x}$ is the Jacobian with respect to $u$. An affine flow with a nonsingular matrix suffices for the full-covariance Gaussian; nonlinear maps can represent curved dependence. The determinant must remain tractable, and an invertible map of a base with positive density everywhere cannot exactly represent a target with open regions of zero density within its domain. Greater expressiveness also leaves the direction of the KL and the difficulty of finding the optimum unchanged."
+     },
+     {
+      "where": "sections[1].blocks[1]",
       "value": {
-       "type": "text",
-       "text": "A variational autoencoder, or VAE, pairs a learned generative model with an amortized encoder and typically trains both with the ELBO. An **importance-weighted autoencoder**, or IWAE, changes the objective. For each observation, draw $K$ independent latent samples from $q(z\\mid x)$, the distribution returned by the encoder. Here $q$ is the **importance-sampling proposal**, meaning the distribution we draw samples from. For draw $z_i$, the importance weight $w_i$ is the model's joint density divided by the proposal density at that draw: $w_i=p(x,z_i)/q(z_i\\mid x)$. If the proposal covers the joint's support at this observation, the expected weight equals the evidence because the sampling density cancels the denominator. Write $\\mathbb E$ for expectation over the sampled batch and $\\mathcal L_K$ for the new bound:\n\n$$\\mathcal L_K=\\mathbb E\\!\\left[\\log\\!\\left(\\frac{1}{K}\\sum_{i=1}^K w_i\\right)\\right]\\leq\\log p(x).$$\n\nThe bound logs the average weight instead of averaging the log weights. Concavity of the log gives the inequality, and one draw gives the ordinary ELBO. To see why adding a draw cannot worsen the expected bound, take a batch and form every mean obtained by leaving out one draw. The average of those means is the full-batch mean. The log of the full mean is at least the average of their logs, and in expectation each of those logs gives the previous, smaller-batch bound.\n\nFor example, suppose one draw gives weight 0.2 or 0.8 with equal probability. The evidence is 0.5, whose log is about −0.693. The one-draw bound averages the two log weights to give about −0.916. With two draws, the mean weight is 0.2 or 0.8 each one quarter of the time, and 0.5 half the time. The new bound is about −0.805. The evidence estimate improved in this specific sense: its expected log moved closer to the log evidence. No encoder parameters changed.\n\nThat last distinction matters for training. With adequate support and regular weights, the expected log average approaches the log evidence as the sample count grows. The evidence depends on the generative model, so it can still reward a better model. It does not depend on the encoder. For the usual IWAE gradient estimator under regularity conditions, increasing the sample count can shrink the mean encoder gradient faster than it shrinks the gradient's standard deviation. The **signal-to-noise ratio**, the magnitude of the mean update relative to its random fluctuation, then falls even as the updates get less noisy in absolute terms. Compare training rules by gradient quality and posterior accuracy as well as by the bound. If the proposal misses a region of positive target mass entirely, no sample count recovers it. If it merely visits that region very rarely, a feasible sample count may still be too small."
+       "type": "experiment",
+       "title": "Encoder and generative performance under importance weighting in M’Charrak et al. (2022)",
+       "source": "charrak2022",
+       "question": "Does increasing the number of importance samples benefit inference and generative learning in the same way?",
+       "design": "M’Charrak et al. (2022) implemented and extended the analysis of Rainforth et al. (2018), varied the importance sample count, and evaluated three variants on benchmarks including MNIST and Omniglot. One variant, the partially importance-weighted autoencoder (PIWAE), averages encoder updates computed from smaller groups of samples while pooling those samples into one larger group for the generative update.",
+       "result": "Larger sample counts reduced the encoder gradient signal-to-noise ratio in the reported analysis. The variants were reported to approximate the posterior more closely than IWAE while matching, or in the case of PIWAE potentially improving, generative-network performance.",
+       "logic": "The comparisons show that evidence-bound tightness and posterior approximation quality need not improve together in these settings. They motivate varying the encoder objective or estimator independently of the generative update, but do not establish a universal sample count or ranking."
       }
      },
      {
-      "where": "models.biases[2]",
+      "where": "models.tools[0]",
       "value": {
-       "name": "Proposal coverage",
-       "why": "The encoder's sampling distribution $q$ must cover the target for importance weights to average to the full evidence. Rare but large weights can make finite-sample results unstable even when coverage is adequate."
+       "name": "Gaussian variational autoencoder (VAE)",
+       "how": "A VAE jointly trains a generative model and a shared encoder by maximizing the ELBO. The encoder predicts the mean and coordinate variances of a diagonal Gaussian approximation for each observation, making sampling and density evaluation inexpensive.",
+       "breaks": "A diagonal Gaussian cannot represent posterior correlations for a given observation, even when the encoder predicts the best possible mean and variances."
       }
      },
      {
-      "where": "models.tools[2]",
+      "where": "glossary[5]",
       "value": {
-       "name": "Importance-weighted autoencoder",
-       "how": "It draws samples from the encoder distribution $q$, uses $q$ as the proposal in the weights, and trains on the expected log of their average.",
-       "breaks": "The usual encoder gradient can lose signal at high sample counts, and weighting cannot recover mass where $q$ never draws samples."
+       "term": "Variational autoencoders and importance-weighted bounds",
+       "definition": "A variational autoencoder (VAE) trains a generative model and a shared encoder with the ELBO; the importance-weighted autoencoder (IWAE) uses the expected log of a sample mean of joint-to-proposal density ratios, which equals the ELBO with one draw. The partially importance-weighted autoencoder (PIWAE) averages encoder updates from smaller groups of draws and pools the draws for the generative update."
       }
      },
      {
-      "where": "glossary[7]",
+      "where": "quiz[1]",
       "value": {
-       "term": "VAE, IWAE, and importance-sampling proposal",
-       "definition": "A variational autoencoder pairs a learned generative model with an amortized encoder. Its importance-weighted variant uses the encoder distribution $q$ as the proposal, the distribution it draws samples from, and averages joint-to-proposal density ratios before taking the log."
+       "kind": "apply",
+       "prompt": "A fixed linear-Gaussian model has strongly correlated, unimodal posteriors. Which modification can remove the diagonal-Gaussian approximation gap without changing the inference objective?",
+       "choices": [
+        "Widen the encoder while keeping its diagonal Gaussian output.",
+        "Let the encoder output a Gaussian with full covariance.",
+        "Use more ELBO draws while keeping the diagonal Gaussian output."
+       ],
+       "answer": 1,
+       "feedbackByChoice": [
+        "A wider encoder can select diagonal parameters more accurately but cannot represent off-diagonal covariance.",
+        "The full-covariance family contains the exact posterior for each input.",
+        "More draws can reduce estimator noise but do not change the attainable posterior family."
+       ],
+       "explanation": "Removing the representational restriction eliminates this approximation gap even if the learned encoder still has an amortization gap."
       }
-     },
-     {
-      "where": "quiz[1].feedbackByChoice[1]",
-      "value": "The sampling density cancels the weight's denominator only where the sampler draws, so the limit omits the third region's joint mass."
-     },
-     {
-      "where": "quiz[1].explanation",
-      "value": "The average weight approaches the integral of the joint density over the proposal's support, because the proposal is the distribution that supplies the draws."
      }
     ]
    }
   },
   "settled": {
-   "at": "2027-01-01T01:36:04.854Z",
+   "at": "2027-01-01T03:00:52.178Z",
    "model": "opencode/deepseek-v4.1-flash",
-   "tokens": 1557,
+   "tokens": 1851,
    "usage": {
     "requests": 1,
-    "in": 1343,
-    "out": 214,
+    "in": 1583,
+    "out": 268,
     "usd": 0,
-    "allowance": 0.0004
+    "allowance": 0.0005
    },
    "out": {
     "comments": [
      {
       "n": 0,
       "settled": true,
-      "why": "The lesson now explicitly identifies q as the importance-sampling proposal when samples are first drawn, so later uses are defined."
+      "why": "The text now defines z_{-j} immediately before the displayed optimum."
+     },
+     {
+      "n": 1,
+      "settled": true,
+      "why": "PIWAE is expanded and its separate encoder and generative update treatment described."
+     },
+     {
+      "n": 2,
+      "settled": true,
+      "why": "VAE and Gaussian are expanded, with encoder and diagonal Gaussian output explicitly described; unexplained terms removed."
      }
     ]
    }
   }
  },
  "attempts": {
-  "sources": 1,
   "draft": 1,
   "review": 1,
   "revise": 1,
@@ -431,11 +470,11 @@
  },
  "status": "published",
  "usage": {
-  "requests": 8,
-  "in": 54053,
-  "out": 24901,
+  "requests": 12,
+  "in": 95343,
+  "out": 49302,
   "usd": 0,
-  "allowance": 0.0175
+  "allowance": 0.0328
  },
  "problems": [],
  "published": "2027-01-01"

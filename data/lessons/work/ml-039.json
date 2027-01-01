@@ -3,13 +3,13 @@
  "spec": "59b6c22580cc",
  "stages": {
   "sources": {
-   "at": "2027-01-01T01:37:46.678Z",
+   "at": "2027-01-01T01:56:30.064Z",
    "model": "opencode/glm-5.3-flash",
    "tokens": null,
    "usage": {
     "requests": 2,
-    "in": 6436,
-    "out": 303,
+    "in": 6449,
+    "out": 304,
     "usd": 0,
     "allowance": 0.0011
    },
@@ -18,24 +18,323 @@
      "luo2022",
      "ref2020e",
      "nichol2021",
-     "sohl2015"
+     "gallon2024"
     ],
     "gaps": ""
+   }
+  },
+  "draft": {
+   "at": "2027-01-01T01:58:38.123Z",
+   "model": "codex/gpt-6.2-sol",
+   "tokens": 25376,
+   "usage": {
+    "requests": 1,
+    "in": 19111,
+    "out": 6265,
+    "usd": 0,
+    "allowance": 0
+   },
+   "out": {
+    "question": "How does a fixed Gaussian noising chain turn generative modelling into supervised denoising, and when do those denoising predictions suffice for accurate reverse sampling?",
+    "hook": "A generative model for high-dimensional continuous data must represent a complex joint distribution and provide a procedure for drawing from it. A variational autoencoder learns an encoder and a decoder by maximizing a lower bound on the data log likelihood. When a simple latent prior is paired with a restrictive decoder, a single decoding step can be too limited to recover the dependencies in the data. A denoising diffusion probabilistic model (DDPM) instead fixes a sequence of small Gaussian corruptions and learns to reverse them. The forward process makes the training targets available at any noise level; the reverse process must use those targets without access to the clean data. The distinction explains both why noise regression works and why a good denoiser does not, by itself, specify a good sampler.",
+    "sections": [
+     {
+      "heading": "Tractable marginals and posteriors under Gaussian noising",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "The forward process is a fixed Markov chain on states $x_t\\in\\mathbb R^d$, where $x_0$ is a draw from the data distribution, $d$ is the data dimension and $t=1,\\ldots,T$ indexes the $T$ corruption steps. Write $q$ for the law induced by the data and the forward transitions. The noise schedule specifies a variance $0<\\beta_t<1$ at each step. Define $\\alpha_t=1-\\beta_t$ and $\\bar\\alpha_t=\\prod_{s=1}^t\\alpha_s$, with $\\bar\\alpha_0=1$ and $I$ the identity matrix. The Gaussian reparameterization used in VAEs writes a draw as a deterministic transformation of parameter-free noise; here it lets training construct a state at any chosen time directly from $x_0$.\n\n$$q(x_t\\mid x_{t-1})=\\mathcal N(\\sqrt{\\alpha_t}\\,x_{t-1},\\beta_t I),\\qquad x_t\\mid x_0\\ \\overset{d}{=}\\ \\sqrt{\\bar\\alpha_t}\\,x_0+\\sqrt{1-\\bar\\alpha_t}\\,\\epsilon,\\quad \\epsilon\\sim\\mathcal N(0,I).$$\n\nThe equality in distribution follows by iterating the linear transition with independent Gaussian innovations. The coefficients of the clean signal multiply, and the accumulated noise variance obeys the recursion $v_t=\\alpha_t v_{t-1}+\\beta_t$ with $v_0=0$, giving $v_t=1-\\bar\\alpha_t$. Thus a single network evaluation can train the model at a randomly selected time without simulating the preceding steps. The equality specifies one marginal conditional on $x_0$: reusing one draw of $\\epsilon$ across times does not generate a trajectory of the forward Markov chain.\n\nThe terminal prior, the distribution from which generation starts, is chosen as $p_T=\\mathcal N(0,I)$. For fixed $x_0$, the terminal conditional approaches this prior as $\\bar\\alpha_T$ tends to zero. At finite $T$, however, the residual mean has squared norm $\\bar\\alpha_T\\|x_0\\|^2$, so a small schedule coefficient alone does not establish a negligible mismatch in high dimension or for poorly scaled inputs. The schedule controls two distinct properties: cumulative corruption determines how well the prior approximates the terminal data marginal, whereas individual step sizes determine how far each reverse transition must move. Many small steps can suppress the residual signal without requiring a single large reverse step."
+       },
+       {
+        "type": "check",
+        "kind": "predict",
+        "prompt": "Several clean inputs are plausible given the same noisy observation. What can be inferred about the one-step reverse distribution after the clean input is integrated out?",
+        "choices": [
+         "It remains Gaussian because all clean-conditioned posteriors have the same covariance.",
+         "It is a Gaussian mixture whose component means can differ across clean inputs.",
+         "It equals the forward transition with its mean rescaled to reverse the attenuation."
+        ],
+        "answer": 1,
+        "feedbackByChoice": [
+         "A shared component covariance controls spread within each component; it does not determine the distribution of the component means.",
+         "The posterior over clean inputs supplies the mixing weights, while each clean input supplies a Gaussian component.",
+         "Reversing the attenuation does not perform Bayesian conditioning; the reverse distribution also depends on the data distribution."
+        ],
+        "misconception": "Linear Gaussian corruption implies a Gaussian reverse transition for arbitrary data."
+       },
+       {
+        "type": "text",
+        "text": "Conditioning on $x_0$ makes the one-step reverse posterior tractable even when the reverse conditional given $x_t$ alone is complex. Bayes' rule multiplies the forward likelihood $q(x_t\\mid x_{t-1})$ by $q(x_{t-1}\\mid x_0)$ and normalizes over $x_{t-1}$. For $t\\geq2$, adding the two Gaussian precisions and applying the resulting covariance to the precision-weighted means gives a Gaussian with mean $\\tilde\\mu_t$ and covariance $\\tilde\\beta_t I$:\n\n$$\\tilde\\mu_t(x_t,x_0)=\\frac{\\sqrt{\\bar\\alpha_{t-1}}\\,\\beta_t}{1-\\bar\\alpha_t}x_0+\\frac{\\sqrt{\\alpha_t}(1-\\bar\\alpha_{t-1})}{1-\\bar\\alpha_t}x_t,\\qquad \\tilde\\beta_t=\\frac{1-\\bar\\alpha_{t-1}}{1-\\bar\\alpha_t}\\,\\beta_t.$$\n\nAt fixed $x_t$, changes in $x_0$ move the posterior mean but leave its variance unchanged. The actual reverse conditional mixes these Gaussians against $q(x_0\\mid x_t)$, so ambiguity about the clean input becomes uncertainty about the previous state. In the limiting symmetric two-component mixture with clean support at $-a$ and $a$ in one dimension, where $a>0$, the observation $x_t=0$ gives both clean values equal posterior weight. If the component means in the reverse conditional are sufficiently separated relative to their shared standard deviation, the reverse density is bimodal. The tractable clean-conditioned posterior is therefore a training target, not a kernel that can be evaluated at generation time."
+       }
+      ]
+     },
+     {
+      "heading": "Variational training as noise regression",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "The reverse model starts from $p_T$ and multiplies learned kernels $p_\\theta(x_{t-1}\\mid x_t)$, where $\\theta$ denotes shared network parameters. The evidence lower bound (ELBO) is the forward-path expectation of the log ratio of the model joint density to the forward conditional path density; its gap to the log likelihood is a posterior KL divergence. To expose the trainable terms, factor the forward path in reverse order conditional on $x_0$. The Markov property makes the next noisier state sufficient for the noisier portion of the path, yielding one terminal marginal and a product of the clean-conditioned reverse posteriors. Substituting that factorization in the log ratio and averaging over each previous state gives the negative ELBO $\\mathcal L(x_0)$ (Luo, 2022):\n\n$$\\begin{aligned}\\mathcal L(x_0)={}&D_{\\mathrm{KL}}(q(x_T\\mid x_0)\\|p_T)-\\mathbb E_{q(x_1\\mid x_0)}\\log p_\\theta(x_0\\mid x_1)\\\\ &+\\sum_{t=2}^T\\mathbb E_{q(x_t\\mid x_0)}D_{\\mathrm{KL}}\\!\\left(q(x_{t-1}\\mid x_t,x_0)\\|p_\\theta(x_{t-1}\\mid x_t)\\right).\\end{aligned}$$\n\nThe terminal KL is constant with respect to $\\theta$ for a fixed schedule and prior; omitting it from optimization does not make the terminal distributions equal. The reconstruction term specifies the likelihood of the observation itself and must respect its support, for instance by assigning probability mass to quantization bins for quantized inputs. The intermediate terms provide supervision at all other times without drawing $x_{t-1}$: its conditional uncertainty has already been integrated out in the Gaussian KL. Averaging over the clean inputs at fixed $x_t$ gives a useful interpretation. The only model-dependent part of the averaged KL is the expected negative log density of $x_{t-1}$ under the model, evaluated against the actual reverse conditional. An unrestricted kernel would therefore recover that conditional, even though training uses the simpler clean-conditioned targets.\n\nFor $t\\geq2$, take the model kernel to be Gaussian with fixed covariance $\\sigma_t^2 I$ for a prescribed $\\sigma_t^2>0$. Eliminating $x_0$ from the posterior mean using the direct noising formula writes that mean in terms of the aggregate noise $\\epsilon$. The model mean $\\mu_\\theta$ uses the same expression with a time-conditioned network prediction $\\epsilon_\\theta$ in place of the true noise:\n\n$$\\mu_\\theta(x_t,t)=\\frac{1}{\\sqrt{\\alpha_t}}\\left(x_t-\\frac{\\beta_t}{\\sqrt{1-\\bar\\alpha_t}}\\,\\epsilon_\\theta(x_t,t)\\right).$$\n\nThe Gaussian KL depends on the model mean only through squared mean error divided by twice the model variance. The two means differ by a scalar multiple of the noise prediction error. Consequently the trainable part of the intermediate sum, averaged over data, is\n\n$$\\sum_{t=2}^T w_t\\,\\mathbb E_{x_0,\\epsilon}\\|\\epsilon-\\epsilon_\\theta(x_t,t)\\|^2,\\qquad w_t=\\frac{\\beta_t^2}{2\\sigma_t^2\\alpha_t(1-\\bar\\alpha_t)}.$$\n\nThe basic simplified DDPM loss instead samples times uniformly and uses unweighted squared noise error, commonly including $t=1$; it is not an unbiased estimator of the displayed likelihood objective. With unlimited capacity and exact optimization, any positive time-only weight gives the same conditional-mean noise predictor at each time: expanding the square around $\\mathbb E[\\epsilon\\mid x_t]$ makes the cross term vanish. With a finite shared network, weighting changes which errors compete for capacity. Reweighting an objective and changing the distribution of sampled times are separate decisions: dividing the sampled weighted loss by the probability of the sampled time preserves the original sum in expectation."
+       }
+      ]
+     },
+     {
+      "heading": "Reverse sampling and the role of variance",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Ancestral sampling draws the terminal state from the prior and then draws each parent state from its learned conditional. For the Gaussian intermediate kernels, fresh independent noise $z_t$ is required at each step:\n\n$$x_T\\sim p_T,\\qquad x_{t-1}=\\mu_\\theta(x_t,t)+\\sigma_t z_t,\\quad z_t\\sim\\mathcal N(0,I),\\quad t=T,\\ldots,2.$$\n\nThe last step draws from $p_\\theta(x_0\\mid x_1)$; returning its mean instead is a separate decision that generally changes the output law. With the exact terminal marginal and exact reverse kernels, integrating the reverse chain reproduces the data marginal. In practice the network is trained on states drawn from the forward marginals and evaluated on states produced by its own earlier reverse steps. Errors in the prior or kernels can therefore move the sampler into regions where the corresponding training loss provided little supervision. Sampling also requires sequential network evaluations, whereas training a single noise level requires no preceding evaluations."
+       },
+       {
+        "type": "check",
+        "kind": "concept",
+        "prompt": "For standard Gaussian data, every forward marginal is standard Gaussian. What variance should the exact reverse kernel use at an intermediate step?",
+        "choices": [
+         "It should use $\\tilde\\beta_t I$, the covariance obtained by conditioning on the clean input.",
+         "It should use $(1-\\bar\\alpha_t)I$, the covariance accumulated during forward noising.",
+         "It should use $\\beta_t I$, the covariance obtained by conditioning the stationary Gaussian pair."
+        ],
+        "answer": 2,
+        "feedbackByChoice": [
+         "Conditioning on the clean input removes uncertainty that is present when only the noisy state is observed.",
+         "Accumulated variance describes $x_t$ given $x_0$; the reverse transition conditions on an adjacent state instead.",
+         "The adjacent pair has identity marginal covariances and cross-covariance $\\sqrt{\\alpha_t}I$, giving conditional covariance $(1-\\alpha_t)I$."
+        ],
+        "misconception": "The clean-conditioned posterior variance is necessarily the correct sampling variance."
+       },
+       {
+        "type": "text",
+        "text": "A concrete adaptation is to learn the reverse covariance when ambiguity about $x_0$ varies with $x_t$, as in the symmetric mixture. Define $c_t=\\sqrt{\\bar\\alpha_{t-1}}\\,\\beta_t/(1-\\bar\\alpha_t)$, the coefficient of $x_0$ in the clean-conditioned posterior mean. For an expressive Gaussian reverse kernel with unrestricted covariance, the population optimum of the local KL objective matches the conditional mean and covariance of the actual reverse kernel. The mean follows from minimizing expected squared error in the metric of the inverse covariance. At that mean the expected negative log density agrees with the cross-entropy obtained by replacing the target with a Gaussian of the same covariance, so nonnegativity of Gaussian KL gives the covariance optimum. The law of total covariance yields\n\n$$\\operatorname{Cov}_q(x_{t-1}\\mid x_t)=\\tilde\\beta_t I+c_t^2\\operatorname{Cov}_q(x_0\\mid x_t).$$\n\nThe second term is large near ambiguous observations in the symmetric mixture and shrinks where the observation identifies the component. A learned diagonal covariance can capture state-dependent marginal uncertainty, but it cannot represent cross-coordinate uncertainty or separate modes. Learning covariance also changes the training objective: the Gaussian negative log density contains a log determinant and weights mean error by inverse covariance, neither of which is supplied by unweighted noise regression alone. When reverse steps are made coarser, the kernel must cover a larger interval; a mean and variance fitted for adjacent steps cannot simply be reused unchanged. The corresponding Gaussian posterior for a longer interval can be derived from the same marginal formula by using the product of the forward retention factors across that interval."
+       },
+       {
+        "type": "experiment",
+        "title": "Reverse variance and sampling cost in Nichol et al. (2021)",
+        "source": "nichol2021",
+        "question": "Can a DDPM use substantially fewer network evaluations during generation without materially degrading sample quality?",
+        "design": "Nichol et al. fitted DDPMs with learned reverse-process variances and assessed sample quality when generation used fewer network forward passes.",
+        "result": "The authors reported about an order of magnitude fewer forward passes with negligible change in sample quality in their experiments.",
+        "logic": "The comparison shows that the original evaluation count was not necessary to preserve the reported quality in the tested setting. It does not establish that separately changing a variance estimate will preserve quality under arbitrary timestep schedules, or that sample-quality parity implies likelihood parity."
+       }
+      ]
+     }
+    ],
+    "models": {
+     "process": "Use a DDPM when the target is high-dimensional continuous data, or observations with a continuous representation and a specified output likelihood, and a sequence of local reverse transitions is easier to fit than a single restrictive decoder. The trade-off is flexible generation at the cost of sequential inference. Validate terminal matching, per-time denoising performance and end-to-end sampling separately.",
+     "biases": [
+      {
+       "name": "Isotropic corruption",
+       "why": "One schedule treats all coordinates alike. If the data have widely separated scales, nominally identical noise levels can erase low-variance directions while leaving strong signal in high-variance directions."
+      },
+      {
+       "name": "Local Gaussian reversal",
+       "why": "A Gaussian kernel represents one conditional mean and covariance. If a coarse step makes the reverse conditional multimodal, a learned covariance can spread probability without placing it at the correct modes."
+      },
+      {
+       "name": "Shared time-conditioned network",
+       "why": "Parameter sharing assumes that denoising tasks at different noise levels benefit from common features. If the tasks compete for limited capacity, a low aggregate loss can conceal poor performance at times that matter for generation."
+      }
+     ],
+     "tools": [
+      {
+       "name": "Ho et al. (2020) DDPM",
+       "how": "The original DDPM uses time-conditioned denoising to parameterize Gaussian reverse transitions. Ho et al. reported an FID, a distance between Gaussian fits to image features, of 3.17 on unconditional CIFAR-10.",
+       "breaks": "Standard ancestral generation uses one network evaluation per reverse step, and the reported FID does not establish likelihood accuracy."
+      },
+      {
+       "name": "Nichol et al. (2021) Improved DDPM",
+       "how": "Improved DDPM learns reverse variances to support generation with fewer network evaluations.",
+       "breaks": "Variance learning does not remove the unimodality of a Gaussian transition, so aggressive step reduction can still exceed the representational capacity of the kernel."
+      }
+     ],
+     "design": "First validate the implementation on Gaussian data with a known covariance, where the exact reverse mean and covariance are available. Compare terminal moments with those of the prior and verify the direction and indexing of the reverse loop. For a latency constraint, compare fixed and learned covariance at matched evaluation counts and assess the quality-versus-cost curve; if likelihood matters, also report the negative ELBO with the same output likelihood. When only a few noise levels dominate error, change time weighting or sampling before increasing network capacity, and distinguish a change of objective from a change in estimator variance."
+    },
+    "ideas": [
+     {
+      "title": "Moment-matched kernels versus mixture kernels",
+      "idea": "Fit a two-component reverse kernel for coarse steps on symmetric Gaussian-mixture data, and use the exact reverse conditional to separate errors due to the Gaussian family from errors due to training.",
+      "test": "Sweep component separation and reverse step size. Compare a learned mixture kernel, a learned diagonal Gaussian, and an oracle moment-matched Gaussian at matched network evaluation counts; measure conditional log loss and discrepancies in the final density.",
+      "risk": "A mixture head may improve local likelihood without improving the final marginal if the other reverse steps already correct most of the local error."
+     },
+     {
+      "title": "Time sampling without objective reweighting",
+      "idea": "Adapt the probability of sampling a time using running estimates of per-time gradient norms, while retaining inverse-probability correction for the same variational objective.",
+      "test": "Compare against uniform time sampling with the same network, objective and training budget on CIFAR-10. Record gradient variance, held-out negative ELBO and FID at fixed evaluation counts.",
+      "risk": "Gradient statistics can drift during training, and rare times can acquire importance weights large enough to offset gains from sampling the other times more often."
+     }
+    ],
+    "glossary": [
+     {
+      "term": "Forward noising process",
+      "definition": "The fixed Markov chain that progressively attenuates a data sample and adds Gaussian noise."
+     },
+     {
+      "term": "Noise schedule",
+      "definition": "The sequence of forward innovation variances. It determines both the size of each transition and the cumulative strength of corruption."
+     },
+     {
+      "term": "Terminal prior",
+      "definition": "The distribution used to initialize reverse generation, commonly a standard Gaussian."
+     },
+     {
+      "term": "Clean-conditioned reverse posterior",
+      "definition": "The forward-process distribution of the previous state given the current noisy state and the clean data sample. It is Gaussian for the DDPM forward chain."
+     },
+     {
+      "term": "Reverse kernel",
+      "definition": "A conditional distribution for the previous state given the current noisy state. At generation time it has no access to the original clean sample."
+     },
+     {
+      "term": "Evidence lower bound (ELBO)",
+      "definition": "A lower bound on the model's marginal log likelihood, obtained by averaging the log ratio of the model joint density to a variational conditional density."
+     },
+     {
+      "term": "Noise prediction",
+      "definition": "Regression of the aggregate Gaussian noise used to construct a noisy state from a clean sample. Its population squared-error optimum is the conditional mean of that noise."
+     },
+     {
+      "term": "Ancestral sampling",
+      "definition": "Sampling in generative order by drawing from the terminal prior and then from each successive reverse conditional."
+     },
+     {
+      "term": "Fréchet Inception Distance (FID)",
+      "definition": "A distance between Gaussian fits to Inception network features from generated and reference images. It compares feature means and covariances."
+     }
+    ],
+    "sources": [
+     {
+      "id": "luo2022",
+      "locator": "Gaussian forward chain, hierarchical VAE interpretation and ELBO factorization",
+      "role": "review"
+     },
+     {
+      "id": "ref2020e",
+      "locator": "Original DDPM and unconditional CIFAR-10 sample quality",
+      "role": "landmark"
+     },
+     {
+      "id": "nichol2021",
+      "locator": "Learned reverse variance and reduced network evaluation counts",
+      "role": "landmark"
+     }
+    ],
+    "recap": [
+     "The Gaussian forward chain provides direct samples at arbitrary times and analytic reverse posteriors conditional on clean data.",
+     "For a fixed-variance Gaussian reverse model, the intermediate variational terms reduce to time-weighted squared noise prediction errors.",
+     "A population-optimal noise predictor determines the reverse conditional mean; the covariance and distributional shape require additional modelling choices.",
+     "The quality of ancestral generation depends on the terminal prior and the composition of reverse kernels, not solely on denoising error under the forward marginals."
+    ],
+    "quiz": [
+     {
+      "kind": "recall",
+      "prompt": "Which factorization yields the denoising KL terms in the negative ELBO?",
+      "choices": [
+       "A reverse factorization of the forward path conditional on the clean observation.",
+       "A forward factorization of the model path conditional on the terminal draw.",
+       "A product of separate forward marginals conditional on the clean observation."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Reversing the forward factorization exposes posteriors with the same previous-state argument as the learned reverse kernels.",
+       "Conditioning the model path on its initial draw does not convert the forward variational density into posterior factors.",
+       "Separate marginals omit the dependence between adjacent states and do not represent the forward path density."
+      ],
+      "explanation": "The reordering preserves the forward path law while exposing analytic reverse posteriors that can be compared directly to the learned kernels."
+     },
+     {
+      "kind": "apply",
+      "prompt": "A trainer oversamples high-noise times but intends to estimate the original intermediate ELBO sum. How should the squared error at a sampled time be weighted?",
+      "choices": [
+       "Use the analytic ELBO weight multiplied by the time sampling probability.",
+       "Use the analytic ELBO weight divided by the time sampling probability.",
+       "Use the analytic ELBO weight without adjusting for time sampling probability."
+      ],
+      "answer": 1,
+      "feedbackByChoice": [
+       "Multiplication would give a time an additional advantage on top of its increased frequency in the sample.",
+       "Division cancels the probability with which the term appears in the Monte Carlo expectation.",
+       "Keeping only the analytic weight estimates a probability-weighted average of the terms, rather than the sum."
+      ],
+      "explanation": "The analytic weight comes from the Gaussian KL, whereas the inverse sampling probability corrects how frequently that term is observed."
+     },
+     {
+      "kind": "transfer",
+      "prompt": "A diffusion model for quantized audio represents intermediate states continuously but needs likelihoods for the original integer observations. Which change directly addresses that requirement?",
+      "choices": [
+       "Use a separate noise schedule for each quantization level while keeping a continuous final density.",
+       "Use a categorical terminal prior while keeping the Gaussian transitions and continuous final density.",
+       "Use a final observation likelihood that integrates continuous probability over each quantization bin."
+      ],
+      "answer": 2,
+      "feedbackByChoice": [
+       "Changing corruption rates does not convert the decoder's continuous density values into probabilities of observed integers.",
+       "The terminal prior describes the initial generation state, not the probability mass assigned to an observation.",
+       "Bin integration converts a final continuous distribution into probabilities on the observation's discrete support."
+      ],
+      "explanation": "The observation likelihood and the representation of intermediate states are separate modelling choices."
+     }
+    ],
+    "reviewItems": [
+     {
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "Why can noise regression at a randomly chosen timestep be trained without simulating an entire path?",
+      "answer": "The linear Gaussian transitions give a closed-form marginal conditional on the clean input. A single Gaussian draw constructs the correct noisy state and supplies the aggregate noise target.",
+      "explanation": "The regression term needs the joint law of the clean input and one noisy state, not the joint law of the trajectory."
+     },
+     {
+      "kind": "apply",
+      "difficulty": 2,
+      "prompt": "What does the terminal matching term change during optimization if both the prior and the forward schedule are fixed?",
+      "answer": "It contributes a constant to the objective and produces no gradient for the reverse model. An imperfect prior can still alter the generated distribution because the sampler starts from it.",
+      "explanation": "A constant in the training objective need not be irrelevant to the model's sampling law."
+     },
+     {
+      "kind": "critique",
+      "difficulty": 2,
+      "prompt": "A study retains all learned reverse means but removes every Gaussian innovation, claiming it still samples from the trained DDPM. What is wrong with that claim?",
+      "answer": "Removing the innovations replaces each stochastic kernel by a point mass at its mean, changing the transitions and generally the final marginal. A deterministic sampler would need its own construction to justify a claim about the marginals it preserves.",
+      "explanation": "The expected output of a conditional kernel is not a draw from that kernel."
+     },
+     {
+      "kind": "diagnose",
+      "difficulty": 3,
+      "prompt": "An expressive denoiser matches the oracle conditional means at every trained time. Its samples deteriorate after most timesteps are skipped. Which diagnostic best tests whether the coarse reverse kernel is the bottleneck?",
+      "answer": "Compare the kernel used for each skipped interval with the true interval conditional on analytically tractable data. Compare its mean and covariance first, then test whether an oracle moment-matched Gaussian still misses the target or fails to restore sample quality.",
+      "explanation": "The test distinguishes incorrect interval moments from a limitation of the Gaussian family; matching adjacent-step means establishes neither property for longer intervals."
+     }
+    ]
+   }
+  },
+  "review": {
+   "at": "2027-01-01T02:00:02.031Z",
+   "model": "opencode/deepseek-v4.1-flash",
+   "tokens": 34904,
+   "usage": {
+    "requests": 1,
+    "in": 18250,
+    "out": 16654,
+    "usd": 0,
+    "allowance": 0.0153
+   },
+   "out": {
+    "verdict": "publish",
+    "summary": "No substantive mathematical, attribution, question-key, or unexplained-term errors were found.",
+    "comments": []
    }
   }
  },
  "attempts": {
   "sources": 1,
-  "draft": 1
+  "draft": 1,
+  "review": 1
  },
  "status": "published",
  "usage": {
-  "requests": 9,
-  "in": 125251,
-  "out": 68430,
+  "requests": 15,
+  "in": 175420,
+  "out": 91953,
   "usd": 0,
-  "allowance": 0.1112
+  "allowance": 0.1287
  },
  "problems": [],
- "published": "2026-12-30"
+ "published": "2027-01-01"
 }

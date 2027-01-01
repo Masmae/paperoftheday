@@ -2,280 +2,271 @@
  "schema": 2,
  "kind": "chapter",
  "id": "ml-015",
- "version": 1,
+ "version": 2,
  "track": "ml",
  "unit": "ml-u04",
  "title": "Attention as Differentiable Retrieval",
  "minutes": 13,
- "question": "How does scaled dot-product attention turn a query into a differentiable lookup, and when does that lookup behave like a useful smoother?",
- "hook": "Suppose two nearby weather stations report wind speeds of 0 and 12 metres per second. To estimate the wind at a new location, you could copy the reading from the closer station. But then a tiny move across the line between the stations would flip your estimate from 0 to 12. You could average the two readings instead, but then moving right up to one station would make no difference. Attention gives you a third option: let the location determine how much of each reading to take. Better still, a model can learn what should count as nearby. That matters when two stations are close on a map but sit on opposite sides of a ridge.",
+ "question": "How do query–key geometry, softmax temperature, and value projections determine what an attention head retrieves and when its output is a useful kernel estimate?",
+ "hook": "Sequence transduction requires a representation of the source that can supply different information at different prediction steps. Early neural encoder–decoder models compressed the source into a fixed-length vector, requiring the same representation to serve every step. Bahdanau et al. (2014) proposed a learned soft alignment that instead selects source information separately for each prediction. The Transformer made this query-dependent operation a central component of sequence modelling (Vaswani et al. 2017). The standard attention formula specifies how to combine context vectors, but it does not by itself explain which distinctions the scores preserve, how sharply the weights concentrate, or when averaging improves estimation. Those questions require separating the geometry of queries and keys, the scale of the logits, and the quantities carried by the values. A linear-Gaussian model makes the consequences of these choices explicit.",
  "sections": [
   {
-   "heading": "A match decides how much of each reading to take",
+   "heading": "Separate projections for addressing and reading",
    "blocks": [
     {
      "type": "text",
-     "text": "Start with the lookup itself. The location asking for a reading supplies a **query**, a vector that describes what it is looking for. Each station supplies a **key**, a vector that describes when that station should be chosen. Attention compares the query with each key by taking their dot product. A larger dot product means a stronger match according to the model.\n\nA station also supplies a **value**, the information the model takes from it. The value can be a single wind reading even when the key has several coordinates. Keeping key and value separate lets the model match on station features without averaging those features in place of the readings.\n\nSuppose the query vector is $(1,1)$ and the two key vectors are $(1,1)$ and $(1,-1)$. These are example features, not map coordinates. The first dot product is $1+1=2$. The second is $1-1=0$. The keys tell us which station matches better. To get an estimate, we still need to decide how to split the weight between them.\n\nCall the query $q$, the key and value at station $i$ $k_i$ and $v_i$, and the number of coordinates in the query and keys $d_k$. Let $s_i$ be the dot product divided by the square root of that coordinate count. A score fed to a softmax is called a **logit**. The **softmax** exponentiates each logit and divides by the sum of the exponentials, so the weights add to one. Write $a_i$ for the weight of station $i$, $j$ for the index that runs over candidate stations, and $y$ for the estimate. The rule, called **scaled dot-product attention**, is:\n\n$$s_i=\\frac{q^\\top k_i}{\\sqrt{d_k}},\\qquad a_i=\\frac{\\exp(s_i)}{\\sum_j\\exp(s_j)},\\qquad y=\\sum_i a_i v_i.$$\n\nThe first step scores the matches. The second turns those scores into a weight for each candidate. The third reads out the weighted values. In our example, dividing the scores by the square root of two gives about 1.41 and 0. The exponentials are about 4.11 and 1, so the weights are about 0.80 and 0.20. Using the unrounded weights on readings of 0 and 12 gives about 2.35 metres per second.\n\nIn a Transformer, separate learned linear maps usually produce the query, key and value vectors. The query and key maps learn what should match. The value map learns what information a match should deliver. Backpropagation uses the chain rule to pass the task's error through both the weighted sum and the weights. There is no requirement to label the right station. In translation, Bahdanau and colleagues used the same broad idea of a soft lookup: a decoder could consult different parts of a source sentence for different target words instead of relying on one fixed summary."
+     "text": "An attention head separates the representation used to address a context element from the representation returned when that element is selected. A query specifies the current information request, a key describes how a context element can be addressed, and a value carries the vector contributed by that element. Attention in a standard Transformer computes a separate normalized weighting of context values for each query. In self-attention, queries and context come from the same sequence; in cross-attention, they come from different inputs. The retrieval operation is the same in both cases (Phuong and Hutter 2022).\n\nLet $x$ be a query input, let $z_i$ be the input at context index $i$, and let $W_Q,W_K,W_V$ be learned linear maps. The query $q$ and each key $k_i$ have dimension $d_k$; the value $v_i$ may have a different dimension. For a nonempty set $\\mathcal I$ of permitted indices and a temperature $T>0$, the head output $y$ is\n\n$$q=W_Qx,\\quad k_i=W_Kz_i,\\quad v_i=W_Vz_i,\\qquad a_i=\\frac{q^\\top k_i}{\\sqrt{d_k}},\\quad p_i=\\frac{e^{a_i/T}}{\\sum_{j\\in\\mathcal I}e^{a_j/T}},\\quad y=\\sum_{i\\in\\mathcal I}p_i v_i.$$\n\nHere $a_i$ is the logit before the additional temperature adjustment, and $p_i$ is the resulting softmax weight. Standard scaled dot-product attention sets $T=1$. The mask is the choice of $\\mathcal I$ for each query; a causal mask excludes future positions. A row with no permitted indices has no normalized distribution, so an implementation must handle that case explicitly. With finite logits and a nonempty permitted set, $y$ lies in the convex hull of the permitted values, a restriction on the head's immediate output rather than on what the surrounding network can represent.\n\nThe score is a bilinear form in the inputs, with matrix $W_Q^\\top W_K$ of rank at most $d_k$. Tying the query and key maps, when their input spaces agree, imposes a shared geometry; separate maps allow a query feature to match a different context feature. The value map can preserve a feature that the key map discards. Conversely, if two context elements receive identical keys, this head cannot favor one over the other when both are permitted, even if their values differ. Increasing score sharpness cannot repair a distinction that the key map erased.\n\nThe separation also determines how retrieval is learned. Holding values fixed when differentiating the logits, the softmax derivative gives $\\partial p_j/\\partial a_i=p_j(\\mathbf 1_{j=i}-p_i)/T$, where the indicator is one when the indices agree. Substitution into the weighted sum gives\n\n$$\\frac{\\partial y}{\\partial a_i}=\\frac{p_i}{T}(v_i-y),\\qquad \\frac{\\partial y}{\\partial v_i}=p_i I,$$\n\nwhere $I$ is the identity on value space and the second derivative holds the logits fixed. Raising one score moves the output toward its value at the expense of the current mixture. Consequently, distinct addresses do not guarantee a learning signal for routing: if the values being exchanged are equal, changing their relative weights does not change the output. Backpropagation combines these routing and value derivatives when both paths depend on the same upstream representation."
     }
    ]
   },
   {
-   "heading": "Score gaps determine how close the lookup gets to a hard choice",
+   "heading": "Dimension scaling and the concentration of retrieval weights",
    "blocks": [
-    {
-     "type": "text",
-     "text": "The station with the larger score got most of the weight. Sometimes that is what we want. If the other station sits across a ridge, even its smaller share might pull the estimate too far. If both readings are noisy and equally relevant, concentrating on one station would throw away useful evidence.\n\nA **temperature** is a positive number that divides the logits before the softmax. Call it $T$. The softmax now receives $s_i/T$. Changing the temperature preserves the ranking of the scores, so the same station still comes first."
-    },
     {
      "type": "check",
      "kind": "predict",
-     "prompt": "The scores stay at about 1.41 and 0. The first station reports 0 and the second reports 12. If you halve the temperature from 1 to 0.5, where will the estimate move?",
+     "prompt": "Suppose query and key coordinates are independent, centred, and unit variance. How should the raw dot product be scaled as key dimension grows to keep its variance fixed?",
      "choices": [
-      "It will move closer to the reading of 0.",
-      "It will move closer to the reading of 12.",
-      "It will stay at the same weighted reading."
+      "Divide by the key dimension, because coordinate variances add.",
+      "Divide by the square root of key dimension, because coordinate variances add.",
+      "Leave the dot product unscaled, because centring cancels the coordinate fluctuations."
      ],
-     "answer": 0,
+     "answer": 1,
      "feedbackByChoice": [
-      "Halving the temperature doubles the score gap fed to softmax, so the first station gets more weight.",
-      "The larger reading does not gain weight just because it is larger. The weights depend on the scores.",
-      "The ranking stays the same, but softmax responds to the size of the gap as well as its sign."
+      "Variances add, but the divisor enters the variance squared. Dividing by dimension makes the variance shrink.",
+      "The sum has variance proportional to dimension, so the square root of dimension is its standard-deviation scale.",
+      "Centring cancels the mean of the sum, not the variance around that mean."
      ],
-     "misconception": "Softmax depends only on which score is larger."
+     "misconception": "Confusing the growth of a sum's variance with the growth of its standard deviation."
     },
     {
      "type": "text",
-     "text": "You can see the change without computing both weights. Divide one softmax weight by the other and the shared denominator cancels. The ratio is the exponential of the score gap after dividing by temperature. At temperature 1 the first station gets about 4.11 times the second station's weight. At temperature 0.5 the gap doubles, so the ratio is squared and rises to about 16.9. The second station now gets about 0.056 of the weight. The estimate falls from 2.35 to about 0.67 metres per second.\n\nFor fixed finite scores and a unique winner, the weights approach a hard lookup as temperature goes to zero. If several scores tie for first, they split the weight in that limit. As temperature grows without bound, the weights approach equal shares. A finite temperature gives the model a smooth rule, but a nearly one-hot softmax can still be hard to train through. When one weight is already close to one, a small change in its logit barely changes that weight. At the other extreme, a very high temperature makes the output insensitive to differences between scores.\n\nWhy divide by the square root of the key width before setting a temperature at all? Suppose, as a reference case, that the query and key coordinate products are independent, with mean zero and variance one. The unscaled dot product adds up $d_k$ such terms, so its variance is $d_k$. Dividing by $\\sqrt{d_k}$ brings the variance back to one. Without that adjustment, increasing the width would tend to spread the logits out even if the per-coordinate match did not change. Softmax could become sharp for a reason unrelated to the task.\n\nThat calculation explains the default, not the spread of every trained attention layer. Learned vectors can have large norms or correlated coordinates. If a layer retrieves almost everything from one record, inspect the score gaps and the vector norms before deciding whether the problem is temperature or the learned representation."
+     "text": "The factor $1/\\sqrt{d_k}$ compensates for the growth of dot-product fluctuations in a simple initialization model. Write $q_\\ell$ and $k_{i\\ell}$ for the coordinates at index $\\ell$. Under the independence and unit-variance assumptions above, each product has mean zero and variance one: its second moment factors into the product of two unit second moments. Variances then add across coordinates:\n\n$$\\operatorname{Var}(q^\\top k_i)=\\sum_{\\ell=1}^{d_k}\\operatorname{Var}(q_\\ell k_{i\\ell})=d_k,\\qquad \\operatorname{Var}(a_i)=1.$$\n\nThe calculation controls a marginal logit variance under stated assumptions; it gives no guarantee about the distribution of score differences in a trained head. Learned projections can change vector norms, correlate coordinates, and produce keys whose logits share a large common component. Softmax removes a common additive shift, so the spread relevant to retrieval is the spread *within* each row after the mask. Even if the marginal variance stays fixed, a change in context size changes the number of competitors in the normalization.\n\nAt fixed scores, temperature controls relative odds without changing the ranking. Let $b$ index a largest permitted logit and let $\\Delta_j=a_b-a_j$ denote its gap over competitor $j$. The odds and the leading weight satisfy\n\n$$\\log\\frac{p_i}{p_j}=\\frac{a_i-a_j}{T},\\qquad p_b=\\left(1+\\sum_{j\\in\\mathcal I\\setminus\\{b\\}}e^{-\\Delta_j/T}\\right)^{-1}.$$\n\nThe second identity shows why a clear lead over the runner-up need not imply a concentrated distribution: many moderately lower scores can contribute substantial total mass. At fixed finite scores, $T\\to\\infty$ gives a uniform average over permitted values, whereas $T\\to0$ concentrates on the maximizing index or splits uniformly among exact ties. If the maximizer is unique with positive gaps, the nonleading weights and the displacement $v_b-y$ decay exponentially as $T$ falls. The logit derivatives therefore vanish in this limit despite their explicit $1/T$ factor. Near a tie between distinct values, the same factor can instead make routing sensitive to small score perturbations.\n\nTemperature and projection scale are not separately identified by the weights: multiplying all queries by a positive constant has the same effect as dividing temperature by that constant. A learned scalar temperature therefore need not control concentration in isolation if query and key norms can change during training. Normalizing vectors can remove that ambiguity, but also removes a modelling degree of freedom: the query norm can control the sharpness of an individual lookup, and key norms can change rankings. Whether to keep those effects depends on whether magnitude carries information about retrieval relevance."
     }
    ]
   },
   {
-   "heading": "A smoother depends on what counts as nearby",
+   "heading": "Kernel geometry and exact Gaussian retrieval",
    "blocks": [
     {
      "type": "text",
-     "text": "Return to the stations, this time with keys that are literal map coordinates. A **kernel** here is a positive function that assigns a match strength to a query and a key. A **Gaussian kernel** makes that strength fall exponentially with squared distance. Its **bandwidth** is the distance scale over which the match falls. Divide each kernel weight by the sum of all kernel weights and average the values. This gives a **Nadaraya–Watson smoother**: a local average whose weights depend on where you ask for an estimate.\n\nThe link to attention follows from the normalization. Exponentiating the scaled dot product gives a positive match function, and softmax divides it by the sum over keys. So dot-product attention has the form of a Nadaraya–Watson smoother, but its match function need not measure distance. A key with a large norm can score well simply because it has a large component in the query's direction.\n\nTo see when the distance interpretation holds, use $q$ and $k_i$ for the query and key in the same coordinate space. Write $h$ for the Gaussian bandwidth and $\\|\\cdot\\|$ for Euclidean length. The Gaussian logit is minus the squared distance divided by twice the squared bandwidth. Expanding the distance shows exactly how that logit differs from a dot product:\n\n$$-\\frac{\\|q-k_i\\|^2}{2h^2}=\\frac{q^\\top k_i}{h^2}-\\frac{\\|k_i\\|^2}{2h^2}-\\frac{\\|q\\|^2}{2h^2}.$$\n\nThe last term is shared by all keys, so it cancels in softmax. If the keys have equal norms, the middle term cancels too. A dot product and a Gaussian distance then give the same weights when their scales match. If key norms differ, the middle term varies across candidates. Lowering the temperature cannot supply that missing key-specific penalty.\n\nSuppose the query is at $(0,0)$, the station reporting 0 is at $(1,0)$, and the station reporting 12 is at $(0,2)$. Take one map unit as the bandwidth. The squared distances are 1 and 4, so the Gaussian logits are −0.5 and −2. Normalizing gives about 0.82 on the first station and 0.18 on the second. The estimate is about 2.19 metres per second.\n\nNow suppose prior measurements show that wind changes mainly from east to west, along the first coordinate. Change the match function to measure distance in that coordinate alone. The squared distances become 1 and 0, so the logits become −0.5 and 0. The second station now gets about 0.62 of the weight, giving about 7.47 metres per second. The values, bandwidth and normalization stayed the same. The projection changed which station counted as nearby. It would hurt if north–south position also predicted the wind.\n\nSmoothing helps when nearby values in the chosen representation are useful substitutes. A wider bandwidth can average away independent measurement errors, but it can also blend stations on opposite sides of a real boundary. A narrower bandwidth can preserve the boundary, but if there are few relevant stations nearby, one noisy reading can dominate."
+     "text": "An attention head computes a normalized kernel average once its score is exponentiated. A Nadaraya–Watson smoother estimates a local mean by averaging observed responses with weights proportional to a nonnegative similarity kernel. For dot-product attention the kernel is $K_T(q,k)=\\exp(q^\\top k/(T\\sqrt{d_k}))$, the responses are the values, and the permitted context supplies the observations for that query. The identity is algebraic: it requires neither independent context examples nor a symmetric positive-semidefinite kernel on the original inputs. Interpreting the result as an estimator of a population conditional mean requires more: nearby points in the chosen geometry must have informative responses, and the context must supply enough such points. Normalization alone supplies neither condition.\n\nThe distinction between a dot product and a distance matters when key norms vary. For a Gaussian kernel with bandwidth $h>0$, where bandwidth sets the distance scale over which observations receive weight, expansion gives\n\n$$-\\frac{\\|q-k_i\\|^2}{2h^2}=\\frac{q^\\top k_i}{h^2}-\\frac{\\|k_i\\|^2}{2h^2}-\\frac{\\|q\\|^2}{2h^2}.$$\n\nThe last term is common to the row and cancels in the softmax. If all permitted keys have equal norm, the middle term also cancels, so dot-product attention gives the Gaussian weights when $h^2=T\\sqrt{d_k}$. With variable key norms, exact equivalence instead requires a key-dependent bias. A scalar temperature can sharpen an existing ordering, but it cannot supply a missing norm penalty or reproduce the different ordering that the penalty can induce."
     },
     {
      "type": "check",
      "kind": "concept",
-     "prompt": "A station across a ridge has the highest dot-product score. You lower the temperature without changing any vectors. What happens to that station's weight?",
+     "prompt": "An implementation must reproduce Gaussian distance weights for arbitrary key norms and arbitrary queries. Which change to logits of the form $q^\\top k_i/h^2$ suffices?",
      "choices": [
-      "It rises because its lead over lower scores grows.",
-      "It falls because lower temperature favors map distance.",
-      "It stays fixed because the ordering does not change."
+      "Subtract a query-specific squared-norm penalty scaled by $1/(2h^2)$.",
+      "Subtract the mean squared key norm scaled by $1/(2h^2)$.",
+      "Subtract an individual squared key norm scaled by $1/(2h^2)$."
      ],
-     "answer": 0,
+     "answer": 2,
      "feedbackByChoice": [
-      "Dividing by a smaller positive temperature increases each positive score gap between that station and its competitors.",
-      "Temperature controls the strength of the existing preference. It does not add distance or information about the ridge.",
-      "The same station stays on top, but it receives a larger share of the total weight."
+      "A query-specific penalty is common to the row and cancels without changing any relative weights.",
+      "The mean key penalty is also common to the row, so it cannot change the odds between unequal-norm keys.",
+      "The individual penalty preserves the key-dependent term in the squared distance after the query term cancels."
      ],
-     "misconception": "A sharper lookup can repair a similarity rule that ranks the wrong candidate first."
-    }
-   ]
-  },
-  {
-   "heading": "Several contributing examples can still be the wrong examples",
-   "blocks": [
+     "misconception": "Treating a rowwise shift as equivalent to a key-specific correction."
+    },
     {
      "type": "text",
-     "text": "A quick diagnostic is the **effective sample size** of the attention weights: take the reciprocal of the sum of their squares. It is one if all the weight goes to one candidate and equals the number of candidates if the weights are uniform. It measures how broadly attention spreads, but it says nothing about whether the candidates it combines are relevant.\n\nSmola tested that distinction in a model that generates samples from a small set of examples. The model learns a velocity field, a rule for moving a noisy point toward the target distribution. For the paper's chosen Gaussian noise path and a uniform distribution over the supplied examples, Bayes' rule gives the relative probability of each example by normalizing its Gaussian likelihood. Their conditional mean is therefore a Gaussian smoother. The exact velocity for that finite set is an affine function of the mean. That gives the study a baseline with no learned projections and lets it ask when learning a different lookup helps."
+     "text": "A finite linear-Gaussian flow shows when the kernel average is the exact solution to an inference problem. In Smola (2026), the endpoint $X_1$ is drawn uniformly from a finite support list of vectors $s_i$ for the empirical model. An independent standard Gaussian vector $X_0$ supplies noise, and the intermediate state at time $t\\in(0,1]$ is $X_t=tX_1+\\sigma_t X_0$, with $\\sigma_t=1-(1-\\sigma_{\\min})t$ and $0<\\sigma_{\\min}\\leq1$. Dividing the observed state $x$ by $t$ yields a Gaussian observation of the endpoint with bandwidth $h(t)=\\sigma_t/t$. By Bayes' rule, posterior weights are proportional to prior masses times likelihoods. The masses here are equal, so the posterior weights $w_i(x,t)$ are the normalized Gaussian similarities between $x/t$ and $s_i$.\n\nThe instantaneous path derivative is $X_1+\\dot\\sigma_t X_0$, where the dot denotes a time derivative. The marginal velocity $u_t^S(x)$ is the conditional mean of that derivative given $X_t=x$ and the support list $S$. Substituting $X_0=(x-tX_1)/\\sigma_t$ before taking the conditional mean gives\n\n$$m_t(x)=\\sum_i w_i(x,t)s_i,\\qquad u_t^S(x)=\\frac{\\dot\\sigma_t}{\\sigma_t}x+\\left(1-\\frac{t\\dot\\sigma_t}{\\sigma_t}\\right)m_t(x).$$\n\nA Gaussian attention head with support vectors as values computes $m_t(x)$ exactly; the affine expression then converts that posterior mean to a velocity. At fixed $x$, the posterior approaches the uniform prior as $t\\to0$, since all likelihoods for $X_t=x$ become identical. Late in the path the bandwidth reaches $\\sigma_{\\min}$, so nearest-neighbour behaviour requires gap-to-bandwidth ratios large enough to suppress the other candidates. Dimension alone does not imply that condition. Exactness is also relative to the empirical endpoint distribution: the head does not infer structure absent from the support list.\n\nThe same derivation identifies which part to change when the noise geometry is wrong. If the observation model instead has independent Gaussian base noise with a shared positive-definite covariance $C$, then the conditional covariance of $X_t/t$ is $h(t)^2 C$. Its determinant factor cancels across support points, and the squared distance in each likelihood becomes $(x/t-s_i)^\\top C^{-1}(x/t-s_i)$. Applying $C^{-1/2}$ to queries and keys implements the corrected distance while leaving values in the original coordinates. The affine velocity map is unchanged because the substitution for $X_0$ did not use its distribution. This is an exact correction for a changed observation model; using a learned metric under isotropic noise is instead a different estimator to be judged against the population target."
     },
     {
      "type": "experiment",
-     "title": "Smola (2026) tests whether spread-out weights are enough",
+     "title": "Support scarcity in ImageNet feature generation, Smola (2026)",
      "source": "smola2026",
-     "question": "Can a Gaussian smoother give poor conditioning even when several examples contribute to its estimate?",
-     "design": "On spherical-shell tasks in 16 dimensions, Smola compared two ways of generating samples. One used the exact finite-set velocity. The other used learned attention, with queries from the model's current state and keys and values from the supplied examples. That model did not include a separate lookup with a fixed Gaussian rule. The study evaluated generated samples on 100 held-out tasks, with at least four seeds per condition. One measure was squared maximum mean discrepancy, a kernel-based measure of how different the generated and target samples are; lower is better.",
-     "result": "The Gaussian baseline had an effective sample size of 7.1 on the shell tasks, yet its squared maximum mean discrepancy was about 11 times the learned model's.",
-     "logic": "The baseline could perform poorly without reducing to a one-example lookup. The result is consistent with a mismatch between ordinary Euclidean distance and the radial structure of the tasks. The comparison changes more than the match function, so it does not isolate how much of the gain came from the learned projections alone."
+     "question": "When does a model trained across tasks improve on an exact empirical kernel head by using information unavailable in the current support set?",
+     "design": "Smola used DINOv2 ImageNet features reduced to 16 dimensions by principal component analysis. Separate models were trained at support sizes of 1, 5, 10, 25, and 50. The comparison was between learned cross-attention without the frozen exact head and integration of the exact empirical kernel velocity alone. The outcome was squared maximum mean discrepancy (MMD²), a kernel-based distance between generated and target samples.",
+     "result": "At a support size of 10, the learned model had 24% lower MMD² across four seeds. The reported curves crossed near a support size of 25.",
+     "logic": "The empirical comparator already computes the exact velocity for its finite support distribution, so the gain cannot be ascribed to correcting an approximation of that velocity. The support-size dependence is consistent with training across tasks supplying information that is most useful when the current sample is small. The comparison does not isolate a particular learned metric, and the crossover is specific to this feature space and task distribution."
     }
    ]
   }
  ],
  "models": {
-  "process": "Use attention when the useful evidence changes with the request and arrives as a set of candidate records. Separate what the query needs, what makes a record relevant and what the record should deliver. Start with a fixed similarity rule if you know the geometry. Learn the query and key maps when what counts as a match depends on features you cannot specify reliably in advance.",
+  "process": "Use attention when the relevant context changes with the query and the required output can be assembled from query-dependent combinations of context vectors. Start by specifying which entries each query may read and what a read must return. Use an explicit kernel baseline when a likelihood or trusted metric already specifies retrieval geometry. Train the projections against the downstream objective when relevance is task-specific and suitable training data exist.",
   "biases": [
    {
-    "name": "Relevant records must be available",
-    "why": "Softmax will distribute weight even if every eligible record is a poor match. If missing evidence is common, provide an explicit fallback or a way to abstain."
+    "name": "Bilinear addressing",
+    "why": "One dot-product head scores pairs through a bounded-rank bilinear map of its input representations. If the representation omits a feature needed to distinguish relevant entries, temperature tuning leaves those entries indistinguishable."
    },
    {
-    "name": "Values should be useful when blended",
-    "why": "Before any downstream transformation, the readout lies in the convex hull of the candidate values. If two readings describe incompatible states and an intermediate state is invalid, use the weights to choose or make separate predictions instead of averaging those states."
+    "name": "Convex value aggregation",
+    "why": "The head returns a mixture inside the convex hull of the permitted values. If the target requires contrasting or extrapolating beyond those values, the value representation or subsequent computation must supply that operation."
    },
    {
-    "name": "The score should order candidates by usefulness",
-    "why": "A scalar temperature changes how much the model trusts that ordering. It cannot fix the ordering when an irrelevant feature dominates the score."
+    "name": "Local support",
+    "why": "Kernel averaging helps when entries receiving substantial weight have informative values. Broad weights can mix incompatible responses, while narrow weights can make the output depend on one unrepresentative entry; neither effect is diagnosed by dimension alone."
    }
   ],
   "tools": [
    {
-    "name": "Original Transformer",
-    "how": "In its translation decoder, cross-attention takes queries from decoder states and keys and values from encoded source states. Each target position can retrieve a different mixture of source information.",
-    "breaks": "If the projections give a relevant source state a lower score than a distractor, sharpening the weights favors the distractor. The scores themselves need to change."
+    "name": "Transformer",
+    "how": "Uses scaled dot-product attention to learn separate address and value representations, with masks defining which entries a query can read.",
+    "breaks": "A head cannot recover distinctions erased by its key projection, and the dimension scale does not prevent saturation after the projections have learned new norms and correlations."
    },
    {
-    "name": "IP-Adapter",
-    "how": "This reference-image conditioning module lets a diffusion model read image features through cross-attention. Smola compared its learned weights with Gaussian weights on the same queries and keys and found close agreement late in denoising in the tested setup.",
-    "breaks": "The Gaussian comparison is approximate. Unequal key norms can make dot-product and distance-based weights disagree, and the study did not establish an exact Gaussian rule for the adapter."
+    "name": "IP-Adapter for Stable Diffusion 1.5",
+    "how": "Uses dot-product cross-attention over reference-image tokens. In Smola's (2026) comparison across 50 images, using four reference tokens, its learned weights reached Pearson correlation 0.91 with Gaussian kernel weights at the final denoising step.",
+    "breaks": "The dot-product score lacks the general Gaussian norm correction, and the diffusion schedule differs from the Gaussian flow used for the exact velocity identity. Weight correlation therefore does not establish that the adapter computes that velocity."
    }
   ],
-  "design": "Log score gaps, effective sample size and task error together. If known relevant records rank well but the model puts too much weight on one noisy record, sweep temperature on held-out data. If relevant records rank poorly, hold the value map and training objective fixed and compare a change to the query or key projection against that temperature sweep. Use controlled distractors to check whether the ranking improved rather than merely becoming sharper."
+  "design": "Measure per-query logit gaps and effective sample size $n_{\\mathrm{eff}}=1/\\sum_i p_i^2$ alongside held-out task error, stratified by context size and, for a flow, by time. If rankings are sound but weights are too sharp, adjust temperature under controlled projection norms. If rankings are wrong, change the scoring geometry and compare to a temperature-only baseline; concentration cannot diagnose geometry by itself. If performance fails only at small support sizes, compare an explicit kernel head with a model trained across tasks, including held-out task families to test whether the learned prior transfers."
  },
  "ideas": [
   {
-   "title": "Test when vector norms help retrieval",
-   "idea": "Compare standard dot-product attention with equal-norm keys and with Gaussian distance logits. Add a distractor whose direction stays fixed while its norm varies.",
-   "test": "On synthetic sensor records with known relevant stations, measure retrieval rank and prediction error as distractor norms increase. Tune temperature separately for each method on the same validation data.",
-   "risk": "Key norm may carry useful information such as measurement reliability. Removing it may improve robustness to distractors while reducing accuracy on clean data."
+   "title": "Separating key magnitude from Gaussian geometry",
+   "idea": "Test whether a shared, learnable coefficient on the squared key norm improves retrieval relative to both uncorrected dot products and the fixed Gaussian correction.",
+   "test": "On a finite linear-Gaussian model with unequal key norms, compare posterior log loss and retrieval error under controlled rescaling of the keys. Match temperature tuning across the three variants and include the exact posterior as a reference.",
+   "risk": "Under the correctly specified Gaussian model the fixed coefficient is already optimal for the posterior; any benefit from learning the coefficient must arise under a specified departure from that model."
   },
   {
-   "title": "Test whether bandwidth should follow local support",
-   "idea": "Compare a fixed Gaussian bandwidth with a query-dependent one that widens when too few stations contribute. This tests a retrieval analogue of the bandwidth scheduling question raised by Smola (2026).",
-   "test": "Generate sensor maps with uneven station density and a known sharp boundary. Compare both bandwidth rules on held-out maps and report errors separately in sparse interiors and close to the boundary.",
-   "risk": "Widening the bandwidth can gather irrelevant readings across the boundary. A healthier effective sample size might hide worse predictions there."
+   "title": "Bandwidth selection under finite support",
+   "idea": "Learn a time- and support-size-dependent bandwidth for an empirical flow estimator, keeping the affine velocity map fixed and allowing smoothing to depart from the exact empirical bandwidth.",
+   "test": "On Gaussian mixture tasks with known population velocities, compare the learned schedule to the exact empirical schedule and a single tuned bandwidth multiplier. Measure held-out population velocity error by time and terminal distribution error, including mixtures with unseen component separations.",
+   "risk": "A schedule that reduces variance at intermediate times can merge distinct modes near the endpoint, so lower average velocity error may not improve terminal samples."
   }
  ],
  "recap": [
-  "Queries and keys determine where to read, while values determine what the lookup returns.",
-  "The square-root divisor controls the reference scale of dot products, while temperature adjusts how strongly softmax responds to that scale.",
-  "Normalized exponential dot-product scores define a smoother, but ordinary Gaussian distance weights also account for key norms.",
-  "Weight concentration measures how many candidates contribute, while prediction error reveals whether those candidates help."
+  "Queries and keys determine routing; values determine what the routed information contributes.",
+  "Dimension scaling stabilizes score variance under a specific random-coordinate model, whereas temperature acts on realized within-query score differences.",
+  "Softmax attention is a normalized kernel average, but dot-product and Gaussian kernels generally differ when key norms vary.",
+  "An exact empirical posterior mean can be a poor population estimator when support is scarce or the weighting geometry is unsuitable."
  ],
  "quiz": [
   {
    "kind": "recall",
-   "prompt": "A model changes only its value projection. At this attention layer, what can change for the same input?",
+   "prompt": "With values held fixed, in which direction does the head output initially move when one permitted logit increases?",
    "choices": [
-    "The output can change while candidate weights stay fixed.",
-    "The weights can change while candidate values stay fixed.",
-    "The output must stay fixed when candidate weights do."
-   ],
-   "answer": 0,
-   "feedbackByChoice": [
-    "The query and key projections still give the same weights, but those weights now average different vectors.",
-    "The value projection does not enter the score calculation and does change the candidate values.",
-    "An unchanged set of weights can produce a different sum when the vectors being averaged change."
-   ],
-   "explanation": "The value projection changes what is read without changing how the candidates are scored."
-  },
-  {
-   "kind": "apply",
-   "prompt": "Two keys have the same dot product with a query. One key has a smaller Euclidean norm. How do dot-product and Gaussian distance attention compare?",
-   "choices": [
-    "Both types favor the key with the smaller norm.",
-    "Dot-product ties them; Gaussian favors the smaller norm.",
-    "Gaussian ties them; dot-product favors the larger norm."
+    "From the selected value toward the current head output.",
+    "From the current head output toward the selected value.",
+    "From the mean key toward the key at the selected index."
    ],
    "answer": 1,
    "feedbackByChoice": [
-    "Gaussian distance favors the smaller norm here, but dot-product attention sees only the tied scores.",
-    "The dot products tie. In squared distance, the smaller key norm breaks that tie in the smaller key's favor.",
-    "A larger norm creates no score advantage when the dot products are given to be equal. The distances still differ."
+    "Increasing the logit transfers mass to the selected value, so this direction has the opposite sign.",
+    "After normalization, weight gained by the selected value comes at the expense of the current mixture.",
+    "Keys determine the scores, but the output moves in value space."
    ],
-   "explanation": "At fixed query norm and fixed dot product, squared distance increases with squared key norm."
+   "explanation": "The logit derivative is a positive scalar times the selected value minus the current output. It is zero when the selected value already equals the output."
   },
   {
-   "kind": "transfer",
-   "prompt": "A route planner averages candidate headings. Its two best candidates go around opposite sides of a road closure, and their average points into the closure. What change most directly addresses the failure?",
+   "kind": "apply",
+   "prompt": "Every eligible nonleading context entry is duplicated once with identical key and value, while the unique leading entry is unchanged. What happens at fixed temperature?",
    "choices": [
-    "Raise the temperature and keep averaging the headings.",
-    "Normalize the keys and keep averaging the headings.",
-    "Use the scores to select a valid candidate heading."
+    "The leading weight stays fixed because all pairwise score gaps stay fixed.",
+    "The leading weight increases because duplicate entries reinforce the same responses.",
+    "The leading weight decreases because competitor terms enter the denominator twice."
    ],
    "answer": 2,
    "feedbackByChoice": [
-    "A higher temperature spreads the weight more broadly. It does not make an averaged heading valid.",
-    "Key normalization can change the ranking, but it offers no guarantee that a blend of headings is usable.",
-    "Selecting a valid candidate keeps the lookup scores while avoiding an invalid mixture of distinct routes."
+    "Pairwise odds against individual copies stay fixed, but their aggregate weight changes.",
+    "Duplicates reinforce the nonleading entries, which increases their aggregate share rather than the leader's share.",
+    "The leading numerator is unchanged and the positive competitor terms in the normalization double."
    ],
-   "explanation": "When the problem is that valid options cannot be blended, change the readout rather than the sharpness of the average."
+   "explanation": "Softmax normalizes across entries rather than distinct keys. Multiplicity changes probability mass even when it leaves the ranking unchanged."
+  },
+  {
+   "kind": "transfer",
+   "prompt": "A switching state-space model uses a shared Gaussian observation covariance but unequal prior probabilities over candidate states. What score implements exact posterior averaging over candidates?",
+   "choices": [
+    "Gaussian log likelihood plus the log prior for each candidate.",
+    "Gaussian log likelihood divided by the prior for each candidate.",
+    "Gaussian log likelihood plus the raw prior for each candidate."
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Exponentiating the sum multiplies likelihood by prior mass, and softmax then performs Bayes normalization.",
+    "Dividing the log likelihood by the prior changes each candidate's likelihood scale rather than multiplying by its prior mass.",
+    "Adding the raw prior multiplies the likelihood by the exponential of the prior mass, which is not the required factor."
+   ],
+   "explanation": "A softmax over candidates gives posterior weights when its logits equal their log joint probabilities up to a common shift."
   }
  ],
  "reviewItems": [
   {
    "kind": "recall",
    "difficulty": 1,
-   "prompt": "Why can a station key have a different number of coordinates from its value?",
-   "answer": "The key must match the query's dimension because they enter a dot product. The value enters only the weighted sum, so its dimension needs to match the other values, not the key.",
-   "explanation": "The dimensions follow from the two different operations: scoring and reading.",
+   "prompt": "Which projections can change the routing weights directly, and which projection changes the vectors aggregated at fixed weights?",
+   "answer": "The query and key projections change the routing weights. The value projection changes the vectors aggregated at fixed weights.",
+   "explanation": "Routing and reading are separate paths through a single head, even when both paths start from the same input.",
    "id": "ml-015:r1"
   },
   {
    "kind": "apply",
-   "difficulty": 1,
-   "prompt": "An attention row has weights 0.5, 0.5 and 0. What is its effective sample size?",
-   "answer": "It is 2. The squared weights sum to 0.5, and the reciprocal is 2.",
-   "explanation": "The diagnostic counts the two equally weighted contributors rather than all three candidates.",
+   "difficulty": 2,
+   "prompt": "How can a head exactly reproduce its original weights if all queries are multiplied by a constant $c>0$ and the keys are fixed?",
+   "answer": "Multiply the temperature by $c$ and keep the mask fixed. Every temperature-adjusted logit then stays unchanged.",
+   "explanation": "A global query rescaling and a matching temperature rescaling cancel at the level of the entire softmax row.",
    "id": "ml-015:r2"
   },
   {
    "kind": "diagnose",
    "difficulty": 2,
-   "prompt": "After increasing the key width, a model's attention becomes much sharper even though it still divides logits by the square root of the width. What would you look at first?",
-   "answer": "Compare the scaled score gaps and query and key norms before and after the change. The width correction only stabilizes variance under a reference model; the learned projections may have changed the scale or dependence of the coordinates.",
-   "explanation": "The divisor does not constrain the actual distribution of learned logits.",
+   "prompt": "A kernel head has high effective sample size and poor conditional prediction. What failure does the concentration statistic leave unresolved?",
+   "answer": "The head may be spreading mass across many entries whose values are irrelevant to the query. Compare the scoring geometry against a task-aligned metric while controlling concentration.",
+   "explanation": "Effective sample size measures the distribution of mass, not whether that mass falls on informative entries.",
    "id": "ml-015:r3"
-  },
-  {
-   "kind": "critique",
-   "difficulty": 3,
-   "prompt": "A paper reports that attention usually spreads its weight across eight records and concludes that the retrieval geometry is good. How would you test the conclusion?",
-   "answer": "Keep the support size fixed and add distractors that are close under the current representation but have irrelevant values. Compare task error and the rank of known relevant records against an alternative representation, at similar effective sample sizes.",
-   "explanation": "Controlling weight spread separates the number of contributing records from the quality of those records.",
-   "id": "ml-015:r4"
   },
   {
    "kind": "transfer",
    "difficulty": 3,
-   "prompt": "You turn a Gaussian smoother with uniform candidate priors into a lookup where some records are more likely to be relevant before you see the query. How can the logits incorporate that information?",
-   "answer": "For positive prior weights, add each candidate's log prior to its Gaussian logit before softmax. Exponentiation then multiplies the Gaussian likelihood by the prior before normalization.",
-   "explanation": "The softmax weights now implement Bayes' rule for a categorical choice among the records.",
+   "prompt": "Why does one shared distance transform generally cease to be exact if each candidate in a Gaussian observation model has a different covariance?",
+   "answer": "The inverse covariance in the quadratic distance becomes candidate-specific, and the log determinant of the covariance generally no longer cancels. Exact logits must retain both candidate-dependent contributions.",
+   "explanation": "A shared transform works for common covariance because the same quadratic geometry applies to every candidate and their Gaussian normalization factors agree.",
+   "id": "ml-015:r4"
+  },
+  {
+   "kind": "critique",
+   "difficulty": 3,
+   "prompt": "A learned head and a Gaussian kernel head produce nearly identical weight rankings. Does this establish that their outputs agree?",
+   "answer": "No. Identical rankings can have very different weight gaps, which changes the weighted average. Output agreement also requires accounting for the values used by the two heads.",
+   "explanation": "Rank agreement concerns ordering only; a claim about estimates requires comparing normalized weight magnitudes and the vectors they multiply.",
    "id": "ml-015:r5"
   }
  ],
  "glossary": [
   {
-   "term": "Query",
-   "definition": "The vector that describes what the current lookup is trying to retrieve."
+   "term": "Attention head",
+   "definition": "A query-dependent operation that scores permitted context entries, normalizes those scores, and returns a weighted combination of their values."
   },
   {
-   "term": "Key",
-   "definition": "The vector that a candidate exposes so a query can decide how well the candidate matches."
+   "term": "Query, key, and value",
+   "definition": "The query is the address requested, the key is the address compared with it, and the value is the vector contributed to the output."
   },
   {
-   "term": "Value",
-   "definition": "The scalar or vector that a candidate contributes to the weighted output."
+   "term": "Self-attention and cross-attention",
+   "definition": "Self-attention derives queries and context from the same sequence. Cross-attention derives them from different inputs."
   },
   {
-   "term": "Logit and softmax",
-   "definition": "A logit is a score before softmax. Softmax exponentiates the eligible logits and divides by the sum of their exponentials."
+   "term": "Mask",
+   "definition": "The permitted context indices for each query. A causal mask excludes future positions."
   },
   {
    "term": "Scaled dot-product attention",
-   "definition": "A lookup that divides query–key dot products by the square root of the key width, applies softmax and returns a weighted average of the values."
+   "definition": "Attention that scores a query and key by their dot product divided by the square root of the key dimension, then applies softmax over permitted keys."
   },
   {
-   "term": "Temperature",
-   "definition": "A positive divisor on logits before softmax. Lower temperatures make existing score differences matter more."
+   "term": "Logit and temperature",
+   "definition": "A logit is a score used to form softmax weights. Temperature divides the scores before normalization, changing relative odds without changing their ordering."
   },
   {
-   "term": "Kernel and bandwidth",
-   "definition": "A kernel in this lesson assigns a positive match strength to a query and key. For a Gaussian kernel, the bandwidth sets how quickly that strength falls with distance."
+   "term": "Nadaraya–Watson smoother and bandwidth",
+   "definition": "The smoother estimates a local mean by weighting responses with normalized kernel similarities. Bandwidth sets the distance scale of those similarities for a distance-based kernel."
   },
   {
-   "term": "Nadaraya–Watson smoother",
-   "definition": "An estimator that averages values using kernel weights normalized to sum to one."
+   "term": "Marginal velocity",
+   "definition": "The conditional mean of a path's instantaneous derivative given the current state and time, with support also conditioned on when the model uses it."
   },
   {
    "term": "Effective sample size",
-   "definition": "The reciprocal of the sum of the squared normalized weights. It describes weight concentration, not candidate relevance."
+   "definition": "For normalized weights, the reciprocal of the sum of squared weights. It equals the number of entries when weights are uniform and approaches one when a single entry dominates."
   },
   {
-   "term": "Cross-attention",
-   "definition": "Attention in which queries come from one set of representations and keys and values come from another."
+   "term": "Maximum mean discrepancy",
+   "definition": "A kernel-based measure of distribution discrepancy. Its squared version is denoted MMD²."
   }
  ],
  "sources": [
@@ -283,46 +274,44 @@
    "id": "bahdanau2014",
    "title": "Bahdanau et al. (2014) Neural Machine Translation by Jointly Learning to Align and Translate. arXiv:1409.0473",
    "url": "https://arxiv.org/abs/1409.0473",
-   "locator": "Abstract: fixed-summary bottleneck and soft alignment",
+   "locator": "Fixed-vector bottleneck and learned soft alignment",
+   "role": "landmark"
+  },
+  {
+   "id": "vaswani2017",
+   "title": "Vaswani et al. (2017) Attention is all you need. NeurIPS",
+   "url": "https://arxiv.org/abs/1706.03762",
+   "locator": "Attention-centred sequence transduction architecture",
    "role": "landmark"
   },
   {
    "id": "phuong2022",
    "title": "Phuong et al. (2022) Formal Algorithms for Transformers. arXiv:2207.09238",
    "url": "https://arxiv.org/abs/2207.09238",
-   "locator": "Section 5: attention projections, normalization and cross-attention",
+   "locator": "Section 5: projections, masks, and attention variants",
    "role": "review"
-  },
-  {
-   "id": "vaswani2017",
-   "title": "Vaswani et al. (2017) Attention is all you need. NeurIPS",
-   "url": "https://arxiv.org/abs/1706.03762",
-   "locator": "Abstract: attention-based Transformer for translation",
-   "role": "landmark"
   },
   {
    "id": "smola2026",
    "title": "Smola (2026) Support-Conditioned Flow Matching Is Kernel Smoothing. arXiv:2605.13386",
    "url": "https://arxiv.org/abs/2605.13386",
-   "locator": "Sections 3–5 and 7: kernel identity, shell experiment and practical conditioning",
+   "locator": "Sections 3–5: kernel identity, support-size experiment, and adapter comparison",
    "role": "frontier"
   }
  ],
  "meta": {
-  "created": "2026-12-31",
+  "created": "2027-01-01",
   "models": {
    "sources": "opencode/glm-5.3-flash",
    "draft": "codex/gpt-6.2-sol",
-   "review": "opencode/deepseek-v4.1-flash",
-   "revise": "codex/gpt-6.2-sol",
-   "settled": "opencode/deepseek-v4.1-flash"
+   "review": "opencode/deepseek-v4.1-flash"
   },
   "usage": {
-   "requests": 15,
-   "in": 77552,
-   "out": 30544,
+   "requests": 17,
+   "in": 119907,
+   "out": 58802,
    "usd": 0,
-   "allowance": 0.0147
+   "allowance": 0.0343
   },
   "evidence": [
    {
@@ -348,25 +337,13 @@
   ],
   "review": {
    "model": "opencode/deepseek-v4.1-flash",
-   "verdict": "revise",
-   "summary": "No substantive factual or keyed-answer error was found; two technical expressions are used before the lesson introduces them.",
-   "comments": [
-    {
-     "where": [
-      "sections[0].blocks[1]"
-     ],
-     "comment": "Unexplained: The example uses “projected query” and “projected keys” before the lesson introduces learned linear projections, which are only mentioned later in the same block. Readers are told to treat projected vectors as inputs without knowing what the projection is.",
-     "fix": "Call them the query and key vectors in the example, or introduce learned query/key projections before the example."
-    },
-    {
-     "where": [
-      "sections[3].blocks[1]"
-     ],
-     "comment": "Unexplained: The experiment design mentions “learned cross-attention” and a “frozen Gaussian head” before cross-attention or an attention head has been introduced; cross-attention is only defined much later, and “head” and “frozen” are never explained.",
-     "fix": "Before the experiment, explain that an attention head is one application of attention, that cross-attention takes queries from one set of representations and keys/values from another, and that frozen means fixed rather than learned; alternatively rephrase the design using those plain descriptions."
-    }
-   ]
+   "verdict": "publish",
+   "summary": "No substantive mathematical, source-attribution, quiz, or unexplained-prerequisite errors were found.",
+   "comments": []
   },
-  "warnings": []
+  "warnings": [
+   "the text says \"guarantee\": is it literally true?",
+   "the text says \"guarantee\": is it literally true?"
+  ]
  }
 }

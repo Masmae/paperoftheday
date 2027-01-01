@@ -2,291 +2,267 @@
  "schema": 2,
  "kind": "chapter",
  "id": "ml-131",
- "version": 2,
+ "version": 3,
  "track": "ml",
  "unit": "ml-u24",
  "title": "Graphical Models: Reading and Designing Independence Assumptions",
- "minutes": 14,
- "question": "How do you turn a story about how data were generated into a graph that tells you what to condition on, what to compute, and what you are assuming?",
- "hook": "A graphical model uses a drawing to specify which variables a probability model needs to consider together. Without that structure, even a simple question about a few observed variables can require a model of every possible joint outcome. With it, you can write the joint distribution in smaller pieces, check what those pieces assume, and see whether they make inference cheaper. This lesson shows how to read those assumptions from directed and undirected graphs, how to translate repeated observations into a likelihood, and why a drawing that works for prediction may still be insufficient for answering a question about cause.",
+ "minutes": 12,
+ "question": "How does a graphical model turn assumptions about data generation into conditional independences, a likelihood, and a tractable inference problem?",
+ "hook": "A joint distribution must specify which dependencies matter for prediction and which can be excluded. An unrestricted joint makes few commitments, but its representation and the cost of marginalising it can grow prohibitively with dimension. Graphical models replace that joint specification with local factors whose scopes record modelling assumptions. The graph alone, however, neither specifies the numerical form of those factors nor guarantees that a particular posterior is cheap to compute. Its arrows also have no causal interpretation without additional assumptions. The central design problem is therefore to separate three decisions: which local factors define the joint, which independences follow under the evidence actually observed, and which intermediate factors are required to compute the target likelihood or posterior.",
  "sections": [
   {
-   "heading": "What observing a shared effect changes",
+   "heading": "Local factorisation as a restriction on the joint",
    "blocks": [
     {
      "type": "text",
-     "text": "Start with the variables you need to model and put them in an order. The probability chain rule lets each variable depend on every earlier variable. A directed graph lets you make a smaller claim: once you know a variable's parents, meaning the variables with arrows into it, the other earlier variables give no further information about it. The arrows cannot form a cycle because parents come earlier. This is a **directed acyclic graph**, or DAG.\n\nWrite $x_i$ for the value of variable $i$, $x$ for the full assignment, and $x_{\\mathrm{pa}(i)}$ for the values of its parents. Write $p$ for the joint probability or one of its local conditional probabilities, as indicated by its arguments. The chain rule gives the following product once you drop the earlier variables that the parent values make redundant:\n\n$$p(x)=\\prod_i p(x_i\\mid x_{\\mathrm{pa}(i)}).$$\n\nA DAG together with these local conditional distributions is called a **Bayesian network**. Each factor gives the probability of one variable's value given its parents. A variable with no parents uses its marginal probability. You can sample from the joint by visiting parents before their children and drawing from one factor at a time.\n\nFor example, let $A$ and $B$ be independent switches, each on with probability one half. Let $L$ be a light that turns on if either switch is on. The graph is $A\\to L\\leftarrow B$. Before seeing the light, learning that $B$ is on tells you nothing about $A$."
+     "text": "A directed acyclic graph (DAG) encodes a joint through normalised conditional distributions. Let $X=(X_1,\\ldots,X_d)$ be the variables, let $x$ be a joint assignment, and let $\\mathrm{pa}(i)$ be the parents of node $i$, the nodes with arrows into it. Order the nodes so that parents precede children. The chain rule expresses the joint as a product in which each conditional can depend on every preceding variable. The DAG restricts each conditional to depend only on its parents:\n\n$$p(x)=\\prod_{i=1}^{d}p(x_i\\mid x_{\\mathrm{pa}(i)}).$$\n\nThe restriction has a precise meaning: given its parents, a variable is independent of the other preceding variables in that ordering. Conversely, arbitrary normalised conditionals of the specified form define a normalised joint: summing or integrating in reverse order removes one final conditional at a time. The graph therefore separates the decision to omit a dependency from the decision to use, for example, a linear or nonlinear conditional. A more expressive conditional can repair a misspecified parent-to-child relationship, but it cannot recover a dependence on an omitted variable after conditioning on the parents.\n\nAn undirected graph encodes locality without selecting a direction for the conditional specification. A clique is a set of pairwise adjacent nodes. For a finite discrete model, let $\\mathcal C$ denote the maximal cliques and let $\\psi_C(x_C)$ be a nonnegative potential, a local weight on assignments to clique $C$. Provided that the total weight $Z$ is nonzero, the joint is\n\n$$p(x)=\\frac{1}{Z}\\prod_{C\\in\\mathcal C}\\psi_C(x_C),\\qquad Z=\\sum_x\\prod_{C\\in\\mathcal C}\\psi_C(x_C).$$\n\nThe potentials need not be probabilities. When conditioned nodes separate the remaining graph into components, fixing their values leaves no factor spanning two components. The conditional normaliser then splits across components, establishing conditional independence between them. For the converse, giving every joint assignment positive probability is sufficient but not necessary for the graph's separation independences to imply clique factorisation. The converse can fail when the model makes some assignments impossible by giving them probability zero. An undirected model is natural when local compatibility is easier to specify than a sampling order, but its normaliser can vary with the parameters. Local potentials can therefore be cheap to evaluate even when the likelihood is expensive to fit."
+    }
+   ]
+  },
+  {
+   "heading": "Evidence-dependent separation and the limits of causal interpretation",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "In a DAG, whether a path transmits dependence depends on which variables are observed. A collider on a path is an internal node at which the two path arrows meet head to head. Given a conditioning set $S$, a path is active if no internal noncollider is in $S$ and each collider is either in $S$ or has a descendant in $S$, where a descendant is reachable by following arrows forward. Two disjoint node sets are d-separated by $S$ if no active path joins them. D-separation implies conditional independence in every distribution factorising over the DAG. An active path means the graph permits dependence, not that every parameter setting produces it."
     },
     {
      "type": "check",
      "kind": "predict",
-     "prompt": "The light is on. You then learn that switch B is on. What happens to the probability that switch A is on, compared with knowing only that the light is on?",
+     "prompt": "Independent Gaussian variables $X$ and $Y$ both enter $Z=X+Y+\\epsilon$, where $\\epsilon$ is independent Gaussian noise. Which dependence pattern is expected for $X$ and $Y$?",
      "choices": [
-      "It falls, because switch B already accounts for the light.",
-      "It rises, because both switches now have evidence in favor.",
-      "It stays the same, because the switches started out independent."
+      "They are marginally independent but negatively associated conditional on $Z$.",
+      "They are marginally independent and remain independent conditional on $Z$.",
+      "They are marginally associated but become independent conditional on $Z$."
      ],
      "answer": 0,
      "feedbackByChoice": [
-      "Once B is on, the light would be on regardless of A. The probability of A falls back to one half.",
-      "The light favors A when you do not know B, but it adds no evidence for A once B is known to be on.",
-      "The switches are independent before you look at the light. Restricting attention to cases where the light is on changes the comparison."
+      "At a fixed sum, a larger contribution from one parent shifts the inferred contribution from the other downward.",
+      "Independence of the inputs does not survive conditioning on their common output.",
+      "This is the pattern of a fork conditioned on its common parent; $Z$ is a common child."
      ],
-     "misconception": "Unconditional independence must persist after observing another variable."
+     "misconception": "Conditioning can only remove dependence."
     },
     {
      "type": "text",
-     "text": "The four switch assignments are equally likely. Seeing the light on removes the both-off assignment. Among the three that remain, two have $A$ on, so its probability is two thirds. Now learn that $B$ is on. Two assignments remain, and only one has $A$ on, so its probability falls to one half. An interior node with both arrows on a path pointing into it is a **collider**. Here, observing the collider makes its independent inputs dependent. When evidence for one input reduces the need for the other to account for the observation, we call it **explaining away**.\n\nTo read a larger DAG, use **d-separation**. Trace paths between the variables of interest in either direction along the arrows. A path is open if every interior node passes its test. A noncollider passes if you have not conditioned on it. A collider passes if you have conditioned on it or on any node reachable from it by following arrows forward. Thus observing the middle of a chain or the shared parent of a fork blocks that path, while observing a collider can open one. If no path is open between the two sets you are checking, the sets are conditionally independent given the conditioning set.\n\nAn open path means the graph allows dependence. It does not require dependence for every parameter choice. A distribution is **faithful** to a graph if it has no extra independencies beyond those the graph implies. If effects cancel exactly, for instance, a dependence the graph allows can vanish. Assuming faithfulness when reading a graph from data can then lead you to rule out a connection that is present.\n\nThe arrows in a probability factorization alone do not tell you what happens when you change a variable from outside the system. An **intervention** sets a variable while leaving the other mechanisms in the causal model in place. If you can force the light on without affecting either switch, all four switch assignments still occur with equal probability. Observing the light on gave two thirds for $A$; forcing it on gives one half. That second answer uses an assumption about how the system responds to the action."
+     "text": "The collider calculation identifies which factor introduces the dependence. Bayes' rule obtains a conditional distribution by weighting the prior by the likelihood and normalising. In $X\\to Z\\leftarrow Y$, the likelihood $p(z\\mid x,y)$ weights the independent parent densities jointly. For the Gaussian model above, denote the positive variances of $X$, $Y$, and $\\epsilon$ by $v_X$, $v_Y$, and $v_\\epsilon$. Gaussian conditioning subtracts the covariance of the two linear predictions from $Z$ from the marginal covariance, which is zero:\n\n$$\\operatorname{Cov}(X,Y\\mid Z)=-\\frac{v_Xv_Y}{v_X+v_Y+v_\\epsilon}.$$\n\nThe negative covariance is an instance of explaining away: evidence for one contribution reduces the inferred contribution of the other. Increasing the noise weakens the dependence because the observed value constrains the sum less. Evidence on a descendant can also couple the parents: integrating out the collider transmits a joint likelihood from the descendant to the parents. By contrast, conditioning on the middle node in a chain or fork fixes the argument through which the two remaining variables interact, so their conditional joint splits.\n\nA Markov blanket of a node is a set that makes the node conditionally independent of all remaining nodes. In a DAG, its parents, its children, and the other parents of its children form such a set. When all other nodes are fixed, the only factors that vary with the node are its own conditional and its children's conditionals. The latter depend on the children's other parents, which is why immediate adjacency alone is insufficient. In an undirected clique factorisation, the same argument uses just the potentials involving the node, so its neighbours form a blanket. These graphical blankets need not be minimal for special parameter choices."
     },
     {
      "type": "experiment",
-     "title": "Geiger et al. (2013): What the graph can guarantee",
+     "title": "Soundness and completeness of d-separation, Geiger et al. (2013)",
      "source": "geiger2013",
-     "question": "Can a procedure that reads graph structure alone recover every independence guaranteed by a Bayesian network?",
-     "design": "The authors developed an algorithm for finding the independencies implied by a network's topology. They established what it can report and what it can miss using the soundness and completeness of d-separation.",
-     "result": "The algorithm identifies all the independencies implied by the topology. A d-separated statement holds for every distribution that factorizes over the graph, and a statement that is not d-separated can fail in a distribution that factorizes over it.",
-     "logic": "This is a theoretical result rather than a data benchmark. It explains why you can trust a graphical separation without checking parameter values. It leaves open whether a particular fitted distribution has extra independencies and whether the graph describes interventions."
+     "question": "Does a graphical path test recover every conditional independence forced by a Bayesian network's topology?",
+     "design": "The authors developed an algorithm for identifying the independences implied by a Bayesian network. They used soundness and completeness of d-separation to establish the correctness and maximality of the resulting set.",
+     "result": "The algorithm identifies all independences implied by the topology in time $O(lE)$, where $E$ is the number of edges.",
+     "logic": "Soundness rules out false graphical guarantees; completeness rules out missing guarantees, because an independence that fails the test can fail in a factorising distribution. The result concerns topology, not the cost of evaluating a numerical posterior or the presence of additional independences at a fitted parameter value."
+    },
+    {
+     "type": "text",
+     "text": "Faithfulness is the additional assumption that the distribution has no conditional independences beyond those implied by its DAG. Meek (2013) showed that almost all parameter choices for a fixed discrete Bayesian network are faithful in the unrestricted parameterisation. The result does not justify faithfulness under constraints that enforce cancellations, and it does not prevent near-cancellations from making dependencies difficult to detect in finite samples. Even exact knowledge of all independences can leave arrows unresolved: $X\\to M\\to Y$ and $X\\leftarrow M\\to Y$ both encode $X\\perp Y\\mid M$. Bayes' rule can re-express the joint over $X,M$ in either direction, so the same observational joint can fit both graphs.\n\nCausal interpretation requires a further claim about interventions: setting a variable replaces its generating conditional while leaving the other mechanisms intact, as discussed by Baishya and Srinivasan. If these graphs describe invariant causal mechanisms, fixing $X$ can change $Y$ through $M$ in the chain, whereas it leaves the mechanism generating $M$ unchanged in the fork. Conditioning on $X$ instead reweights the inferred distribution of $M$ in the fork. The observational independence shared by the graphs cannot distinguish those intervention responses."
     }
    ]
   },
   {
-   "heading": "Why small factors help when they stay small",
+   "heading": "Replicated likelihoods and the cost of elimination",
    "blocks": [
     {
      "type": "text",
-     "text": "Sometimes the local assumption is about which variables tend to agree, with no need to choose a direction. Consider three neighboring binary labels in a row. Give each adjacent pair weight 2 if its labels agree and weight 1 if they differ. An **undirected graphical model**, also called a Markov random field, represents such interactions with factors on sets of mutually adjacent nodes. Each factor in this example is a compatibility weight, not a probability.\n\nLet $x$ be a full assignment of the labels and $x_C$ its values on a factor's scope $C$, the set of labels that factor uses. Write $\\psi_C$ for the nonnegative weight function on that scope and $Z$ for the sum of the product of weights over all full assignments. When $Z$ is finite and nonzero, division by this **partition function** turns the weights into a joint probability $p$:\n\n$$p(x)=\\frac{1}{Z}\\prod_C\\psi_C(x_C).$$\n\nIn the three-label row, the all-equal assignment of three zeros gets weight 4. The alternating assignment zero, one, zero gets weight 1. Their probability ratio is four to one because the same normalizer divides both weights. More generally, conditioning on a set of nodes that separates two regions of an undirected graph makes the regions independent. Once the separator is fixed, the product breaks into pieces on opposite sides that can be normalized separately for any separator value of positive probability.\n\nThe same product suggests a way to compute. Call the three labels $U,V,W$ in order and let $\\psi$ denote the agreement weight on either adjacent pair. To find the unnormalized weight $g(u,w)$ for endpoint values $u,w$, sum out the middle label, whose possible values are denoted by $v$. Only the factors that use the middle label need to enter that sum:\n\n$$g(u,w)=\\sum_{v\\in\\{0,1\\}}\\psi(u,v)\\psi(v,w).$$\n\nFor two zero endpoints, a zero in the middle contributes $2\\cdot2=4$ and a one contributes $1\\cdot1=1$, giving weight 5. For endpoints zero and one, each middle value contributes 2, giving weight 4. By symmetry the two equal endpoint assignments each weigh 5 and the two unequal assignments each weigh 4. Thus the endpoints agree with probability $10/18=5/9$. They are dependent if the middle is hidden, even though fixing the middle makes them independent.\n\nThis computation is one step of **variable elimination**: multiply the factors involving a hidden variable, sum it out, and replace those factors with the result. Here the replacement factor links the endpoints. If you eliminate a node with many neighbors, the replacement can instead involve all those neighbors. For discrete variables, a table for that factor grows exponentially in the number of variables it involves. Sparse input factors help exact inference when you can choose an order that also keeps intermediate scopes small.\n\nA **Markov blanket** is a set that screens a variable off from all other variables once you condition on it. In an undirected graph its neighbors suffice, since factors that do not contain the variable cancel from its conditional probability. In a DAG the parents, children, and children's other parents suffice: those are the variables that can occur alongside it in its own conditional factor or a child's factor. The blanket need not be the smallest possible set for a particular choice of parameters."
+     "text": "A plate denotes replication of a graphical pattern over an index. The position of a node inside or outside the plate distinguishes a separate variable for each index from one shared across indices. Buntine (1994) used plates to represent repeated structure in learning problems. Consider measurements $x_{1:n}$, with a finite latent state $z_i$ for each measurement and shared parameters $\\theta$. If each state is drawn independently at fixed $\\theta$ and each measurement depends only on its own state and $\\theta$, the graph gives\n\n$$p_\\theta(x_{1:n})=\\prod_{i=1}^{n}\\left[\\sum_{z_i}p_\\theta(z_i)p_\\theta(x_i\\mid z_i)\\right].$$\n\nThe product follows by summing separately over each state, since its two factors occur nowhere else. Maximum likelihood selects the parameters that maximise this observed-data likelihood. For Bayesian inference the same likelihood multiplies the prior on $\\theta$; integrating out $\\theta$ generally couples the replicated measurements. The independence assumption is therefore conditional on the shared parameters. It is also a substantive assumption: the model cannot represent dependence on temporal order simply by making each local measurement distribution more flexible."
     },
     {
      "type": "check",
      "kind": "concept",
-     "prompt": "In an undirected graph whose factors are edge tables, a hidden center has four binary neighbors that are all unobserved. If you eliminate the center first, what factor should a generic table implementation prepare to store?",
+     "prompt": "Separate latent states $z_i$ are independent given a shared random parameter $\\theta$. Which inference is justified for evidence on one measurement?",
      "choices": [
-      "One table over all four neighbors, with 16 entries.",
-      "Four separate tables over single neighbors, with 8 entries.",
-      "One table over the hidden center, with 2 entries."
+      "It can update other states through uncertainty about the shared parameter.",
+      "It cannot update other states because their factors occupy separate plate copies.",
+      "It updates other states even when the shared parameter is held fixed."
      ],
      "answer": 0,
      "feedbackByChoice": [
-      "The sum removes the center but leaves an argument for each of its four neighbors. That gives 16 assignments.",
-      "Each edge table starts out separate, but the same value of the center enters all four factors before the sum.",
-      "Summing removes the center from the result. The table must retain the neighbors on which the sum depends."
+      "The evidence changes the posterior for $\\theta$, and averaging other state posteriors over that distribution can change them.",
+      "Separate copies imply the specified conditional independence; integrating out a common parent can induce dependence.",
+      "Holding $\\theta$ fixed blocks the only path between distinct copies in this model."
      ],
-     "misconception": "Small input factors guarantee small intermediate factors regardless of elimination order."
-    }
-   ]
-  },
-  {
-   "heading": "How a story about repetition becomes a likelihood",
-   "blocks": [
+     "misconception": "Replication implies marginal independence even with uncertain shared parents."
+    },
     {
      "type": "text",
-     "text": "When drawings start to repeat, decide what is drawn once and what is drawn again. Suppose a coin's head probability is either one quarter or three quarters, with equal probability before you see any tosses. Draw that probability once for a run, then toss the coin independently given the chosen probability. In the graph, the probability node sits outside a **plate**, a box that stands for repeated copies of the toss node and its incoming arrow. The copies share the same parent. They are independent given that parent, not after you average it out.\n\nCall the shared head probability $R$ and its possible value $r$. Let $Y_i$ be toss $i$, coded as 1 for heads and 0 for tails, and let $y=(y_1,\\ldots,y_n)$ be the observed values of the $n$ tosses. Write $p(y\\mid r)$ for the probability of those observations at a fixed rate, which is the **likelihood** when viewed as a function of that rate. The plate gives one term per toss:\n\n$$p(y\\mid r)=\\prod_{i=1}^{n}r^{y_i}(1-r)^{1-y_i}.$$\n\nFor example, two heads have likelihood $1/16$ at the low rate and $9/16$ at the high rate. Bayes' rule multiplies each candidate's likelihood by its prior probability and normalizes the results. The prior probabilities here are equal, so the posterior probability of the high rate is $9/10$. The chance of heads on the next toss is the posterior-weighted average of the two rates: $0.9\\cdot0.75+0.1\\cdot0.25=0.70$. The early tosses help predict the next toss because they tell you about the rate those tosses share.\n\nNow suppose the data come in distinct runs and the rate is picked afresh for each run. A single shared rate would let heads in one run raise the predicted head probability in another, even when the run rates are independent. Move the rate node inside an outer plate for runs, but keep it outside the inner plate for tosses. To compute the probability of the data, average the toss likelihood over the two candidate rates separately for each run, then multiply the run probabilities. With one run of two heads and another of two tails, each run has probability $5/16$, so their joint probability is $25/256$. Under the single-rate model you would multiply the run likelihoods first and then average over the shared rate. At either rate, the two-run pattern has probability $9/256$, so averaging leaves $9/256$.\n\nThe order of multiplication and averaging tells you what the model shares. Here the run-specific model lets tosses inform other tosses within the same run without carrying that information into a fresh run. Use held-out tosses from seen runs and held-out runs as separate tests: they tell you whether you modeled the two kinds of prediction correctly."
+     "text": "For ordered measurements with persistent latent states, replace only the independent state factors with transition conditionals $p_\\theta(z_t\\mid z_{t-1})$ at indices $t\\geq 2$, retaining the measurement factors. The separate per-index sums no longer apply because a state appears in two transitions at an interior index. Define $a_t(k)=p_\\theta(x_{1:t},z_t=k)$, with the initial value $a_1(k)=p_\\theta(z_1=k)p_\\theta(x_1\\mid z_1=k)$. For predecessor state $j$ and current state $k$, the update is\n\n$$a_t(k)=p_\\theta(x_t\\mid z_t=k)\\sum_j p_\\theta(z_t=k\\mid z_{t-1}=j)a_{t-1}(j).$$\n\nThe earlier measurements enter only through $a_{t-1}$ because the previous state separates them from the current state. The final sum over $k$ gives the likelihood, and normalising $a_t$ gives the posterior over the current state given measurements through $t$. With $K$ possible states and dense transitions, the update costs order $K^2$ per step rather than enumerating $K^n$ latent sequences. Identical rows in the transition matrix remove dependence on the predecessor and recover the independent-state likelihood, with the initial factor allowed to differ.\n\nThis recursion is an instance of variable elimination: multiply factors containing a variable, sum it out, and retain a factor on the remaining variables in that product. In a table-based calculation, storage grows exponentially with the number of variables in the largest retained factor when the variables have the same number of possible values. On a chain, eliminating an interior state links its two neighbours, leaving a shorter chain. Each retained factor therefore involves at most two states. On a branching graph, eliminating a hub before its neighbours can leave a single factor involving every neighbour, whereas eliminating the leaves first in a star leaves factors on the hub alone. The relevant modelling decision is whether a small set of variables can separate the eliminated past from the variables still needed. If the state omits information needed to predict the future, the recursion remains exact for the proposed graph, but its predictions can miss dependence present in the data."
     }
    ]
   }
  ],
  "models": {
-  "process": "Reach for a graphical model when the data have local interactions, repeated groups, or hidden quantities shared by several observations. State the query first: a posterior for a hidden variable, a prediction for new observations, or the result of an action. Then identify what is drawn once, what is repeated, and what you actually observe. Write the local factors before choosing the inference algorithm. The scopes of those factors tell you both what can share information and where the computation may grow.",
+  "process": "Specify the prediction target and the evidence available at prediction time. Separate design inputs, shared parameters, local latent variables, and observations. Draw parents for each proposed conditional, mark replicated structure, then write the complete-data factorisation and marginalise the unobserved variables to obtain the likelihood. Inspect the resulting factor scopes before selecting an inference method.",
   "biases": [
    {
-    "name": "Missing dependencies",
-    "why": "An omitted parent asserts a conditional independence from earlier variables once the listed parents are known. If that claim fails, improving the fit of the existing local factors may still leave systematic errors for some evidence patterns."
+    "name": "Omitted dependence",
+    "why": "A missing dependency can force an independence that fails under the actual observation scheme. Increasing the capacity of an existing factor does not relax that structural restriction."
    },
    {
-    "name": "The level of sharing",
-    "why": "A repeated factor uses the same rule at every copy; a shared latent parent also ties their predictions together. Sharing too broadly transfers evidence between unrelated groups, while sharing too narrowly wastes comparable observations."
+    "name": "Tied replication",
+    "why": "Using the same conditional across plate copies assumes that the mechanism is stable across the index after accounting for its inputs. Unmodelled variation can make pooled predictive uncertainty too narrow."
    },
    {
-    "name": "Local probability shape",
-    "why": "A Bernoulli factor suits binary outcomes. Switching to a count likelihood changes what variation can be expressed inside a factor. If the scope stays the same, the graph's separation claims stay the same, though the arithmetic inside each inference step can change."
-   },
-   {
-    "name": "Stable mechanisms",
-    "why": "An intervention prediction assumes the local mechanisms you leave in place still apply after the action. If the action changes another mechanism too, an observational fit cannot justify the prediction by itself."
+    "name": "Mechanism invariance",
+    "why": "Interventional prediction assumes that setting one variable does not alter the other generating mechanisms. An observationally accurate model can fail under interventions if its arrows do not describe those mechanisms."
    }
   ],
   "tools": [
    {
-    "name": "Bayesian network",
-    "how": "A Bayesian network uses a DAG and a normalized conditional probability for each node. For fully observed data with separate parameters in each factor, maximum likelihood, which chooses parameters that maximize the probability of the observed data, can fit those factors separately.",
-    "breaks": "Hidden common parents must be summed or integrated out. The observed-data likelihood can then couple parameters that looked separate in the complete-data product."
+    "name": "Finite mixture model",
+    "how": "Uses one local categorical state per measurement and sums it out independently at fixed shared parameters.",
+    "breaks": "An independent-state mixture cannot represent serial dependence; fitted components can absorb differences in marginal shape without modelling persistence."
    },
    {
-    "name": "Pairwise Markov random field",
-    "how": "A pairwise Markov random field assigns compatibility factors to edges, such as agreement weights between adjacent labels. It is a direct way to express symmetric local preferences.",
-    "breaks": "The normalizer depends on the weights, so fitting by likelihood can require a hard global sum even when every edge factor is small."
-   },
-   {
-    "name": "Variable elimination",
-    "how": "Variable elimination computes exact marginals by successively replacing the factors that involve each hidden variable.",
-    "breaks": "An elimination order that creates wide scopes can exhaust memory even on a graph with few original edges per node."
+    "name": "Hidden Markov model",
+    "how": "Uses a transition factor between successive latent states and eliminates states in temporal order.",
+    "breaks": "A state that does not retain the relevant history yields inadequate predictions even with exact inference; enlarging the state increases the cost of dense transitions."
    }
   ],
-  "design": "**Calibration** is agreement between predicted probabilities and observed frequencies: among outcomes assigned a probability of 70%, about 70% should occur. If predictions for new groups are poorly calibrated, compare a single shared rate with one rate per group before adding more flexible local factors. If groups are related but not identical, give their rates a common prior with parameters learned across groups, so the groups can share information without sharing one rate. Compare the models on calibration and held-out log likelihood, reporting results separately for held-out observations from seen groups and for entirely held-out groups. For discrete exact inference, also record the largest intermediate table under each candidate elimination order before committing to that computation."
+  "design": "For grouped sequences with residual serial dependence, keep the emission family fixed and compare an independent-state model with a transition model on held-out contiguous sequences. Measure sequential predictive log likelihood and compare observed lagged dependence with simulations from each fitted model. If transitions improve prediction but systematic long-lag discrepancies remain, test a richer state before making the emission distribution more flexible. Report the largest intermediate factor alongside predictive performance when adding dependencies."
  },
  "ideas": [
   {
-   "title": "Separate grouping from likelihood errors",
-   "idea": "Build a diagnostic that compares prediction within a run with prediction for a fresh run to decide whether to add a run-specific latent variable or change the observation model.",
-   "test": "Simulate binary runs with variation in the head rate across runs, and a second regime with a fixed rate but serially dependent tosses. Test whether the diagnostic selects the matching model more often than a rule based on a single pooled validation score.",
-   "risk": "With short runs, both mechanisms can produce similar patterns of repeated outcomes. The diagnostic may need to report that the data do not distinguish them."
+   "title": "Graph revision under a factor-size budget",
+   "idea": "Search over modifications to a discrete DAG while constraining the largest intermediate factor for a specified family of posterior queries.",
+   "test": "Generate data from discrete networks with varied edge patterns. Compare held-out conditional log likelihood and peak factor size against a search that constrains only the number of edges.",
+   "risk": "The budget can favour graphs that are efficient for the chosen queries but poor for a different observation pattern."
   },
   {
-   "title": "Plan elimination for recurring evidence",
-   "idea": "Choose and cache elimination orders for common observation patterns instead of using one order for every query.",
-   "test": "Generate discrete graphs with several recurring patterns of observed nodes. Compare the cached approach with a single order chosen from the unconditioned graph. Check agreement with enumeration on small graphs, then compare peak table size and total query time on larger ones.",
-   "risk": "If observation patterns rarely repeat, planning and caching can cost more than they save."
+   "title": "Near-unfaithfulness under finite samples",
+   "idea": "Draw repeated samples of rows with replacement and apply the same conditional-independence test to each sample. Report a pair as compatible with conditional independence only if the test fails to reject independence in a prespecified fraction of repetitions.",
+   "test": "Simulate linear-Gaussian DAGs with both d-separated pairs and d-connected pairs whose path effects nearly cancel. Vary the sample size and degree of cancellation, and compare how often the repeated and single-test procedures report each type of pair as compatible with conditional independence.",
+   "risk": "Consistent failure to reject may reflect low power rather than genuine independence. Reusing the same observations does not add evidence."
   }
  ],
  "recap": [
-  "A DAG replaces conditioning on all earlier variables with conditioning on each node's parents.",
-  "D-separation gives independencies guaranteed by a directed graph, while a particular parameter setting may have additional independencies.",
-  "Factorization makes inference cheaper when elimination preserves small intermediate scopes.",
-  "A plate specifies what repeats, and the variables outside it determine what the repeats share.",
-  "Predicting from an observed value and predicting after setting that value require different assumptions."
+  "A graph restricts which variables enter each factor; it does not determine the numerical form of a factor.",
+  "D-separation gives independences guaranteed by a DAG, while faithfulness excludes additional independences specific to the distribution.",
+  "An observational factorisation does not determine which mechanism changes under an intervention.",
+  "Exact marginalisation is cheap when the elimination order keeps intermediate factor scopes small."
  ],
  "quiz": [
   {
    "kind": "recall",
-   "prompt": "A researcher finds an open path in a DAG under the conditioning set of interest. What follows from that path alone?",
+   "prompt": "Why does a product of normalised DAG conditionals need no global normaliser?",
    "choices": [
-    "Every compatible parameter setting produces the corresponding conditional dependence.",
-    "The graph permits conditional dependence but does not guarantee it.",
-    "The graph guarantees dependence if all local probabilities are positive."
-   ],
-   "answer": 1,
-   "feedbackByChoice": [
-    "An open path can have no effect at a particular parameter setting. For instance, a local distribution can ignore one of its listed parents.",
-    "The open path means the independence is not guaranteed across all distributions that factorize over the graph.",
-    "Positive probabilities do not prevent equal conditional distributions or cancellation. Positivity alone does not imply faithfulness."
-   ],
-   "explanation": "Read a blocked path as part of an independence guarantee, but read an open path as permission for dependence."
-  },
-  {
-   "kind": "apply",
-   "prompt": "A route planner records a forecast that influences both the planned route and the likelihood of a delay. The DAG has only arrows from the forecast to those two variables. What does the model imply?",
-   "choices": [
-    "Route and delay are independent once the forecast is fixed.",
-    "Route and delay are independent before the forecast is known.",
-    "Route and delay can become dependent only after fixing the forecast."
+    "Reverse topological integration removes one normalised conditional at a time.",
+    "Forward topological integration removes each parent before its children.",
+    "Conditional independence makes all factors functions of disjoint variables."
    ],
    "answer": 0,
    "feedbackByChoice": [
-    "The shared forecast is a noncollider, so conditioning on it blocks the only path.",
-    "Before conditioning, the forecast can transmit association between the route and delay.",
-    "Fixing the middle of a fork closes the path. Opening a path by conditioning is the collider case."
+    "A final node occurs only in its own remaining conditional, which integrates to one.",
+    "A parent still appears in its children's factors if those children have not been eliminated.",
+    "Conditional factors generally overlap on variables shared by parents and children."
    ],
-   "explanation": "The route and delay factors share the forecast as a parent. At each fixed forecast value, the factors separate."
+   "explanation": "Normalisation holds because acyclicity supplies an order in which each marginalisation is local."
+  },
+  {
+   "kind": "apply",
+   "prompt": "A categorical model on a cycle has unrestricted positive pairwise potentials. What factor does eliminating a node with two remaining neighbours generally create?",
+   "choices": [
+    "A factor coupling both neighbours through the eliminated node.",
+    "Two separate factors, one on each of the remaining neighbours.",
+    "A constant because the original potentials already specify local probabilities."
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Summing the product of the incident potentials leaves a function of both neighbours.",
+    "The sum is over the same eliminated variable in both factors and generally does not split.",
+    "Pairwise potentials are weights, so their product need not sum to one."
+   ],
+   "explanation": "Marginalisation can introduce a dependency that was not represented by a direct edge in the original graph."
   },
   {
    "kind": "transfer",
-   "prompt": "A text model draws a topic mixture for each document and a topic assignment for each word using its document's mixture. Which placement represents what the words share?",
+   "prompt": "Two candidate graphs fit the same observational distribution for a control input and a system response. What can distinguish their proposed intervention responses?",
    "choices": [
-    "Put the mixture outside both plates and assignments inside the word plate.",
-    "Put the mixture and assignments together inside each document's word plate.",
-    "Put the mixture inside the document plate and assignments inside its word plate."
+    "Data from assigned inputs under the proposed intervention mechanism.",
+    "More passive samples from the same joint observational distribution.",
+    "More flexible conditional densities fit to the same observational distribution."
    ],
-   "answer": 2,
+   "answer": 0,
    "feedbackByChoice": [
-    "That placement draws one mixture for the whole collection rather than one per document.",
-    "That placement draws a new mixture for every word rather than sharing a mixture within each document.",
-    "Each document gets its own mixture, and all its word assignments use that same mixture."
+    "Assigned inputs can reveal responses when the input assignment mechanism is replaced.",
+    "Even exact knowledge of the shared observational distribution would leave the competing responses unresolved.",
+    "Greater conditional flexibility can improve fit but does not specify which mechanisms remain invariant."
    ],
-   "explanation": "Place a variable at the level at which it is drawn. Variables in the inner plate can then use the corresponding variable from the enclosing plate."
+   "explanation": "The competing hypotheses differ in what happens when the input is set, not in their predictions under passive sampling."
   }
  ],
  "reviewItems": [
   {
    "kind": "recall",
    "difficulty": 1,
-   "prompt": "What nodes form a graphical Markov blanket for a node in a DAG?",
-   "answer": "Its parents, its children, and the other parents of its children.",
-   "explanation": "Only the node's own conditional factor and its children's factors contain that node. The blanket covers the other arguments of those factors.",
+   "prompt": "Why can a DAG Markov blanket contain nodes that are not adjacent to the target?",
+   "answer": "Other parents of the target's children appear in the same child conditionals as the target. Those factors determine how the target's conditional distribution varies with the other parents.",
+   "explanation": "The blanket is determined by factors involving the target, not by directed adjacency alone.",
    "id": "ml-131:r1"
   },
   {
    "kind": "apply",
    "difficulty": 2,
-   "prompt": "Two independent settings feed into a shared hidden score, and the score is the only parent of a displayed badge. Can conditioning on the badge make the settings dependent?",
-   "answer": "Yes. The badge is a descendant of the collider, so conditioning on it can open the path through the score.",
-   "explanation": "The score need not be observed directly. Evidence about a downstream variable can carry information about the score and therefore about combinations of the settings.",
+   "prompt": "In the DAG $A\\to C\\leftarrow B$ and $C\\to D$, does conditioning on $D$ guarantee independence between $A$ and $B$?",
+   "answer": "No. Conditioning on a descendant of the collider $C$ activates the path between $A$ and $B$, so the graph permits dependence given $D$.",
+   "explanation": "Evidence need not be attached directly to a collider to transmit information about its value.",
    "id": "ml-131:r2"
-  },
-  {
-   "kind": "diagnose",
-   "difficulty": 2,
-   "prompt": "An implementation stores only small factors at input, then runs out of memory during exact marginalization. What should you inspect first?",
-   "choices": [
-    "The scopes of intermediate factors created by the elimination order.",
-    "The number of entries in each original factor before conditioning.",
-    "The probability assigned to the observed values by each factor."
-   ],
-   "answer": 0,
-   "feedbackByChoice": [
-    "Elimination can combine several small scopes into a large one. The number of assignments in that scope determines the table size.",
-    "Input tables can all fit in memory while a replacement table is too large to store.",
-    "Small probabilities can cause numerical underflow, but their values do not determine the size of a dense factor table."
-   ],
-   "explanation": "Profile the scopes after each elimination. A different order may prevent the wide intermediate scopes that caused the memory problem.",
-   "id": "ml-131:r3"
   },
   {
    "kind": "critique",
    "difficulty": 3,
-   "prompt": "An engineer fits a DAG with an arrow from a thermostat setting to energy use and says that the conditional energy prediction is therefore the response to changing the setting. What is missing?",
-   "answer": "The engineer needs a causal account of how the setting was assigned and which mechanisms remain fixed when it is changed. A predictive arrow alone does not rule out shared causes, such as outside temperature.",
-   "explanation": "Observing a setting can reveal information about why it was chosen. Setting it externally need not select the same conditions.",
-   "id": "ml-131:r4"
+   "prompt": "A fitted model shows conditional independence between two d-connected variables. Does this alone refute the model's DAG?",
+   "answer": "No. D-connection permits dependence but does not enforce it. An exact additional independence would violate faithfulness to that DAG, not necessarily its factorisation.",
+   "explanation": "The graph guarantees separations; parameter constraints and cancellations can create additional independences.",
+   "id": "ml-131:r3"
   },
   {
-   "kind": "transfer",
+   "kind": "diagnose",
    "difficulty": 3,
-   "prompt": "A model assigns one unknown calibration offset to each sensor. To score two readings from the same sensor, should you integrate out the offset separately for each reading or once after combining their likelihoods?",
-   "answer": "Combine the two likelihoods at a fixed offset, then integrate once. Both readings use the same draw of the offset.",
-   "explanation": "Integrating each factor separately would give the readings independent draws of the offset and remove the dependence induced by sharing it.",
-   "id": "ml-131:r5"
+   "prompt": "Why might eliminating all latent states before a shared discrete parameter be cheaper than eliminating that parameter first in a large plate?",
+   "answer": "Each local elimination leaves a factor on the shared parameter. Eliminating the parameter first combines all factors that mention it and can leave a joint factor over the local states.",
+   "explanation": "The two orders preserve the same marginal but produce different intermediate factor scopes.",
+   "id": "ml-131:r4"
   }
  ],
  "glossary": [
   {
-   "term": "Directed acyclic graph (DAG) and Bayesian network",
-   "definition": "A DAG has arrows and no directed cycles. A Bayesian network assigns a conditional distribution to each node given its parents, and their product is the joint distribution."
+   "term": "Directed acyclic graph (DAG)",
+   "definition": "A directed graph without directed cycles. A parent has an arrow into a node, and a descendant is reachable from it by following arrows forward."
+  },
+  {
+   "term": "Clique potential",
+   "definition": "A nonnegative weight on assignments to a set of pairwise adjacent nodes. A maximal clique is not contained in a larger clique."
+  },
+  {
+   "term": "Collider",
+   "definition": "An internal node on a path where both path arrows point into the node. The designation depends on the path."
   },
   {
    "term": "D-separation",
-   "definition": "A path rule for deciding whether a conditioning set blocks every path between two sets of nodes in a DAG. When it does, the sets are conditionally independent in every distribution that factorizes over the graph."
+   "definition": "The absence of an active path between node sets given a conditioning set. An active path has no conditioned noncollider and has evidence at or below every collider."
   },
   {
-   "term": "Collider and explaining away",
-   "definition": "A collider is an interior node into which both arrows on a path point. Explaining away occurs when observing a shared effect makes evidence for one possible input reduce support for another."
-  },
-  {
-   "term": "Faithfulness",
-   "definition": "A distribution is faithful to a graph if every conditional independence in the distribution follows from the graph."
-  },
-  {
-   "term": "Intervention",
-   "definition": "An intervention sets a variable from outside the system instead of learning its value from observation. In the causal model for that intervention, the other mechanisms stay in place."
-  },
-  {
-   "term": "Markov random field",
-   "definition": "An undirected graphical model whose joint probability is a normalized product of factors on mutually adjacent sets of nodes. In a pairwise model the factors involve at most two nodes."
-  },
-  {
-   "term": "Factor scope and partition function",
-   "definition": "A factor's scope is the set of variables it uses. The partition function is the sum or integral of the product of weights over all assignments."
-  },
-  {
-   "term": "Variable elimination",
-   "definition": "A method that multiplies the factors involving a variable, sums or integrates out that variable, and keeps the resulting factor for later steps."
+   "term": "Explaining away",
+   "definition": "Dependence induced between alternative contributors by evidence about their common effect; in the additive Gaussian case, evidence for one reduces the inferred contribution of the other."
   },
   {
    "term": "Markov blanket",
-   "definition": "A set that makes a variable conditionally independent of all other variables outside the set. In a DAG the parents, children, and children's other parents form a graphical blanket."
+   "definition": "A set of nodes that renders a node conditionally independent of all remaining nodes."
   },
   {
-   "term": "Plate, likelihood, and calibration",
-   "definition": "A plate denotes repeated copies of part of a model, and likelihood is the probability or density of the observed data viewed as a function of the unknown quantities. Calibration is agreement between predicted probabilities and observed frequencies for outcomes assigned those probabilities."
+   "term": "Faithfulness",
+   "definition": "The property that all conditional independences in a distribution are implied by its graph."
+  },
+  {
+   "term": "Plate",
+   "definition": "A graphical notation for repeating a subgraph over an index, with nodes outside the plate available as shared inputs."
+  },
+  {
+   "term": "Variable elimination",
+   "definition": "Marginalisation by repeatedly combining factors incident to a variable and summing or integrating that variable out."
   }
  ],
  "sources": [
@@ -294,28 +270,28 @@
    "id": "buntine1994",
    "title": "Buntine (1994) Operations for Learning with Graphical Models. arXiv:cs/9412102",
    "url": "https://arxiv.org/abs/cs/9412102",
-   "locator": "Plates and decomposition for learning",
+   "locator": "Plates, decomposition, and graphical model design",
    "role": "review"
   },
   {
    "id": "geiger2013",
    "title": "Geiger et al. (2013) d-Separation: From Theorems to Algorithms. arXiv:1304.1505",
    "url": "https://arxiv.org/abs/1304.1505",
-   "locator": "Soundness and completeness of d-separation",
+   "locator": "Soundness, completeness, and efficient d-separation",
    "role": "landmark"
   },
   {
    "id": "meek2013",
    "title": "Meek (2013) Strong Completeness and Faithfulness in Bayesian Networks. arXiv:1302.4973",
    "url": "https://arxiv.org/abs/1302.4973",
-   "locator": "Faithfulness in discrete Bayesian networks",
+   "locator": "Generic faithfulness in discrete Bayesian networks",
    "role": "landmark"
   },
   {
    "id": "baishya2025",
    "title": "Baishya (2025) An introduction to Causal Modelling. arXiv:2506.16486",
    "url": "https://arxiv.org/abs/2506.16486",
-   "locator": "Association, intervention, and causal graphs",
+   "locator": "Observational conditioning and causal intervention",
    "role": "review"
   }
  ],
@@ -329,11 +305,11 @@
    "settled": "opencode/deepseek-v4.1-flash"
   },
   "usage": {
-   "requests": 8,
-   "in": 53004,
-   "out": 31882,
+   "requests": 12,
+   "in": 92496,
+   "out": 55353,
    "usd": 0,
-   "allowance": 0.0225
+   "allowance": 0.0373
   },
   "evidence": [
    {
@@ -360,22 +336,35 @@
   "review": {
    "model": "opencode/deepseek-v4.1-flash",
    "verdict": "revise",
-   "summary": "No substantive false statements or wrong keyed answers were found, but two technical terms are used before being explained.",
+   "summary": "Two factual claims about algorithm complexity and elimination on a chain are wrong, and two technical notions are used without explanation.",
    "comments": [
     {
      "where": [
-      "sections[0].blocks[3].question",
-      "models.tools[0]"
+      "sections[1].blocks[3]"
      ],
-     "comment": "Unexplained: “Bayesian network” is first used in the Geiger experiment and again in the tools section before the lesson identifies it as the DAG-plus-local-conditional-distributions model already introduced; its definition appears only later in the glossary.",
-     "fix": "After introducing the directed factorization, state explicitly that a DAG equipped with those local conditional distributions is called a Bayesian network."
+     "comment": "The source gives an O(lE) running time, where E is the number of edges; the factor l means this is not simply linear in the number of edges unless l is constant.",
+     "fix": "The algorithm identifies all independences implied by the topology in time O(lE), where E is the number of edges."
     },
     {
      "where": [
-      "models.design"
+      "sections[2].blocks[2]"
      ],
-     "comment": "Unexplained: “miscalibrates predictions” and comparing “calibration” are used as technical evaluation terms without the lesson saying what calibration means.",
-     "fix": "Briefly define calibration as agreement between predicted probabilities and observed frequencies before recommending that it be compared on held-out groups."
+     "comment": "On a chain, eliminating an interior variable creates a factor on its two neighbours, but the elimination graph remains a chain and no factor ever involves more than two variables; this does not show that poor order creates a large-scope intermediate factor. Branching or multiply connected graphs are needed for that phenomenon.",
+     "fix": "A poor elimination order can create an unnecessarily broad factor in graphs with branching or cycles, such as eliminating a high-degree node before its neighbours; on a chain its scope remains at most two."
+    },
+    {
+     "where": [
+      "sections[0].blocks[0]"
+     ],
+     "comment": "Unexplained: “structural zeros” is technical terminology for impossible assignments that has not been introduced or described in words.",
+     "fix": "Say explicitly that positivity is sufficient but not necessary, and that the converse can fail when some assignments are impossible (probability zero by structure)."
+    },
+    {
+     "where": [
+      "ideas[1]"
+     ],
+     "comment": "Unexplained: “resampling stability” and “stability-based reporting” name a method without explaining what is resampled or what stability criterion is used.",
+     "fix": "Define the procedure in words, for example whether a conditional-independence claim is retained across bootstrap or subsample repetitions."
     }
    ]
   },

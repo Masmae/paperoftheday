@@ -2,532 +2,386 @@
  "schema": 2,
  "kind": "chapter",
  "id": "ml-144",
- "version": 1,
+ "version": 2,
  "track": "ml",
  "unit": "ml-u22",
- "title": "Dynamics on the Cell-State Manifold: Geodesics, Learned Metrics, and Trajectories",
+ "title": "Dynamics on a Manifold: Geodesics, Learned Metrics, and Trajectories",
  "minutes": 15,
- "question": "How should a model move cells between snapshot states so the motion stays on the data, and what can snapshots ever reveal about the true dynamics?",
- "hook": "Take a ductal cell from a mouse pancreas at embryonic day 15.5 and a mature beta cell from the same tissue two days later. In the high-dimensional space of gene counts, the midpoint of the segment joining them is a state no cell occupies anywhere in the tissue, while the real journey climbs over an `Ngn3`-high progenitor ridge. Every model that interpolates cells must choose a path, and the naive choice leaves the data. A quieter problem sits underneath: sequencing destroys each measured cell, so every time point is a fresh, unpaired sample, and infinitely many dynamics reproduce the same snapshots. This lesson is about both: moving cells along the data, and what snapshots can never tell you about the motion.",
+ "question": "How can a learned geometry keep trajectories near the data, and which aspects of their direction and speed are identifiable from unpaired distribution snapshots?",
+ "hook": "Trajectory models fitted to high-dimensional data must specify where intermediate states can lie and how mass moves between observations. These are distinct problems: a trajectory can remain on the data support while misrepresenting the dynamics that generated the observations. Euclidean interpolation and standard conditional flow matching use straight conditional paths, which are inexpensive to construct but can cross regions unsupported by the data. Replacing Euclidean distance with a learned metric changes those paths and the cost of transporting mass. It does not supply the missing information about which trajectories were taken. The analysis distinguishes three modelling choices: the metric that defines admissible or inexpensive motion, the coupling and vector field that implement population transport, and the restrictions under which distribution snapshots constrain physical direction and speed.",
  "sections": [
   {
-   "heading": "The shortest path no cell can take",
+   "heading": "Learned metrics and the cost of leaving the data support",
    "blocks": [
     {
      "type": "text",
-     "text": "Cells measured genome-wide live in an ambient space of thousands of genes, but the degrees of freedom that actually vary are far fewer. Zhang, Mordant, Matsumoto and Schiebinger (2023) open with the classic illustration: MNIST images have 784 pixels but an intrinsic dimensionality of around 15. The working assumption is a smooth low-dimensional manifold embedded in the ambient space, observed through noisy samples. Locally the ambient Euclidean metric agrees with the manifold's own metric; globally it does not, so the distance that matters for interpolation is distance *along the data*. The standard way to get it is an affinity matrix over the point cloud, with normalization to undo uneven sampling density."
-    },
-    {
-     "type": "text",
-     "text": "Zhang and colleagues replace the hand-tuned normalization pipeline with an optimization: project the negative squared-distance matrix onto the set of hollow, symmetric, bistochastic matrices in Frobenius norm — a symmetric optimal transport problem with quadratic regularization. The result is a sparse, adaptive kernel: entry $(i,j)$ is zero whenever $u^\\star_i+u^\\star_j\\leq C_{ij}$ at the optimal dual potential. The sparsity matters. A manifold is only locally Euclidean, so a dense kernel corrupts the local covariance estimates that carry its geometry, and the global bistochastic constraint lets the dual potential $u^\\star$ mix local neighborhoods with global information, rather than trading one for the other as a $k$-nearest-neighbour construction does."
-    },
-    {
-     "type": "text",
-     "text": "Two theoretical results make this kernel safe to build a metric on. First, it is robust to heteroskedastic noise: additive noise with covariance $\\Sigma_i$ shifts the squared distance between $i$ and $j$ by roughly $\\mathbb{E}\\|\\eta_i\\|^2+\\mathbb{E}\\|\\eta_j\\|^2$, a per-point tax rather than a distortion, and the shifted dual potential $\\tilde u^\\star_i=u^\\star_i+\\mathbb{E}\\|\\eta_i\\|^2$ absorbs it, leaving the recovered plan changed by only $O_p(p^{-1/2})$ — the kind of uneven noise single-cell counts have. Second, the graph Laplacian built from this kernel converges to a Laplace-type operator on the manifold in the continuum limit, so the kernel consistently estimates the geometry and shortest paths on it estimate geodesics: interpolants that pass only through states cells actually occupy.\n\nA metric without motion is only half the story. A geodesic gives the *shape* of a path between two cells but no velocity, no growth, and no account of what pushes the population. For that we need dynamics, and the modern route couples whole snapshots in time."
-    }
-   ]
-  },
-  {
-   "heading": "Two choices generate every transport solver",
-   "blocks": [
-    {
-     "type": "text",
-     "text": "The data are unpaired samples from population marginals $\\rho_{t_0},\\dots,\\rho_{t_K}$ at known experimental times, and the goal is a continuous measure-valued path between them. The flow-matching recipe, surveyed for single-cell dynamics by Ying, Zhang and Zhou (2026), decomposes this underdetermined inverse problem into two design choices. An **endpoint coupling** $\\gamma(x_0,x_1)$ says which early and late cells correspond, and how strongly. A **conditional path** $\\rho_t(x\\mid z)$ says how each associated pair moves, diffuses, or changes mass in between, together with its own conditional velocity $v_t(x\\mid z)$.\n\nOne theorem connects the pieces: if each conditional path satisfies its own continuity equation, the posterior-weighted average\n$$v_t(x)=\\frac{\\int \\rho_t(x\\mid z)\\,v_t(x\\mid z)\\,q(z)\\,\\mathrm{d}z}{\\rho_t(x)},\\qquad \\rho_t(x)=\\int\\rho_t(x\\mid z)\\,q(z)\\,\\mathrm{d}z$$\ngenerates the mixture path $\\rho_t$ through the population continuity equation. The population's motion is the average of the elementary pair-motions, weighted by where each pair's path currently sits. A second result, conditional regression equivalence, says that regressing a network on the tractable conditional targets has the same gradients as the intractable marginal loss, so training is plain regression with no simulation of the current dynamics in the loop.\n\nA consequence deserves emphasis: *any* coupling with the right marginals transports $\\mu_0$ to $\\mu_1$ exactly. Endpoint correctness is free. Everything you could call the biology of the intermediate times is decided by the pair (coupling, conditional path), and the known variational problems correspond to specific pairs."
-    },
-    {
-     "type": "diagram",
-     "template": "table",
-     "data": {
-      "columns": [
-       "Variational problem",
-       "Endpoint coupling",
-       "Conditional path"
-      ],
-      "rows": [
-       [
-        "Dynamic OT (Benamou–Brenier)",
-        "exact OT coupling",
-        "constant-velocity Dirac on a straight line (displacement interpolation)"
-       ],
-       [
-        "Schrödinger bridge",
-        "entropic OT coupling",
-        "Brownian bridge of the reference process"
-       ],
-       [
-        "Unbalanced OT / Wasserstein–Fisher–Rao",
-        "semi-coupling (mass may grow or die)",
-        "traveling Dirac: moves and changes mass along a curve"
-       ],
-       [
-        "Branching bridge",
-        "approximate unbalanced coupling",
-        "branching Brownian motion (division and death)"
-       ]
-      ],
-      "illustrative": true
-     },
-     "caption": "The design space of simulation-free transport solvers: each row is a choice of coupling plus conditional path.",
-     "alt": "A table mapping four variational problems to their endpoint couplings and conditional paths."
-    },
-    {
-     "type": "text",
-     "text": "The Schrödinger bridge row falls out of a one-line decomposition. Writing $\\mathbb{P}$ for a candidate process and $\\mathbb{Q}$ for the Brownian reference, the path-space KL splits as\n$$\\mathrm{KL}(\\mathbb{P}\\|\\mathbb{Q})=\\mathrm{KL}(\\mathbb{P}_{01}\\|\\mathbb{Q}_{01})+\\int \\mathrm{KL}(\\mathbb{P}^{xy}\\|\\mathbb{Q}^{xy})\\,\\mathbb{P}_{01}(\\mathrm{d}x,\\mathrm{d}y),$$\nan endpoint term plus an average over conditionals given the endpoints. Setting each conditional to the reference Brownian bridge zeroes the second term; the first is a static entropic OT problem. As the noise $\\nu\\to 0$ the bridge collapses to the straight line and entropic OT to exact OT, so dynamic OT is the zero-noise limit of the bridge. The unbalanced row handles changing cell numbers: a semi-coupling sends mass $\\gamma_0(x,y)$ from $x$ and delivers $\\gamma_1(x,y)$ to $y$, with growth penalized quadratically in the Wasserstein–Fisher–Rao metric, whose per-pair optimum is a traveling Dirac with conserved momentum $m(t)\\dot x(t)$. A branching Brownian reference, where particles duplicate or die, mirrors cell division and apoptosis microscopically instead of smoothing them into a continuous growth rate.\n\nWhere does the manifold of the first section enter? Twice. The cost $C$ in the coupling decides which cells are considered close: computed in ambient gene space it bakes in the failing straight line at population scale; computed in a latent space, or with a geodesic metric from a data-derived affinity, it matches cells *along the tissue*. And the conditional path is where tangency is enforced: replace straight lines with paths that follow the data, such as graph geodesics or geodesics of a decoder's pullback metric (a later lesson in this unit). If every conditional path is tangent to the data, their density-weighted average is tangent wherever the data have positive density, so the learned vector field is constrained to the manifold by construction. This is the core of metric and data-aware flow matching. One caution from the review: the coupling and the conditional paths must be *jointly compatible* with the variational problem you intend to solve. A geodesic-coupled, geodesic-pathed model no longer solves Euclidean dynamic OT; it solves something else, and you should be able to state what."
-    },
-    {
-     "type": "check",
-     "kind": "concept",
-     "prompt": "You train conditional flow matching between two snapshots. Holding the conditional paths fixed, you swap the independent coupling $\\mu_0\\otimes\\mu_1$ for the exact OT coupling. What changes?",
-     "choices": [
-      "Nothing; any coupling yields the same learned field.",
-      "Only the numerical loss value; the field is identical.",
-      "The trajectories become minimum-action displacement interpolations; the endpoints stay correct.",
-      "The endpoints of the marginal path; the model no longer transports $\\mu_0$ to $\\mu_1$."
-     ],
-     "answer": 2,
-     "feedbackByChoice": [
-      "Any admissible coupling fixes the endpoints, but the intermediate dynamics are the mixture of the conditional paths under that coupling, which differ between the two choices.",
-      "The loss value changes because the conditional targets are drawn under a different coupling, and so does the field they average into.",
-      "Correct: endpoints are pinned by the marginals, and the OT coupling pairs nearby cells, so the mixture of straight conditional paths is the minimum-kinetic-energy displacement interpolation.",
-      "Both couplings have the correct marginals, so both transport $\\mu_0$ to $\\mu_1$ exactly; only the between-times behavior differs."
-     ],
-     "misconception": "Confusing endpoint correctness (free for any coupling) with correctness of the intermediate dynamics (entirely coupling-dependent)."
-    }
-   ]
-  },
-  {
-   "heading": "The motion the marginals cannot see",
-   "blocks": [
-    {
-     "type": "text",
-     "text": "Suppose the dynamics are stochastic with known diffusion, $\\mathrm{d}Z_t=F_t(Z_t)\\,\\mathrm{d}t+\\sqrt{2\\sigma^2}\\,\\mathrm{d}W_t$. Divide the Fokker–Planck equation by the density $\\rho_t$ and you get a constraint on the drift through the vector Stein operator,\n$$\\mathcal{A}_{\\rho}F=\\nabla\\!\\cdot F+F\\cdot\\nabla\\log\\rho.$$\nNguyen and Malysheva (2026) call $\\mathcal{A}_\\rho F$ the *footprint* of $F$ on $\\rho$: the only thing the density's evolution measures. Its kernel, fields with $\\nabla\\!\\cdot(\\rho h)=0$, are the $\\rho$-solenoidal fields: they move every particle and carry probability current, yet leave the density's instantaneous evolution untouched. The cleanest example is a round cloud of cells rotating about its centre: every cell drifts, nothing observable changes. This is exactly the freedom that separates a landscape picture of cell fate from a landscape-plus-flux one, and it is invisible to any method that fits the marginals one time at a time."
+     "text": "A Riemannian metric assigns a smoothly varying positive-definite quadratic form to tangent velocities. In coordinates $z$, its matrix $G(z)$ makes the squared speed of $u$ equal to $u^\\top G(z)u$. Diffusion maps use the spectrum of a data-derived diffusion operator to embed points by their connectivity across several steps. A metric model instead specifies the local cost of motion and integrates it along a continuous curve. Connectivity in an embedding does not by itself specify that cost.\n\nA decoder provides one way to learn the cost. Let $f:\\mathbb R^m\\to\\mathbb R^d$ be a differentiable decoder mean, with $J_f$ its Jacobian. A latent displacement $u$ induces the first-order output displacement $J_fu$, so the **pullback metric**, which measures latent displacements in output units, is $J_f^\\top J_f$ when $J_f$ has full column rank. For a diagonal Gaussian decoder, write the output as $f(z)+s(z)\\odot\\epsilon$, where $s(z)$ is the vector of standard deviations and $J_s(z)$ is its Jacobian. The symbol $\\odot$ denotes elementwise multiplication, and $\\epsilon\\sim\\mathcal N(0,I)$ is held fixed when differentiating. Averaging the resulting local squared output displacement over the noise gives\n\n$$G(z)=J_f(z)^\\top J_f(z)+J_s(z)^\\top J_s(z).$$\n\nThe mixed term vanishes because the noise is centred, and the square of each noise coordinate has expectation one. The second term therefore penalises *changes* in decoder uncertainty, not large uncertainty itself. Positive definiteness requires that the stacked Jacobians have full column rank; for a deterministic decoder this reduces to full column rank of $J_f$. Adding a positive diagonal term can stabilise a nearly singular metric, but it cannot remove a fold that maps distinct latent states to the same output. Arvanitidis et al. (2017) demonstrate stochastic decoder metrics on convolutional and fully connected variational autoencoders and report deficiencies in learned variance estimates. A variational autoencoder fits a latent-variable model using a variational bound; that objective does not directly validate the derivatives entering the metric.\n\nWithout a decoder, a density-based metric can make sparse regions expensive. For example, in ambient Euclidean coordinates, $G(x)=(\\varepsilon+\\widehat q(x))^{-\\alpha}I$ uses an estimated density $\\widehat q$, a floor $\\varepsilon>0$ and a contrast exponent $\\alpha>0$. Sparse regions cost more per unit displacement, whereas the floor caps that cost. The construction assumes that estimated density ranks plausible routes. It can therefore discourage a valid route through a rare region or favour a shortcut if smoothing fills a gap. An ambient density estimate for data concentrated on a lower-dimensional support depends on its smoothing scale; a finite penalty remains a preference rather than a constraint."
     },
     {
      "type": "check",
      "kind": "predict",
-     "prompt": "A cell population circulates at steady state: every cell drifts around a closed loop and the density never changes. You sample a million cells perfectly and fit a minimum-action optimal transport model between two times. What will it infer about the circulation?",
+     "prompt": "A regular curve is fixed as a geometric route, but its time parameter can vary over a fixed interval. Which schedule minimises its kinetic energy?",
      "choices": [
-      "It recovers the circulation once the sample is large enough.",
-      "It infers zero circulation, at any sample size.",
-      "It recovers the circulation only if you add a stochastic diffusion term.",
-      "It recovers the circulation's direction but not its speed."
+      "The schedule with constant speed measured by the learned metric.",
+      "The schedule with constant speed measured in the original coordinates.",
+      "The schedule with constant speed measured under the endpoint metric."
      ],
-     "answer": 1,
+     "answer": 0,
      "feedbackByChoice": [
-      "Sample size is not the limit: the marginal constraints are satisfied by a gradient field at every $n$, so no amount of data exposes the difference.",
-      "Correct: among all fields meeting the marginal constraint, the minimum-$L^2(\\rho)$-action one is a pure gradient, so the recovered solenoidal part is exactly zero.",
-      "A Schrödinger bridge adds only a gradient correction to the reference drift, which preserves the zero solenoidal component.",
-      "Not even the sign is recoverable; nothing about circulation enters the marginal fit at any resolution."
+      "At fixed length, the integral of squared metric speed is minimised by making that speed constant.",
+      "Coordinate speed need not account for variation of the metric along the route.",
+      "The endpoint metric omits local variation in the quadratic form along the route."
      ],
-     "misconception": "Believing that more data resolves an underdetermination that is structural rather than statistical."
+     "misconception": "Uniform progress in coordinates is equivalent to uniform progress under a position-dependent metric."
     },
     {
      "type": "text",
-     "text": "The blindness is a theorem, not a sampling artifact. Among all velocities meeting the same marginal constraint, the minimum-action solution lies in the orthogonal complement of the solenoidal kernel — the closure of gradient fields, via the weighted Helmholtz decomposition. Nguyen and Malysheva prove the corollaries: for Gaussian marginals the Benamou–Brenier velocity is a gradient on every segment, so its solenoidal relative error equals 1 at every sample size while its marginal path matches the observations exactly; conditional flow matching with exact OT couplings inherits the same population floor; and a Schrödinger bridge only adds a gradient correction to its reference drift. Worse, the blindness is architectural: give a time-indexed network a dedicated output head for the curl, and a gradient term can compensate any curl choice separately at each time, so the circulation stays unidentified.\n\nAutonomy changes the game. Require one time-independent drift $F$ to explain *all* snapshots, and the constraints couple across time: a field hidden at $t_1$ reappears in the footprint at $t_k$ as $h\\cdot(s_k-s_1)$, the inner product with the *change* in score. As the density changes shape, directions invisible under one shape become visible under another. For Gaussian marginals with a common mean in intrinsic dimension $m$, constraints at $K\\geq m$ times with generic covariances eliminate every finite-degree polynomial gauge direction, and $K\\geq m+1$ handles weakly differentiable fields; both thresholds are sharp. Two caveats keep this honest: snapshots do not supply the density's time derivative, so even autonomy leaves distinct fields producing identical snapshots; and time itself can alias — rotations with frequencies $\\omega$ and $\\omega+\\pi/\\Delta$ generate identical Gaussian snapshots at spacing $\\Delta$."
-    },
-    {
-     "type": "experiment",
-     "title": "Planted circulation benchmark, Nguyen and Malysheva (2026)",
-     "source": "nguyen2026",
-     "question": "Can any amount of snapshot data recover the circulating part of a drift that optimal-transport methods structurally discard?",
-     "design": "The authors plant a rotating component inside an autonomous Ornstein–Uhlenbeck system with ambient dimension 12, intrinsic dimension 4, and five snapshots, varying the per-snapshot sample size $n$ from 10,000 to a million. They compare minimum-action OT-type methods against their own score-free weak-form estimator, which fits one autonomous drift to changes in test-function expectations between adjacent snapshots via trapezoidal moment equations, with no density or score estimation.",
-     "result": "OT-type methods scored a solenoidal relative error of exactly 1 at every sample size: perfect marginal fit, zero recovered circulation. The weak-form estimator's median error fell from 1.34 at 10,000 samples to 0.79, 0.38 and 0.15 at 40,000, 200,000 and one million, approaching a quadrature floor of 0.033. Compressing the five snapshot times sixfold, from a span of 1.45 to 0.20, raised the error roughly fortyfold. On a real ocean-current field, the estimator recovered an eddy's rotation from tracer positions alone to within 10% of the value computed from withheld velocities, while a time-indexed OT-CFM network recovered no consistent rotation.",
-     "logic": "The OT-type methods match the observed marginals by construction, whereas the weak-form estimator approaches the same population constraints statistically, so the difference in recovered circulation isolates the structural claim: the gauge is invisible to per-time minimum-action fitting regardless of data, while autonomy plus cross-snapshot shape variation makes it statistically recoverable. The fortyfold collapse under shortened gaps shows that shape variation, not snapshot count, is the identifying resource. Open is transfer to nonlinear, non-Gaussian single-cell data, where the finite-basis guarantee leaves a quadrature residual that more cells do not remove."
-    },
-    {
-     "type": "text",
-     "text": "The compressed-time result exposes a design tension. Short gaps between samples reduce the quadrature error of any between-snapshot estimator and strengthen the shared-slice correlations that efficient weighting exploits. But identification of hidden dynamics *needs* the density to change shape between snapshots; compressing the schedule suppresses exactly that variation. Efficiency and identifiability compete for the same knob, and nobody has characterized when both can be won at once.\n\nThis reframes how to test a trajectory model. The standard test, predicting a held-out middle time point, validates the *marginal path* and nothing more: two fields with identical marginals, one circulating and one not, pass it identically. Direction and speed claims need information the marginals do not contain — withheld velocity measurements, lineage barcodes, planted ground truth, or an independent mechanistic channel. Single-cell biology happens to have one."
+     "text": "For a curve $\\gamma$ between fixed endpoints, parameterised by $t\\in[0,1]$, write $v_G(t)=(\\dot\\gamma(t)^\\top G(\\gamma(t))\\dot\\gamma(t))^{1/2}$. Its length $L_G$ and kinetic energy $E_G$ satisfy\n\n$$L_G(\\gamma)=\\int_0^1 v_G(t)\\,dt,\\qquad E_G(\\gamma)=\\tfrac12\\int_0^1 v_G(t)^2\\,dt\\;\\geq\\;\\tfrac12 L_G(\\gamma)^2.$$\n\nThe inequality is Cauchy–Schwarz, with equality at constant metric speed. Thus a shortest route, when attained, minimises energy after constant-speed parameterisation. A **geodesic** is a stationary curve of the energy with fixed endpoints; a geodesic need not remain globally shortest. With constant $G$, the straight segment minimises energy in an unconstrained coordinate domain. With varying $G$, both the route and its coordinate speed can change. Constant metric speed is a property of the selected interpolation, not evidence for a physical speed law.\n\nOne numerical approach minimises a discretised energy over interior nodes with the endpoints fixed. Refining the discretisation tests whether the solver missed a narrow high-cost region; using multiple initial paths tests whether distinct routes yield different local minima. A second approach integrates Hamilton's equations for $H(z,p)=\\tfrac12p^\\top G(z)^{-1}p$, where $p=G(z)\\dot z$ is momentum, and adjusts the initial momentum to reach the terminal point. This boundary-value method is called **shooting**. Kelshaw et al. (2023) develop Hamiltonian-based methods for geodesic computation on differentiable manifolds. Endpoint error and Hamiltonian drift diagnose whether a computed path approximates the equations, whereas comparing lengths across candidate paths addresses the separate question of which path is shortest."
     }
    ]
   },
   {
-   "heading": "A clock inside the cell",
+   "heading": "Metric transport and tangent vector fields",
    "blocks": [
     {
      "type": "text",
-     "text": "RNA velocity reads direction from splicing rather than from marginals. Standard protocols capture both unspliced and spliced transcripts, and each gene carries a small kinetic model, $\\dot u=\\alpha-\\beta u$ and $\\dot s=\\beta u-\\gamma s$, so the velocity of the spliced abundance is $\\beta u-\\gamma s$. In the steady-state formulation the estimated velocity is identifiable only relative to the overall kinetic scale: direction comes from the data, absolute speed does not. Where a population traverses induction and repression for a gene, the phase portrait of unspliced against spliced reveals which side of the curve a cell is on, hence where it is heading — a mechanistic, gene-local channel, blind to population mass but able to point where optimal transport cannot.\n\nGayoso and colleagues (2024) rebuild this estimation as a deep generative model, veloVI. Two design moves matter here. The per-gene latent times are tied through a low-dimensional cell representation, justified by the observation that the EM model's cell-by-gene latent time matrix has low-rank, though not rank-one, structure; this shares statistical strength across cells and genes, and in their data it fit the unspliced and spliced abundances better than the EM model for a majority of genes while running about five times faster at 20,000 cells. And being Bayesian, the model returns a posterior over velocities: an intrinsic uncertainty per cell and an extrinsic uncertainty after propagating samples through the cell-cell transition matrix. The uncertainty is diagnostic, not decorative: perturbing the data with downsampling or multiplicative noise raises it, and in the pancreas it flags the terminal alpha and beta cells, where the familiar UMAP backflow artifact appears. A gene-level score, velocity coherence, traces that backflow to specific genes: in alpha cells, `Gcg` was fit correctly but outweighed in the transition matrix, while `Rnf130` was misfit, plausibly by a transcriptional burst the constant-rate model cannot express. A permutation procedure, permuting abundances within cell types and measuring how much the fit degrades, separates datasets with genuinely transient dynamics (pancreas, spermatogenesis) from steady-state ones (peripheral blood mononuclear cells), telling you before interpretation whether velocity analysis applies. And allowing gene-specific, time-dependent transcription rates improved the fit for a majority of genes in three datasets.\n\nPut the channels side by side. Snapshots plus a transport prior give population displacement, growth, and interpolated time points, everything calibrated only relative to the prior you chose. RNA velocity gives local direction read from mechanism, with a purely relative timescale and assumptions (constant rates, gene-wise independence, effectively a single lineage) that bursts and multi-lineage data violate. Gayoso and colleagues point to metabolic labeling as the way to calibrate RNA velocity's absolute scale. A model that used velocity as a directional prior on the coupling, and marginals for mass and growth, would use each channel for what it can identify. The open frontier is more radical: a perturbation does not just push cells along a fixed manifold, it can move the manifold itself, and every method above assumes the geometry is shared across conditions."
+     "text": "An interpolation rule assigns a path to each endpoint pair, whereas a **coupling** specifies how much mass is assigned to each pair. Let $\\mu_0$ and $\\mu_1$ be the endpoint laws, $\\Pi(\\mu_0,\\mu_1)$ the joint laws with those marginals, and $d_G$ the infimum of metric lengths between two points. Data-aware quadratic optimal transport uses\n\n$$\\pi_G\\in\\underset{\\pi\\in\\Pi(\\mu_0,\\mu_1)}{\\arg\\min}\\;\\mathbb E_{(X_0,X_1)\\sim\\pi}[d_G(X_0,X_1)^2].$$\n\nIf shortest curves exist and a measurable choice can be made for each pair, the length–energy identity makes this equivalent to minimising mean kinetic energy over endpoint couplings and conditional paths. Independent pairing and a Euclidean optimal coupling are also valid inputs to a path-matching procedure, but neither generally solves the metric transport problem. A bottleneck can alter which endpoints should be paired as well as the path connecting them. A finite-sample coupling, even when optimal for the chosen cost, does not establish particle correspondences.\n\n**Metric flow matching** uses approximate metric geodesics as conditional paths, as proposed by Kapuśniak et al. (2024). Write $X_t=\\gamma_{X_0,X_1}(t)$, $U_t=\\dot\\gamma_{X_0,X_1}(t)$, and let $b_\\theta$ be a time-indexed vector field with parameters $\\theta$. One population regression objective, expressed using the same metric for residuals, is\n\n$$\\min_\\theta\\;\\mathbb E_{t,(X_0,X_1)\\sim\\pi}\\!\\left[(b_\\theta(t,X_t)-U_t)^\\top G(X_t)(b_\\theta(t,X_t)-U_t)\\right],\\qquad t\\sim\\operatorname{Unif}[0,1].$$\n\nSince $G(X_t)$ is fixed conditional on $(t,X_t)$ and positive definite, the unrestricted regression minimiser is $b(t,x)=\\mathbb E[U_t\\mid X_t=x]$; the same population target follows with a Euclidean residual. The conditional paths, rather than the residual weighting, change that target. To see why it transports the right marginals, differentiate the expectation of a smooth test function $\\varphi(X_t)$ and condition its derivative $\\nabla\\varphi(X_t)\\cdot U_t$ on $X_t$. Under integrability sufficient to exchange derivative and expectation, this gives the weak continuity equation with velocity $b$. With a well-posed ordinary differential equation and uniqueness for the corresponding continuity equation, integrating $b$ reproduces the path marginals. Its individual trajectories need not reproduce the conditional curves: different conditional velocities can contribute at the same state and average to a smaller velocity.\n\nExact tangency requires an explicit support model or an equivalent architectural restriction. For a smooth embedded manifold $M$, its tangent space $T_xM$ is the linear space of velocities of differentiable curves through $x$ in $M$. If all conditional curves lie in $M$, their velocities and their conditional mean at $x$ belong to $T_xM$. A fitted ambient network can nonetheless have a normal component. Given a smooth tangent projector $P_x$, the parameterisation $b_\\theta(t,x)=P_xw_\\theta(t,x)$ removes that component from an ambient proposal $w_\\theta$. A locally Lipschitz field on a manifold without boundary keeps the exact solution on it for as long as the solution exists; an ambient finite-step solver need not. Integrating in decoder coordinates enforces membership in the decoder image, whereas projection onto an estimated tangent space only enforces the estimated geometry. Near intersecting or poorly resolved portions of the support, a single smooth tangent space may be the wrong model."
     },
     {
      "type": "check",
      "kind": "concept",
-     "prompt": "A paper reports that its snapshot-based dynamics model predicts a held-out middle time point accurately. What does that result establish?",
+     "prompt": "A flow-matching model uses exact geodesics on the data manifold, but its fitted ambient field has a small systematic normal component. Which change directly removes that component?",
      "choices": [
-      "The full dynamics are right, including any circulating component.",
-      "The marginal path is right; circulation stays unconstrained.",
-      "Nothing; held-out time points carry no information about dynamics.",
-      "The underlying biology is deterministic rather than stochastic."
+      "Project the predicted field onto each state's tangent space.",
+      "Replace the endpoint coupling with metric optimal transport.",
+      "Refine the conditional geodesics on a denser time grid."
      ],
-     "answer": 1,
+     "answer": 0,
      "feedbackByChoice": [
-      "Two drifts with identical marginals, one circulating and one not, pass this test identically, so circulation is exactly what it cannot establish.",
-      "Correct: interpolating an unseen marginal validates the measure-valued path, while the solenoidal gauge and the speed calibration are invisible to marginal fit.",
-      "The test does validate the marginal interpolation, which is a real and useful property; it is just not a validation of the field itself.",
-      "Determinism is a modeling choice, not something marginal prediction can confirm; stochastic bridges can reproduce the same held-out marginals."
+      "The projection restricts the network output at every point on the manifold, independent of regression error.",
+      "The coupling changes pairings but does not constrain the network's output space.",
+      "The training paths are already exact, so refining their grid does not impose tangency on the fitted field."
      ],
-     "misconception": "Treating held-out time-point accuracy as validation of the learned vector field rather than of the marginal path."
+     "misconception": "Tangent training targets guarantee a tangent prediction at every integration state."
+    }
+   ]
+  },
+  {
+   "heading": "Circulation, temporal aliasing and autonomous drift",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Even exact knowledge of all intermediate marginals does not generally determine the velocity field. Consider a smooth positive density $\\rho_t$ in Euclidean coordinates, an Itô drift $F_t$ and known isotropic diffusion with generator contribution $\\sigma^2\\Delta$, where $\\Delta$ is the Laplacian. The Fokker–Planck equation gives\n\n$$\\partial_t\\rho_t=-\\nabla\\cdot(\\rho_tF_t)+\\sigma^2\\Delta\\rho_t=-\\nabla\\cdot(\\rho_t v_t),\\qquad v_t=F_t-\\sigma^2\\nabla\\log\\rho_t.$$\n\nThe **current velocity** $v_t$ is the velocity that transports the density; it differs from the drift when diffusion contributes to the probability flux. Adding any field $h_t$ with $\\nabla\\cdot(\\rho_th_t)=0$ leaves the equation unchanged. Such a field is **weighted solenoidal**: it can change individual directions and speeds without changing density evolution. On an interval $[0,T]$, the **action** of a current velocity is its density-weighted squared speed integrated over space and time:\n\n$$\\mathcal A(v)=\\int_0^T\\int\\rho_t(x)|v_t(x)|^2\\,dx\\,dt.$$\n\nUnder sufficient regularity and decay or zero normal flux for $\\rho_th_t$, integration by parts makes $h_t$ orthogonal to gradient fields under the density weight. If a gradient velocity satisfies the continuity equation for the prescribed density path, adding $h_t$ increases its action by $\\mathcal A(h)$. Minimum-action selection can therefore discard circulation even with perfect marginal fit (Nguyen et al., 2026).\n\nThe restriction to an **autonomous drift**, a single time-independent field $F$, couples the inverse problems at different times. If the density and its time derivative are known at each selected time, two candidate fields can differ only by an $h$ that is weighted solenoidal for every selected density. Dividing each divergence condition by its positive density and subtracting the first condition from the others eliminates $\\nabla\\cdot h$. Hence $h$ must be orthogonal to all changes in $\\nabla\\log\\rho_t$, the density score. If those changes span the state space almost everywhere, no such nonzero $h$ remains. Stationary densities give no score contrasts, and nearly redundant changes can make an identifiable direction difficult to estimate. The autonomy restriction can also fail if the chosen representation omits dynamical state, even when the underlying dynamics are autonomous.\n\nUnpaired snapshots lack the time derivatives required by this argument. Nguyen et al. (2026) give an aliasing example with drift $F_\\omega(x)=(-aI+\\omega J)x$ in two dimensions, where $a>0$ is the relaxation rate, $J$ generates planar rotations, and $\\omega$ is the angular velocity. Starting from a centred anisotropic Gaussian with covariance $\\Sigma_0$, the linear drift rotates the initial covariance while contracting it; isotropic diffusion adds only an isotropic term. With $R_\\theta=\\exp(\\theta J)$,\n\n$$\\Sigma_t=e^{-2at}R_{\\omega t}\\Sigma_0R_{\\omega t}^{\\top}+\\frac{\\sigma^2}{a}(1-e^{-2at})I.$$\n\nAt times $k\\delta$ with integer $k$ and fixed gap $\\delta$, replacing $\\omega$ by $\\omega+\\pi/\\delta$ multiplies the rotation matrix by $(-1)^k$, which cancels in the covariance. The centred Gaussian snapshots are identical even though the angular velocities differ. Aliases can differ in rotation speed and can have opposite rotation directions. This **temporal aliasing** persists with infinitely many samples per time; a speed restriction or a sampling schedule that breaks the alias is additional information."
+    },
+    {
+     "type": "text",
+     "text": "When autonomy is plausible and recovering circulation matters, the part to change is the inference objective. Rather than selecting a separate minimum-action velocity on each interval, Nguyen et al. (2026) fit a single drift to changes in **weak moments**, expectations of smooth test functions. Multiplying the Fokker–Planck equation by a test function $\\psi$ and integrating by parts transfers the derivatives onto $\\psi$. Let $\\mathbb E_k$ denote expectation at time $t_k$ and set $\\delta_k=t_{k+1}-t_k$. Integrating over an interval and using trapezoidal quadrature gives\n\n$$\\mathbb E_{k+1}\\psi-\\mathbb E_k\\psi\\;\\approx\\;\\frac{\\delta_k}{2}(\\mathbb E_k+\\mathbb E_{k+1})[F\\cdot\\nabla\\psi+\\sigma^2\\Delta\\psi].$$\n\nWith a drift linear in unknown coefficients, this produces a stacked linear system from sample averages and avoids estimating the density score. Each moment residual is the observed change on the left minus the predicted change on the right. Both sides use noisy averages, and adjacent intervals reuse a snapshot, so their residuals can be correlated even when snapshots are sampled independently. **Covariance weighting**, or generalised least squares, uses the inverse of the estimated sampling covariance of the stacked residuals at a preliminary drift estimate. This is equivalent to **whitening**: premultiplying the whole system by the inverse square root of that covariance, then fitting by ordinary least squares.\n\nQuadratic test functions for a linear drift measure covariance changes: each covariance probes different combinations of coefficients, while an isotropic covariance is blind to a skew-symmetric drift. More samples reduce moment noise but cannot remove quadrature bias at fixed gaps. Shorter gaps can reduce that bias while weakening the shape contrasts that reveal circulation. Small singular values of the whitened moment design identify coefficient directions that change the equations little relative to their sampling noise. They do not establish global injectivity of the exact snapshot map."
+    },
+    {
+     "type": "experiment",
+     "title": "Recovery of planted circulation in Nguyen et al. (2026)",
+     "source": "nguyen2026",
+     "question": "Can an autonomous weak-moment estimator recover circulation that minimum-action transport omits?",
+     "design": "The benchmark used an autonomous Ornstein–Uhlenbeck system with planted circulation, intrinsic dimension 4, ambient dimension 12 and five independently sampled snapshots. The sample-size sweep used twelve paired seeds per sample size. The readout was relative error in the solenoidal component, with a zero estimate yielding error 1.",
+     "result": "Median error for the weak-moment estimator with covariance weighting declined from 0.79 at 40,000 samples per snapshot to 0.15 at one million, while minimum-action transport had error 1 by construction. In a separate timing comparison, compressing the five observation times from a span of 1.45 to 0.20 increased the solenoidal error roughly fortyfold.",
+     "logic": "The planted field separates motion recovery from marginal fit and makes zero circulation a quantitative baseline. The sample-size comparison shows that some circulation was recoverable under the autonomous model and original sampling design. The timing comparison shows that a shorter observation span can erase useful shape variation in this system; it does not establish a universal optimal spacing."
     }
    ]
   }
  ],
  "models": {
-  "process": "Start from time-resolved single-cell RNA-seq: unpaired samples from marginals at known times, high ambient dimension with low intrinsic dimension, noisy counts, and typically changing cell numbers. Estimate the geometry first: a sparse regularized-optimal-transport affinity (Zhang et al. 2023) or a decoder whose Jacobian defines a pullback metric, giving a cost in which nearby means nearby-along-the-data. Then choose the dynamics machinery per the design table: a coupling or semi-coupling between adjacent snapshots (exact or entropic OT, unbalanced if cell numbers change), and conditional paths that follow the manifold rather than straight ambient lines. Marginalize and regress velocity, score, and growth fields; simulate to interpolate. Validate the marginal path on held-out middle time points, and validate direction against an independent channel such as RNA velocity, FUCCI markers, or lineage barcodes.",
+  "process": "Use metric interpolation when Euclidean paths leave reliable support and the task requires plausible intermediate states. Choose whether geometry should penalise leaving the support or forbid it, then decide whether endpoint pairing must respect that geometry. Treat physical drift recovery as a separate objective: it requires assumptions about the state, the diffusion and the observation schedule, plus validation beyond marginal agreement.",
   "biases": [
    {
-    "name": "Static manifold",
-    "why": "Affinities, latent metrics, and geodesics are estimated from pooled data and assumed shared across time and condition. If differentiation or a perturbation reshapes the manifold, geodesics and couplings computed under one geometry misassign correspondences."
+    "name": "Density as a proxy for accessibility",
+    "why": "A density-based cost treats poorly sampled regions as expensive. Rare transitions may be real, and smoothing can also make a genuinely inaccessible gap inexpensive."
    },
    {
-    "name": "Independent, unpaired slices",
-    "why": "The transport and moment formulations treat snapshots as independent samples with no lineage link. Lineage-tracked data violate this and also change the covariance structure of any moment estimator."
+    "name": "Decoder differential as geometry",
+    "why": "The pullback assumes that output-space displacement is meaningful and decoder derivatives are reliable along candidate routes. Low reconstruction error does not guarantee either property away from observed points."
    },
    {
-    "name": "Balanced mass",
-    "why": "Plain OT assumes cell number is conserved up to sampling. Proliferation and apoptosis change marginals' total mass, and ignoring growth can bend the inferred trajectories, which is what motivates semi-couplings and growth fields."
+    "name": "A smooth support with a single tangent space",
+    "why": "Tangent parameterisations assume a regular local support. Near unresolved intersections or discontinuities, projecting onto one estimated space can remove legitimate motion."
    },
    {
-    "name": "Minimum-action prior",
-    "why": "OT's kinetic-energy prior zeroes the circulating component by construction. A gradient-only explanation of the data is unfalsifiable from marginal fit, so any biological claim of irreversibility or flux needs evidence beyond the snapshots."
-   },
-   {
-    "name": "Known diffusion and fixed rates",
-    "why": "Identifiability results fix the diffusion scale, and RNA velocity models fix kinetic rate structure (constant, gene-independent, single-lineage). Joint drift-diffusion inference and bursty or multi-kinetics genes fall outside both."
+    "name": "Autonomy and known diffusion",
+    "why": "Stacking weak moments assumes one field and a correctly specified diffusion operator. Hidden state, time-varying forcing or diffusion misspecification can leave persistent residuals or induce a biased autonomous compromise."
    }
   ],
   "tools": [
    {
-    "name": "OT-CFM and TrajectoryNet",
-    "how": "Solve dynamic optimal transport by regressing conditional velocities from an OT coupling with straight-line paths, or by integrating a neural ODE trained on trajectory-level action.",
-    "breaks": "They recover zero circulation at every sample size, and straight ambient paths leave the data manifold unless the cost is moved to a learned metric."
+    "name": "Metric Flow Matching",
+    "how": "Kapuśniak et al. construct approximate conditional geodesics by minimising kinetic energy under a data-induced metric and fit a flow to their velocities.",
+    "breaks": "Misspecified costs or poorly solved paths produce misleading velocity targets, and the matching objective alone does not identify physical circulation."
    },
    {
-    "name": "veloVI",
-    "how": "A variational autoencoder for splicing kinetics that ties per-gene latent times through a cell representation, returns posterior velocity uncertainty, and scores genes and datasets for applicability.",
-    "breaks": "Inherits constant-rate, gene-wise-independence, effectively single-lineage assumptions; speeds are relative, not absolute. High cell-level uncertainty flags suspect cells or genes for scrutiny, not the whole dataset; only a flat permutation-score distribution indicates the dataset as a whole is unsuitable for velocity analysis."
+    "name": "Stochastic decoder pullback of Arvanitidis et al.",
+    "how": "A differentiable stochastic decoder induces a latent metric by averaging local squared output displacements.",
+    "breaks": "Unreliable variance derivatives distort path costs; rank deficiency makes the unregularised quadratic form degenerate."
    },
    {
-    "name": "WFR-FM and SUDO",
-    "how": "Simulation-free solvers for unbalanced transport: semi-couplings from an entropy-transport problem paired with traveling-Dirac or prescribed velocity-growth conditional paths.",
-    "breaks": "The growth penalty shape determines how birth and death are attributed along trajectories, and the approximations to the branching problem remain heuristic."
-   },
-   {
-    "name": "Sparse regularized OT affinity",
-    "how": "Builds a sparse, density-robust, bistochastic kernel from the point cloud itself, converging to a Laplace-type operator, for use as the metric in couplings and geodesic interpolation.",
-    "breaks": "Assumes one smooth manifold sampled uniformly enough; geometry estimated per dataset says nothing about condition-dependent manifolds."
+    "name": "Autonomous weak-moment estimator of Nguyen et al.",
+    "how": "Test-function averages and known diffusion define interval equations for shared drift coefficients, without density-score estimation.",
+    "breaks": "Weak shape contrasts, coarse quadrature or an inadequate basis can limit recovery even when the observed marginals fit well."
    }
   ],
-  "design": "Compute the coupling cost in a space whose metric reflects the data: a latent space from a generative model, or geodesic distances on a sparse-OT affinity graph, never raw ambient gene space. Make conditional paths tangent to the data, and check tangency empirically by measuring how far simulated trajectories stray from the empirical density. If cell numbers change across time points, use a semi-coupling and regress a growth field alongside velocity, with the growth penalty chosen for its biological meaning. Test on two axes: held-out middle time points for the marginal path, and an independent directional measurement (velocity coherence, FUCCI cell-cycle scores, lineage barcodes) for the field itself. Report both, and say which variational problem your coupling-plus-path pair actually solves. Before using RNA velocity as a prior, run a permutation-style applicability check and use posterior uncertainty to weight its contribution gene by gene."
+  "design": "Audit geometry before dynamics. Compare Euclidean and metric paths on the same endpoint pairs, then hold the metric fixed while comparing independent and metric-optimal pairings. Measure off-support deviation against an independent support reference, and separate normal velocity from numerical integration drift. For autonomous recovery, use the estimated sampling covariance of the stacked moment residuals to whiten the design, then inspect which coefficient directions have small singular values. Vary snapshot spacing and report both held-out marginal error and a velocity or circulation readout from a planted or independently measured reference."
  },
  "ideas": [
   {
-   "title": "Velocity-informed couplings",
-   "idea": "Use splicing-derived velocity directions to break the direction gauge in transport dynamics: penalize couplings that pair a cell with a successor inconsistent with its RNA velocity, or orient conditional paths along the velocity field projected onto the manifold.",
-   "test": "On the pancreas endocrinogenesis or FUCCI cell-cycle datasets, compare marginal accuracy on a held-out middle time point and directional accuracy against the FUCCI score, against plain OT-CFM and against velocity alone; a win must appear in direction, not just marginal fit.",
-   "risk": "RNA velocity's own direction errors, which veloVI shows are gene-specific and concentrated in exactly the populations where direction matters most, could contaminate the coupling rather than constrain it."
+   "title": "Separate pairing gains from geometric gains",
+   "idea": "Run a factorial comparison of Euclidean versus metric conditional paths and Euclidean versus metric transport couplings on a smooth embedded manifold with known intrinsic distances.",
+   "test": "Compare support deviation, intrinsic path length and held-out marginal error under matched solver budgets. Vary the sampling density to determine whether changing geometry, changing pairing or their interaction accounts for the improvement.",
+   "risk": "If the endpoint laws occupy only one nearly flat patch, the candidate couplings and paths may coincide."
   },
   {
-   "title": "Perturbation-moving manifolds",
-   "idea": "Model a perturbation as a condition-dependent diffeomorphism of the cell-state manifold plus dynamics on the moving manifold, so that control and treated geometries are linked rather than pooled, and geodesics adapt to the drug dose.",
-   "test": "Dose-response time series with at least three doses and three time points: train on all but one dose-time combination and predict the held-out cell, comparing against a model that assumes a shared manifold.",
-   "risk": "Identifiability: condition-varying geometry and condition-varying dynamics can alias, the same way rotation frequency aliases under sparse sampling, so the diffeomorphism family needs strong priors or independent anchors."
-  },
-  {
-   "title": "An autonomy test for cell-state dynamics",
-   "idea": "Fit one autonomous drift to K or more snapshots in a learned latent space with the weak-moment estimator, then test whether a gradient (pure landscape) field suffices; a significant solenoidal residual would be evidence of nonequilibrium flux in cell fate.",
-   "test": "First reproduce the planted-circulation and eddy benchmarks to calibrate sample-size needs, then apply to a differentiation dataset with intrinsic dimension estimated and at least m+1 well-separated time points, using velocity coherence as the independent directional check.",
-   "risk": "Failure of representation-level autonomy: if the latent omits a dynamical variable such as cell-cycle phase, one autonomous field cannot explain the slices, and the residual will reflect missing state rather than true circulation."
+   "title": "Design snapshots for rotational recovery",
+   "idea": "Select nonuniform observation times to improve sensitivity to rotational coefficients after accounting for unknown dissipative coefficients in an autonomous linear-Gaussian model.",
+   "test": "At fixed sample budget and observation span, compare the selected schedule with uniform sampling over a range of planted rotations. Measure angular-velocity error, residual aliasing and sensitivity to quadrature bias.",
+   "risk": "An information criterion near a pilot drift may favour a schedule that is poorly conditioned elsewhere in parameter space."
   }
  ],
  "recap": [
-  "Interpolation must follow the data: affinity graphs and learned metrics estimate manifold geodesics, and the coupling cost plus conditional paths of flow matching are exactly where that geometry enters transport dynamics.",
-  "Endpoint correctness is free for any admissible coupling; the intermediate dynamics are entirely determined by the chosen coupling and conditional paths, which must be jointly compatible with the variational problem you intend to solve.",
-  "Marginal snapshots constrain a drift only through its Stein footprint, so rho-solenoidal circulation is invisible to any per-time method; minimum-action OT recovers exactly zero of it at every sample size.",
-  "Autonomy, one drift for all snapshots, couples the constraints across time: with generic shape variation, K at least m time points in intrinsic dimension m eliminate polynomial gauge directions, though temporal aliasing and the missing time derivative still permit distinct explanations.",
-  "RNA velocity is an independent, mechanistic direction channel with uncalibrated speed and fragile kinetic assumptions; held-out time points validate only the marginal path, so direction and flux claims need a second channel."
+  "A learned metric determines which displacements are costly; finite density penalties do not enforce support membership.",
+  "The coupling selects endpoint pairings, the conditional paths supply velocity targets, and a tangent parameterisation restricts the fitted field.",
+  "Minimising integrated density-weighted squared speed selects a velocity compatible with marginal evolution but can discard circulation that leaves that evolution unchanged.",
+  "Autonomy lets changing distributions constrain a shared drift, but finite snapshots can still alias direction and speed."
  ],
  "quiz": [
   {
    "kind": "recall",
-   "prompt": "Which combination of endpoint coupling and conditional path recovers Schrödinger bridge dynamics?",
+   "prompt": "In unrestricted population flow matching, what changes if only the Euclidean residual is replaced by a positive-definite metric residual depending on time and current state?",
    "choices": [
-    "An exact OT coupling with constant-velocity Dirac paths on straight lines.",
-    "An entropic OT coupling with Brownian bridges of the reference process.",
-    "An independent coupling with Brownian bridges of the reference process.",
-    "A semi-coupling with traveling Dirac paths that change mass."
+    "The target remains the conditional mean of the path velocity.",
+    "The target becomes the conditional mode of the path velocity.",
+    "The target becomes the lowest-energy velocity among sampled paths."
    ],
-   "answer": 1,
+   "answer": 0,
    "feedbackByChoice": [
-    "That pair recovers dynamic optimal transport, the zero-noise limit of the bridge.",
-    "Correct: the path-space KL splits into an endpoint term plus conditional terms, and Brownian bridges zero the conditional part, leaving static entropic OT.",
-    "An independent coupling transports the right marginals but yields mixture dynamics that do not solve the bridge's variational problem.",
-    "That pair is the unbalanced Wasserstein–Fisher–Rao construction, which adds growth rather than diffusion."
+    "The metric is fixed under conditioning and factors out of the first-order equation for the mean.",
+    "A quadratic loss does not become mode-seeking when its weight is fixed under conditioning.",
+    "Weighting residuals does not select an individual conditional path or minimise its kinetic energy."
    ],
-   "explanation": "The KL decomposition sets the conditionals to the reference Brownian bridges and reduces the problem to a static entropic OT coupling between the endpoints."
+   "explanation": "A positive-definite state-dependent weight changes the importance of errors, but it does not change the unrestricted pointwise conditional mean."
   },
   {
    "kind": "apply",
-   "prompt": "Cell states have intrinsic dimension 4, with roughly Gaussian marginals sharing a mean and generic, distinct covariances. At source level, what is the minimum number of observation times that eliminates every finite-degree polynomial gauge direction?",
+   "prompt": "A stochastic decoder has spatially constant standard deviations and a nonlinear mean. What geometric contribution does decoder uncertainty make under the expected pullback metric?",
    "choices": [
-    "Two times, since two snapshots pin the endpoints.",
-    "Three times, one fewer than the dimension.",
-    "Four times, matching the intrinsic dimension.",
-    "Five times, one more than the dimension."
+    "It adds no term because the standard-deviation Jacobian vanishes.",
+    "It adds a constant term proportional to the decoder variance.",
+    "It rescales the mean term by the decoder precision matrix."
    ],
-   "answer": 2,
+   "answer": 0,
    "feedbackByChoice": [
-    "Two times leave almost the whole weighted gauge intact; one generic comparison shape kills only the linear part.",
-    "Three generic shapes leave a surviving polynomial gauge, first appearing at degree three in this setting.",
-    "Correct: K at least m generic shape contrasts is necessary and sufficient to remove every finite-degree polynomial gauge direction.",
-    "Five is the threshold for weakly differentiable fields beyond the polynomial class, not the polynomial threshold."
+    "At fixed noise, the stochastic offset has zero derivative, so its local displacement contribution vanishes.",
+    "A large constant offset can affect decoded samples but contributes no local displacement at fixed noise.",
+    "Precision weighting defines a different metric; it does not result from the expected squared output displacement used here."
    ],
-   "explanation": "Each distinct covariance shape adds a direction to which a hidden field must be orthogonal; m generic shapes span the space at every point, and the threshold is sharp."
-  },
-  {
-   "kind": "apply",
-   "prompt": "You shorten the gaps between snapshots while holding sample sizes and the number of time points fixed. What happens to recovery of the circulating part of the dynamics?",
-   "choices": [
-    "It improves, because more closely spaced constraints pin the field down.",
-    "It degrades, because the density changes shape less between snapshots.",
-    "It is unchanged, since snapshot count rather than spacing carries the information.",
-    "It improves, because shorter gaps reduce the number of couplings to estimate."
-   ],
-   "answer": 1,
-   "feedbackByChoice": [
-    "Closer spacing reduces quadrature error in the moment equations, but that is a different resource from the shape variation that exposes circulation.",
-    "Correct: identification needs cross-snapshot score variation, and compressing the schedule suppresses it; in the planted benchmark this raised error roughly fortyfold.",
-    "The count K matters for the threshold, but the identifying signal is shape change between slices, which spacing controls.",
-    "Fewer or shorter couplings affect cost, not identifiability of the hidden component."
-   ],
-   "explanation": "Efficiency of estimation and identifiability of the gauge compete for the same knob: short gaps help quadrature but starve the mechanism that makes circulation visible."
+   "explanation": "The stochastic pullback is sensitive to variation in the decoder scale, not to the scale alone."
   },
   {
    "kind": "transfer",
-   "prompt": "A colleague wants to know whether the cell-fate dynamics in their dataset are irreversible, with persistent flux, rather than a relaxation down a landscape. Which evidence could actually settle it?",
+   "prompt": "Unpaired snapshots of an autonomous diffusion sample its smooth positive stationary density. What does that density tell you about its probability current?",
    "choices": [
-    "A much larger sample at each existing time point, improving marginal estimates.",
-    "A held-out middle time point predicted accurately by the fitted transport model.",
-    "Withheld directional measurements such as RNA velocity or lineage barcodes.",
-    "A finer entropic-regularization parameter in the coupling solver."
+    "The density requires zero divergence but leaves the current undetermined.",
+    "The density determines the current because the drift is time-independent.",
+    "The density requires zero current because the diffusion term is known."
    ],
-   "answer": 2,
+   "answer": 0,
    "feedbackByChoice": [
-    "Sample size cannot expose the solenoidal gauge; perfect marginals are consistent with a zero-circulation explanation.",
-    "Held-out marginal prediction validates the measure-valued path only; a gradient field passes it as easily as a circulating one.",
-    "Correct: flux is invisible to marginals by construction, so the test needs a channel the marginals do not contain, such as velocities or lineage links.",
-    "The regularization strength changes the coupling's entropy, not which parts of the drift the snapshots can identify."
+    "A nonzero divergence-free flux can persist without changing the density.",
+    "A time-independent drift can sustain a steady current; repeated samples of the stationary density do not reveal it.",
+    "Known diffusion fixes the diffusive part of the flux, not the part contributed by the drift."
    ],
-   "explanation": "Circulation is exactly the component that marginal data leave free, so only Lagrangian or mechanistic information can confirm or refute it."
+   "explanation": "Stationarity sets the divergence of the probability current to zero. It does not set the current itself to zero."
   }
  ],
  "reviewItems": [
   {
    "kind": "recall",
    "difficulty": 1,
-   "prompt": "Define a rho-solenoidal vector field and say why it is invisible to snapshot data.",
-   "answer": "A field $h$ with $\\nabla\\!\\cdot(\\rho h)=0$ is rho-solenoidal. It can move every particle and carry probability current while leaving the density's evolution unchanged, so no sequence of marginals, however densely sampled, constrains it at that time.",
-   "explanation": "The density's evolution sees a drift only through its Stein footprint, and a rho-solenoidal field contributes nothing to that footprint at the time in question.",
+   "prompt": "Why can an energy minimiser also be interpreted as a shortest path when the time interval is fixed?",
+   "answer": "At fixed length, kinetic energy is minimised by constant metric speed and equals half the squared length on the unit interval. Minimising over paths then minimises length, provided a shortest path is attained.",
+   "explanation": "Cauchy–Schwarz removes the freedom to gain anything by changing speed along a fixed route.",
    "id": "ml-144:r1"
-  },
-  {
-   "kind": "recall",
-   "difficulty": 2,
-   "prompt": "State the marginalization theorem of flow matching in one sentence.",
-   "answer": "If each conditional path satisfies its own continuity equation, the posterior-weighted average of the conditional velocities, weighted by conditional density at the current point, generates the mixture path through the population continuity equation.",
-   "explanation": "This is what makes simulation-free training valid: the population field is a regression-target average of tractable conditional fields, so no simulation of the current dynamics is needed.",
-   "id": "ml-144:r2"
   },
   {
    "kind": "apply",
    "difficulty": 2,
-   "prompt": "A team computes the OT coupling for their trajectory model inside a two-dimensional neighbour-embedding of the expression data. What is the main risk?",
+   "prompt": "Two well-resolved shooting solutions reach the same endpoint, conserve Hamiltonian and have different lengths. What can be concluded?",
    "choices": [
-    "The coupling becomes entropically regularized automatically.",
-    "Distorted embedding distances match cells far apart along the manifold.",
-    "Nothing changes, because OT is invariant to the embedding choice.",
-    "The conditional paths become stochastic rather than deterministic."
+    "The longer candidate is not globally shortest among admissible paths.",
+    "The shorter candidate is globally shortest among all admissible paths.",
+    "The longer candidate cannot satisfy the geodesic equations."
    ],
-   "answer": 1,
+   "answer": 0,
    "feedbackByChoice": [
-    "Regularization is a solver choice, not a side effect of changing space.",
-    "Correct: neighbour embeddings optimize local structure and distort global distances, so a low transport cost in the embedding need not mean nearby-along-the-data, which is what the coupling should encode.",
-    "OT output depends entirely on the cost, which depends on the geometry of the space it is computed in.",
-    "Path stochasticity is a separate modeling choice, unaffected by the coupling's ambient space."
+    "The shorter admissible candidate directly rules out global optimality of the longer one.",
+    "The comparison covers only two candidates and does not rule out a third, shorter route.",
+    "Stationarity and energy conservation do not imply global length minimisation."
    ],
-   "explanation": "The coupling cost is where geometry enters; computing it in a space whose distances do not estimate manifold geodesics misassigns cross-time correspondences.",
+   "explanation": "A geodesic solver tests a boundary-value problem; it does not generally certify a global optimum.",
+   "id": "ml-144:r2"
+  },
+  {
+   "kind": "diagnose",
+   "difficulty": 2,
+   "prompt": "With fixed observation times, increasing the sample size stabilises a trapezoidal weak-moment estimate but does not move it closer to a known planted drift. What numerical cause should be tested, and how?",
+   "answer": "Test quadrature bias by recomputing the moments with additional intermediate snapshots or, on the planted benchmark, accurate integration of the generator expectations. Compare at comparable design conditioning so that a change in visibility is not mistaken for a change in bias.",
+   "explanation": "More samples reduce sampling error within each slice but do not improve the approximation of the integral between slices.",
    "id": "ml-144:r3"
   },
   {
    "kind": "critique",
    "difficulty": 3,
-   "prompt": "A preprint claims its snapshot-based method 'recovers the true underlying cell dynamics' because held-out time points are predicted almost perfectly. Critique the claim.",
-   "answer": "Held-out time-point accuracy validates the marginal, measure-valued path. Infinitely many dynamics, differing by rho-solenoidal circulation and by speed calibration, produce the same marginals, and minimum-action methods select the zero-circulation representative by construction. The claim needs an independent channel such as velocities, lineage, or planted ground truth; marginal fit alone cannot distinguish true dynamics from a gauge choice.",
-   "explanation": "The prediction test is a marginal-path test; the solenoidal gauge and speed scale are exactly the freedoms it cannot see, so 'true dynamics' is unsupported without a second channel.",
+   "prompt": "A study finds full rank in the stacked instantaneous score contrasts and claims that the autonomous drift is uniquely identified from finite snapshots. Which step is unsupported?",
+   "answer": "Full score-contrast rank removes the shared invisible directions for instantaneous constraints that include the density derivatives. Finite snapshots omit those derivatives and can agree for distinct autonomous fields through temporal aliasing.",
+   "explanation": "The instantaneous operator and the finite-time observation map impose different constraints. Injectivity of the former is not a certificate for the latter.",
    "id": "ml-144:r4"
-  },
-  {
-   "kind": "diagnose",
-   "difficulty": 3,
-   "prompt": "On a pancreas dataset, veloVI reports high extrinsic uncertainty in terminal alpha and beta cells, and the UMAP velocity plot shows backflow from alpha cells toward progenitors, although genes like `Gcg` were fit correctly. Diagnose the backflow.",
-   "answer": "The backflow is a property of the aggregate transition matrix, not of every gene: correctly fit genes such as `Gcg` are outweighed by misfit genes whose kinetic assumptions fail, for example bursty transcription or multi-kinetics, and the terminal populations lack observed successor states, which inflates extrinsic uncertainty. Gene-level velocity coherence identifies which genes drive the artifact.",
-   "explanation": "High uncertainty localized to terminal cell states flags those regions and genes for scrutiny; it does not by itself mean the dataset cannot support velocity analysis at all.",
-   "id": "ml-144:r5"
-  },
-  {
-   "kind": "transfer",
-   "difficulty": 2,
-   "prompt": "In the ocean-current experiment, an autonomous weak-moment estimator recovered an eddy's rotation from tracer snapshots to within 10%, while a time-indexed OT-CFM network found no consistent rotation. Why the difference?",
-   "answer": "The eddy's rotation is largely rho-solenoidal: it moves tracers while leaving the marginals nearly unchanged. Per-time minimum-action fitting projects it away by construction, but requiring one autonomous drift to explain all snapshots couples the constraints, and the shape variation across snapshots exposes the circulating directions that any single marginal hides.",
-   "explanation": "The difference is structural, not statistical: per-time marginal fitting cannot see a solenoidal component at any sample size, while the cross-time coupling of constraints under a single autonomous drift can, provided the density changes shape between snapshots.",
-   "id": "ml-144:r6"
   }
  ],
  "glossary": [
   {
-   "term": "coupling",
-   "definition": "A joint distribution over early and late states whose marginals match two snapshots; it specifies which cells are treated as corresponding across time."
+   "term": "Riemannian metric",
+   "definition": "A smooth positive-definite inner product on each tangent space. It determines local speed, length and kinetic energy."
   },
   {
-   "term": "conditional path",
-   "definition": "The tractable trajectory, diffusion, or mass change assigned to one paired endpoint couple; the population dynamics are the mixture of these paths."
+   "term": "Pullback metric",
+   "definition": "The metric that evaluates an input velocity by mapping it through the derivative and measuring its squared norm in the output space."
   },
   {
-   "term": "displacement interpolation",
-   "definition": "The minimum-kinetic-energy path between two distributions, obtained by moving mass along straight lines at constant speed under the optimal transport coupling."
+   "term": "Geodesic",
+   "definition": "A stationary curve of metric kinetic energy for fixed endpoints. It need not minimise length globally."
   },
   {
-   "term": "Stein footprint",
-   "definition": "The quantity $\\nabla\\!\\cdot F+F\\cdot\\nabla\\log\\rho$, the only combination of a drift that the evolution of a density constrains at a given time."
+   "term": "Shooting",
+   "definition": "A boundary-value method that integrates from a proposed initial momentum and adjusts that momentum to match the terminal point."
   },
   {
-   "term": "rho-solenoidal field",
-   "definition": "A vector field with $\\nabla\\!\\cdot(\\rho h)=0$; it carries probability current and moves particles but leaves the density's evolution unchanged, making it invisible to marginal data."
+   "term": "Coupling and metric optimal transport",
+   "definition": "A coupling is a joint law with specified marginals. Metric quadratic optimal transport selects a coupling minimising expected squared geodesic distance."
   },
   {
-   "term": "semi-coupling",
-   "definition": "An unbalanced transport plan that sends mass $\\gamma_0(x,y)$ from $x$ and delivers a possibly different mass $\\gamma_1(x,y)$ to $y$, allowing growth and death between snapshots."
+   "term": "Metric flow matching",
+   "definition": "Conditional flow matching that constructs interpolation paths using a data-dependent metric and regresses a velocity field on their derivatives."
   },
   {
-   "term": "autonomy",
-   "definition": "The assumption that one time-independent drift explains all observed snapshots; it couples the per-time constraints and can expose otherwise invisible dynamics."
+   "term": "Tangent space",
+   "definition": "The linear space of velocities of differentiable curves through a given point on a smooth manifold."
   },
   {
-   "term": "RNA velocity",
-   "definition": "The time derivative of spliced mRNA, inferred from the relationship between unspliced and spliced transcripts under a splicing kinetic model; it gives a local direction of cell-state change."
+   "term": "Current velocity, weighted solenoidal field and action",
+   "definition": "Current velocity is probability flux divided by density, and a weighted solenoidal field adds flux with zero divergence. Action is current speed squared, weighted by density and integrated over space and time."
+  },
+  {
+   "term": "Autonomous drift and temporal aliasing",
+   "definition": "An autonomous drift is independent of time. Temporal aliasing occurs when distinct dynamics agree at the sampled times despite differing between them."
+  },
+  {
+   "term": "Weak moments, covariance weighting and whitening",
+   "definition": "Weak moments are test-function expectations used to constrain dynamics after moving spatial derivatives onto the test functions. Covariance weighting, or generalised least squares, weights the stacked moment residuals by their inverse sampling covariance; whitening applies the inverse square root of that covariance to the whole system before ordinary least squares."
   }
  ],
  "sources": [
   {
-   "id": "ying2026",
-   "title": "Ying et al. (2026) Building Simulation-Free Solvers for Optimal Transport Based Single-Cell Dynamics: A Tutorial Review. arXiv:2612.42595",
-   "url": "https://arxiv.org/abs/2612.42595",
-   "locator": "Flow-matching construction of OT, Schrödinger bridge, unbalanced and branching solvers; coupling-plus-conditional-path design space; compatibility caveat",
-   "role": "review"
+   "id": "arvanitidis2017",
+   "title": "Arvanitidis et al. (2017) Latent Space Oddity: on the Curvature of Deep Generative Models. arXiv:1710.11379",
+   "url": "https://arxiv.org/abs/1710.11379",
+   "locator": "Stochastic decoder geometry and variance estimation",
+   "role": "landmark"
+  },
+  {
+   "id": "kelshaw2023",
+   "title": "Kelshaw et al. (2023) Short and Straight: Geodesics on Differentiable Manifolds. arXiv:2305.15228",
+   "url": "https://arxiv.org/abs/2305.15228",
+   "locator": "Hamiltonian geodesic computation",
+   "role": "frontier"
+  },
+  {
+   "id": "kapusniak2024",
+   "title": "Kapuśniak et al. (2024) Metric Flow Matching for Smooth Interpolations on the Data Manifold. arXiv:2405.14780",
+   "url": "https://arxiv.org/abs/2405.14780",
+   "locator": "Metric conditional interpolation by energy minimisation",
+   "role": "frontier"
   },
   {
    "id": "nguyen2026",
    "title": "Nguyen et al. (2026) Beyond Gradient Flow: Identifiability and Recovery from Distribution Snapshots. arXiv:2609.35060",
    "url": "https://arxiv.org/abs/2609.35060",
-   "locator": "Identifiability of circulation from snapshots; Stein footprint and solenoidal gauge; K-thresholds, aliasing, planted-circulation and ocean-eddy experiments",
+   "locator": "Sections 2, 4 and 5: identifiability, weak moments and planted circulation",
    "role": "frontier"
-  },
-  {
-   "id": "gayoso2024",
-   "title": "Gayoso et al. (2024) Deep generative modeling of transcriptional dynamics for RNA velocity analysis in single cells. Nature methods",
-   "url": "https://doi.org/10.1038/s41592-023-01994-w",
-   "locator": "veloVI generative model, velocity uncertainty, coherence and permutation score, time-dependent transcription extension",
-   "role": "landmark"
-  },
-  {
-   "id": "zhang2023",
-   "title": "Zhang et al. (2023) Manifold Learning with Sparse Regularised Optimal Transport. arXiv:2307.09816",
-   "url": "https://arxiv.org/abs/2307.09816",
-   "locator": "Sparse quadratically regularized OT affinity, robustness to heteroskedastic noise, Laplacian convergence",
-   "role": "resource"
   }
  ],
  "meta": {
-  "created": "2026-12-30",
+  "created": "2027-01-01",
   "models": {
    "sources": "opencode/glm-5.3-flash",
-   "draft": "opencode/glm-5.3",
+   "draft": "codex/gpt-6.2-sol",
    "review": "opencode/deepseek-v4.1-flash",
-   "revise": "opencode/glm-5.3",
-   "format": "opencode/glm-5.3",
-   "format2": "opencode/glm-5.3",
-   "settled": "opencode/qwen4-max"
+   "revise": "codex/gpt-6.2-sol",
+   "settled": "opencode/deepseek-v4.1-flash"
   },
   "usage": {
-   "requests": 10,
-   "in": 145121,
-   "out": 65351,
+   "requests": 8,
+   "in": 60498,
+   "out": 44166,
    "usd": 0,
-   "allowance": 0.1483
+   "allowance": 0.0303
   },
   "evidence": [
-   {
-    "id": "ying2026",
-    "use": "full text",
-    "licence": "cc by"
-   },
-   {
-    "id": "gayoso2024",
-    "use": "full text",
-    "licence": "cc by"
-   },
    {
     "id": "nguyen2026",
     "use": "full text",
     "licence": "cc by"
    },
    {
-    "id": "zhang2023",
-    "use": "full text",
-    "licence": "cc by"
+    "id": "kapusniak2024",
+    "use": "abstract",
+    "licence": null
+   },
+   {
+    "id": "kelshaw2023",
+    "use": "abstract",
+    "licence": null
+   },
+   {
+    "id": "arvanitidis2017",
+    "use": "abstract",
+    "licence": null
    }
   ],
   "review": {
    "model": "opencode/deepseek-v4.1-flash",
    "verdict": "revise",
-   "summary": "The lesson is largely sound but misstates the steady-state RNA-velocity scaling, conflates transport and RNA-velocity time calibration, overstates what the weak-form benchmark and uncertainty metrics establish, and mislabels the finite-basis quadrature floor.",
+   "summary": "The substantive claims are consistent with the sources, but three symbols or technical methods are used before being explained.",
    "comments": [
     {
      "where": [
-      "sections[3].blocks[0]"
+      "sections[0].blocks[0]"
      ],
-     "comment": "In the steady-state formulation, absolute speed is unidentified relative to the global splicing rate, not the degradation rate γ; Gayoso et al. explicitly contrast veloVI with the steady-state model's scaling relative to the splicing rate.",
-     "fix": "Say that the steady-state velocity is identifiable only relative to the global splicing rate (or overall kinetic scale), so its direction is estimable but its absolute speed is not."
+     "comment": "Unexplained: In $G(z)=J_f(z)^\\top J_f(z)+J_s(z)^\\top J_s(z)$, the symbol $J_s$ appears without having been identified in words as the Jacobian of the standard-deviation vector $s$; only $J_f$ was defined earlier.",
+     "fix": "Before displaying the formula, state that $J_s(z)$ is the Jacobian of $s(z)$."
     },
     {
      "where": [
-      "sections[3].blocks[0]"
+      "sections[2].blocks[0]",
+      "recap[2]"
      ],
-     "comment": "The claim that neither channel gives absolute time confuses the two channels: snapshot transport is indexed by known experimental times, while metabolic labeling is cited by Gayoso et al. to calibrate RNA velocity's absolute scale, not transport time. Unpaired snapshots do not give individual-cell ages, but that is different.",
-     "fix": "Say that veloVI/RNA velocity has only a relative timescale and speed, which metabolic labeling could calibrate; snapshot transport uses known experimental timestamps even though it gives no absolute age to individual unpaired cells."
+     "comment": "Unexplained: “squared action” and “minimum action” are used before the lesson defines the action functional, for example as the weighted squared-velocity integral $\\int \\rho_t |v|^2\\,dx$.",
+     "fix": "Define the weighted action or squared-velocity functional at its first use, then refer to minimum-action selection."
     },
     {
      "where": [
-      "sections[2].blocks[3]"
+      "sections[2].blocks[2]",
+      "models.design"
      ],
-     "comment": "The assertion that both OT-type methods and the weak-form estimator reproduce the marginals exactly is false: the weak-form estimator fits finitely many empirical moment equations and is only consistent under suitable conditions, with sampling and quadrature error. OT-type methods match the endpoint marginals by construction.",
-     "fix": "Say that OT-type methods match the observed marginals by construction, whereas the weak-form estimator targets the same autonomous dynamics through moment equations and approaches the population constraints statistically."
-    },
-    {
-     "where": [
-      "sections[2].blocks[3]"
-     ],
-     "comment": "The persistent finite-sample floor is the non-stochastic quadrature/discretization residual, not a sampling floor; the source says the sampling term shrinks as n^{-1/2}, while increasing n cannot remove the quadrature residual.",
-     "fix": "Replace 'sampling floor' with 'quadrature/discretization floor'."
-    },
-    {
-     "where": [
-      "models.tools[1]"
-     ],
-     "comment": "High velocity uncertainty is often localized to particular cell states or genes—terminal alpha/beta cells in the pancreas example—and does not show that a dataset cannot support velocity analysis at all. Only a flat permutation-score distribution diagnoses a dataset-level lack of transient dynamics.",
-     "fix": "Say that high cell-level uncertainty flags suspect cells or regions for scrutiny, while a flat permutation-score distribution indicates that the dataset as a whole is unsuitable for velocity analysis."
+     "comment": "Unexplained: The experiment reports an estimator “with covariance weighting,” and the design guidance later refers to a “whitened moment design,” without introducing covariance weighting or whitening and the covariance being inverted.",
+     "fix": "Introduce covariance weighting/GLS and whitening—including which moment residual covariance is estimated—before these uses."
     }
    ]
   },
-  "warnings": [
-   "the text says \"prove\": is it literally true?"
-  ]
+  "warnings": []
  }
 }

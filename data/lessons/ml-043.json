@@ -2,470 +2,346 @@
  "schema": 2,
  "kind": "chapter",
  "id": "ml-043",
- "version": 1,
+ "version": 2,
  "track": "ml",
  "unit": "ml-u08",
- "title": "Discrete and Biological Diffusion",
- "minutes": 15,
- "question": "What must change in a diffusion model when the data is a protein — rotations instead of coordinates, tokens instead of pixels, and an atom set that changes while you generate — and why does a fine-tuned structure predictor beat a denoiser trained from scratch?",
- "hook": "In 2023 a diffusion model designed a protein that grips influenza haemagglutinin, and a cryo-EM experiment settled the argument: at 2.9 Å resolution the binder sits within 0.6 Å of the design, binding at roughly 30 nM with no experimental optimization (Watson et al., RFdiffusion). Nothing in that model diffuses over an image. Its state is a chain of rigid residue frames, so half the coordinates live on the manifold of rotations. Its design brief pins a handful of atoms and the network invents a protein around them. And the denoiser was barely trained for the job: it is the RoseTTAFold structure predictor, fine-tuned to remove noise. This lesson follows what diffusion becomes when the data is a protein: noise on rotations, diffusion over an alphabet, an object whose dimension changes during generation, and a pretrained prior that does most of the work.",
+ "title": "Discrete Diffusion",
+ "minutes": 12,
+ "question": "How does the choice between masking and random replacement determine what a discrete diffusion model learns, how it samples, and when it is preferable to an autoregressive language model?",
+ "hook": "A generative model over discrete tokens must capture dependencies across positions while supporting the conditioning patterns and inference budgets of its intended use. Standard autoregressive language models evaluate an exact likelihood by the chain rule, but left-to-right sampling commits to one position at a time and does not expose an interior span’s right context as a direct conditioning input. Discrete diffusion instead learns to reverse a categorical corruption process, allowing the observed context and the order of generation to vary. The choice of corruption determines which uncertainty the reverse model must resolve. The analysis develops that connection for masking and uniform replacement, derives the masked likelihood objective, and identifies when parallel denoising preserves dependencies and when it trades them for fewer sampling rounds.",
  "sections": [
   {
-   "heading": "Noise that respects geometry",
+   "heading": "Categorical corruption and the information available for reversal",
    "blocks": [
     {
      "type": "text",
-     "text": "RFdiffusion describes a backbone of $N$ residues as $N$ rigid frames: each residue carries its Cα position plus the orientation of its N–Cα–C atoms, so the state lives in $\\mathrm{SE}(3)^N$. Additive Gaussian noise suits the positions and fails for the orientations, because rotations carry no vector-space structure: you cannot add two orientations and stay on the manifold. So RFdiffusion runs two coupled forward processes — Gaussian noise on the Cα translations and Brownian motion on the rotation manifold for the orientations — and its prior is a cloud of independently random frames. The denoiser must return, at every step, a prediction of the full clean structure.\n\nThe noise process itself can carry the symmetry, which frees the architecture. Chu et al. (Protpardelle) observe that the isotropic Gaussian density is rotation-invariant, and centering every structure at the origin makes it translation-invariant, so the marginals are $\\mathrm{SE}(3)$-invariant whatever the network believes. Equivariance in the denoiser then serves sample efficiency, and Protpardelle drops it: a plain vision U-ViT trained with random-rotation augmentation costs 4 GPU-days where equivariant protein denoisers cost 2 to 24 GPU-weeks, and samples 0.1 to 0.5 s per 100 residues where they take 20 to 60 s."
-    },
-    {
-     "type": "check",
-     "kind": "predict",
-     "prompt": "Equivariant protein denoisers often also respect reflection. Before the evidence: what does that extra symmetry cost you on real protein data?",
-     "choices": [
-      "It blurs long-range contacts, since a mirror image has different contact geometry",
-      "It gives a structure and its mirror image equal probability, generating wrong-handed proteins",
-      "It caps the achievable sequence length, because reflections grow with protein size",
-      "It makes the learned score unbiased while leaving its variance too high for sampling"
-     ],
-     "answer": 1,
-     "feedbackByChoice": [
-      "Contact geometry is preserved under reflection; mirrors do not blur contacts.",
-      "Correct: the density is symmetrized under the mirror, and proteins are chiral, so half the mass sits on structures biology does not make.",
-      "Reflection is a global operation; it does not scale with protein length.",
-      "This is about expressivity of the density, not estimator variance."
-     ],
-     "misconception": "Equivariance is a free inductive bias with no price in what the model can represent."
-    },
-    {
-     "type": "text",
-     "text": "The cost is chirality. Natural proteins assemble from one mirror form of their amino acids, and their backbone angles show it: in the joint distribution of the dihedrals $\\phi$ and $\\psi$, right-handed α-helices form a dense basin and left-handed ones a sparse one. A denoiser scoring a structure and its reflection identically has a mirror-symmetric density, and Wu et al. (FoldingDiff) report that reflection-equivariant networks cannot distinguish the two helix handednesses at all. Their fix moves the symmetry from the network into the coordinates: describe each residue by six internal angles relative to the previous one, an intrinsically invariant representation, and denoise those with a vanilla transformer. The asymmetric natural distribution of angles then carries chirality, and their generations reproduce all three Ramachandran basins with the correct imbalance.\n\nInternal coordinates buy the transformer and charge you in global geometry. Rebuilding Cartesian atoms from angles adds them one at a time, so small angular errors accumulate along the chain; Wu et al. measured the round-trip error on real structures up to 128 residues and found it small, with residual clashes removed by standard relaxation. What angles cannot express directly is a global constraint: RFdiffusion designs symmetric oligomers by seeding $n-1$ rotated copies of a random monomer and letting network equivariance, plus explicit resymmetrization each step, hold the symmetry — a statement about the whole object that a per-residue angle sequence makes only awkwardly. Choosing a representation is choosing which pathology you would rather babysit: frame errors at every step, or angular drift over long range."
+     "text": "A categorical forward kernel determines whether the denoiser knows which observations remain reliable. A denoising diffusion probabilistic model (DDPM) fixes a forward corruption process and trains a reverse chain by maximizing an evidence lower bound on the data log likelihood. For sequences, write $X_t=(X_t^1,\\ldots,X_t^L)$ for the state at step $t$, with $X_0$ the clean sequence and $L$ its length. The forward law $q$ applies the same transition independently at each position. For a single position, let $Q_t(a,b)$ denote the probability of moving from token $a$ to token $b$, and let $\\pi$ be a fixed categorical distribution on the state space. The kernel retains the current token or redraws it from $\\pi$, with redraw probability $\\beta_t$:\n\n$$Q_t(a,b)=(1-\\beta_t)\\mathbf 1\\{a=b\\}+\\beta_t\\pi(b),\\qquad q(X_t^i=b\\mid X_0^i=a)=\\alpha_t\\mathbf 1\\{a=b\\}+(1-\\alpha_t)\\pi(b),\\quad \\alpha_t=\\prod_{j=1}^t(1-\\beta_j).$$\n\nIf no redraw has occurred, the original token survives; otherwise the last redraw has law $\\pi$. For masking, $\\pi$ is a point mass at a special symbol $m$ absent from clean data. A visible token then certifies its clean value. For uniform replacement, $\\pi$ is uniform over the clean vocabulary. A redraw can return the current token, so $1-\\alpha_t$ is the probability of at least one redraw, not the probability of a change in the observed value. Every position can require correction, including positions that happen to match the clean input.\n\nBayes’ rule normalizes the product of a forward likelihood and an earlier marginal. Write $\\bar Q_t=Q_1\\cdots Q_t$, with $\\bar Q_0$ the identity. For an intermediate token $u$ and an observed event of positive probability, the known-clean reverse posterior is\n\n$$q(X_{t-1}^i=u\\mid X_t^i=b,X_0^i=a)=\\frac{Q_t(u,b)\\bar Q_{t-1}(a,u)}{\\bar Q_t(a,b)}.$$\n\nThe posterior factorizes across positions conditional on $X_0$ and $X_t$. The true reverse kernel at generation time instead averages over the unknown clean sequence conditional on $X_t$, which can reintroduce dependence across positions. A practical construction predicts clean-token probabilities from the entire noisy sequence and mixes the known-clean posterior against those probabilities at each position. With calibrated clean-token probabilities this recovers the reverse marginals. It does not in general recover their joint distribution. Yu et al. (2025) review this categorical framework, and Lou et al. (2023) provide an alternative for both corruption types: estimate ratios of noisy-state probabilities, which multiply the corresponding forward rates to give reverse jump rates."
     }
    ]
   },
   {
-   "heading": "Diffusing over tokens where the classifiers live",
+   "heading": "The masked likelihood bound and its dependence on the schedule",
    "blocks": [
     {
      "type": "text",
-     "text": "A protein sequence is categorical: $L$ positions over twenty symbols. Lisanza et al. (ProteinGenerator) diffuse in sequence space, and their first decision is where. They represent sequences as scaled one-hot tensors — the true amino acid at $+1$, the other nineteen at $-1$ — corrupt them with Gaussian noise under a square-root schedule, and embed with one linear layer. The alternative, diffusing in a learned embedding space, would force every downstream guide to live in that latent too. Raw one-hots keep the diffusion where the rest of the world's models already operate: classifiers trained on sequences, activity predictors, composition counters.\n\nThe parameterization that makes the categorical process steerable is predict-then-renoise. At each step the fine-tuned RoseTTAFold predicts the clean sequence $\\hat{x}_0$ (trained with cross-entropy) together with its structure, and at inference the next state is drawn as $x_{t-1}\\sim q(x_{t-1}\\mid\\hat{x}_0)$, which they found better than also conditioning on $x_t$. Self-conditioning — feeding the previous prediction back as input, the recycling trick behind AlphaFold2 — improved both ProteinGenerator and RFdiffusion. The payoff of predicting $\\hat{x}_0$ is that every design intent becomes an edit on the logits before renoising: fixed motif positions carry a flag token and are never diffused, structural constraints enter through RoseTTAFold's tracks, and soft preferences enter as additive biases.\n\nSoft sequence guidance is where this space pays. Biasing the top-ranked positions toward a chosen amino acid at each step, ProteinGenerator made proteins with 20% cysteine that formed three to four disulfide bonds with no structural conditioning, and valine-enriched designs that gained beta-sheet content, matching valine's secondary-structure propensity. On the GB1 landscape — IgG-binding activity measured for every combination of four varied residues — two-layer MLPs trained on earlier rounds steered the trajectories, and mean and maximum fitness rose every round, beating a batched upper-confidence-bound Bayesian optimization baseline. The gap is the prior: the network's sequence–structure knowledge substitutes for data the Gaussian process never sees."
-    },
-    {
-     "type": "text",
-     "text": "Sequence space also holds objects structure space cannot: a sequence that folds two ways. The aim is a parent chain folding into one α/β structure intact, and into two different all-helical structures when cleaved. A structure-space trajectory must commit to one structure; in sequence space you run the same predictor on the same noised sequence under three structural conditionings and average the logits,\n\n$$\\hat z \\;=\\; \\tfrac{1}{3}\\big(z_{\\text{parent}} + z_{\\text{childA}} + z_{\\text{childB}}\\big), \\qquad x_{t-1}\\sim q\\big(x_{t-1}\\mid \\hat{x}_0\\big),$$\n\nthen renoise. Solution NMR placed the MS2 parent within 1.06 Å of the design, with CD spectra and amide chemical shifts putting the cleaved children in distinct all-helical folds. The move generalizes: when several condition-dependent experts must agree on one latent object, average their $\\hat{x}_0$ predictions rather than their finished outputs."
-    }
-   ]
-  },
-  {
-   "heading": "Generating an object whose atoms are undecided",
-   "blocks": [
-    {
-     "type": "text",
-     "text": "All-atom generation adds a problem images never pose: which coordinates exist depends on the answer to a discrete question you are still generating. The atoms are not the same from residue to residue: serine and histidine share the five atoms common to both residues, but serine contributes two further sidechain heavy atoms and histidine six, and the atom set at each position is decided by the amino acid there. Chu et al. call this the chicken-and-egg problem, and it bites the machinery: networks take fixed-size inputs, varying data is handled with masks, and now the mask itself changes at every denoising step. A forward process is hard to define smoothly when coordinates keep appearing and vanishing.\n\nProtpardelle's answer is to carry every possibility at once. The state is a superposition: the backbone plus all twenty sidechains' coordinates at every residue — the authors call it an unrealistic model of a protein — and a sequence estimate collapses it to a single structure that drives the denoising step. They read the loop as expectation–maximization: an E-step infers the discrete variable (sequence, via a fast noise-conditioned ProteinMPNN variant) and an M-step denoises the continuous one. Two decouplings matter: the network always sees the same noise level regardless of the step being taken, and atoms take steps of different sizes — backbone atoms move every iteration, while a sidechain advances in one large step whenever the current sequence calls for it."
-    },
-    {
-     "type": "diagram",
-     "template": "flow",
-     "data": {
-      "steps": [
-       {
-        "label": "Collapse",
-        "detail": "The noisy superposition is collapsed using the current sequence estimate into one structure."
-       },
-       {
-        "label": "Predict x̂0",
-        "detail": "The score network denoises the collapsed structure."
-       },
-       {
-        "label": "Update sequence",
-        "detail": "A fast MPNN variant reads the prediction and proposes a new sequence."
-       },
-       {
-        "label": "Take the ODE step",
-        "detail": "Current and predicted collapsed states are integrated; sidechains jump when their residue is chosen."
-       },
-       {
-        "label": "Repeat",
-        "detail": "The loop runs until the noise is gone and the superposition has collapsed for good."
-       }
-      ]
-     },
-     "caption": "Protpardelle's sampling loop alternates between inferring the discrete variable (sequence) and denoising the continuous one (all-atom structure).",
-     "alt": "A cycle of five steps: collapse the superposition with a sequence estimate, predict the clean structure, update the sequence, take the ODE step, and repeat."
-    },
-    {
-     "type": "text",
-     "text": "The sequence estimate creates a leak. If the network's input contains only the atoms the estimate implies, the atom mask itself encodes the sequence: the network can learn to read the mask and short-circuit the denoising, and at sampling time, when the estimate is wrong, it faces inputs unlike anything in training. Chu et al. fix this by noising all 37 atom-position inputs whether or not the sequence calls for them. A second, cheaper pathology is fixed downstream: a final sampling pass conditioned on the finished backbone and sequence acts as rotamer packing and removed faulty sidechains.\n\nBecause the model solves the probability-flow ODE rather than only running a sampler, it can also score its own samples cheaply. Likelihoods below roughly 5 nats per atom flag low-quality generations: natural structures almost never score that low, and the threshold trims the bad tail of the self-consistency distribution without running an inverse-folding model and a structure predictor on every candidate. Any pipeline with expensive downstream validation should design a likelihood pre-filter in from the start."
+     "text": "Masking gives a likelihood objective in which the schedule controls whether a token is revealed and the model controls which token appears. For a grid $0=t_0<\\cdots<t_T=1$, the diffusion negative ELBO is an upper bound on negative log likelihood. It consists of the terminal KL divergence to the sampling prior and a sum of expected reverse KL divergences, including the final reconstruction at $t_0$, where the known-clean posterior is a point mass. This follows by factoring the forward path backward conditional on the clean sequence and grouping its log ratio to the generative path law by transition. Set $\\alpha_0=1$ and $\\alpha_1=0$, so the all-mask prior exactly matches the forward endpoint. If clean tokens survive at the endpoint, a point-mass prior instead gives infinite terminal KL: it assigns zero mass to some forward outcomes.\n\nWrite $\\alpha_t$ for survival at any time $t$. For a reverse step from $t$ to $s<t$, a currently masked token was still visible at $s$ precisely if its masking event fell in $(s,t]$. Conditional on being masked at $t$, that event has probability $r_{s,t}=(\\alpha_s-\\alpha_t)/(1-\\alpha_t)$. Let $f_\\theta^i(a\\mid x_t,t)$ denote the denoiser’s predicted clean-token probability at position $i$ for noisy sequence $x_t$, normalized over the clean vocabulary. The factorized model copies visible tokens and, for each masked position, uses\n\n$$p_\\theta(X_s^i=m\\mid x_t)=1-r_{s,t},\\qquad p_\\theta(X_s^i=a\\mid x_t)=r_{s,t}f_\\theta^i(a\\mid x_t,t)\\quad(a\\ne m).$$\n\nThe known-clean posterior puts the same mass on staying masked. Its remaining mass is concentrated at the clean token, so the two reveal probabilities cancel in the KL log ratio, leaving $r_{s,t}$ times the clean-token cross-entropy. Visible positions contribute zero because both kernels copy them. Summing over the grid and taking its mesh to zero for a differentiable, decreasing schedule gives the continuous-time objective derived by Shi et al. (2024) and Sahoo et al. (2024):\n\n$$\\mathcal L(\\theta)=\\int_0^1\\frac{-\\alpha'_t}{1-\\alpha_t}\\,\\mathbb E_q\\!\\left[\\sum_{i:X_t^i=m}-\\log f_\\theta^i(X_0^i\\mid X_t,t)\\right]\\,dt.$$\n\nTraining requires only a clean batch, a sampled noise level, independent masks at that level, and one denoiser pass. With the linear choice $\\alpha_t=1-t$, uniform time sampling gives the masked loss sum divided by $t$; dividing by the realized mask count is generally a different objective. At the population optimum, the prediction is the conditional clean-token marginal. Under value-independent masking, every clean completion consistent with a given visible sequence has the same corruption likelihood. That factor cancels in Bayes’ rule, so the optimal denoiser need not receive time explicitly. Changing variables to the mask probability removes the schedule from the continuous objective when the denoiser is time-independent or is indexed by that probability. It does not remove schedule effects on Monte Carlo variance or on the finite inference grid."
     },
     {
      "type": "check",
      "kind": "concept",
-     "prompt": "In Protpardelle, why does noising all 37 atom positions — including atoms no longer implied by the sequence estimate — improve samples?",
+     "prompt": "A masking schedule is changed so that different clean token values have different survival probabilities. Which part of the shared-schedule reverse model generally ceases to hold?",
      "choices": [
-      "It hides the sequence the mask leaks, closing the training–sampling input gap",
-      "It makes the forward process SE(3)-equivariant without an equivariant network",
-      "It lowers the variance of the denoising score-matching loss",
-      "It lets the sampler take larger steps per residue"
+      "Visible tokens must be resampled because their clean identities become uncertain.",
+      "Reveal probability can no longer be separated from token identity in the same way.",
+      "The all-mask prior becomes invalid even when all survival probabilities end at zero."
      ],
-     "answer": 0,
+     "answer": 1,
      "feedbackByChoice": [
-      "Correct: the mask was a side channel revealing the answer; blurring it removes the train–sample distribution shift.",
-      "Equivariance comes from the isotropic Gaussian and centering, not from how many atoms are noised.",
-      "The loss is computed on collapsed states at training time; this is a sampling-time input issue.",
-      "Step sizes are set by the integrator and per-atom schedule, not by input noising."
+      "Absorption still prevents a visible token from having changed its identity.",
+      "The probability of revealing a masked position now differs across candidate clean values.",
+      "The prior depends on terminal survival, not on whether survival differed earlier."
      ],
-     "misconception": "Masks are neutral bookkeeping; whatever you mask out carries no signal."
+     "misconception": "Treating value-dependent masking as a change of time coordinates only."
+    },
+    {
+     "type": "text",
+     "text": "Value-dependent masking is one way to change which tokens tend to become available early. In GenMD4, Shi et al. (2024) assign each clean value $a$ its own survival curve $\\alpha_t(a)$. The same interval argument yields $r_{s,t}(a)$, obtained by replacing $\\alpha_s$ and $\\alpha_t$ with their value-specific versions. At a masked position the reverse model assigns mass $f_\\theta^i(a\\mid x_t,t)r_{s,t}(a)$ to revealing $a$ and puts the residual mass on the mask. For clean value $a$, that residual generally differs from the known-clean stay probability $1-r_{s,t}(a)$. The stay-mask KL no longer cancels, so reweighting the original cross-entropy alone does not recover the new bound. Time also becomes informative: the presence of a mask now favors clean values that are more likely to have been masked by that time."
     }
    ]
   },
   {
-   "heading": "Fine-tuning a predictor beats training a denoiser",
+   "heading": "Parallel sampling and the cost of simultaneous commitments",
    "blocks": [
     {
      "type": "text",
-     "text": "RFdiffusion's denoiser is RoseTTAFold with new weights for an old job. A structure predictor already maps partial sequence and structure information to a complete structure; diffusion only changes the input distribution, from natural partial inputs to noised ones, and fine-tuning on that task beat training from scratch for equal compute by a wide margin. Conditioning then needs no new machinery: a motif to scaffold is a set of residues held fixed with their coordinates, and for binder design the team fine-tuned on complexes with a feature marking interface 'hotspot' residues on the target that the diffused chain should touch.\n\nOne loss choice quietly anchors the whole trajectory. FAPE, the frame-aligned point error used to train structure predictors, is invariant to the global reference frame. For prediction that invariance is right; for diffusion it is a leak, because nothing ties the frame of the prediction at step $t$ to the frame at step $t-1$, so the protein's global orientation can wander between steps. The mean-squared error on frames is frame-sensitive, and RFdiffusion found it crucial for unconditional generation. The lesson generalizes: alignment-invariant losses delete exactly the anchor a multi-step sampler needs.\n\nPredicting the final structure at every step turns inference into a set of knobs. Larger reverse steps and truncated trajectories generate a 100-residue protein in 11 s on a single GPU, where gradient-descent 'hallucination' through the same network takes 8.5 minutes. On 17 of 23 motif-scaffolding benchmark problems, removing the stochastic noise from the reverse trajectory improved success — the randomness that buys diversity in images costs precision when a motif must land exactly. Protpardelle finds the same knob from the sampler side: the amount of injected noise, and a step scale that acts as an inverse temperature, since\n\n$$\\beta\\,\\nabla_x \\log p_t(x) \\;=\\; \\nabla_x \\log p_t(x)^{\\beta}$$\n\nsharpens the density toward its modes as $\\beta$ grows."
+     "text": "Masked ancestral sampling starts from an all-mask sequence of the desired length and applies the learned reverse kernel along a descending time grid. Each round draws reveal decisions independently at the masked positions and samples newly visible tokens from one denoiser pass on the current sequence. Visible positions remain fixed, so arbitrary observed positions can be supplied as context for infilling. A time-independent denoiser can also reuse its predictions after a round in which no positions change, as described by Sahoo et al. (2024)."
+    },
+    {
+     "type": "check",
+     "kind": "predict",
+     "prompt": "A data law assigns equal mass to the binary sequences 00 and 11. From two masks, what follows if both positions are revealed in one round using perfect clean-token marginals and independent draws?",
+     "choices": [
+      "Only matching pairs occur because both marginal predictors are calibrated.",
+      "Only matching pairs occur because the two positions share a reveal round.",
+      "Mismatched pairs occur because the draws do not share the latent choice."
+     ],
+     "answer": 2,
+     "feedbackByChoice": [
+      "Calibration fixes the distribution at each position, not the probability of agreement.",
+      "A shared round fixes when both values are sampled, not how the values are coupled.",
+      "The first draw is unavailable as context for the second, so independent fair draws can disagree."
+     ],
+     "misconception": "Conflating correct reverse marginals with a correct joint reverse transition."
+    },
+    {
+     "type": "text",
+     "text": "In the binary example, a single round that fills both positions gives a mismatch probability of one half. Revealing either position first and recomputing the other marginal makes the next prediction deterministic and restores the data law. The issue is the dependence among tokens selected in the same round *conditional on the currently visible context*. For a fixed sequence length and smooth schedule at an interior time, the probability of two specified reveal events in a short interval is second order in its width. Hence single-token reverse jumps suffice in the continuous-time limit, even when finite jumps require a coupled distribution. With independent, identically distributed continuous reveal times and a time-independent denoiser, the limit is an autoregressive model in a uniformly random order: each prediction conditions on the tokens revealed earlier in that order (Shi et al., 2024).\n\nLeft-to-right autoregression uses one fixed order and evaluates its exact sequence likelihood by summing next-token log probabilities. Diffusion likelihood generally sums over latent paths; the negative ELBO gives an upper bound on negative log likelihood, and exponentiating it per token gives an upper bound on perplexity. The fixed order also enables a key–value cache, which reuses attention states from earlier positions. A fully bidirectional diffusion pass generally recomputes representations after tokens change, even where their identities are fixed. Fewer sequential rounds therefore do not imply lower latency. On One Billion Words, Sahoo et al. (2024) report that their masked diffusion language model (MDLM) achieved a perplexity bound 17% lower than that of SEDD, Lou et al.’s (2023) score-entropy diffusion model that estimates ratios of noisy-state probabilities. Both runs used a budget of 33 billion training tokens. MDLM still trailed the autoregressive baseline, but that comparison does not quantify how much of the gap comes from using a bound rather than exact likelihood."
     },
     {
      "type": "experiment",
-     "title": "A binder designed from structure alone, confirmed at atomic resolution (Watson et al. 2023)",
-     "source": "watson2023",
-     "question": "Can a diffusion model generate functional proteins — binders to a chosen site on a target — at success rates that remove high-throughput screening?",
-     "design": "The authors fine-tuned RFdiffusion on protein complexes with a hotspot feature marking target residues, generated binders to five targets (influenza HA, IL-7Rα, PD-L1, InsR and TrkA), filtered designs by AF2 confidence, and tested 95 designs per target by biolayer interferometry at 10 µM binder. The best influenza binder was then solved by cryo-EM in complex with HA.",
-     "result": "19% of designs bound at or above 50% of the positive control's response, where earlier Rosetta-based campaigns on the same targets had needed thousands of designs. Titrations showed roughly 30 nM binders to HA and IL-7Rα with no further optimization. The cryo-EM map at 2.9 Å matched the design model at 0.63 Å over the complex and 0.6 Å over the binder alone.",
-     "logic": "The cryo-EM structure rules out the boring explanation that the binder binds elsewhere or differently: the designed interface is physically realized as computed. The success-rate comparison rules out gains from filtering alone. Left open: polar target sites, where the authors expect harder problems."
+     "title": "Training schedule versus sampling grid in Shi et al. (2024)",
+     "source": "shi2024",
+     "question": "Can changing only the inference grid recover the sample-quality benefit associated with slower early unmasking?",
+     "design": "MD4 is Shi et al.’s shared-schedule masked diffusion model, the counterpart of GenMD4 that uses the same survival curve for every token value. At 256 reverse steps on ImageNet 64 × 64, the authors sampled a linearly trained MD4 on both uniform and cosine-spaced grids, then compared those samples with samples from a cosine-trained model on a uniform grid. The cosine-spaced grid for the linear schedule matches the survival levels of the uniform grid for the cosine schedule.",
+     "result": "The cosine-trained configuration reduced Fréchet Inception Distance (FID), a distance between generated and reference image feature statistics, from 70 to 17 relative to the linear schedule on a uniform grid. The linearly trained model sampled on the cosine grid attained comparable FID to the cosine-trained model.",
+     "logic": "The inference-only intervention recovered most of the observed improvement without changing the fitted weights. The comparison isolates grid placement as a consequential design choice at fixed step count. It does not directly identify conflicting reveals as the cause or establish the same effect size for text."
     }
    ]
   }
  ],
  "models": {
-  "process": "These methods meet biological data at three joints. First, the training set: Wu et al. trained on 30,395 CATH domains of 40 to 128 residues, and RFdiffusion on PDB structures — small, skewed datasets by deep-learning standards, which is why pretrained priors and fine-tuning carry so much weight. Second, the evaluation loop: generate a backbone, design a sequence with an inverse-folding model (ProteinMPNN), predict the structure back with AlphaFold2 or ESMFold, and keep designs where prediction matches generation — the self-consistency filter, whose correlation with experimental success is the field's working assumption. Third, the wet lab: solubility, oligomeric state by size-exclusion chromatography, secondary structure by circular dichroism, binding by biolayer interferometry. The same three joints recur in your field: a small biased atlas in place of the PDB, a round-trip consistency filter in place of AF2, and perturbation readouts in place of BLI.",
+  "process": "Use masked diffusion when the positions to generate vary between requests or when fixed-length infilling and control over sampling rounds matter. Prefer a causal baseline when generation is mostly prefix continuation and exact scoring or cached streaming is central. Consider replacement when editable intermediate tokens are important enough to justify revisiting every position.",
   "biases": [
    {
-    "name": "Designability factorization",
-    "why": "Backbone-then-sequence pipelines assume every generated backbone has a sequence that folds to it and that ProteinMPNN plus a predictor can find that sequence. FoldingDiff found 22.7% of its unconditional generations designable, and even natural structures reached only 87% under the same pipeline, so the metric has a noise floor; beta-sheet-rich designs fared worst (16 of 177 designable backbones contained sheets)."
+    "name": "Independent reverse updates",
+    "why": "A product kernel uses context to coordinate probabilities, but cannot coordinate draws within a round. Large updates can fail even with accurate token marginals."
    },
    {
-    "name": "Mirror-symmetric density",
-    "why": "A reflection-equivariant architecture cannot distinguish a structure from its mirror image, so it places equal mass on structures biology does not make, producing chirality errors. A chiral or otherwise non-reflection-equivariant architecture — Protpardelle uses mirror-symmetric noise and Cartesian coordinates yet learns a chiral density — or changing the representation or noise process can break the symmetry."
+    "name": "Irreversible reveals",
+    "why": "Carry-over is exact for the absorbing forward process. It also means that an erroneous early commitment cannot be corrected by the basic sampler."
    },
    {
-    "name": "Orthogonal tokens",
-    "why": "Scaled one-hots with Gaussian noise treat the twenty amino acids as equidistant points; the corruption knows nothing about substitution similarity. That is cheap for guidance-heavy use and wasteful when data are scarce."
-   },
-   {
-    "name": "Frame continuity",
-    "why": "A frame-sensitive loss assumes the global coordinate frame should persist across denoising steps. For data whose global frame is a pure nuisance, the same loss would inject spurious signal."
-   },
-   {
-    "name": "PDB prior",
-    "why": "The model's notion of 'protein' is the PDB's explored space. RFdiffusion still generated dihedral and icosahedral oligomers the PDB barely represents, using equivariance plus resymmetrization and an auxiliary contact potential — but its designs are validated by AF2, trained on the same distribution."
+    "name": "Fixed sequence length",
+    "why": "A mask occupies an existing position, so clamping anchors does not determine how many tokens belong between them. Variable-length infilling requires a length model or an update rule that can change the number of positions."
    }
   ],
   "tools": [
    {
-    "name": "RFdiffusion",
-    "how": "Fine-tuned RoseTTAFold denoising SE(3) residue frames: Gaussian translation noise, Brownian rotation noise, self-conditioning, mse loss, conditioning through fixed partial inputs.",
-    "breaks": "No explicit ligand atoms, and soft sequence-level constraints (composition, multistate) are awkward compared with sequence-space diffusion."
+    "name": "MDLM",
+    "how": "Uses a bidirectional denoiser, a masked likelihood objective, and an ancestral sampler that can reuse predictions when the sequence is unchanged.",
+    "breaks": "Fast schedules can commit dependent tokens in one round. Its semi-autoregressive extension generates additional blocks from a retained prefix rather than resizing arbitrary gaps."
    },
    {
-    "name": "ProteinGenerator",
-    "how": "Sequence-space diffusion on scaled one-hots with predict-then-renoise, logit-level guidance and multistate logit averaging, all through a fine-tuned RoseTTAFold.",
-    "breaks": "In Lisanza et al.'s own comparison, it performs worse on motif scaffolding and on unconditional generation of larger proteins than RFdiffusion followed by ProteinMPNN."
+    "name": "SEDD",
+    "how": "Estimates ratios of noisy-state probabilities for transitions that change a single token, supporting absorbing and uniform corruption.",
+    "breaks": "Perfect local ratios do not make a parallel product update exact over a finite interval; the true joint reverse transition can still contain cross-position dependence."
    },
    {
-    "name": "FoldingDiff",
-    "how": "Diffusion over internal angles with a vanilla transformer, trained on domains up to 128 residues; the representation removes the need for equivariance.",
-    "breaks": "Designability falls with length (Spearman ρ = −0.38 in their data), and beta-sheet-rich designs are underrepresented among designable outputs."
-   },
-   {
-    "name": "Protpardelle",
-    "how": "All-atom superposition state with EM-style sequence inference, a non-equivariant U-ViT, two-stage sampling and a likelihood filter.",
-    "breaks": "Less robust than its own backbone-only variant (about 60% success below 250 residues), with possible residual effects of sequence leakage on diversity."
+    "name": "GenMD4",
+    "how": "Learns separate masking schedules for clean token values and accounts for their effect on both reveal and stay probabilities.",
+    "breaks": "Shi et al. (2024) report that the learned schedules can fit training-distribution statistics at the expense of zero-shot transfer."
    }
   ],
-  "design": "When you build a biological generative model on these patterns: (1) Put the diffusion in the space where your conditioning signals are natively expressed; a learned latent costs you every guide you might attach. (2) Parameterize by $\\hat{x}_0$ and renoise from it, so all guidance is logit-level edits and multi-expert agreement is logit averaging. (3) If a discrete variable gates which continuous features exist, alternate between estimating it and denoising (superposition or EM) rather than fixing the mask. (4) Choose symmetry handling by budget — equivariant network, invariant representation, or invariant noise plus augmentation — and remember Protpardelle's numbers: the last was one to two orders of magnitude cheaper at comparable quality. (5) Calibrate your quality metric on real data before trusting it (FoldingDiff's 87% ceiling on natural structures), and add a likelihood filter if your sampler admits one. (6) Before training a denoiser from scratch, ask whether a pretrained predictor of the same data exists; in this literature, fine-tuning won every time it was tried."
+  "design": "Start with shared masking and tune the inference grid separately from the training schedule. If errors cluster among positions filled together, reduce the number of early reveals before changing the denoiser. If the main errors require revising previous commitments, test a replacement kernel with its corresponding reverse objective. Match tokenization, context, output length and quality targets across baselines. Report held-out likelihood or its bound separately from sample quality, and compare wall-clock latency, throughput and peak memory at matched quality."
  },
  "ideas": [
   {
-   "title": "Superposition states for multiomics",
-   "idea": "Treat modality presence as the discrete variable gating which continuous features exist, the analog of sequence gating sidechain atoms. Diffuse a union-of-modalities superposition and infer the presence state with an EM-style E-step, so one model generates cells with any subset of modalities measured.",
-   "test": "On a paired single-cell multiomics atlas, compare round-trip imputation fidelity and generation quality (marker-gene coherence, batch mixing) against a fixed union-mask diffusion baseline that always diffuses all features.",
-   "risk": "The superposition's dimensionality may dominate compute, and the presence mask can leak the discrete state the way atom masks leaked sequence in Protpardelle."
+   "title": "Dependence-aware reveal batches",
+   "idea": "Choose which positions to reveal together by estimating how much revealing one would change the predicted distribution at another. Compare the resulting sampler with one controlled only by confidence or by the noise schedule.",
+   "test": "Use binary Markov chains with known conditional laws to measure joint-distribution error, then test fixed-length text infilling on OpenWebText. Compare at matched latency, including the cost of estimating dependence.",
+   "risk": "Extra denoiser evaluations for dependence estimates may cost more than an additional round of ordinary sampling."
   },
   {
-   "title": "Guided categorical diffusion for cell-state engineering",
-   "idea": "Build an $\\hat{x}_0$-predicting diffusion over discretized expression states and steer it with classifiers trained on measured perturbation outcomes in an active loop, modeled on ProteinGenerator's GB1 result, letting the generative prior substitute for scarce labels.",
-   "test": "Use a perturbation dataset with dense combinatorial coverage; run the active loop and compare maximum and mean achieved phenotype per round against Bayesian optimization using the same classifiers.",
-   "risk": "The GB1 comparison benefited from a complete landscape; with sparse outcomes the classifier may steer the diffusion into off-manifold states the prior cannot correct."
-  },
-  {
-   "title": "Stochasticity as a precision–diversity knob",
-   "idea": "Systematically map reverse-process noise injection and step scale (the inverse-temperature identity) against both precision and diversity on a molecular generation benchmark, testing whether RFdiffusion's noise-free advantage on 17 of 23 motif tasks generalizes.",
-   "test": "Fix a benchmark with both a precision criterion (motif RMSD after round-trip prediction) and a diversity criterion (mean pairwise TM), sweep sampler stochasticity, and report the Pareto front against a fixed-sampler baseline.",
-   "risk": "The tradeoff may be dataset- and task-specific, yielding a curve but no transferable rule."
+   "title": "Transfer of learned masking schedules",
+   "idea": "Shrink token-specific survival curves toward a shared schedule and test whether the shrinkage retains in-domain likelihood improvements without reducing transfer.",
+   "test": "Train on OpenWebText and compare shared, unrestricted, and shrunk schedules on held-out OpenWebText and WikiText. Report per-token likelihood bounds and infilling quality under matched sampling budgets.",
+   "risk": "A better bound may reflect a tighter variational approximation rather than a better generative distribution."
   }
  ],
  "recap": [
-  "Forward noise must be built per factor of the state space: Gaussian for translations, Brownian motion on SO(3) for orientations, Gaussian on scaled one-hots for tokens.",
-  "Predict-then-renoise turns every design constraint into an edit of the predicted $\\hat{x}_0$, which is what makes soft guidance and multistate logit averaging possible.",
-  "When a discrete variable decides which continuous coordinates exist, carry all possibilities at once and alternate estimating the discrete variable with denoising the continuous one.",
-  "Alignment-invariant losses like FAPE remove the global anchor a multi-step sampler needs; RFdiffusion's frame-sensitive mse loss keeps trajectories coherent.",
-  "Fine-tuning a pretrained predictor as the denoiser beat training one from scratch, and sampler stochasticity is a tunable knob trading diversity against precision."
+  "Masking certifies visible values, whereas uniform replacement makes corruption status latent.",
+  "The masked negative ELBO is a weighted cross-entropy because the true and learned reverse kernels assign the same probability to staying masked.",
+  "Parallel reverse updates can reduce sequential depth at the cost of ignoring conditional dependence within a round.",
+  "Likelihood bounds, sampler fidelity, and hardware latency measure different properties and require separate comparisons."
  ],
  "quiz": [
   {
    "kind": "recall",
-   "prompt": "RFdiffusion trains its denoiser with a mean-squared error on frames rather than the frame-aligned point error (FAPE) used for structure prediction. What does this buy?",
+   "prompt": "What operation converts a known-clean reverse posterior into the true reverse marginal at one position?",
    "choices": [
-    "Training is cheaper because the loss needs no frame computations",
-    "The global frame stays continuous across steps: mse sees it, FAPE does not",
-    "Residues far from the fixed motif are down-weighted, focusing capacity where it matters",
-    "The loss becomes rotation-invariant, matching the equivariant architecture"
-   ],
-   "answer": 1,
-   "feedbackByChoice": [
-    "Compute was not the reason; the reason is what the loss can and cannot see.",
-    "Correct: FAPE's frame invariance lets the global orientation wander between steps; mse anchors it, and RFdiffusion found this crucial for unconditional generation.",
-    "The loss is averaged over all residues equally; down-weighting was not the mechanism.",
-    "The opposite: mse is precisely the frame-sensitive choice."
-   ],
-   "explanation": "A sampler takes many steps, so it needs the predicted structure to live in a consistent global frame across steps; an alignment-invariant loss cannot enforce that."
-  },
-  {
-   "kind": "apply",
-   "prompt": "You must design one amino-acid sequence that folds into structure A when intact, and into structures B and C when cleaved into two chains. Which design is most aligned with the methods in this lesson?",
-   "choices": [
-    "Diffuse structures A, B and C separately, then search for a sequence all three predictions share",
-    "Diffuse the sequence, predict under the three conditionings, average logits, renoise",
-    "Generate structure A by diffusion and fine-tune the sequence afterwards to also fold into B and C",
-    "Use classifier guidance on a structure-space diffusion with a multi-state classifier"
-   ],
-   "answer": 1,
-   "feedbackByChoice": [
-    "Independent trajectories have no mechanism to agree on one sequence; the search is over a combinatorial space.",
-    "Correct: this is ProteinGenerator's multistate recipe — one latent object, several condition-dependent experts, averaged $\\hat{x}_0$ logits.",
-    "Post-hoc sequence editing abandons the generative prior and offers no guarantee of a shared sequence.",
-    "Guidance shapes a distribution but a structure-space trajectory still commits to a single structure."
-   ],
-   "explanation": "A sequence is one object that can index several structures; logit averaging under different conditionings is exactly how ProteinGenerator built parent–child triples."
-  },
-  {
-   "kind": "apply",
-   "prompt": "A generative model over internal angle coordinates produces backbones whose local angle distributions match natural Ramachandran plots closely, but long designs drift and show atomic clashes. What is the most likely cause?",
-   "choices": [
-    "Reconstruction from angles accumulates small local errors into global ones along the chain",
-    "The transformer lacks the equivariance needed to keep distant residues consistent",
-    "The forward noise schedule is too aggressive at late timesteps",
-    "Mode collapse toward short helices reduced the diversity of long designs"
+    "Average it over clean values conditioned on the current noisy sequence.",
+    "Average it over clean values sampled from the unconditional data marginal.",
+    "Average it over current noisy values conditioned on the terminal prior."
    ],
    "answer": 0,
    "feedbackByChoice": [
-    "Correct: atoms are added one at a time from angles, so local errors compound into global drift; FoldingDiff handled this with relaxation.",
-    "Internal coordinates are already invariant; equivariance of the network is not the issue here.",
-    "The schedule corrupts forward; the drift arises in the deterministic coordinate rebuild.",
-    "The symptom is geometric error in long chains, not a loss of diversity."
+    "The law of total probability averages over the missing clean value under its posterior given current evidence.",
+    "The unconditional marginal discards the evidence about the clean value carried by the current sequence.",
+    "The noisy sequence is the conditioning input, not the missing variable to integrate out."
    ],
-   "explanation": "The representation's known price is error accumulation in the Cartesian rebuild, which grows with chain length."
+   "explanation": "The known-clean posterior is a training quantity; posterior averaging over the unknown clean value yields the reverse marginal available at generation time."
+  },
+  {
+   "kind": "apply",
+   "prompt": "A time-independent masked denoiser takes a reverse step that reveals no positions. What can be reused for the next step without changing the sampler?",
+   "choices": [
+    "Both the denoiser output and the preceding step’s reveal probabilities.",
+    "The denoiser output, with reveal probabilities recomputed for the new interval.",
+    "The preceding step’s reveal probabilities, with the denoiser output recomputed."
+   ],
+   "answer": 1,
+   "feedbackByChoice": [
+    "The input is unchanged, but consecutive intervals need not have the same conditional reveal probability.",
+    "The network sees the same sequence, while the schedule still determines the next interval’s reveal probability.",
+    "The network need not run again, and the previous reveal probabilities do not generally apply."
+   ],
+   "explanation": "Caching is exact for unchanged denoiser inputs. The scheduled transition is a separate calculation."
   },
   {
    "kind": "transfer",
-   "prompt": "In a single-cell multiomics generative model, which genes or modalities were measured is a discrete fact that determines which features exist for a cell — the analog of sequence determining sidechain atoms. Which design move from this lesson transfers most directly?",
+   "prompt": "A diffusion model reconstructs missing symbols in quantized sensor arrays. It uses uniform replacement but copies every observed token during reverse sampling. Which consequence follows?",
    "choices": [
-    "Fix the union of all features ever measured and impute zeros wherever a modality is absent",
-    "Generate the measurement configuration autoregressively first, then condition expression on it",
-    "Carry a superposition over configurations and collapse it with a presence estimate, EM-style",
-    "Make the denoiser equivariant to permutations of features so the discrete variable disappears"
+    "The copy rule is valid because uniform corruption preserves the terminal token frequencies.",
+    "The copy rule is valid because tokenwise corruption preserves observed clean identities.",
+    "The copy rule excludes reverse transitions needed to correct plausible replacement values."
    ],
    "answer": 2,
    "feedbackByChoice": [
-    "Zero-imputation fixes the mask, which is exactly the pathology Protpardelle avoided: the mask then carries signal and the dimension never adapts.",
-    "Autoregressive pre-generation commits to the discrete variable before any structure exists, forfeiting joint refinement.",
-    "Correct: this is the superposition/EM pattern — infer the discrete presence state, denoise the continuous features, repeat.",
-    "Permutation equivariance addresses ordering, not the gating of feature existence."
+    "A stationary distribution does not imply that the values at individual positions are unchanged.",
+    "Independence across positions says nothing about preservation of an individual token.",
+    "Replacement produces ordinary vocabulary symbols, so an observed value can still require revision."
    ],
-   "explanation": "Whenever a discrete variable gates the support of the continuous data, the superposition-with-collapse pattern keeps generation joint and avoids mask leakage."
+   "explanation": "Carry-over is justified by absorption, not by having a categorical state space or independent corruption."
   }
  ],
  "reviewItems": [
   {
    "kind": "recall",
    "difficulty": 1,
-   "prompt": "What two noise processes does RFdiffusion use on a residue frame, and why are there two?",
-   "answer": "Gaussian noise on the Cα translation and Brownian motion on the rotation manifold for the orientation. Translations live in a vector space where Gaussian noise is natural; rotations do not, so they need a process defined on their manifold.",
-   "id": "ml-043:r1",
-   "explanation": "The two forward processes match the two factors of a residue frame: translations live in a vector space where Gaussian noise is natural, while rotations form a manifold without addition and need their own Brownian process."
-  },
-  {
-   "kind": "recall",
-   "difficulty": 1,
-   "prompt": "What is self-conditioning in these diffusion models?",
-   "choices": [
-    "Feeding the previous $\\hat{x}_0$ prediction back as input at the next step",
-    "Conditioning the denoiser on gradients from an external classifier",
-    "Holding motif residues fixed with a flag token so they are never diffused",
-    "Resymmetrizing symmetric oligomeric designs at every step"
-   ],
-   "answer": 0,
-   "feedbackByChoice": [
-    "Correct — the recycling trick from AlphaFold2, improved results in both RFdiffusion and ProteinGenerator.",
-    "That is classifier guidance, a different mechanism.",
-    "That is motif conditioning through fixed partial inputs.",
-    "That is a symmetry-maintenance trick specific to oligomer design."
-   ],
-   "explanation": "Self-conditioning increases the coherence of predictions across timesteps by letting the network see its own previous estimate.",
-   "id": "ml-043:r2"
+   "prompt": "Why must the clean-token predictor in absorbing diffusion exclude the mask symbol?",
+   "answer": "The mask is a corruption state and never a clean data value. Allowing the predictor to output it would add extra stay-mask probability beyond the amount specified by the schedule.",
+   "explanation": "Separating the reveal probability from the distribution over revealed clean values is what lets the stay-mask terms cancel.",
+   "id": "ml-043:r1"
   },
   {
    "kind": "apply",
    "difficulty": 2,
-   "prompt": "A collaborator wants to steer generation with a pretrained model that consumes raw sequences. Why does this argue for diffusing on scaled one-hots rather than in a learned embedding space?",
-   "answer": "Guidance operates natively in one-hot space: the pretrained guide reads the predicted $\\hat{x}_0$ or its logits directly. In a learned latent, every guide would need an adapter or retraining. ProteinGenerator made exactly this choice to keep raw sequence-based classifiers usable.",
-   "id": "ml-043:r3",
-   "explanation": "Guides trained on raw sequences read the one-hot or logit representation directly; a learned latent would force every guide through an adapter or retraining, which is why ProteinGenerator kept the diffusion in one-hot space."
-  },
-  {
-   "kind": "critique",
-   "difficulty": 3,
-   "prompt": "A colleague claims equivariant architectures are necessary for protein diffusion. Critique this claim with evidence from this lesson.",
-   "answer": "The claim overstates the requirement. The noise process itself can carry SE(3) invariance: an isotropic Gaussian is rotation-invariant and centering makes it translation-invariant, so the forward marginals are invariant regardless of the network. Protpardelle used a non-equivariant U-ViT with rotation augmentation, training in 4 GPU-days versus 2 to 24 GPU-weeks for equivariant models and sampling 0.1 to 0.5 s versus 20 to 60 s per 100 residues, at comparable quality. Equivariance is a sample-efficiency prior — and one that often brings reflection symmetry, which causes chirality errors.",
-   "id": "ml-043:r4",
-   "explanation": "Invariance of the forward marginals makes the network's symmetry optional: Protpardelle matched quality with a non-equivariant U-ViT at a fraction of the training and sampling cost, so equivariance is a sample-efficiency prior, not a requirement — and one that often brings reflection symmetry and chirality errors."
+   "prompt": "Under shared independent masking, what changes if a model conditions on both boundaries of a fixed-length missing span rather than on the left boundary alone?",
+   "answer": "The visible context in the denoiser input changes, so the predicted token distributions may change. The schedule-based reveal probability for each remaining masked position stays the same.",
+   "explanation": "Context controls the predicted value, whereas the shared schedule controls the probability of revealing the position.",
+   "id": "ml-043:r2"
   },
   {
    "kind": "diagnose",
    "difficulty": 2,
-   "prompt": "An autoregressive baseline over the same angular representation as a diffusion model scores 89% designable, but every output is a single α-helix. What does this tell you about evaluation?",
-   "choices": [
-    "Designability alone rewards mode collapse; pair it with diversity",
-    "The designability metric is broken and should be discarded entirely",
-    "The diffusion model must be overfitting to the training set",
-    "The angular representation is unsuitable for generative modeling"
-   ],
-   "answer": 0,
-   "feedbackByChoice": [
-    "Correct — FoldingDiff observed exactly this: high designability with zero structural diversity is a trivial solution, not a success.",
-    "The metric is informative but incomplete; natural structures score 87% under it, so it has signal.",
-    "The finding concerns the autoregressive baseline, not the diffusion model.",
-    "The diffusion model on the same representation produced diverse secondary-structure content."
-   ],
-   "explanation": "A single-objective metric invites degenerate optima; evaluation must pair quality with diversity and novelty.",
-   "id": "ml-043:r5"
+   "prompt": "Training with a linear masking schedule gives a good held-out likelihood bound, but a coarse uniform inference grid gives poor samples. What controlled change tests whether inference grid placement contributes?",
+   "answer": "Keep the weights and number of rounds fixed and compare sampling grids at different survival levels, including one that reveals fewer tokens early. Compare sample quality directly rather than treating the training bound as a sampler metric.",
+   "explanation": "An inference-only intervention distinguishes a grid effect from a change in training, though an improvement does not by itself identify the mechanism.",
+   "id": "ml-043:r3"
+  },
+  {
+   "kind": "critique",
+   "difficulty": 3,
+   "prompt": "A masked diffusion model evaluates its denoiser fewer times than a causal model evaluates its decoder. What evidence is needed to conclude that the diffusion model is faster?",
+   "answer": "Measure end-to-end latency at matched task quality, sequence length, batch size and hardware, using a cached causal baseline. The two models do different amounts of work per pass, so pass counts alone cannot establish the speed ordering.",
+   "explanation": "Bidirectional diffusion may revisit the full sequence, whereas cached autoregression reuses previous attention states.",
+   "id": "ml-043:r4"
   },
   {
    "kind": "transfer",
-   "difficulty": 2,
-   "prompt": "You add exact likelihood computation to your generative pipeline and want to use it as a cheap quality filter. What must you verify first, and what did Protpardelle find?",
-   "answer": "Verify that likelihood correlates with your quality metric and calibrate a threshold on real data. Protpardelle found likelihoods below roughly 5 nats per atom flag low-quality samples, correlating with scRMSD, scTM and pLDDT — but the correlation with self-consistency did not appear for natural proteins, so the filter trims bad tails rather than ranking good ones.",
-   "id": "ml-043:r6",
-   "explanation": "A likelihood filter is only as good as its calibration on real data: Protpardelle set its roughly 5-nats-per-atom threshold against natural structures, which almost never score that low, before using it to trim the bad tail of its samples."
+   "difficulty": 3,
+   "prompt": "A tokenizer is replaced by one that produces longer sequences for the same text. What should be checked before reusing the previous parallel reveal schedule?",
+   "answer": "Check how many positions are revealed per round and how dependent their values remain given the visible sequence. Compare joint infilling quality at matched latency, since the same fractional reveal rate can now commit more positions simultaneously.",
+   "explanation": "A reveal schedule expressed in fractions does not preserve the number or statistical structure of simultaneous predictions under retokenization.",
+   "id": "ml-043:r5"
   }
  ],
  "glossary": [
   {
-   "term": "residue frame",
-   "definition": "A residue's position and orientation in 3D: its Cα coordinate plus the rigid orientation of its N–Cα–C atoms. A backbone is a sequence of such frames."
+   "term": "Categorical forward kernel",
+   "definition": "A transition matrix specifying the probability of each next token given the current token in the corruption process."
   },
   {
-   "term": "Brownian motion on SO(3)",
-   "definition": "A random walk on the manifold of rotations, used as forward noise for orientations because rotations have no vector-space structure."
+   "term": "Survival probability",
+   "definition": "The probability that no redraw event has occurred by a given time in a shared reset schedule. Under masking, it equals the probability that a position remains visible."
   },
   {
-   "term": "internal coordinates",
-   "definition": "A structure described by bond and dihedral angles between neighboring residues instead of Cartesian positions; intrinsically invariant to rotation and translation."
+   "term": "Absorbing state",
+   "definition": "A state that, once reached, cannot be left by the forward process. The special mask symbol is absorbing in masked diffusion."
   },
   {
-   "term": "scaled one-hot",
-   "definition": "A categorical encoding in which the true token is +1 and all others −1, so that Gaussian noise can be added to a discrete object."
+   "term": "Reverse kernel and clean-token denoiser",
+   "definition": "The reverse kernel gives a distribution over an earlier, less noisy state. The denoiser supplies predicted clean-token probabilities from which that distribution can be constructed."
   },
   {
-   "term": "predict-then-renoise",
-   "definition": "A diffusion parameterization in which the network estimates the clean data $\\hat{x}_0$ and the next state is sampled from the forward kernel conditioned on that estimate."
+   "term": "Negative ELBO",
+   "definition": "The negative of a variational lower bound on log likelihood. In diffusion it compares the forward and generative path laws and upper-bounds negative log likelihood."
   },
   {
-   "term": "self-conditioning",
-   "definition": "Feeding the model's previous $\\hat{x}_0$ prediction back as input at the next denoising step, analogous to recycling in AlphaFold2."
+   "term": "Ancestral sampling",
+   "definition": "Sampling an initial state from the prior and then drawing successive states from the model’s conditional transitions."
   },
   {
-   "term": "superposition state",
-   "definition": "Carrying the continuous variables of all possible discrete choices at once (all twenty sidechains per residue) and collapsing to one choice given a sequence estimate."
+   "term": "Infilling",
+   "definition": "Generating tokens at missing positions conditional on tokens observed elsewhere in the sequence."
   },
   {
-   "term": "sequence leakage",
-   "definition": "A failure in which an input mask reveals the discrete variable, letting the network short-circuit denoising and shifting the input distribution when the estimate is wrong at sampling time."
+   "term": "Key–value cache",
+   "definition": "Stored attention keys and values that a causal transformer can reuse for previous positions during successive decoding steps."
   },
   {
-   "term": "FAPE",
-   "definition": "Frame-aligned point error: a structure-prediction loss, invariant to the global reference frame, that measures atom positions within each residue's local frame."
+   "term": "Perplexity",
+   "definition": "The exponential of mean negative log likelihood per token. Exponentiating a per-token negative ELBO gives an upper bound on perplexity."
   },
   {
-   "term": "self-consistency TM (scTM)",
-   "definition": "A designability metric: design a sequence for a generated backbone, predict its structure, and score agreement with the original; 0.5 or above is taken as the same fold."
+   "term": "Fréchet Inception Distance",
+   "definition": "A distance between Gaussian fits to feature vectors extracted from generated and reference images."
   }
  ],
  "sources": [
   {
-   "id": "watson2023",
-   "title": "Watson et al. (2023) De novo design of protein structure and function with RFdiffusion. Nature",
-   "url": "https://doi.org/10.1038/s41586-023-06415-8",
-   "locator": "RFdiffusion: residue frames, rotation noise, mse versus FAPE, self-conditioning, symmetric oligomers, motif benchmark, binder campaign and cryo-EM",
+   "id": "ref2025e",
+   "title": "Yu et al. (2025) Discrete Diffusion in Large Language and Multimodal Models: A Survey. arXiv:2506.13759",
+   "url": "https://arxiv.org/abs/2506.13759",
+   "locator": "Categorical kernels and language-modeling formulations",
+   "role": "review"
+  },
+  {
+   "id": "shi2024",
+   "title": "Shi et al. (2024) Simplified and Generalized Masked Diffusion for Discrete Data. arXiv:2406.04329",
+   "url": "https://arxiv.org/abs/2406.04329",
+   "locator": "Masked objective, state-dependent schedules, and sampling-grid experiment",
    "role": "landmark"
   },
   {
-   "id": "ref2024b",
-   "title": "Wu et al. (2024) Protein structure generation via folding diffusion. Nature communications",
-   "url": "https://doi.org/10.1038/s41467-024-45051-2",
-   "locator": "FoldingDiff: internal-angle representation, chirality of reflection-equivariant networks, designability statistics, autoregressive baseline",
-   "role": "frontier"
+   "id": "lou2023",
+   "title": "Lou et al. (2023) Discrete Diffusion Modeling by Estimating the Ratios of the Data Distribution. arXiv:2310.16834",
+   "url": "https://arxiv.org/abs/2310.16834",
+   "locator": "Probability-ratio parameterization and parallel reverse sampling",
+   "role": "landmark"
   },
   {
-   "id": "lisanza2025",
-   "title": "Lisanza et al. (2025) Multistate and functional protein design using RoseTTAFold sequence space diffusion. Nature biotechnology",
-   "url": "https://doi.org/10.1038/s41587-024-02395-w",
-   "locator": "ProteinGenerator: one-hot sequence diffusion, predict-then-renoise, composition and classifier guidance, multistate logit averaging, GB1",
-   "role": "frontier"
-  },
-  {
-   "id": "chu2024",
-   "title": "Chu et al. (2024) An all-atom protein generative model. Proceedings of the National Academy of Sciences of the United States of America",
-   "url": "https://doi.org/10.1073/pnas.2311500121",
-   "locator": "Protpardelle: all-atom superposition, EM view, sequence leakage, per-atom step sizes, likelihood filtering, nonequivariant speed",
-   "role": "frontier"
+   "id": "sahoo2024",
+   "title": "Sahoo et al. (2024) Simple and Effective Masked Diffusion Language Models. arXiv:2406.07524",
+   "url": "https://arxiv.org/abs/2406.07524",
+   "locator": "Masked language modeling, caching, and perplexity comparisons",
+   "role": "landmark"
   }
  ],
  "meta": {
-  "created": "2026-12-30",
+  "created": "2027-01-01",
   "models": {
    "sources": "opencode/glm-5.3-flash",
-   "draft": "opencode/glm-5.3",
+   "draft": "codex/gpt-6.2-sol",
    "review": "opencode/deepseek-v4.1-flash",
-   "revise": "opencode/glm-5.3",
-   "format": "opencode/glm-5.3",
-   "settled": "opencode/qwen4-max"
+   "revise": "codex/gpt-6.2-sol",
+   "settled": "opencode/deepseek-v4.1-flash"
   },
   "usage": {
-   "requests": 9,
-   "in": 112708,
-   "out": 56877,
+   "requests": 8,
+   "in": 114383,
+   "out": 36911,
    "usd": 0,
-   "allowance": 0.108
+   "allowance": 0.0318
   },
   "evidence": [
    {
-    "id": "watson2023",
+    "id": "ref2025e",
     "use": "full text",
     "licence": "cc by"
    },
    {
-    "id": "ref2024b",
+    "id": "shi2024",
     "use": "full text",
     "licence": "cc by"
    },
    {
-    "id": "lisanza2025",
+    "id": "lou2023",
     "use": "full text",
     "licence": "cc by"
    },
    {
-    "id": "chu2024",
+    "id": "sahoo2024",
     "use": "full text",
     "licence": "cc by"
    }
@@ -473,28 +349,30 @@
   "review": {
    "model": "opencode/deepseek-v4.1-flash",
    "verdict": "revise",
-   "summary": "The lesson has a small number of real errors concerning an over-absolute chirality/architecture claim, an overbroad description of ProteinGenerator's reported comparison, and incorrect residue atom counts.",
+   "summary": "The substantive claims and keys are consistent with the sources, but three model names are used before the lesson introduces them.",
    "comments": [
     {
      "where": [
-      "models.biases[1]"
-     ],
-     "comment": "The absolute claim that the architecture alone cannot break mirror symmetry is false: Protpardelle uses an isotropic, mirror-symmetric noise process and Cartesian coordinates yet learns a chiral density with a non-reflection-equivariant network, and an SO(3)- but not O(3)-equivariant chiral architecture can also break it. Only an architecture that is itself reflection-equivariant cannot distinguish a structure from its mirror.",
-     "fix": "Say that a reflection-equivariant architecture cannot break mirror symmetry; using a chiral or otherwise non-reflection-equivariant architecture, or changing the representation/noise process, can."
-    },
-    {
-     "where": [
+      "sections[2].blocks[2]",
       "models.tools[1]"
      ],
-     "comment": "Lisanza et al. report that RFdiffusion followed by ProteinMPNN performs better on motif scaffolding and on unconditional generation of larger proteins; they do not report generally worse unconditional performance by ProteinGenerator.",
-     "fix": "State that ProteinGenerator performs worse on motif scaffolding and on unconditional generation of larger proteins than RFdiffusion followed by ProteinMPNN."
+     "comment": "Unexplained: SEDD is first named in the Sahoo comparison without saying what model or method it denotes; its description in the later SEDD tool entry is too late.",
+     "fix": "At first use, identify SEDD as Lou et al.'s score-entropy/ratio-estimating diffusion model."
     },
     {
      "where": [
-      "sections[2].blocks[0]"
+      "sections[2].blocks[2]",
+      "models.tools[0]"
      ],
-     "comment": "The atom counts are total residue components, not atoms 'beyond the backbone': a serine sidechain has two heavy atoms beyond the standard backbone and a histidine six, while five atoms are common to both residues. The statement as written would teach incorrect residue atom counts.",
-     "fix": "Say that residue atom sets differ in size—with five atoms common to serine and histidine and different sidechain atoms—rather than describing five and ten as additional atoms beyond the backbone."
+     "comment": "Unexplained: MDLM is introduced in the training-run comparison without having been identified; the later MDLM tool entry comes too late.",
+     "fix": "At first use, say this is Sahoo et al.'s masked diffusion language model (MDLM)."
+    },
+    {
+     "where": [
+      "sections[2].blocks[3]"
+     ],
+     "comment": "Unexplained: the experiment refers to a linearly trained MD4 without ever identifying MD4 or its relation to the previously mentioned GenMD4.",
+     "fix": "Identify MD4 at first mention as Shi et al.'s shared-schedule masked diffusion model, the non-generalized counterpart of GenMD4."
     }
    ]
   },

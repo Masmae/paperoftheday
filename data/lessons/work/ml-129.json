@@ -24,338 +24,449 @@
    }
   },
   "draft": {
-   "at": "2026-12-31T12:52:32.132Z",
+   "at": "2027-01-01T02:48:39.749Z",
    "model": "codex/gpt-6.2-sol",
-   "tokens": 30734,
+   "tokens": 31194,
    "usage": {
     "requests": 1,
-    "in": 24932,
-    "out": 5802,
+    "in": 24855,
+    "out": 6339,
     "usd": 0,
     "allowance": 0
    },
    "out": {
-    "question": "When should estimates of related units pull toward one another, and how can you decide what they should share?",
-    "hook": "A batch of sensors comes off a production line. Most read about 2 degrees high on a reference test, but one reads 6 degrees high. You have to decide how much to correct that sensor before it ships. If the reading came from one noisy test, correcting by all 6 degrees may turn a chance error into a permanent one. If it came from a long run of precise tests, correcting by only 2 degrees may leave a real fault in place. There is a third option: use the batch to decide where to start, and let the quality of the individual test decide how far to move. The harder question is which sensors belong in that batch for the purpose of estimation.",
+    "question": "When does estimating unit-specific parameters jointly reduce error, and how should a hierarchy determine which information is shared?",
+    "hook": "Estimation across related units requires separating genuine variation in unit parameters from sampling noise. The distinction matters because independent estimates can be too noisy for joint decisions, whereas fitting one common parameter can erase differences that matter for prediction. Independent and fully pooled fits represent opposite assumptions about heterogeneity; neither estimates how much of the observed dispersion should survive estimation. Hierarchical models retain distinct unit parameters while sharing information about their distribution. Conjugacy makes the resulting shrinkage explicit, the James–Stein result identifies a frequentist benefit under joint squared loss, and empirical Bayes estimates the amount of sharing from the data. The validity of that sharing depends on which units can be treated as exchangeable after accounting for the design.",
     "sections": [
      {
-      "heading": "A noisy sensor borrows more from the batch",
+      "heading": "Conjugacy and precision-weighted partial pooling",
       "blocks": [
        {
         "type": "text",
-        "text": "Suppose two sensors both have an estimated offset of 6 degrees. One estimate comes from a short test and has a standard error of 2 degrees. The other comes from a longer test and has a standard error of 0.5 degrees. For now, suppose earlier batches justify a center of 2 degrees and a between-sensor standard deviation of 1 degree. That last number describes how much the true offsets differ, even if you could measure each one perfectly."
+        "text": "Partial pooling retains a parameter $\\theta_i$ for each unit $i$ while drawing the parameters from a common distribution indexed by shared hyperparameters, the parameters of that distribution. A graphical model encodes conditional independences: in the usual hierarchy, observations from other units inform $\\theta_i$ through what they reveal about the shared hyperparameters. Bayes’ rule updates a prior by multiplying by the likelihood and normalizing. Conjugacy makes that update stay in the same prior family, so that the role of each source of information can be read from the updated parameters.\n\nFor an exponential-family observation $y$ with natural parameter $\\phi$, sufficient statistic $T(y)$, base density $h(y)$ and log normalizer $A(\\phi)$, the likelihood is $h(y)\\exp\\{\\phi^\\top T(y)-A(\\phi)\\}$. For unit $i$, let $n_i$ be the number of conditionally independent observations and $S_i$ their summed sufficient statistic. When the prior kernel is normalizable, the conjugate family and its posterior update are\n\n$$p(\\phi\\mid a,b)\\propto\\exp\\{\\phi^\\top a-bA(\\phi)\\},\\qquad (a,b)\\longmapsto(a+S_i,b+n_i).$$\n\nThe update follows because multiplication adds the coefficients of $\\phi$ and $-A(\\phi)$ in the exponent. The prior therefore contributes on the same sufficient-statistic scale as the observations. For example, a Gamma prior of shape $a$ and rate $b$ for a Poisson rate has posterior mean $(a+S_i)/(b+n_i)$ under unit exposure. That mean interpolates between the prior mean $a/b$ and the observed count mean $S_i/n_i$. The interpolation comes from the likelihood and prior together; conjugacy does not establish that the prior is appropriate."
        },
        {
         "type": "check",
         "kind": "predict",
-        "prompt": "Given the same estimated offset of 6 degrees, which adjustment should the model make?",
+        "prompt": "In a Gaussian hierarchy with a fixed common prior, two units have the same estimate above the shared center but different known sampling variances. Which posterior mean lies closer to the center?",
         "choices": [
-         "Pull the short-test estimate farther toward 2 degrees.",
-         "Pull the long-test estimate farther toward 2 degrees.",
-         "Pull both estimates equally far toward 2 degrees."
+         "The less precise unit, because its likelihood contributes less precision.",
+         "The more precise unit, because its likelihood is more concentrated.",
+         "Neither unit, because their observed deviations from the center are equal."
         ],
         "answer": 0,
         "feedbackByChoice": [
-         "The short test leaves more room for measurement error, so the batch is more informative relative to that test.",
-         "A precise test makes the departure from 2 degrees more credible, so the model preserves more of it.",
-         "Equal readings do not carry equal evidence when their standard errors differ."
+         "Lower likelihood precision gives the common prior greater relative weight.",
+         "A concentrated likelihood anchors the posterior closer to the unit estimate.",
+         "Equal deviations do not imply equal shrinkage when sampling variances differ."
         ],
-        "misconception": "The distance from the batch center alone determines how much to shrink."
+        "misconception": "A shared prior imposes the same shrinkage on every unit."
        },
        {
         "type": "text",
-        "text": "Give each sensor its own true offset. For sensor $i$, call that offset $\\theta_i$, its measured offset $y_i$, and its known measurement variance $v_i$. Assume the measured offset is Gaussian around the true offset. Give the true offset a Gaussian prior with batch center $\\mu$ and between-sensor variance $\\tau^2$. This is a **hierarchical model**: the measurement depends on a sensor-specific quantity, and that quantity comes from a batch distribution. The model assumes independent measurement errors and, given the batch parameters, independent draws of true offsets.\n\nBayes’ rule forms the posterior by multiplying the likelihood by the prior and normalizing. Both Gaussian factors have quadratic log densities in the true offset, so adding the log densities adds their precisions, or inverse variances. The linear terms add the reading and the batch center weighted by their respective precisions. Completing the square gives the posterior mean, written as $\\mathbb E[\\theta_i\\mid y_i,\\mu,\\tau^2]$:\n\n$$\\mathbb E[\\theta_i\\mid y_i,\\mu,\\tau^2]=\\frac{\\tau^2}{\\tau^2+v_i}y_i+\\frac{v_i}{\\tau^2+v_i}\\mu.$$\n\nFor the short test, the reading gets one fifth of the weight. One fifth of the 4-degree gap above the center is 0.8 degrees, so the estimate is 2.8 degrees. For the long test, the measurement variance is 0.25 square degrees and the reading gets four fifths of the weight. The estimate is 5.2 degrees. Moving an estimate toward a common target is **shrinkage**. Keeping distinct estimates while sharing information through the batch is **partial pooling**. Forcing all true offsets to equal the center gives complete pooling. Estimating each from its own reading alone gives no pooling.\n\nThe square-completion shortcut is an example of **conjugacy**: the posterior stays in the prior’s family. An **exponential family** writes the log likelihood as a data summary times a function of the parameter, plus a parameter-dependent normalizing term and a data-only term. For independent observations with the same parameter, the summary terms add. A conjugate prior has matching parameter-dependent terms, so multiplying by the likelihood updates their coefficients. That is why the Gaussian update can be done by adding numbers instead of integrating over every plausible offset. The pooling comes from the shared distribution; conjugacy just makes the update cheap."
+        "text": "In the Gaussian normal-means hierarchy, $X_i\\mid\\theta_i\\sim N(\\theta_i,s_i^2)$ with known sampling variance $s_i^2>0$, and the effects $\\theta_i$ are independently $N(\\mu,\\tau^2)$ conditional on a common center $\\mu$ and between-unit variance $\\tau^2$. Completing the square adds the likelihood precision $1/s_i^2$ and prior precision $1/\\tau^2$, with each multiplying its own center in the linear term. Normalizing by their sum yields the posterior mean:\n\n$$m_i(\\mu,\\tau^2)=w_iX_i+(1-w_i)\\mu,\\qquad w_i=\\frac{\\tau^2}{\\tau^2+s_i^2}.$$\n\nShrinkage is the resulting movement toward the shared center. Complete pooling is the limit $\\tau^2\\to0$; the independent estimate is recovered as $\\tau^2\\to\\infty$ at fixed $s_i^2$. The units with the least information gain the most from a well-specified hierarchy and are also the most sensitive to a wrong center. An underestimated $s_i^2$ has the opposite effect: it makes a noisy estimate appear too reliable to shrink."
        }
       ]
      },
      {
-      "heading": "The spread across sensors tells you how much to pool",
+      "heading": "Joint risk reduction under Gaussian shrinkage",
       "blocks": [
        {
         "type": "text",
-        "text": "Now suppose a new line has no reference batch. Four sensors yield measured offsets of 0, 2, 4, and 6 degrees, each with a known measurement variance of 4 square degrees. Their mean is 3 degrees. Their squared deviations from 3 are 9, 1, 1, and 9 square degrees, so their average squared deviation is 5. Using 5 as the spread of the *true* offsets would give the measurements too much weight: some of that spread came from the tests.\n\nTo separate the two sources of spread, average the measurement likelihood over the prior. This gives the **marginal likelihood**, the likelihood of the readings as a function of the batch parameters. Here a reading is the sum of a true offset and independent Gaussian noise. Write $\\mathcal N(a,b)$ for a Gaussian with mean $a$ and variance $b$. Before seeing any individual offset, the model gives\n\n$$y_i\\mid\\mu,\\tau^2\\sim\\mathcal N(\\mu,\\tau^2+v_i).$$\n\nMaximum likelihood chooses parameters that make the observed data most likely under the model. In this equal-noise case, fitting the marginal Gaussian sets its center to the sample mean. With the center fixed there, the Gaussian likelihood is maximized at the average squared deviation, unless that variance falls below the known noise floor. Here the fitted true spread is 5 minus 4, or 1 square degree. Plug that estimate and the center of 3 into the Gaussian update. The reading of 6 gets one fifth of the weight, so the estimated offset is 3.6 degrees. Fitting the prior from the readings and then using it as fixed is **empirical Bayes**.\n\nFour sensors do not pin down the batch spread. A batch with almost no real differences can produce these readings, and so can a batch with larger differences. A fully Bayesian fit gives the batch parameters their own prior, called a **hyperprior**, and averages the sensor posteriors over the resulting uncertainty about the batch. In effect, it averages over different centers and amounts of shrinkage. The posterior variance then includes both the average variance within those fits and the variation of the fitted means across them. A plug-in interval does neither averaging step. It can undercover when the batch parameters are weakly determined. If the observed variance falls below the noise floor, the plug-in fit gives zero between-sensor variance; that boundary estimate is not evidence that the sensors are exactly identical.\n\nDoes shrinkage only help if true offsets really were drawn from a prior? The **James–Stein effect** shows that it can help even when the offsets are fixed. The trade is between some bias toward a target and less noise in the vector of estimates. What matters for the result is the loss: add up the squared errors across the whole vector before taking the expectation over repeated measurements."
+        "text": "Pooling can reduce total squared error even when the true effects are fixed rather than sampled from a common prior. Consider the Gaussian model with a common known sampling variance $\\sigma^2$, a fixed center $\\mu$, and $d$ independent coordinates. Write $X$ for the vector of estimates, $\\theta$ for its true mean vector, and $z=X-\\mu\\mathbf{1}$ for its displacement from the center, where $\\mathbf{1}$ is the all-ones vector. For the estimator $\\delta_c(X)=X-cz/\\|z\\|^2$ with constant $c>0$, let $R(\\theta,\\delta_c)$ denote expected total squared error under repeated sampling at fixed $\\theta$. Expanding the error around $X$ gives a squared correction and a cross term with $X-\\theta$.\n\nGaussian integration by parts replaces the expected inner product of $X-\\theta$ with the correction by $\\sigma^2$ times the expected divergence of that correction, where divergence is the sum of the coordinate derivatives. The squared correction is $c^2/\\|z\\|^2$, and differentiating $-cz/\\|z\\|^2$ yields divergence $-c(d-2)/\\|z\\|^2$. For $d>2$, the inverse squared radius is integrable near zero, and integration by parts is valid by excluding a small ball around zero and taking its radius to zero. The risk difference is therefore\n\n$$R(\\theta,\\delta_c)-R(\\theta,X)=\\big[c^2-2\\sigma^2c(d-2)\\big]\\,\\mathbb E_\\theta[\\|z\\|^{-2}].$$\n\nThe James–Stein choice $c=(d-2)\\sigma^2$ makes the difference negative for every fixed $\\theta$. The calculation compares total risk, so a gain in some coordinates can outweigh a loss in others. The gain diminishes as the true mean moves far from the fixed center, where the correction is typically small. The displayed estimator can overshoot the center when the observed radius is small; replacing its negative multiplier by zero gives the positive-part version."
        },
        {
         "type": "experiment",
-        "title": "The normal-means risk comparison reviewed by George et al. (2012)",
+        "title": "Stein’s Gaussian mean domination result, reviewed by George et al. (2012)",
         "source": "george2012",
-        "question": "Can a rule that deliberately moves estimates toward a target beat the raw readings without assuming a prior on the true means?",
-        "design": "Compare two rules for at least three independent Gaussian readings with a common known variance and one fixed unknown mean per reading. One rule reports the readings. The James–Stein rule uses the vector’s squared distance from a prespecified target to decide how far to move the whole vector toward it. Compare expected total squared error at each fixed vector of true means.",
-        "result": "The classical James–Stein rule has lower expected total squared error than the raw readings at every fixed mean vector in this setting.",
-        "logic": "This is a mathematical risk comparison, not a simulation or a claim about any particular batch. It rules out the idea that a correct prior is necessary for a gain in aggregate squared error. It leaves open whether a particular sensor benefits and whether the gain carries over to another loss, such as missing a faulty sensor."
+        "question": "Can a joint estimator uniformly improve on the observation vector under total squared-error loss without assuming that the true means were sampled from a prior?",
+        "design": "Compare exact repeated-sampling risks at each fixed mean vector in the independent Gaussian normal-means model with common known variance, using the observation vector as the baseline.",
+        "result": "In dimension at least three, the James–Stein rule has lower total squared-error risk at every fixed mean vector.",
+        "logic": "The comparison rules out a prior-average explanation for the gain: the inequality holds pointwise in the true mean vector. It does not give coordinate-wise dominance or establish an improvement for ranking, interval coverage, or other loss functions."
        }
       ]
      },
      {
-      "heading": "The right target depends on which labels matter",
+      "heading": "Empirical Bayes and uncertainty in the learned prior",
       "blocks": [
        {
         "type": "text",
-        "text": "Suppose the sensors now come from two hardware revisions. Earlier calibration puts the center at 2 degrees for the old revision and 6 degrees for the new one. A new-revision sensor reads 7 degrees on a short test. If an old-revision-dominated fit uses the center of 2, and the reading gets one fifth of the weight, the estimate is 2 plus one fifth of 5, or 3 degrees. With the new-revision center of 6, it is 6 plus one fifth of 1, or 6.2 degrees. The arithmetic is the same. The information borrowed is different.\n\nThe original prior treats the true offsets as **exchangeable**: swapping sensor indices leaves their joint prior unchanged. That is a judgment about true offsets, not a claim that all readings are equally precise. When you swap instruments in the measurement model, their test variances must travel with them. But swapping true offsets across hardware revisions while keeping the revision labels fixed should change their prior plausibility if the revisions differ systematically.\n\nChange the prior mean from one center to a center for the recorded revision. Keep the Gaussian likelihood and give the residual offsets around each center a shared variance if their spreads are plausibly similar. The same square completion works because only the center of the prior quadratic changed. In the marginal fit, subtract the appropriate revision center before using the spread of readings to learn the residual spread. Otherwise the difference between revisions gets counted as variation between individual sensors. If the spreads differ even after centering, allow separate variance parameters or give those parameters a common prior when each revision has little data."
+        "text": "Empirical Bayes fits a prior from observations across units and then uses the fitted prior to estimate each unit effect. A standard parametric implementation uses marginal maximum likelihood, which integrates out local effects before optimizing shared hyperparameters. Maximum likelihood selects the parameters that make the observed data most probable under the model. In the Gaussian hierarchy, integration adds the independent sampling and between-unit variances, yielding the objective\n\n$$(\\hat\\mu,\\hat\\tau^2)\\in\\arg\\max_{\\mu,\\,\\tau^2\\ge0}\\sum_{i=1}^d\\log N(X_i;\\mu,\\tau^2+s_i^2),$$\n\nwhere $N(x;m,v)$ denotes the Gaussian density at $x$ with mean $m$ and variance $v$. The objective attributes dispersion to true heterogeneity only after accounting for sampling noise. With equal sampling variances, the fitted between-unit variance is the observed variance about the fitted center, computed with divisor $d$, minus the sampling variance and truncated at zero. A zero fit gives complete pooling; near that boundary it may instead indicate that the data cannot resolve a small positive variance. Repeated measurements within one unit can improve its estimate, but do not supply additional draws from the population of unit effects.\n\nFull hierarchical Bayes places a hyperprior, a prior over the shared hyperparameters, and integrates over their posterior rather than substituting a single fit. Let $\\eta=(\\mu,\\tau^2)$ and $v_i(\\eta)=\\operatorname{Var}(\\theta_i\\mid X_i,\\eta)$. The law of total variance, applied under the hyperparameter posterior given $X$, gives\n\n$$\\operatorname{Var}(\\theta_i\\mid X)=\\mathbb E[v_i(\\eta)\\mid X]+\\operatorname{Var}(m_i(\\eta)\\mid X).$$\n\nThe plug-in variance evaluates the first contribution at $\\hat\\eta$ and omits the second. Thus the full variance need not exceed the plug-in variance for every dataset, but a plug-in interval has no automatic calibration guarantee. The approximation is most defensible when the hyperparameter posterior concentrates where the local posterior changes little. Polson et al. (2026) emphasize the distinction in weakly identified regimes. Hull et al. (2026) discuss a different target, compound decisions such as selecting high-impact units, with a running analysis of public elementary and middle school value-added. Their overview explains why shrinkage can improve such decisions even under a misspecified working model; that claim does not justify using plug-in intervals for individual effects."
+       }
+      ]
+     },
+     {
+      "heading": "Exchangeability as a constraint on information sharing",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Exchangeability is invariance of a joint distribution to permutations of unit labels. In the Gaussian hierarchy it is the prior on the effects that is exchangeable; the observations need not be exchangeable if their sampling variances differ. The assumption fails as a useful description when unit labels encode systematic differences in effect location or spread. Estimating a single larger $\\tau^2$ can soften pooling in that case, but it cannot correct its direction: every estimate still moves toward the same center.\n\nA covariate-dependent center repairs that failure when the heterogeneity is predictable. Let $u_i$ be a vector of unit covariates including an intercept and $\\beta$ its regression coefficients. Replace the common center by $u_i^\\top\\beta$ and assign independent $N(0,\\tau^2)$ priors to the residual effects $r_i=\\theta_i-u_i^\\top\\beta$. Conditional on $\\beta$ and $\\tau^2$, the likelihood for $r_i$ is Gaussian with observation $X_i-u_i^\\top\\beta$ and unchanged sampling variance, so the same precision calculation now gives\n\n$$\\mathbb E[\\theta_i\\mid X_i,\\beta,\\tau^2]=u_i^\\top\\beta+w_i(X_i-u_i^\\top\\beta).$$\n\nThe shared regression is learned across units, while the residual deviation remains unit-specific. The marginal likelihood uses $u_i^\\top\\beta$ in place of $\\mu$, with the same variance as before. This adaptation assumes exchangeable residual effects after conditioning on the covariates. If residual dispersion also differs systematically by stratum, a shared scale is insufficient; estimating different scales is justified only where the design supplies enough independent units to distinguish dispersion from noise."
        },
        {
         "type": "check",
         "kind": "concept",
-        "prompt": "You have fitted separate revision centers. On repeat tests with matched precision, new-revision offsets still vary much more around their center. Which change addresses that feature?",
+        "prompt": "A covariate-adjusted hierarchy is well centered, but high-variance strata are overshrunk and low-variance strata are undershrunk at matched sampling precision. Which change directly addresses the pattern?",
         "choices": [
-         "Let the between-sensor variance depend on hardware revision.",
-         "Let the measurement variance depend on hardware revision.",
-         "Replace the revision centers with a single batch center."
+         "Fit stratum-dependent between-unit variances while retaining the adjusted center.",
+         "Fit additional stratum-dependent centers while retaining the shared variance.",
+         "Fit a larger common between-unit variance while retaining the adjusted center."
         ],
         "answer": 0,
         "feedbackByChoice": [
-         "Persistent differences between sensors point to different true-offset spreads after accounting for test noise.",
-         "Measurement variance describes repeat-test noise, which is already matched in this comparison.",
-         "A common center would discard revision differences without modeling the distinct spreads."
+         "Different residual scales can weaken shrinkage in one stratum and strengthen it in another.",
+         "Changing the center addresses directional bias rather than opposite errors in shrinkage strength.",
+         "Increasing a common variance weakens shrinkage everywhere and worsens undershrinkage."
         ],
-        "misconception": "Any residual spread can be repaired by changing the measurement noise or the pooling target."
+        "misconception": "All failures of exchangeability can be corrected by changing the prior mean."
        },
        {
         "type": "text",
-        "text": "Sometimes a label tells you which measurements share the *same* effect. If the same sensors run on several test rigs, a row can name a sensor and a column can name a rig. Rebaudo et al. (2021) call the array **separately exchangeable** when you can reorder rows as a whole and columns as a whole without changing its probability law. Shuffling sensors independently on each rig would break the correspondence. A model with one offset per sensor and one effect per rig preserves it, so a reading on one rig can inform the estimate for the same sensor on another. If rig labels encode a known calibration difference, account for it before treating the remaining rig effects as interchangeable."
+        "text": "The design can also specify which dependence should survive relabeling. Rebaudo et al. (2021) distinguish separate exchangeability, invariance to permuting whole rows and whole columns independently, from invariance to independently reshuffling entries within every column. In a crossed Gaussian model, independent row and column effects enter additively with independent observation noise. Two measurements in different columns then share the row-effect variance as covariance if they are in the same row, and have zero covariance if their rows differ. Independent within-column shuffles would equate these two covariances. A model that makes those shuffles admissible can learn a common row-effect distribution across columns, but cannot transfer evidence about a particular matched row in the same way."
        }
       ]
      }
     ],
     "models": {
-     "process": "Use partial pooling when you have several related units, noisy unit-level estimates, and a reason to expect some regularity across those units. Start with a measurement model that distinguishes test noise from real unit differences. Decide which labels change the expected effect before learning how much the remaining effects vary. Use a plug-in fit for point estimates when the shared parameters are well determined; propagate their uncertainty when the number of informative units is small or intervals matter.",
+     "process": "Use partial pooling when multiple units inform the same decision and the uncertainty of individual estimates is material relative to the dispersion of their latent effects. Specify the decision target first: estimating a vector, selecting units and predicting a new unit can favor different priors or different degrees of sharing. Treat the number of independently informative units, rather than the raw observation count, as the starting point for judging whether hyperparameters are estimable.",
      "biases": [
       {
-       "name": "A credible peer set",
-       "why": "A common prior center assumes that the model has accounted for systematic differences among units. If it has not, the units with the least data are pulled hardest toward the wrong target."
+       "name": "Sampling model",
+       "why": "Shrinkage interprets sampling variance as uncertainty about the unit estimate. Miscalibrated variances distort shrinkage weights, and correlated errors treated as independent can make a shared prior appear better identified than it is."
       },
       {
-       "name": "Reliable measurement variances",
-       "why": "An inflated test variance makes the model discount the unit’s evidence. An understated test variance can make noise look like genuine variation and weaken pooling."
+       "name": "Exchangeable residual effects",
+       "why": "The model transfers information between units whose residual effects have the same distribution. Unmodeled differences in centers or scales can produce systematic group-specific estimation errors."
       },
       {
-       "name": "Independent evidence about the batch",
-       "why": "A common calibration error can move many readings together. Treating those readings as independent can make a shift in the rig look like a well-established shift in the batch."
+       "name": "Prior tail behavior",
+       "why": "A Gaussian prior gives a constant conditional shrinkage weight at fixed sampling precision. When most effects are small and a few are large, the resulting absolute bias can be substantial for the large effects."
+      },
+      {
+       "name": "Hyperparameter concentration",
+       "why": "Plug-in inference is least reliable when several plausible prior fits imply materially different local posteriors. Integrating hyperparameters propagates that uncertainty under the hierarchy but does not repair a misspecified hierarchy."
       }
      ],
      "tools": [
       {
-       "name": "Gaussian random-intercept model",
-       "how": "It gives each unit an additive deviation from a common or covariate-dependent center. The fitted variance of those deviations controls pooling.",
-       "breaks": "A single Gaussian spread can over-shrink rare large deviations or hide a subgroup with a distinct center."
+       "name": "Gaussian mixed-effects model",
+       "how": "Shared regression coefficients determine the shrinkage target, and random-effect variances determine how much unit-specific variation is retained.",
+       "breaks": "A common residual scale cannot adapt to systematic differences in dispersion, and the variance components may be weakly identified with few independent units."
       },
       {
-       "name": "Gamma–Poisson model",
-       "how": "It pools unit-specific event rates when counts come from different observation times. With a gamma prior on the rate, the count adds to the prior shape and the observation time adds to the prior rate parameter.",
-       "breaks": "If events arrive in bursts even at a fixed unit rate, the Poisson likelihood can mistake extra count variation for stable differences between units."
+       "name": "Gamma–Poisson hierarchy",
+       "how": "The conjugate prior pools latent rates, with more total exposure giving greater weight to the unit-specific rate estimate.",
+       "breaks": "A misspecified exposure or residual count dependence can be mistaken for variation in latent rates."
       },
       {
-       "name": "Crossed random-effects model",
-       "how": "It assigns separate additive effects to the two kinds of units in an array, such as sensors and rigs, and pools each kind separately.",
-       "breaks": "If each sensor appears on only one rig, the data may say little about which effect caused a shift. Additive effects also miss sensor-specific responses to particular rigs."
+       "name": "Horseshoe prior",
+       "how": "A Gaussian scale mixture uses a common scale for overall shrinkage and heavy-tailed local scales that allow some coefficients to escape strong shrinkage.",
+       "breaks": "The sparse-effect structure may be inappropriate for dense effects, and weak information about the common scale can make its treatment consequential."
       }
      ],
-     "design": "Compare separate estimates, one common prior, and a prior centered on known unit attributes. Hold out entire units if deployment concerns new units; hold out repeat measurements if you need better estimates for units already observed. Report error and interval coverage by revision and test precision, since average error can conceal a poorly served subgroup. If the task is to flag the largest offsets, also measure missed faults and false alarms at the intended review budget. Hull et al. (2026) use school value-added as a running example and distinguish compound decisions such as selection from summaries that may be better estimated directly."
+     "design": "Start with a likelihood that preserves unit precision and any known dependence. Compare independent and complete-pooling fits with an intermediate hierarchy. Change the prior center for systematic mean shifts, its scale for systematic differences in spread, and its tails for isolated large effects. Preserve repeated identities with crossed effects rather than flattening the array. Compare fits on held-out units for new-unit prediction and on held-out measurements within observed units for existing-unit prediction. In simulations with known effects, report errors and interval coverage by precision, stratum and effect magnitude as well as in aggregate."
     },
     "ideas": [
      {
-      "title": "Share the spread only where it transfers",
-      "idea": "Fit revision-specific prior centers and compare a shared residual spread with revision-specific spreads that can themselves borrow from one another.",
-      "test": "Simulate known offsets with equal and unequal residual spreads, then test on held-out sensors from each revision using long-run calibration averages as a reference. Compare error and coverage with a fully shared spread and with independent fits by revision.",
-      "risk": "A small revision may have too little information to separate its true spread from misestimated test noise."
+      "title": "A diagnostic for consequential plug-in error",
+      "idea": "Fit the same normal-means hierarchy by marginal maximum likelihood and by posterior integration. Test whether sensitivity of the local posterior means to plausible hyperparameter values identifies where plug-in intervals are unreliable.",
+      "test": "Vary the number of units, sampling precision and between-unit variance in simulations. Compare the diagnostic against a rule based only on unit count for detecting coverage gaps, and compare interval lengths at matched coverage.",
+      "risk": "A diagnostic based on posterior means can miss changes in posterior shape when the mean is nearly constant."
      },
      {
-      "title": "Learn the usual offsets without erasing rare faults",
-      "idea": "Following the fitted mixing-distribution approach discussed by Polson et al. (2026), fit a weighted set of candidate offsets rather than a single Gaussian prior. Use the fitted distribution to estimate each sensor’s offset.",
-      "test": "Vary the frequency and size of simulated faults. Compare the fitted mixture with Gaussian empirical Bayes and separate estimates on total squared error and recall at a fixed false-alarm rate. Include faults larger than those available when fitting the prior.",
-      "risk": "A fitted distribution with bounded support cannot estimate an offset beyond its largest supported value, even when the new reading strongly favors one."
+      "title": "Transfer through matched rows",
+      "idea": "Compare a crossed Gaussian model with a column-wise hierarchical model that shares variance parameters but has no persistent row effects.",
+      "test": "In incomplete Gaussian matrices, vary row-effect variance and the number of observed columns per row. Estimate predictive performance for missing measurements in observed rows and for entirely new rows separately, with randomly permuted row matches as a negative control.",
+      "risk": "If the true dependence is driven by row–column interactions, additive row effects may transfer evidence in the wrong direction."
      }
     ],
     "glossary": [
      {
-      "term": "Hierarchical model and hyperprior",
-      "definition": "A hierarchical model describes unit-specific parameters through a shared distribution. A hyperprior is a prior on the parameters of that shared distribution."
-     },
-     {
       "term": "Partial pooling",
-      "definition": "Units retain their own parameters, but evidence from other units can affect their estimates. Complete pooling forces equality; no pooling fits the units separately."
+      "definition": "Joint estimation that retains unit-specific parameters while sharing information about their distribution. Complete pooling assigns a common effect; no pooling estimates effects separately."
      },
      {
-      "term": "Shrinkage",
-      "definition": "Shrinkage moves an estimate toward a target, often trading some bias for less sampling variation."
+      "term": "Hyperparameter and hyperprior",
+      "definition": "A hyperparameter controls a distribution over local parameters. A hyperprior is a prior distribution over the hyperparameter."
      },
      {
       "term": "Exponential family",
-      "definition": "A family whose log likelihood separates into a data summary paired with a parameter function, a normalizing term, and a data-only term."
+      "definition": "A family whose log likelihood, after removing a parameter-independent term, is linear in a sufficient statistic with a parameter-dependent log normalizer. The sufficient statistic contains the data dependence relevant to likelihood-based inference in the model."
      },
      {
-      "term": "Conjugacy and precision",
-      "definition": "A conjugate prior stays in the same family after a likelihood update. For Gaussian updates, precision means inverse variance, and prior and measurement precisions add."
+      "term": "Conjugacy",
+      "definition": "Closure of a prior family under posterior updating for a specified likelihood."
      },
      {
-      "term": "Marginal likelihood",
-      "definition": "The likelihood of the observed data after averaging out latent parameters under their prior. It can be used to fit the parameters of that prior."
+      "term": "Shrinkage",
+      "definition": "Movement of an estimate toward a reference value or structure. In a Gaussian hierarchy the movement depends on sampling precision relative to between-unit variation."
+     },
+     {
+      "term": "James–Stein estimator",
+      "definition": "A joint shrinkage rule that improves on the observation vector under total squared-error risk in the common-variance Gaussian normal-means model of dimension at least three."
      },
      {
       "term": "Empirical Bayes",
-      "definition": "Empirical Bayes estimates a prior or features of it from data across related units. A plug-in fit then treats that estimate as fixed in the unit-level update."
+      "definition": "Estimation of a prior or a prior-dependent rule from unit-level observations, followed by application of the estimated rule to individual effects."
      },
      {
-      "term": "James–Stein effect",
-      "definition": "For at least three independent Gaussian means with equal known noise variance, a joint shrinkage rule beats the raw readings in expected total squared error at every fixed mean vector."
+      "term": "Marginal maximum likelihood",
+      "definition": "Estimation of shared parameters by maximizing the likelihood obtained after integrating out local latent parameters."
      },
      {
       "term": "Exchangeability",
-      "definition": "A joint distribution is exchangeable when permuting unit labels leaves it unchanged. In a conditional model, the comparison must preserve the attributes the model conditions on."
+      "definition": "Invariance of a joint law to relabeling of units. Under conditional exchangeability, that invariance applies to the specified quantities after conditioning on the modeled structure."
      },
      {
       "term": "Separate exchangeability",
-      "definition": "An array is separately exchangeable when you can permute all rows together and all columns together without changing its law. The allowed permutations preserve the identity of a row across columns."
+      "definition": "Invariance of an array law to independent permutations of the row and column labels, with each permutation applied to the entire corresponding axis."
      }
     ],
     "sources": [
      {
       "id": "polson2026",
-      "locator": "Marginal likelihood, plug-in uncertainty, and fitted mixing distributions",
-      "role": "frontier"
+      "locator": "Section 3 on plug-in inference and hyperparameter uncertainty; global–local shrinkage",
+      "role": "review"
      },
      {
       "id": "rebaudo2021",
-      "locator": "Section 2, permutation assumptions and shared identities",
+      "locator": "Section 2 on permutation invariance and matched-unit dependence",
       "role": "frontier"
      },
      {
       "id": "hull2026",
-      "locator": "Abstract, compound decisions and choice of summaries",
+      "locator": "Abstract on compound decisions and value-added analysis",
       "role": "review"
      },
      {
       "id": "george2012",
-      "locator": "Abstract, normal-mean minimax shrinkage under quadratic loss",
+      "locator": "Abstract on Gaussian mean shrinkage under quadratic loss",
       "role": "review"
      }
     ],
     "recap": [
-     "A shared distribution lets related units inform one another without requiring their true effects to be equal.",
-     "In the Gaussian model, noisy readings shrink more, while greater true variation between units weakens pooling.",
-     "Empirical Bayes estimates the shared distribution; full hierarchical Bayes propagates uncertainty about it.",
-     "Pool what remains comparable after accounting for known differences, and keep shared identities intact when measurements are crossed."
+     "The Gaussian shrinkage weight is determined by between-unit variance relative to sampling variance, so imprecise units are more sensitive to the shared prior.",
+     "James–Stein domination is a statement about joint squared-error risk at fixed true means, not about the risk of each coordinate.",
+     "Empirical Bayes learns the prior by pooling information across units, but a plug-in posterior does not propagate uncertainty about that prior.",
+     "The admissible permutations of a hierarchy determine which unit identities and relationships can inform transfer."
     ],
     "quiz": [
      {
       "kind": "recall",
-      "prompt": "What does the marginal likelihood integrate out when fitting a prior for a set of noisy unit estimates?",
+      "prompt": "What is optimized when a Gaussian empirical Bayes model fits its between-unit variance by marginal maximum likelihood?",
       "choices": [
-       "The unit effects, weighted by their distribution at each candidate prior setting.",
-       "The prior settings, weighted by their distribution at each candidate unit effect.",
-       "The observed estimates, weighted by their distribution at each candidate unit effect."
+       "The density of the estimates after integrating out the local effects.",
+       "The likelihood of the estimates after plugging in the local effect estimates.",
+       "The posterior density of the variance after integrating out the local effects."
       ],
       "answer": 0,
       "feedbackByChoice": [
-       "The integral gives the probability density of the observed estimates for each candidate setting of the prior.",
-       "Integrating the prior settings would remove the quantities the marginal-likelihood optimization is meant to fit.",
-       "The estimates are the data being scored, so the likelihood calculation holds them fixed."
+       "Integrating the effects yields an observation density indexed by the shared variance.",
+       "Plugging in effects gives a profiling procedure, which generally differs from integration.",
+       "Optimizing a posterior density would introduce a hyperprior and give a posterior mode."
       ],
-      "explanation": "Marginal maximum likelihood scores each candidate shared distribution by averaging the likelihood over possible unit effects."
+      "explanation": "Integration allows the variance fit to account for both measurement noise and latent effect dispersion."
      },
      {
       "kind": "apply",
-      "prompt": "A unit’s Gaussian measurement variance equals the known variance of true effects around the prior center. Its reading is 8 and the center is 4. What is its posterior mean?",
+      "prompt": "Only a few independent units are available, and several plausible between-unit variances give substantially different estimates for the noisiest unit. Which change addresses the omitted uncertainty directly?",
       "choices": [
-       "It is 4, the center of the shared distribution.",
-       "It is 6, halfway between the reading and center.",
-       "It is 8, the center of the measurement likelihood."
+       "Integrate the local posterior over a posterior for between-unit variance.",
+       "Optimize between-unit variance separately for each local posterior.",
+       "Plug in the posterior mean of between-unit variance instead of its mode."
       ],
-      "answer": 1,
+      "answer": 0,
       "feedbackByChoice": [
-       "This would discard a reading whose precision is equal to the prior precision.",
-       "Equal variances give equal precisions, so each center gets half the weight.",
-       "This uses the measurement alone and ignores the equally precise prior."
+       "Integration retains variation among the conditional local posteriors at plausible scales.",
+       "Separate optimization sacrifices the shared evidence and does not propagate scale uncertainty.",
+       "A different point summary still omits variation across plausible scales."
       ],
-      "explanation": "In the Gaussian update, equal precisions make the posterior mean the midpoint."
+      "explanation": "The issue is sensitivity to uncertain shared structure, which cannot generally be represented by changing the plug-in value."
      },
      {
       "kind": "transfer",
-      "prompt": "Several retail branches report noisy discount effects, and branch format predicts the direction of the effect. A new branch has a known format and little data. Which model preserves that information while still borrowing strength across formats?",
+      "prompt": "Document-specific event rates have a common Gamma prior and Poisson counts with known token exposure. What happens when exposure increases at a fixed observed rate?",
       "choices": [
-       "Use one center across formats and fit the same residual spread for all branches.",
-       "Use separate branch estimates without any distribution connecting effects across branches.",
-       "Use format-dependent centers and fit a shared residual spread around those centers."
+       "The observed rate receives more weight because its exposure increases.",
+       "The observed rate receives the same weight because its value is unchanged.",
+       "The observed rate receives less weight because the expected count increases."
       ],
-      "answer": 2,
+      "answer": 0,
       "feedbackByChoice": [
-       "A common center ignores the known predictor precisely where the new branch needs a credible target.",
-       "Independent branch fits preserve differences but do not let better-measured branches inform the new one.",
-       "Format sets the target while the shared residual spread lets branches inform how far effects typically depart from it."
+       "With exposure $e$ and prior rate parameter $b$, the observed rate has weight $e/(b+e)$.",
+       "Keeping the rate fixed preserves its value, not its measurement precision.",
+       "The larger expected count at a fixed rate is accompanied by greater information about that rate."
       ],
-      "explanation": "A known predictor can change the pooling target without requiring every part of the prior to be estimated separately."
+      "explanation": "Exposure enters the posterior rate parameter and controls the relative contribution of the observation."
      }
     ],
     "reviewItems": [
      {
       "kind": "recall",
       "difficulty": 1,
-      "prompt": "In a hierarchical model with an unknown batch center, how can measurements from other units affect the estimate for one unit?",
-      "answer": "Other units update what the model knows about the batch center. The updated center changes the target toward which the unit’s own estimate is pulled.",
-      "explanation": "Information travels through shared parameters; it does not require the units to have identical true effects."
+      "prompt": "Why does a conjugate exponential-family update depend on the sample only through its summed sufficient statistic and number of observations?",
+      "answer": "The joint likelihood contributes the summed statistic to the coefficient of the natural parameter and the sample size to the coefficient of the log normalizer. Both coefficients add to their prior counterparts.",
+      "explanation": "The additive update follows from the shared exponential form, not from replacing the data with a prior estimate."
      },
      {
       "kind": "apply",
       "difficulty": 2,
-      "prompt": "In an equal-noise Gaussian model, the average squared deviation around the fitted center is 3 and the known measurement variance is 5. What does marginal maximum likelihood estimate for the between-unit variance, and why?",
-      "answer": "It estimates zero. The model’s marginal variance cannot fall below 5, so the likelihood is maximized at that lower boundary.",
-      "explanation": "Subtraction gives the unconstrained answer; the between-unit variance must be nonnegative."
-     },
-     {
-      "kind": "critique",
-      "difficulty": 2,
-      "prompt": "A colleague says the James–Stein result means shrinkage will make the estimate of the largest true effect more accurate. What is missing from that argument?",
-      "answer": "The result compares expected squared error summed over all coordinates. It allows one coordinate, including the largest, to get worse while others improve enough to lower the sum.",
-      "explanation": "A guarantee for aggregate loss is not a guarantee for a particular unit or a rule for selecting extremes."
+      "prompt": "At fixed unit estimates and sampling variances, what happens to the Gaussian posterior means as the modeled between-unit variance increases?",
+      "choices": [
+       "They approach the unit estimates because the common prior loses precision.",
+       "They approach the common center because the population becomes more diffuse.",
+       "They preserve their positions because observed sampling precision is unchanged."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "A larger between-unit variance reduces the prior precision relative to likelihood precision.",
+       "A diffuse prior weakens its influence on each local posterior mean.",
+       "The relative precision changes even when the likelihood precision is held fixed."
+      ],
+      "explanation": "Increasing the spread of plausible unit effects makes larger deviations from the prior center less costly."
      },
      {
       "kind": "diagnose",
+      "difficulty": 2,
+      "prompt": "An array model is invariant to independently permuting rows within each column. Why can it fail to transfer evidence about an identified row across columns?",
+      "answer": "The invariance makes the matching row and any other row in a second column probabilistically interchangeable relative to the first column. A persistent row effect permits the model to preserve the match under whole-row permutations.",
+      "explanation": "The failure is imposed by the invariance, so merely increasing the flexibility of the column marginals cannot repair it."
+     },
+     {
+      "kind": "critique",
       "difficulty": 3,
-      "prompt": "A plug-in fit gives narrow intervals for noisy unit effects, but plausible batch variances range from almost zero to well above the measurement variance. What uncertainty did the fit omit?",
-      "answer": "The fit fixed a variance even though the plausible values imply very different amounts of pooling. A full hierarchical posterior averages the conditional fits, including the variation of their means and their differing within-fit uncertainties.",
-      "explanation": "Weak identification of a shared variance can matter even if the conditional posterior is easy to compute."
+      "prompt": "A joint estimator has uniformly lower total squared-error risk than the independent estimator under an equal-variance Gaussian model. Does that establish its suitability for selecting the largest effect?",
+      "answer": "No. Total squared error aggregates errors across coordinates, whereas selection depends on their ordering and the cost of selecting the wrong unit. The selection rule must be evaluated under a loss that measures the decision of interest.",
+      "explanation": "A risk ordering under one loss need not survive a change of target, even when the sampling assumptions remain valid."
      },
      {
       "kind": "transfer",
       "difficulty": 3,
-      "prompt": "A benchmark records the same algorithms on multiple tasks. A model treats algorithm labels as independently permutable within each task. What information does that assumption prevent it from using?",
-      "answer": "It prevents it from using an algorithm’s performance on other tasks as evidence about that specific algorithm’s effect. A common algorithm permutation across all tasks keeps the identity link intact.",
-      "explanation": "A model can share an overall distribution under independent permutations, but those permutations erase the correspondence needed to share an identity-specific effect."
+      "prompt": "A model pools task-specific regression coefficients toward one vector, but tasks from a known domain have directional errors even at matched precision. Which adaptation addresses the likely cause?",
+      "choices": [
+       "Use domain covariates in the prior center and pool the residual coefficients.",
+       "Use domain covariates in the prior scale and retain the common center.",
+       "Use a common heavy-tailed prior and retain the existing center."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "A domain-specific center changes the direction of pooling while retaining shared residual structure.",
+       "A domain-specific scale can reduce shrinkage bias but leaves its target unchanged.",
+       "Heavier tails can protect individual large coefficients but do not use the systematic domain signal."
+      ],
+      "explanation": "Directional differences that align with known covariates are evidence against a common center, even when the measurement precisions match."
      }
     ]
    }
   },
   "review": {
-   "at": "2026-12-31T12:54:38.965Z",
+   "at": "2027-01-01T02:50:41.994Z",
    "model": "opencode/deepseek-v4.1-flash",
-   "tokens": 43132,
+   "tokens": 46709,
    "usage": {
     "requests": 1,
-    "in": 24434,
-    "out": 18698,
+    "in": 24873,
+    "out": 21836,
     "usd": 0,
-    "allowance": 0.0089
+    "allowance": 0.0202
    },
    "out": {
-    "verdict": "publish",
-    "summary": "No substantive false statements, misattributions, keying problems, or explanation-order errors were found.",
-    "comments": []
+    "verdict": "revise",
+    "summary": "The lesson has a one-off Gamma-shape/posterior-mean inconsistency and two symbols/functions introduced too late for the stated exposition rules.",
+    "comments": [
+     {
+      "where": [
+       "sections[0].blocks[0]"
+      ],
+      "comment": "For Poisson observations with φ=log λ and A(φ)=λ, exp(aφ-bλ)=λ^a e^{-bλ} is the kernel of a Gamma distribution with shape a+1, not shape a; its posterior mean is therefore (a+S_i+1)/(b+n_i), not (a+S_i)/(b+n_i).",
+      "fix": "Either state that the kernel parameter a is one less than the Gamma shape and report shape a+1 and mean (a+S_i+1)/(b+n_i), or reparameterize the displayed kernel/example so the Gamma shape is genuinely a and the mean is (a+S_i)/(b+n_i)."
+     },
+     {
+      "where": [
+       "sections[0].blocks[0]"
+      ],
+      "comment": "Unexplained: The first displayed prior p(φ|a,b) uses a and b without first saying in words that a is the vector coefficient on φ and b the scalar coefficient on A(φ), and their roles only become inferable afterward.",
+      "fix": "Introduce a and b in the sentence before the display as the prior coefficient vector on φ and scalar prior weight on A(φ)."
+     },
+     {
+      "where": [
+       "sections[2].blocks[0]"
+      ],
+      "comment": "Unexplained: The marginal-likelihood formula uses the function N(X_i; μ, τ²+s_i²) before identifying N; the gloss defining N comes only after the formula.",
+      "fix": "State before the display that N(x;m,v) denotes the Gaussian density with mean m and variance v, or write the density explicitly without the undefined function symbol."
+     }
+    ]
+   }
+  },
+  "revise": {
+   "at": "2027-01-01T02:51:07.400Z",
+   "model": "codex/gpt-6.2-sol",
+   "tokens": 9292,
+   "usage": {
+    "requests": 1,
+    "in": 8141,
+    "out": 1151,
+    "usd": 0,
+    "allowance": 0
+   },
+   "out": {
+    "changes": [
+     {
+      "where": "sections[0].blocks[0]",
+      "value": "Partial pooling retains a parameter $\\theta_i$ for each unit $i$ while drawing the parameters from a common distribution indexed by shared hyperparameters, the parameters of that distribution. A graphical model encodes conditional independences: in the usual hierarchy, observations from other units inform $\\theta_i$ through what they reveal about the shared hyperparameters. Bayes’ rule updates a prior by multiplying by the likelihood and normalizing. Conjugacy makes that update stay in the same prior family, so that the role of each source of information can be read from the updated parameters.\n\nFor an exponential-family observation $y$ with natural parameter $\\phi$, sufficient statistic $T(y)$, base density $h(y)$ and log normalizer $A(\\phi)$, the likelihood is $h(y)\\exp\\{\\phi^\\top T(y)-A(\\phi)\\}$. For unit $i$, let $n_i$ be the number of conditionally independent observations and $S_i$ their summed sufficient statistic. Let $a$ be the prior coefficient vector on $\\phi$ and $b$ the scalar prior weight on $A(\\phi)$. When the prior kernel is normalizable with respect to the chosen measure, the kernel and its posterior update are\n\n$$\\exp\\{\\phi^\\top a-bA(\\phi)\\},\\qquad (a,b)\\longmapsto(a+S_i,b+n_i).$$\n\nMultiplying by the likelihood adds the coefficients of $\\phi$ and $-A(\\phi)$ in the exponent. For Poisson counts with rate $\\lambda$ and unit exposure, $\\phi=\\log\\lambda$, $A(\\phi)=\\lambda$, and $S_i$ is the total count. Using the kernel as a density in $\\lambda$ gives $\\lambda^a e^{-b\\lambda}$, a Gamma prior with shape $a+1$ and rate $b$. The posterior mean $(a+S_i+1)/(b+n_i)$ interpolates between the prior mean $(a+1)/b$ and the observed count mean $S_i/n_i$. The interpolation comes from the likelihood and prior together; conjugacy does not establish that the prior is appropriate."
+     },
+     {
+      "where": "sections[2].blocks[0]",
+      "value": "Empirical Bayes fits a prior from observations across units and then uses the fitted prior to estimate each unit effect. A standard parametric implementation uses marginal maximum likelihood, which integrates out local effects before optimizing shared hyperparameters. Maximum likelihood selects the parameters that maximize the likelihood of the observed data. In the Gaussian hierarchy, integration adds the independent sampling and between-unit variances. Write $N(x;m,v)$ for the Gaussian density at $x$ with mean $m$ and variance $v$. The fit maximizes the resulting log likelihood:\n\n$$(\\hat\\mu,\\hat\\tau^2)\\in\\arg\\max_{\\mu,\\,\\tau^2\\ge0}\\sum_{i=1}^d\\log N(X_i;\\mu,\\tau^2+s_i^2).$$\n\nThe objective attributes dispersion to true heterogeneity only after accounting for sampling noise. With equal sampling variances, the fitted between-unit variance is the observed variance about the fitted center, computed with divisor $d$, minus the sampling variance and truncated at zero. A zero fit gives complete pooling; near that boundary it may instead indicate that the data cannot resolve a small positive variance. Repeated measurements within one unit can improve its estimate, but do not supply additional draws from the population of unit effects.\n\nFull hierarchical Bayes places a hyperprior, a prior over the shared hyperparameters, and integrates over their posterior rather than substituting a single fit. Let $\\eta=(\\mu,\\tau^2)$ and $v_i(\\eta)=\\operatorname{Var}(\\theta_i\\mid X_i,\\eta)$. The law of total variance, applied under the hyperparameter posterior given $X$, gives\n\n$$\\operatorname{Var}(\\theta_i\\mid X)=\\mathbb E[v_i(\\eta)\\mid X]+\\operatorname{Var}(m_i(\\eta)\\mid X).$$\n\nThe plug-in variance evaluates the first contribution at $\\hat\\eta$ and omits the second. Thus the full variance need not exceed the plug-in variance for every dataset, but a plug-in interval has no automatic calibration guarantee. The approximation is most defensible when the hyperparameter posterior concentrates where the local posterior changes little. Polson et al. (2026) emphasize the distinction in weakly identified regimes. Hull et al. (2026) discuss a different target, compound decisions such as selecting high-impact units, with a running analysis of public elementary and middle school value-added. Their overview explains why shrinkage can improve such decisions even under a misspecified working model; that claim does not justify using plug-in intervals for individual effects."
+     }
+    ]
+   }
+  },
+  "settled": {
+   "at": "2027-01-01T02:51:09.066Z",
+   "model": "opencode/deepseek-v4.1-flash",
+   "tokens": 1649,
+   "usage": {
+    "requests": 1,
+    "in": 1452,
+    "out": 197,
+    "usd": 0,
+    "allowance": 0.0004
+   },
+   "out": {
+    "comments": [
+     {
+      "n": 0,
+      "settled": true,
+      "why": "Now states Gamma shape a+1 and posterior mean (a+S_i+1)/(b+n_i), correcting kernel parameter mismatch."
+     },
+     {
+      "n": 1,
+      "settled": true,
+      "why": "Introduces a and b in words before the displayed prior kernel."
+     },
+     {
+      "n": 2,
+      "settled": true,
+      "why": "Defines N(x;m,v) before the marginal-likelihood display."
+     }
+    ]
    }
   }
  },
  "attempts": {
-  "sources": 1,
   "draft": 1,
-  "review": 1
+  "review": 1,
+  "revise": 1,
+  "settled": 1
  },
  "status": "published",
  "usage": {
-  "requests": 6,
-  "in": 62242,
-  "out": 25465,
+  "requests": 10,
+  "in": 121563,
+  "out": 54988,
   "usd": 0,
-  "allowance": 0.0113
+  "allowance": 0.0319
  },
  "problems": [],
- "published": "2026-12-31"
+ "published": "2027-01-01"
 }

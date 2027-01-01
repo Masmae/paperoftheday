@@ -2,281 +2,273 @@
  "schema": 2,
  "kind": "chapter",
  "id": "ml-057",
- "version": 2,
+ "version": 3,
  "track": "ml",
  "unit": "ml-u12",
  "title": "Aleatoric vs Epistemic Uncertainty",
- "minutes": 13,
- "question": "What makes predictive uncertainty aleatoric or epistemic, and how can you tell whether to measure better, collect more data, or change the model?",
- "hook": "Suppose two teams forecast the next temperature reading from a test chamber. Both forecasts put half their probability near 8 °C and half near 12 °C. The first team has run the chamber for months. Its display hides which of two settings is active, and the temperature depends on that setting. The second team can see the setting, but it has just installed a new controller and does not know which temperature that controller will hold. The forecasts agree. The next purchase should differ: a way to read the hidden setting for the first team, and a set of trial runs for the second.",
+ "minutes": 12,
+ "question": "When does a decomposition of predictive uncertainty justify improving measurements, collecting more training data, or changing the model?",
+ "hook": "Predictive uncertainty describes how much remains unknown about an outcome, but its magnitude alone does not identify an intervention that will improve prediction. Bayesian predictive models address this problem by separating variation within a fitted conditional distribution from variation across plausible models. The separation is mathematically exact for specified uncertainty measures under a specified model, yet different models can yield the same predictive distribution while assigning its uncertainty to different sources. This chapter derives the variance and entropy decompositions, explains what likelihoods and approximate inference contribute to their estimates, and uses linear-Gaussian regression to establish when better measurements and additional training observations reduce different terms.",
  "sections": [
   {
-   "heading": "The same forecast can hide two kinds of uncertainty",
+   "heading": "Predictive variance separates outcome noise from disagreement about the mean",
    "blocks": [
     {
      "type": "text",
-     "text": "Start with the team that cannot see the setting. Suppose the chamber switches between its two settings with equal probability before each run. One setting gives a temperature near 8 °C and the other near 12 °C. Even if the team learns both temperatures exactly, its display does not reveal which applies to the next run. The spread that remains when the predictive model is known and the available inputs are fixed is **aleatoric uncertainty**.\n\nFor the team with the new controller, suppose the setting is visible and held fixed. The team considers two explanations of how the controller works. One predicts a temperature near 8 °C on every run at that setting. The other predicts a temperature near 12 °C. The team gives the explanations equal weight because it has yet to run a test that distinguishes them. Uncertainty about which explanation to use is **epistemic uncertainty**.\n\nIn both cases, the **predictive distribution** is the probability distribution for the next reading given what the team can see and what it has learned so far. A single reading has the same forecast in both cases. A sequence of readings need not. In the first chamber, the hidden setting can change on each run. In the second, the same controller governs every run. This difference tells you what to hold fixed and what to vary when you test a forecast."
-    },
+     "text": "Aleatoric uncertainty is variability in the target that remains when the conditional law is known and the available prediction inputs are fixed. Epistemic uncertainty is uncertainty about that conditional law due to limited knowledge. The qualification about inputs matters: a target can vary at fixed recorded input even when it is deterministic given a more informative input. The qualification about knowledge matters too: what can be learned from more data depends on which observations are obtainable and which distinctions they identify (Hüllermeier et al., 2019).\n\nLet $D$ denote the training data, $x$ a fixed prediction input, $Y$ its future target, and $\\theta$ the parameters of a conditional likelihood $p(y\\mid x,\\theta)$, the probability law assigned to target values at fixed input and parameters. Bayes’ rule updates a prior over $\\theta$ to the posterior $p(\\theta\\mid D)$ using the training likelihood. In the usual supervised formulation, the test input is treated as fixed by design, so observing it does not itself update the parameter posterior. If the future target is conditionally independent of the training data given $x$ and $\\theta$, averaging its conditional law gives the posterior predictive distribution (Gawlikowski et al., 2021):\n\n$$p(y\\mid x,D)=\\int p(y\\mid x,\\theta)\\,p(\\theta\\mid D)\\,d\\theta.$$\n\nFor a scalar target with finite second moment, write $\\mu_\\theta(x)$ and $v_\\theta(x)$ for the conditional mean and variance, and $\\bar\\mu(x)$ for the posterior average of the conditional mean. Subtract and add $\\mu_\\theta(x)$ inside the squared predictive error about $\\bar\\mu(x)$. The cross term vanishes because $Y-\\mu_\\theta(x)$ has conditional mean zero for every $\\theta$. Averaging the two squared terms gives\n\n$$\\operatorname{Var}(Y\\mid x,D)=\\mathbb E_{\\theta\\mid D}[v_\\theta(x)]+\\operatorname{Var}_{\\theta\\mid D}[\\mu_\\theta(x)].$$\n\nThe first term reports expected variability within a conditional law; the second reports disagreement about its mean. The first can remain positive when the conditional law is known exactly. Conversely, the second can be zero when posterior draws agree on the mean but disagree on the noise scale. In that case there is epistemic uncertainty about the predictive distribution even though the between-mean variance vanishes. The identity is exact; interpreting its terms as a complete account of the sources of uncertainty would require a stronger claim than the identity provides."
+    }
+   ]
+  },
+  {
+   "heading": "Predictive probabilities do not identify the entropy decomposition",
+   "blocks": [
     {
      "type": "check",
      "kind": "predict",
-     "prompt": "Both teams collect many trial readings without changing what they can see at prediction time. Suppose the switches are independent across runs, the controller stays fixed, and the two controller explanations are distinguishable. Which forecast should narrow?",
+     "prompt": "Two binary classifiers both assign probability $1/2$ to each label after averaging their posterior draws. In the first, every draw gives both labels equal probability. In the second, half the draws predict one label with certainty and half predict the other with certainty. How do the classifiers compare?",
      "choices": [
-      "Only the forecast for the chamber with the hidden setting.",
-      "Only the forecast for the chamber with the new controller.",
-      "Both forecasts, once the teams have enough trial readings."
+      "Within-model uncertainty is higher in the first, and disagreement is higher in the second.",
+      "Within-model uncertainty is higher in the second, and disagreement is higher in the first.",
+      "Within-model uncertainty and disagreement are both equal because the averaged predictions match."
      ],
-     "answer": 1,
+     "answer": 0,
      "feedbackByChoice": [
-      "The first team can learn the two temperatures more precisely, but past switches do not reveal the next independent switch.",
-      "Trial readings distinguish the controller explanations, so the team can stop spreading probability across both.",
-      "More readings can sharpen both teams' estimates, but a sharper estimate of a mixture does not make the mixture narrower."
+      "Each draw in the first classifier leaves the label uncertain. Each draw in the second is certain, but the draws disagree about which label will occur.",
+      "This reverses the two levels: uncertainty within a draw is higher in the first, while predictions differ across draws only in the second.",
+      "The averaged probabilities match, but averaging hides whether individual draws give the same uncertain prediction or give opposite confident predictions."
      ],
-     "misconception": "A more precisely estimated forecast must have less spread."
+     "misconception": "A single predictive probability vector determines how much uncertainty comes from model disagreement."
+    },
+    {
+     "type": "text",
+     "text": "For a categorical target, Shannon entropy measures how spread out the label probabilities are. For a probability vector $p$, it is $H(p)=-\\sum_k p_k\\log p_k$, with zero-probability terms counted as zero. Mutual information, denoted by $I$, is the expected reduction in label entropy when the parameters are revealed. The chain rule expands the joint uncertainty of the label and parameters in either conditioning order. At fixed $x$ and $D$, this gives\n\n$$H(Y\\mid x,D)=\\mathbb E_{\\theta\\mid D}\\!\\left[H\\{p(\\cdot\\mid x,\\theta)\\}\\right]+I(Y;\\theta\\mid x,D).$$\n\nThe expected entropy measures ambiguity within a model, whereas mutual information measures how much knowing the model would resolve uncertainty about the next label. The disagreement term vanishes when the draws make the same probabilistic prediction at $x$, regardless of how different their parameter values are. In the binary example, identical uncertain draws put all entropy in the first term, whereas opposite deterministic draws put all entropy in the second.\n\nThe contested step is treating either decomposition as an intrinsic property of the data. Both identities depend on what is conditioned on and on which unknowns are assigned a distribution. If a hidden predictor is averaged out inside the likelihood, its variation contributes to the within-model term; recording that predictor can reduce this term by changing the information available for prediction. Conversely, if every draw shares the same erroneous extrapolation, disagreement can be negligible even where prediction error is large. Zhou et al. (2021) distinguish bias and variance contributions when reviewing epistemic uncertainty; spread across draws directly registers only differences among the predictions actually represented.\n\nEven exact agreement with the marginal label frequencies at a fixed input cannot distinguish the two decompositions in the binary example. They specify the same law for a single outcome. Additional structure can make them distinguishable: if two outcomes share a single unknown parameter and are conditionally independent given it, their joint label probabilities depend on the second moment of the class probability, not just its mean. That evidence requires a justified sharing structure and cannot be recovered by scoring the single-outcome marginal alone."
     }
    ]
   },
   {
-   "heading": "Predictive variance counts spread within and between models",
+   "heading": "Likelihood fitting and model averaging estimate different quantities",
    "blocks": [
     {
      "type": "text",
-     "text": "To separate the two sources of spread, first make one forecast for each plausible model. Then average those forecasts. Let $x$ be the input available for the next run, $D$ the training data, $Y$ the next reading, and $\\theta$ the model parameters. Write $p(Y\\mid x,\\theta)$ for the forecast at fixed parameters. Bayes' rule updates a prior, the distribution over parameters before seeing the data, by weighting it with the likelihood, how well the parameters predict the observed data. The resulting distribution is the **posterior**, written $p(\\theta\\mid D)$.\n\nAssume the next reading depends on the training data only through the parameters once the input is fixed. Also assume the new input supplies no extra evidence about the parameters beyond the training data. Then the predictive distribution, written $p(Y\\mid x,D)$, is the average over the posterior:\n\n$$p(Y\\mid x,D)=\\int p(Y\\mid x,\\theta)\\,p(\\theta\\mid D)\\,d\\theta.$$\n\nThe integral becomes a weighted sum when the team considers two controller explanations. With equal weights, each explanation contributes half of its forecast. If the new input itself is evidence about the parameters, the weights instead need to condition on that input too.\n\nFor a numerical reading with finite variance, we can now ask where the spread comes from. Call the mean and variance at fixed parameters $m_\\theta$ and $v_\\theta$. Write $\\mathbb E_\\theta$ and $\\operatorname{Var}_\\theta$ for averaging and taking variance over the posterior. The **law of total variance** separates the predictive variance into two terms:\n\n$$\\operatorname{Var}(Y\\mid x,D)=\\mathbb E_\\theta[v_\\theta]+\\operatorname{Var}_\\theta(m_\\theta).$$\n\nTo see why, split each reading's deviation from the overall mean into two steps. The first goes from the reading to its model's mean. The second goes from that mean to the overall mean. Squaring the sum gives two squared terms and a cross term. At fixed parameters the first deviation averages to zero, while the second deviation stays fixed. So the cross term vanishes. The two squared terms give the average spread within models and the spread between their means.\n\nSuppose a reading fluctuates with variance 1 °C² around either chamber temperature. In the known model for the hidden-setting chamber, the mean is 10 °C. The two settings lie 2 °C from that mean, adding 4 °C² to the within-model variance. The whole 5 °C² is within one model. For the new controller, each explanation has within-model variance 1 °C². Its two equally weighted means again lie 2 °C from 10 °C, giving 4 °C² between models. Both totals are 5 °C².\n\nThe identity is exact. What is contested is what its terms tell you about the world. The two teams could even have identical one-reading predictive distributions if their fluctuations around 8 °C and 12 °C have the same shape. The distribution alone cannot identify the split. The split depends on what you observe and what you average over. It also depends on your choice of summary: two models can agree on the mean and disagree about how often extreme readings occur. The between-model variance of their means would miss that disagreement."
-    }
-   ]
-  },
-  {
-   "heading": "A likelihood estimates spread, and multiple fits estimate disagreement",
-   "blocks": [
-    {
-     "type": "text",
-     "text": "To estimate spread within one model, give the model a forecast that can be wide or narrow. A common starting point for numerical readings is a Gaussian likelihood. A neural network can take the available measurements as inputs and return two separate outputs: the predicted mean and a positive predicted variance. Letting the variance depend on the input is called **heteroscedastic regression**. It lets a model report wider forecasts for some operating conditions than for others.\n\nMaximum likelihood fits the network by making the observed readings as probable as possible under its forecasts. For one reading, let $r$ be the difference between the reading and the predicted mean, and let $v$ be the predicted variance. The Gaussian negative log likelihood, the loss minimized in training, is the following up to a constant independent of the model:\n\n$$\\tfrac12\\left(r^2/v+\\log v\\right).$$\n\nSuppose a reading misses its predicted mean by 2 °C. In Celsius units, predicting variance 1 gives a loss of 2. Predicting variance 4 lowers the squared-error contribution from 2 to 0.5, but the log term adds about 0.69. The total is about 1.19. A wide forecast softens the penalty for a miss, while the log term makes gratuitous spread costly. The model learns what variance to predict from many readings, not from this one comparison. If the mean is systematically wrong, the model can learn to report extra variance where the mean needs fixing. And if each hidden setting gives a narrow cluster, a single Gaussian can put its highest density between the clusters, where readings are uncommon.\n\nTo estimate disagreement, make several forecasts at the same input. A **Bayesian neural network** puts a prior on its parameters and uses posterior draws, usually approximate ones, to make those forecasts. A **deep ensemble** trains separate networks, typically from different starting weights, and uses their predictions as a collection of plausible fits. For numerical forecasts, average their predicted variances and separately compute the variance of their predicted means, using the same weights in both calculations. For class predictions, inspect both the spread of probabilities within each fit and how much the probability vectors differ across fits. An even average can come from fits that are each unsure or from confident fits that favor different classes.\n\nAn ensemble's spread is a property of its training procedure. Its members are not automatically posterior draws. If all members use the same unsuitable architecture or learn the same shortcut, they can agree and still be wrong. Conversely, an unstable fit can produce disagreement that better optimization would remove. More members can estimate the ensemble's spread more precisely without fixing either problem."
+     "text": "A heteroscedastic likelihood allows conditional variance to depend on input. A neural regressor can predict both a mean $\\mu_\\theta(x)$ and a log variance $s_\\theta(x)=\\log v_\\theta(x)$, which ensures positive variance after exponentiation. Maximum likelihood fits the parameters by maximizing the probability density assigned to the observed targets. Under a Gaussian likelihood, the negative log likelihood $\\ell_\\theta$ for one observed target $y$, up to a constant, is\n\n$$\\ell_\\theta(x,y)=\\tfrac12 e^{-s_\\theta(x)}[y-\\mu_\\theta(x)]^2+\\tfrac12 s_\\theta(x).$$\n\nHigher predicted variance attenuates the contribution of a residual to the mean gradient, while the log-variance term penalizes increasing variance indefinitely. At a fixed input, holding the mean prediction fixed, the population optimum for variance is the expected squared residual, provided it is positive. That residual moment equals the true conditional variance plus squared mean bias, so an inadequate mean can be absorbed by a flexible variance head. Where fitted residuals can reach zero, the sample objective can instead reward variance collapse; a variance floor controls that degeneracy without establishing that the fitted variance measures observation noise.\n\nThe between-model term requires predictions from multiple plausible conditional laws. Approximate Bayesian inference draws from a computed approximation to the posterior; a deep ensemble instead averages probabilistic networks trained separately, often from independent initializations. At the same input, average member variances and compute the variance of member means for regression; for classification, subtract mean member entropy from the entropy of the averaged probabilities. For an equally weighted empirical mixture, the variance across member means uses the number of members as its denominator. Increasing the number of draws improves estimation of the chosen mixture, whereas it does not recover functions excluded by the prior, the inference approximation, or the shared architecture. Ensemble spread describes the fitted ensemble; interpreting it as posterior spread requires a separate justification (Gawlikowski et al., 2021; Zhou et al., 2021)."
     },
     {
      "type": "experiment",
-     "title": "Input-dependent uncertainty in pixel predictions: Kendall et al. (2017)",
+     "title": "Input-dependent uncertainty in dense vision prediction, Kendall et al. (2017)",
      "source": "kendall2017",
-     "question": "Can a vision model learn where its observations are noisy while also representing uncertainty about the fitted model?",
-     "design": "The authors combined input-dependent observation uncertainty with Bayesian model uncertainty. They studied predictions at the scale of individual pixels, using semantic segmentation, which assigns a category to each pixel, and depth regression, which estimates distance.",
-     "result": "They reported greater robustness to noisy data from losses that learn to downweight noisy observations, along with benchmark results that improved on the state of the art at the time for segmentation and depth regression.",
-     "logic": "The result shows that modeling observation uncertainty can change how the predictor learns, rather than merely attach a score after training. Better benchmark predictions do not establish that the two reported components recover the true causes of uncertainty at each pixel."
+     "question": "Can input-dependent observation uncertainty be incorporated alongside model uncertainty in dense vision predictors, and can its likelihood change how noisy training targets affect fitting?",
+     "design": "The study combined input-dependent aleatoric uncertainty with epistemic uncertainty in a Bayesian deep learning framework for per-pixel semantic segmentation and depth regression. Its explicit uncertainty models gave task-specific losses with learned attenuation.",
+     "result": "Kendall et al. (2017) reported greater robustness to noisy data and state-of-the-art results on the segmentation and depth regression benchmarks they studied.",
+     "logic": "The likelihood construction establishes that attenuation can be learned rather than fixed in advance, and the benchmark results show that the combined approach can work in dense prediction. Predictive performance does not establish that the component estimates recover the true sources of noise, or isolate how much of a benchmark gain came from the epistemic component."
     }
    ]
   },
   {
-   "heading": "Change what you measure before trusting what the split recommends",
+   "heading": "Training coverage and measurement precision change different terms",
    "blocks": [
     {
      "type": "text",
-     "text": "Return to the chamber with the hidden setting. Suppose you can log the setting before each prediction. The model now conditions on both the old display and the setting. Before, its forecast averaged the two setting-specific distributions with weights of one half. Now it uses only the distribution for the observed setting. In the worked example, the conditional mean moves from 10 °C to either 8 °C or 12 °C, and the variance falls from 5 °C² to 1 °C². The variance calculation has not changed. The information held fixed when you do it has changed.\n\nIf the setting cannot be read, you can still change the likelihood to a **mixture**, a weighted average of distributions. Fit one narrow distribution near each temperature. This can repair the Gaussian's misplaced density in the middle, but it does not tell you which setting applies to the next run. A better forecast and a better measurement solve different problems.\n\nFor the new controller, training runs at the setting you will use can distinguish the competing forecasts. That requires the controller to behave consistently across training and use. If a software update changes its behavior, a tight forecast learned before the update can be wrong afterward. If both candidate models omit the same behavior, data may favor one without making it adequate. Reserve some runs for testing and do not use them to fit the model. Compare the forecasts for those runs with what actually happens before treating low disagreement as evidence that the next run is predictable."
+     "text": "Linear-Gaussian regression separates the effects of training coverage and measurement precision in closed form. Let $Y=\\beta z+\\varepsilon$ for a scalar covariate $z$, an unknown slope $\\beta$ with prior $\\mathcal N(0,\\tau^2)$, and independent zero-mean Gaussian errors $\\varepsilon$ of known variance $\\sigma^2>0$. For training pairs with exactly observed covariates $z_i$, completing the square in the log posterior adds the training quadratic coefficients to the prior precision, meaning inverse variance. The posterior slope variance $V$ and the predictive variance at an exactly measured test covariate $z$ are\n\n$$V=\\left(\\tau^{-2}+\\sigma^{-2}\\sum_i z_i^2\\right)^{-1},\\qquad \\operatorname{Var}(Y\\mid z,D)=\\sigma^2+z^2 V.$$\n\nTraining observations reduce the second term only insofar as they add information about the slope. Observations at $z_i=0$ provide none under the stated model, while growing $\\sum_i z_i^2$ drives $V$ to zero. The outcome noise remains even in that limit. Shrinking slope variance is not a guarantee of better predictions: additional observations can concentrate a misspecified model around a biased fit.\n\nNow retain exact covariates during training but let test-time prediction use a noisy measurement $x=z+\\eta$. Let the latent test covariate be independently drawn from $\\mathcal N(0,a^2)$ and let $\\eta$ be independent zero-mean Gaussian measurement error with variance $r^2$. Simply substituting $x$ for $z$ ignores both the uncertainty about the latent input and the difference between the observed input and its conditional mean. Gaussian conditioning gives $m_x=\\mathbb E[z\\mid x]=a^2x/(a^2+r^2)$ and $v_x=\\operatorname{Var}(z\\mid x)=a^2r^2/(a^2+r^2)$. Conditional on $x$ and $\\beta$, the target now has mean $\\beta m_x$ and variance $\\sigma^2+\\beta^2v_x$. Substituting these quantities into the variance decomposition gives\n\n$$\\operatorname{Var}(Y\\mid x,D)=\\sigma^2+v_x\\,\\mathbb E[\\beta^2\\mid D]+m_x^2 V.$$\n\nEven with the slope known, uncertainty about the latent test covariate remains whenever $v_x$ and the slope are nonzero. Reducing $r^2$ reduces $v_x$ and thus the contribution from unresolved covariate variation at each fixed slope. It also changes the conditional mean and the coefficient on slope uncertainty, so the two interventions are most cleanly compared by averaging predictive performance over the inputs generated by each measurement protocol. If the measurement error law is unknown, replicate measurements or reference measurements can help estimate it; the formula does not make that law identifiable from an unspecified observation process."
     },
     {
      "type": "check",
      "kind": "concept",
-     "prompt": "You cannot read the hidden setting before a run. A two-component mixture fits the two temperature clusters better than a single Gaussian. What has improved?",
+     "prompt": "Under the noisy test-covariate model, suppose the posterior concentrates on a nonzero slope and unit-level prediction still uses the same noisy measurement. Which change targets the remaining covariate-induced variance?",
      "choices": [
-      "The forecast shape, while the setting for the next run remains unknown.",
-      "The ability to infer the next setting, while the forecast shape stays fixed.",
-      "The noise of the temperature reading, while the input information stays fixed."
+      "Add accurately measured training covariates while keeping each test measurement unchanged.",
+      "Reduce test measurement error while keeping the target and fitted slope unchanged.",
+      "Use more posterior draws while keeping the likelihood and all measurements unchanged."
      ],
-     "answer": 0,
+     "answer": 1,
      "feedbackByChoice": [
-      "The mixture can put probability near both observed clusters without getting new information about the next run.",
-      "Learning two clusters does not reveal which one an independent switch will select next.",
-      "Changing a likelihood changes the description of the readings, not the noise of the measuring device."
+      "Additional training information can refine the slope, but it does not reveal the latent covariate of a particular test case.",
+      "Reducing the measurement error lowers the conditional variance of the latent covariate even when slope uncertainty is negligible.",
+      "More draws reduce numerical integration error, but leave the conditional variance of the test covariate unchanged."
      ],
-     "misconception": "A better likelihood must remove the variability it describes."
-    },
-    {
-     "type": "text",
-     "text": "Treat each uncertainty estimate as a proposal for an intervention. Where fits disagree, add a small batch of representative runs and see whether forecasts converge and improve on separate test runs. Where fits agree on a wide forecast, add a measurement available at prediction time and see whether the forecast can narrow without missing more readings than it claims. Include repeated runs under controlled conditions when possible. They help distinguish variation across runs from a systematic forecasting error. If neither intervention helps, revisit the model and the conditions under which it will be used."
+     "misconception": "More training data can eliminate variability due to information missing at prediction time."
     }
    ]
   }
  ],
  "models": {
-  "process": "Use the split when a wide forecast leaves you choosing between two costly actions: improving what you can observe at prediction time or improving what the model learns from training. Specify the target and available inputs first. Then choose a likelihood for the variation at fixed parameters and a way to represent uncertainty over plausible fits.",
+  "process": "Use the decomposition when uncertainty affects a choice between improving prediction-time information, expanding training coverage, and revising the model. Fix the target, measurement protocol, and deployment population first. Fit a conditional distribution before estimating disagreement across models; a point predictor alone cannot distinguish residual outcome variation from disagreement about the mean.",
   "biases": [
    {
-    "name": "Likelihood shape",
-    "why": "A Gaussian likelihood assumes that one mean and variance describe the conditional distribution adequately. If outcomes cluster in separate ranges, the model can report the right variance while putting probability in the wrong places."
+    "name": "Shared likelihood specification",
+    "why": "A flexible variance head can absorb systematic mean error. A Gaussian likelihood can also miss asymmetry or multiple modes even when its first two moments are adequate."
    },
    {
-    "name": "Shared model structure",
-    "why": "An architecture and its input representation determine which patterns all fits can learn. If all fits omit the same pattern, low disagreement can coexist with systematic error."
+    "name": "Coverage of plausible functions",
+    "why": "Posterior approximations and ensembles can omit plausible predictions. Low disagreement then reflects a shared restriction, not necessarily strong evidence."
    },
    {
-    "name": "Weights on plausible fits",
-    "why": "A Bayesian prior influences which predictions remain plausible where evidence is sparse, and approximate inference can omit plausible alternatives. In an ensemble, the starting weights, the penalties or constraints on fitted parameters, and the way training searches for a fit all help determine which fits you see."
-   },
-   {
-    "name": "Stable prediction conditions",
-    "why": "New training examples help when they inform the conditions under which the model will predict. If the relationship between inputs and outcomes changes, earlier agreement may no longer mean much."
+    "name": "Stable observation process",
+    "why": "The inferred split applies to the specified inputs and target measurement protocol. A change in either can alter the conditional law even with unlimited training data from the original protocol."
    }
   ],
   "tools": [
    {
-    "name": "Heteroscedastic Gaussian regression",
-    "how": "A network predicts a mean and variance and learns both through the Gaussian likelihood.",
-    "breaks": "A single Gaussian can hide separate outcome clusters, and a biased mean can inflate the predicted variance."
+    "name": "Gaussian mean–variance network",
+    "how": "Predicts a conditional mean and positive variance and fits both by Gaussian negative log likelihood.",
+    "breaks": "A single fitted head does not quantify uncertainty about the mean function, and biased means can inflate its variance estimates."
    },
    {
-    "name": "Bayesian neural network",
-    "how": "It places a prior on network parameters and averages forecasts over an estimated posterior.",
-    "breaks": "Poor priors and posterior approximations can make forecasts agree too much in regions where data offer little guidance."
+    "name": "Probabilistic deep ensemble",
+    "how": "Averages member predictive distributions and separates within-member uncertainty from between-member disagreement.",
+    "breaks": "Shared architecture and training coverage can induce shared errors, and random initialization does not guarantee posterior sampling."
    },
    {
-    "name": "Deep ensemble",
-    "how": "It fits several networks separately and compares predictions on the same input.",
-    "breaks": "Members can share errors or disagree because of unstable training, so empirical spread is not a direct measure of how much new data would help."
+    "name": "Monte Carlo dropout",
+    "how": "Uses stochastic forward passes with dropout active at inference to approximate predictive averaging at a fixed input.",
+    "breaks": "The chosen mask distribution can explore too narrow a range of functions, and Dropout variability alone does not furnish a target noise likelihood."
    }
   ],
-  "design": "Start with a model that predicts a mean and variance, and train several fits independently. On runs reserved for testing, examine forecast intervals and average negative log likelihood by operating condition, rather than only in aggregate. If repeated readings show separate clusters, compare a model that predicts a mixture with one that predicts a single Gaussian on the same test runs. If fits disagree in a sparse region, add training runs from that region and compare with an equally sized batch sampled by your usual procedure. A useful change improves forecasts on the test runs; smaller reported uncertainty alone is not a success."
+  "design": "Compare targeted interventions on matched held-out sets. Vary training coverage while keeping the test measurement protocol fixed; separately vary test measurement precision using paired observations or controlled corruption. Compare predictive negative log likelihood by input region, and use independent replicates or a reference measurement to assess claims about the variance components. If predictions are inaccurate in regions where all members agree, compare models with different mean architectures or priors before treating low disagreement as evidence of adequate knowledge."
  },
  "ideas": [
   {
-   "title": "Test whether the split recommends the right purchase",
-   "idea": "Build a chamber simulator with a switch that can be revealed and an unknown controller that can be studied with extra runs. Let a model use its estimated uncertainty split to choose one of those two interventions at a fixed budget.",
-   "test": "Vary the switch effect and the amount of controller data independently. On runs reserved for testing, compare forecasts after always measuring more, always adding runs, and letting the model choose. Check how often the model picks the action with the better test forecasts.",
-   "risk": "The ranking can depend on the cost and quality of the added measurement, so vary both before drawing a conclusion."
+   "title": "Replication-aware variance estimation",
+   "idea": "Fit a shared latent covariate model that treats independent repeated measurements as observations of the same input instead of training a variance head on individual noisy measurements.",
+   "test": "Simulate linear-Gaussian training and test replicates with known measurement and target noise. Compare recovery of the conditional predictive variance and held-out log likelihood against a heteroscedastic network that receives only the replicate mean.",
+   "risk": "Correlated replicate errors can make the independent-error model overstate the information gained from replication."
   },
   {
-   "title": "Find disagreement about extremes that mean variance misses",
-   "idea": "Compare disagreement over model means with disagreement over the probability that a reading exceeds a relevant limit.",
-   "test": "Use simulated sensor data from several operating regimes, including regimes with equal means and different rates of extreme readings. Acquire the same number of new training runs under each disagreement rule. On runs reserved for testing, score how well each model predicts whether readings cross the limit.",
-   "risk": "Extreme readings may be too rare for a small batch to resolve the disagreement, even when comparing the models' probabilities reveals it."
+   "title": "Disagreement under shared misspecification",
+   "idea": "Compare diversity in mean-function families with diversity from initialization when all models use the same conditional noise family.",
+   "test": "Fit ensembles to piecewise-linear regression with a deliberately underrepresented input interval and known observation variance. Compare matched-size ensembles on whether disagreement identifies where targeted training observations produce the largest improvements in held-out squared error.",
+   "risk": "A broader family can produce disagreement unrelated to learnable error, especially if it assigns substantial weight to unsuitable functions."
   }
  ],
  "recap": [
-  "Aleatoric uncertainty is relative to what is observed at prediction time; richer measurements can change it.",
-  "Predictive variance adds average within-model variance to the variance of model means.",
-  "The same predictive distribution can arise from different splits, and ensemble agreement cannot rule out shared errors.",
-  "Judge the recommended intervention by forecast performance on runs reserved for testing, not by a reduction in reported uncertainty."
+  "The variance split distinguishes expected within-model variance from disagreement about conditional means, whereas the entropy split uses disagreement about categorical distributions.",
+  "Even when predicted label probabilities match observed frequencies, that agreement does not validate how the model divides uncertainty between its components.",
+  "More informative training observations can reduce uncertainty about the conditional law, while more informative test measurements can change the conditional law itself.",
+  "Low disagreement cannot detect failures that every fitted model shares."
  ],
  "quiz": [
   {
    "kind": "recall",
-   "prompt": "Why does the cross term vanish in the law of total variance?",
+   "prompt": "Which property makes the cross term vanish in the predictive variance derivation?",
    "choices": [
-    "The within-model residual has zero mean conditional on the model.",
-    "The two deviations are independent after averaging over the models.",
-    "The within-model variance is the same for all fitted models."
+    "The conditional residual has zero mean at each parameter draw.",
+    "The conditional variance is constant across all parameter draws.",
+    "The posterior mean is unbiased under repeated training samples."
    ],
    "answer": 0,
    "feedbackByChoice": [
-    "Conditional on the model, the offset of its mean is fixed and multiplies a residual with mean zero.",
-    "Independence is unnecessary and need not hold; the conditional zero mean is enough.",
-    "The identity permits different within-model variances because it averages them over the models."
+    "The mean offset is fixed at each draw, so its product with the conditional residual averages to zero.",
+    "The conditional variance may vary freely because the cross term depends on the first residual moment.",
+    "The identity conditions on the observed training data and needs no repeated-sampling unbiasedness."
    ],
-   "explanation": "Take the expectation of the product at fixed parameters before averaging over parameters."
+   "explanation": "Centering at each draw’s conditional mean gives the orthogonality on which the variance identity rests."
   },
   {
    "kind": "apply",
-   "prompt": "Two equally weighted delivery-time models predict means of 20 and 24 minutes and variances of 4 and 8 min². What predictive variance does their mixture have?",
+   "prompt": "A heteroscedastic Gaussian regressor uses a fixed linear mean for a target with a nonlinear conditional expectation. What explains large fitted variances in regions with systematic residuals?",
    "choices": [
-    "6 min², after averaging the two within-model variances.",
-    "10 min², after adding 4 for the spread of means.",
-    "14 min², after adding 8 for the spread of means."
+    "The fitted variance tracks residual second moments that include squared mean bias.",
+    "The fitted variance tracks posterior slope dispersion despite fixing the mean function.",
+    "The fitted variance tracks centered residual variance independently of mean bias."
    ],
-   "answer": 1,
+   "answer": 0,
    "feedbackByChoice": [
-    "Six is the average within-model variance. The two distinct means contribute additional spread.",
-    "The overall mean is 22, so both squared deviations are 4. Add their average to 6.",
-    "The two squared deviations sum to 8, but their contribution is a weighted average, not a sum."
+    "At a fixed mean prediction, population Gaussian likelihood fits the expected squared residual, including its nonzero mean.",
+    "A variance head does not create a posterior over coefficients of the fixed mean function.",
+    "Centering residuals at their own mean would remove bias, but the likelihood centers at the model prediction."
    ],
-   "explanation": "The two terms are 6 min² within models and 4 min² between their means."
+   "explanation": "Before interpreting the estimated scale as observation noise, test whether greater mean flexibility changes it."
   },
   {
    "kind": "transfer",
-   "prompt": "An ensemble predicts warehouse demand. Every member misses the same weekly peaks, and each member predicts wide intervals on those days. What is the best first test?",
+   "prompt": "A Bayesian count model uses a single Poisson rate per parameter draw. What is the predictive variance at a fixed input when the posterior rate has finite second moment?",
    "choices": [
-    "Increase ensemble size and check whether the reported intervals contract.",
-    "Fit a wider likelihood and check whether peak-day coverage increases.",
-    "Add a calendar input and check whether peak errors fall on test runs."
+    "The posterior mean rate plus the posterior variance of that rate.",
+    "The posterior mean rate plus the square of the posterior mean rate.",
+    "The posterior variance of the rate plus the posterior mean squared rate."
    ],
-   "answer": 2,
+   "answer": 0,
    "feedbackByChoice": [
-    "Adding fits from the same procedure may estimate their agreement more precisely without correcting a shared miss.",
-    "Wider intervals might cover more peaks, but that would leave the recurring error in the predicted mean untested.",
-    "A recurring miss suggests an omitted signal; a known calendar input tests whether the peaks are predictable."
+    "A Poisson variable has conditional mean and variance both equal to its rate.",
+    "The between-draw contribution depends on centered rate dispersion, not the squared mean.",
+    "The expected conditional variance is the expected rate, not its expected square."
    ],
-   "explanation": "A model can learn to predict extra variance when its mean is systematically wrong. Test whether information available in advance explains those misses."
+   "explanation": "The variance decomposition is distribution-independent, so only the two conditional moments change."
   }
  ],
  "reviewItems": [
   {
    "kind": "recall",
    "difficulty": 1,
-   "prompt": "What is held fixed when defining aleatoric uncertainty for one forecast?",
-   "answer": "Hold fixed the information available at prediction time and the predictive model. Aleatoric uncertainty is the variability that remains in the target under those conditions.",
-   "explanation": "Changing the measurement or the target can change what counts as residual variability.",
+   "prompt": "Which quantity must be averaged across categorical ensemble members to obtain the within-model entropy?",
+   "answer": "Compute Shannon entropy on each member’s probability vector and average those entropies.",
+   "explanation": "Computing entropy after averaging the vectors instead gives total predictive entropy, which includes disagreement.",
    "id": "ml-057:r1"
   },
   {
    "kind": "apply",
    "difficulty": 2,
-   "prompt": "A model using a Gaussian likelihood can raise its predicted variance to soften the loss on a large residual. Which part of the loss makes that strategy costly?",
-   "answer": "The log of the predicted variance increases as the forecast widens. This offsets the decrease in the squared residual divided by the variance.",
-   "explanation": "Without the log term, raising the variance could reduce the loss even on predictions that had no reason to be wide.",
+   "prompt": "In the exact-input linear-Gaussian slope model, which input values can an experimenter use to increase information about the slope, and under what qualification?",
+   "answer": "At fixed response noise, larger absolute covariates increase information because the posterior precision increment is proportional to the squared covariate. The linear mean and noise assumptions must remain valid at the chosen values.",
+   "explanation": "The training design, rather than the sample count alone, determines how much the likelihood distinguishes slopes.",
    "id": "ml-057:r2"
   },
   {
    "kind": "diagnose",
    "difficulty": 2,
-   "prompt": "Two models give the same expected wind speed but different probabilities of crossing a shutdown threshold. What should you compare, and why?",
-   "answer": "Compare the models' probabilities of crossing the threshold. The variance of their means is zero and therefore misses disagreement relevant to the shutdown decision.",
-   "explanation": "Disagreement must be measured in a quantity that matters for the decision.",
+   "prompt": "Several regression fits agree on their means but predict substantially different conditional scales. What does a vanishing between-mean variance establish?",
+   "answer": "It establishes agreement about the conditional mean under the represented fits. It does not establish agreement about the full conditional law or about prediction interval width.",
+   "explanation": "The variance identity assigns the average scale to its within-model term and has no separate term for disagreement about scale.",
    "id": "ml-057:r3"
   },
   {
    "kind": "critique",
    "difficulty": 3,
-   "prompt": "A researcher shows that forecast intervals contain the claimed fraction of outcomes on a test set and concludes that the aleatoric and epistemic components are both correct. What further evidence would you seek?",
-   "answer": "Interval coverage checks the combined forecast but does not identify its components. Test the response to targeted interventions, such as adding a prediction-time measurement or gathering representative training data while holding the inputs fixed.",
-   "explanation": "Different splits can yield the same combined forecast. Interventions test the practical interpretation that coverage alone leaves open.",
+   "prompt": "An ensemble’s total predictive distribution scores better than a single network’s on held-out targets. Assess the claim that the ensemble has therefore recovered true observation noise.",
+   "answer": "The improved score supports the predictive mixture under the tested distribution, not its attribution of uncertainty. Reference measurements, conditional replicates, or a controlled change in measurement quality can support an attribution if their assumptions are justified.",
+   "explanation": "A score applied to marginal predictions cannot distinguish decompositions that produce those same predictions.",
    "id": "ml-057:r4"
   }
  ],
  "glossary": [
   {
    "term": "Aleatoric uncertainty",
-   "definition": "Predictive variability that remains at fixed inputs when the predictive model is known. It can change when the inputs or measurement process change."
+   "definition": "Variability in future outcomes under a known conditional law and a fixed set of prediction inputs."
   },
   {
    "term": "Epistemic uncertainty",
-   "definition": "Uncertainty due to limited knowledge about which predictive model to use. Relevant evidence can reduce it when the model family can represent the alternatives."
+   "definition": "Uncertainty about the conditional law arising from limited knowledge of the prediction problem."
   },
   {
-   "term": "Predictive distribution",
-   "definition": "A probability distribution over the next outcome given the available input and training information."
+   "term": "Conditional likelihood",
+   "definition": "The probability law for targets given inputs and model parameters, viewed as a function of the parameters when fitting observed targets."
   },
   {
-   "term": "Prior",
-   "definition": "The distribution over model parameters before observing the training data."
+   "term": "Posterior predictive distribution",
+   "definition": "The distribution of a future target after averaging its conditional law over posterior uncertainty."
   },
   {
-   "term": "Likelihood",
-   "definition": "The probability or density of observed outcomes as a function of the model parameters."
+   "term": "Shannon entropy",
+   "definition": "A measure of how spread out the probabilities of a categorical outcome are. It is zero when one label is certain and largest when all labels are equally likely."
   },
   {
-   "term": "Posterior",
-   "definition": "The distribution over model parameters after conditioning on the observed data."
+   "term": "Mutual information",
+   "definition": "The expected reduction in uncertainty about one variable from observing another, expressed as the difference between marginal and average conditional entropy."
   },
   {
-   "term": "Law of total variance",
-   "definition": "Total variance equals average variance within the conditioning cases plus variance of the means across those cases."
+   "term": "Heteroscedastic likelihood",
+   "definition": "A likelihood in which conditional outcome variance depends on input."
   },
   {
-   "term": "Heteroscedastic regression",
-   "definition": "Regression in which the outcome variance at fixed model parameters can change with the input."
+   "term": "Deep ensemble",
+   "definition": "A collection of separately trained neural networks whose outputs are combined to form a prediction."
   },
   {
-   "term": "Bayesian neural network",
-   "definition": "A neural network whose parameters have a prior and a posterior, with predictions averaged over the posterior."
+   "term": "Learned attenuation",
+   "definition": "A reduction in the influence of residuals on fitting induced by estimated noise parameters in the training likelihood."
   },
   {
-   "term": "Mixture",
-   "definition": "A distribution formed by a weighted average of component distributions. A deep ensemble, a collection of independently fitted networks, can form one by averaging member forecasts."
+   "term": "Precision",
+   "definition": "The inverse of a scalar variance."
   }
  ],
  "sources": [
@@ -284,33 +276,33 @@
    "id": "gawlikowski2021",
    "title": "Gawlikowski et al. (2021) A Survey of Uncertainty in Deep Neural Networks. arXiv:2107.03342",
    "url": "https://arxiv.org/abs/2107.03342",
-   "locator": "Sections II–III: acquisition, predictive distributions, and estimation choices",
+   "locator": "Sections II–III: predictive mixture and estimation methods",
    "role": "review"
   },
   {
    "id": "hullermeier2019",
    "title": "Hüllermeier et al. (2019) Aleatoric and Epistemic Uncertainty in Machine Learning: An Introduction to Concepts and Methods. arXiv:1910.09457",
    "url": "https://arxiv.org/abs/1910.09457",
-   "locator": "Abstract: distinction and its formalization",
+   "locator": "Abstract: conceptual distinction and formalization",
    "role": "review"
   },
   {
    "id": "kendall2017",
    "title": "Kendall et al. (2017) What Uncertainties Do We Need in Bayesian Deep Learning for Computer Vision?. arXiv:1703.04977",
    "url": "https://arxiv.org/abs/1703.04977",
-   "locator": "Abstract: input-dependent uncertainty and pixel-level benchmarks",
+   "locator": "Abstract: learned attenuation and dense vision benchmarks",
    "role": "landmark"
   },
   {
    "id": "zhou2021",
    "title": "Zhou et al. (2021) A Survey on Epistemic (Model) Uncertainty in Supervised Learning: Recent Advances and Applications. arXiv:2111.01968",
    "url": "https://arxiv.org/abs/2111.01968",
-   "locator": "Abstract: Bayesian and ensemble approaches to model uncertainty",
+   "locator": "Abstract: bias, variance, and epistemic estimation",
    "role": "review"
   }
  ],
  "meta": {
-  "created": "2026-12-31",
+  "created": "2027-01-01",
   "models": {
    "sources": "opencode/glm-5.3-flash",
    "draft": "codex/gpt-6.2-sol",
@@ -319,11 +311,11 @@
    "settled": "opencode/deepseek-v4.1-flash"
   },
   "usage": {
-   "requests": 11,
-   "in": 53179,
-   "out": 31176,
+   "requests": 15,
+   "in": 90972,
+   "out": 60927,
    "usd": 0,
-   "allowance": 0.0123
+   "allowance": 0.0313
   },
   "evidence": [
    {
@@ -350,34 +342,33 @@
   "review": {
    "model": "opencode/deepseek-v4.1-flash",
    "verdict": "revise",
-   "summary": "The substantive uncertainty definitions, formulas, examples, questions, and study attribution are sound; the remaining issues are three unexplained technical terms introduced before the lesson defines them.",
+   "summary": "The substantive derivations and source attributions are correct, but three technical quantities or metrics are invoked without prior explanation.",
    "comments": [
     {
      "where": [
-      "sections[2].blocks[0]",
+      "sections[1].blocks[0]"
+     ],
+     "comment": "Unexplained: The predict question and its choices use “predictive entropy” and “label–parameter mutual information” before the following block introduces Shannon entropy, mutual information, and their decomposition. The question therefore relies on quantities the lesson has not yet defined.",
+     "fix": "Move the question after the explanatory block, or reword it using already-introduced terms such as within-model uncertainty and disagreement."
+    },
+    {
+     "where": [
       "models.design"
      ],
-     "comment": "Unexplained: The text first refers to “the network” and then to a “variance head” (and later a “mixture head”) before introducing neural networks or explaining what an output head is; earlier it has only discussed models and parameters. A reader cannot tell from the lesson what object “the network” or a “head” denotes.",
-     "fix": "Introduce the neural network and its separate mean and variance outputs before using them, or replace “network” with “model” and “variance/mixture head” with “variance/mixture output.”"
+     "comment": "Unexplained: The recommendation to measure “interval coverage” introduces a technical evaluation metric and predictive intervals that the lesson has not previously described.",
+     "fix": "Define interval coverage as the fraction of held-out targets falling within stated predictive intervals, or remove this metric."
     },
     {
      "where": [
-      "sections[3].blocks[0]",
-      "models.design",
-      "ideas[1]"
+      "recap[1]"
      ],
-     "comment": "Unexplained: “Held-out predictions,” “held-out forecast intervals,” “held-out runs,” and “held-out probability scores” use the technical held-out evaluation procedure before it has been introduced; “separate test runs” appears only afterwards and does not define the terms at first use.",
-     "fix": "Before the first use, state that held-out predictions or runs are observations not used to fit the model and are reserved for testing."
-    },
-    {
-     "where": [
-      "models.biases[2]"
-     ],
-     "comment": "Unexplained: “Regularization” is named as one of the factors determining which fits are obtained, but no regularization procedure or its role has been introduced.",
-     "fix": "Say that training penalties or constraints on the fitted parameters help determine which fits are obtained, or briefly explain regularization first."
+     "comment": "Unexplained: “Calibration” is used as a technical property of predictive probabilities, but the lesson never introduces or defines it.",
+     "fix": "Define calibration as agreement between predicted probabilities and observed frequencies, or replace the term with that plain-language description."
     }
    ]
   },
-  "warnings": []
+  "warnings": [
+   "the text says \"guarantee\": is it literally true?"
+  ]
  }
 }

@@ -2,410 +2,288 @@
  "schema": 2,
  "kind": "chapter",
  "id": "ml-142",
- "version": 1,
+ "version": 2,
  "track": "ml",
  "unit": "ml-u22",
  "title": "Neighbour Embeddings: What t-SNE and UMAP Optimize, Distort, and Hide",
- "minutes": 15,
- "question": "What do t-SNE and UMAP actually optimize, and which claims about a cell atlas can their two-dimensional pictures support?",
- "hook": "Open a single-cell paper and the first figure is usually a UMAP: soft islands, one per cell type, with white space between them. Two experiments should change how you read it. Draganov et al. (2023b) built a flat plane in 3D, then the same plane with a line of points sticking out orthogonally, then the same plane with heavy-tailed noise in the third direction. PCA and Isomap saw each change; UMAP gave the same picture all three times. Then they added twenty points onto the surface of a swiss roll, leaving its geometry untouched, and the UMAP moved a lot while PCA and Isomap did not. Lai et al. (2026) add the sharpest version: at intrinsic dimension 128, a sphere, a hypercube surface and a flat sheet all embed as the same round disk. Part of what you see in these pictures is the algorithm talking about itself. This lesson works out exactly what t-SNE and UMAP optimize, which parts of the output that objective certifies, and which parts it manufactures.",
+ "minutes": 14,
+ "question": "How do pairwise normalization, negative sampling, and the choice of embedding dimension determine which structure t-SNE and UMAP retain?",
+ "hook": "Low-dimensional embeddings make large datasets inspectable, but their scientific value depends on which properties of the original representation survive projection. t-SNE and UMAP address the mismatch between input and output dimensions by fitting local affinities rather than trying to preserve every distance. The resulting maps can retain useful neighborhoods while changing relative cluster sizes, separating groups by arbitrary gaps, or obscuring relations at larger scales. These effects depend on both the stated objective and the updates used to fit it. A common pairwise formulation explains how normalization and sampling set the balance between attraction and repulsion, how that balance connects neighbor embeddings to Laplacian eigenmaps, and how the choice of distortion extends to parametric representation learning.",
  "sections": [
   {
-   "heading": "Two losses, one chain rule",
+   "heading": "Pair normalization determines the source of repulsion",
    "blocks": [
     {
      "type": "text",
-     "text": "Both algorithms answer one question: given $n$ points $x_i$ in a high-dimensional space, place $n$ points $y_i$ in the plane so that who-is-near-whom survives the move. Each defines an input similarity $p_{ij}$ and an output similarity $q_{ij}$, then moves the $y$'s until $q$ matches $p$. The input similarity is a decaying kernel of distance with a per-point scale: t-SNE uses a Gaussian whose bandwidth is set so each point's similarity distribution has fixed entropy (its perplexity); UMAP uses an exponential with a local offset $\\rho_i$, the distance to the nearest neighbour, and scale $\\tau_i$. After symmetrization, both say the same thing in two dialects: the $k$ nearest neighbours are the unit of similarity, and everything else is background.\n\nThe two losses look more different than they are:\n\n$$\\mathcal{L}_{\\text{t-SNE}}=\\sum_{i\\neq j}p_{ij}\\log\\frac{p_{ij}}{q_{ij}}\\qquad\\qquad\\mathcal{L}_{\\text{UMAP}}=\\sum_{i\\neq j}p_{ij}\\log\\frac{p_{ij}}{q_{ij}}+(1-p_{ij})\\log\\frac{1-p_{ij}}{1-q_{ij}}$$\n\nt-SNE normalizes $P$ and $Q$ so each is a single distribution over all $n^2$ pairs and takes one KL divergence. UMAP normalizes neither: each pair is an independent Bernoulli edge, and the second term actively rewards pushing non-edges apart. t-SNE gets its repulsion only indirectly, because $q$ sums to one, pulling some pairs together forces others apart.\n\nWhere do forces come in? By the chain rule, necessarily. The output similarity is a function of $\\|y_i-y_j\\|^2$, and $\\partial\\|y_i-y_j\\|^2/\\partial y_i = 2(y_i-y_j)$. So the gradient of any loss that sums pairwise terms $\\mathcal{F}(k_x(x_i,x_j),\\,k_y(\\|y_i-y_j\\|^2))$ must take the form\n\n$$\\nabla_{y_i}=-c\\sum_j(\\mathcal{A}_{ij}-\\mathcal{R}_{ij})\\,\\delta_{ij}\\,(y_i-y_j)$$\n\nwith scalars built from the two kernels. Attraction and repulsion are not a metaphor bolted onto these methods; they are the only gradients this loss family can produce. When the combined scalar is negative, $y_i$ steps toward $y_j$; when positive, away.\n\nThe expensive half is the repulsion. Input similarities decay exponentially, so both methods build a $k$-nearest-neighbour graph and apply attractions only along its edges, which is exact for practical purposes. Repulsion cannot be sparsified that way, because the low-dimensional kernels have heavy tails by design. t-SNE uses a Student-t kernel precisely because a plane cannot hold the neighbours a point has when the intrinsic dimension is high: placed at their preferred distances they crowd into the centre, and the heavy tail lets far points still push back. This is the crowding problem. UMAP instead tunes a curve with constants $a,b$ so that distances below min_dist count as almost equally similar. t-SNE then sums repulsions over all points through a Barnes-Hut tree at $O(n\\log n)$ per epoch; UMAP samples a constant number of negative points. That sampler is where both methods start to diverge from their own documentation."
-    },
-    {
-     "type": "diagram",
-     "template": "flow",
-     "data": {
-      "steps": [
-       {
-        "label": "High-dimensional data",
-        "detail": "Points in a learned or PCA space; only distances enter what follows."
-       },
-       {
-        "label": "kNN graph",
-        "detail": "Approximate nearest neighbours define the sparse set of attractions."
-       },
-       {
-        "label": "Input similarities",
-        "detail": "Per-point kernels and symmetrization turn edges into weights p."
-       },
-       {
-        "label": "Forces",
-        "detail": "Attractions along edges; repulsions from all points, estimated by tree or sampling."
-       },
-       {
-        "label": "2D embedding",
-        "detail": "Gradient descent on coordinates, or on an encoder's outputs."
-       },
-       {
-        "label": "Validation",
-        "detail": "Compare neighbourhoods and distances in the plane against the graph."
-       }
-      ]
-     },
-     "caption": "The shared pipeline of neighbour embeddings; the biology survives only through the kNN graph.",
-     "alt": "Flow from high-dimensional data through a kNN graph and pairwise similarities to forces, a 2D embedding, and validation back against the graph."
+     "text": "Neighbor embeddings make the neighborhood, rather than the distance matrix, the primary object of estimation. Let $x_i$ be input point $i$, $y_i\\in\\mathbb R^d$ its output coordinate, and $s_{ij}=\\|y_i-y_j\\|^2$ for $n$ points. Both methods construct an affinity graph, a weighted graph whose edges indicate input proximity. Standard t-SNE normalizes Gaussian weights separately around each point, selecting a bandwidth to reach a target perplexity, the exponential of the entropy of that point's neighbor distribution. Averaging the two directed probabilities and dividing by $n$ gives symmetric pair probabilities $p_{ij}$ summing to one over ordered pairs $i\\ne j$. UMAP instead constructs directed membership weights by subtracting a local distance offset, clipping at zero, and applying an exponential with an adaptive scale; it combines opposing weights $v$ and $v'$ by the union rule $v+v'-vv'$. The resulting $\\mu_{ij}\\in[0,1]$ are not normalized across pairs. Both graph constructions depend on the input metric, and both adapt to local distance scales, so neither preserves absolute local radii by construction.\n\nKL divergence measures the expected log-ratio of two distributions under the first. For t-SNE it compares distributions over ordered pairs; for the published UMAP objective it compares a separate Bernoulli distribution for each pair. Define the t-SNE weight $w_{ij}=(1+s_{ij})^{-1}$, the normalizer $Z=\\sum_{i\\ne j}w_{ij}$, and the pair probability $q_{ij}=w_{ij}/Z$. Define the UMAP output membership $u_{ij}=(1+a s_{ij}^b)^{-1}$ with shape parameters $a,b>0$. Up to terms independent of the output coordinates, the losses are\n$$\\begin{aligned}\nL_{\\mathrm{tSNE}}&=-\\sum_{i\\ne j}p_{ij}\\log w_{ij}+\\log Z,\\\\\nL_{\\mathrm{UMAP}}&=-\\sum_{i\\ne j}\\big[\\mu_{ij}\\log u_{ij}+(1-\\mu_{ij})\\log(1-u_{ij})\\big].\n\\end{aligned}$$\nIn t-SNE a pair with no input affinity still contributes to $Z$: increasing its output affinity consumes probability mass that could go to pairs with large $p_{ij}$. In UMAP a low-affinity pair incurs an explicit cost for being assigned high membership, regardless of other memberships. Both output kernels decay polynomially at large distance, so separated pairs retain more affinity than under a Gaussian kernel. That gives the embedding more room to accommodate moderately distant pairs, but it does not specify which distinctions must survive.\n\nThe force comparison follows by treating the $s_{ij}$ as intermediate variables and then differentiating through the coordinates. Write $\\partial_{ij}$ for the derivative with respect to one ordered-pair occurrence of $s_{ij}$ before tying it to $s_{ji}$. The log-normalizer differentiates to $-q_{ij}w_{ij}$. For UMAP the derivative of the Bernoulli cross-entropy with respect to the log odds of $u_{ij}$ is $u_{ij}-\\mu_{ij}$, and those log odds are $-\\log a-b\\log s_{ij}$. Thus, for $s_{ij}>0$,\n$$\\partial_{ij}L_{\\mathrm{tSNE}}=(p_{ij}-q_{ij})w_{ij},\\qquad \\partial_{ij}L_{\\mathrm{UMAP}}=\\frac{b}{s_{ij}}(\\mu_{ij}-u_{ij}).$$\nA positive coefficient attracts under gradient descent because the coordinate derivative of $s_{ij}$ points along $y_i-y_j$. Even with $a=b=1$, the shared kernel does not produce shared forces: changing a distant third pair changes the t-SNE coefficient through $Z$, whereas the published UMAP coefficient remains unchanged. A coincident pair with $\\mu_{ij}<1$ has divergent published UMAP loss; the exact t-SNE loss remains finite at a collision. These comparisons concern the written losses, before any subsampling or numerical stabilization."
     }
    ]
   },
   {
-   "heading": "One dial sets the gaps",
+   "heading": "Negative sampling changes the fitted graph",
    "blocks": [
-    {
-     "type": "text",
-     "text": "Draganov et al. (2023) put both algorithms in one codebase and toggled every difference they could list: the initialization, the symmetrization of $p$, UMAP's pseudo-distance against plain Euclidean distance, the $a,b$ scalars, symmetric against asymmetric attraction, exact against approximate neighbours, even the KL divergence against a Frobenius norm. On MNIST, Fashion-MNIST, Coil-100, a single-cell dataset and CIFAR-10, none of these moved the embeddings: kNN accuracy and cluster V-measure stayed put. One choice moved everything, in both directions. t-SNE without normalization produces UMAP-like pictures, compact clusters with large empty space between them, and keeps the Swiss roll's structure as cleanly as UMAP does; UMAP forced into the normalized regime, with small fixes to keep its sampler stable, produces t-SNE-like pictures."
-    },
     {
      "type": "check",
      "kind": "predict",
-     "prompt": "Suppose you must make t-SNE produce UMAP-style embeddings, with compact clusters and big gaps between them, by changing one thing about the algorithm. What is most likely to work?",
+     "prompt": "Positive pairs are sampled proportional to affinity. Each positive update draws a fixed number of uniform negatives for the same anchor. Before any importance correction, which anchors initiate the most negative updates?",
      "choices": [
-      "Replace the Student-t output kernel with UMAP's a,b curve",
-      "Remove the normalization of the similarity matrices P and Q",
-      "Initialize the embedding from a Laplacian eigenmap",
-      "Increase the number of nearest neighbours"
+      "Anchors with the largest total incident affinity.",
+      "Anchors with the smallest total incident affinity.",
+      "Anchors with the same frequency as every other anchor."
      ],
-     "answer": 1,
+     "answer": 0,
      "feedbackByChoice": [
-      "Draganov et al. toggled the output kernel and the a,b scalars; the embeddings and their metrics barely changed.",
-      "Correct in Draganov et al.'s experiments: this one toggle switches the output in both directions, on every dataset they tried.",
-      "Initialization shifts the relative positions of clusters somewhat, but not the attraction-repulsion balance that sets the gaps.",
-      "The neighbour count was among the toggled hyperparameters with negligible effect on the embedding."
+      "An anchor that participates in more positive updates also initiates more sets of negative draws.",
+      "Weak incident affinity reduces positive-update frequency, so it also reduces the number of negative draws initiated.",
+      "Uniformity governs the target given the anchor; it does not govern how often the anchor is selected."
      ],
-     "misconception": "The visible differences between t-SNE and UMAP come from their contrasting theoretical framings rather than from one mechanical choice."
+     "misconception": "Uniform negative targets imply uniform negative pair frequencies."
     },
     {
      "type": "text",
-     "text": "The mechanism is in the forces. With UMAP's constants set to $a=b=1$, its forces are\n\n$$\\mathcal{A}_i^{\\text{UMAP}}=-2\\sum_j p_{ij}q_{ij}(y_i-y_j)\\qquad\\mathcal{R}_i^{\\text{UMAP}}=2\\sum_k q_{ik}^2\\frac{1-p_{ik}}{1-q_{ik}}(y_i-y_k)$$\n\nwhile t-SNE's versions of the same two sums are both multiplied by $Z$, the total of all low-dimensional similarities, and its $p_{ij}$ are shares of one distribution, so a typical neighbour's share is about $1/n$. Draganov et al. prove (their Theorem 1, assuming $p_{ij}\\sim 1/(cn)$ and pairs far apart in the input) that the attraction-to-repulsion ratio comes out higher in the normalized setting than in UMAP's. Relatively stronger repulsion compacts each cluster and shoves clusters apart; relatively stronger attraction inflates clusters and leaves them near each other. Read that back at atlas scale: the white space between cell-type islands is set by a normalization constant in the code, not by a distance in the data.\n\nThe same paper proves something that sounds technical and is practically decisive: in the normalized setting, the attraction-repulsion ratio does not depend on how many repulsions you compute (their Theorem 2). Summing all $n$ repulsions per point through a Barnes-Hut tree, or drawing a single random one per point, leaves the balance of forces unchanged, and Draganov et al. verify that the sampled repulsion directions stay aligned with the full sums throughout optimization. So t-SNE embeddings can be computed at UMAP speed with cheap negative sampling, which their unified implementation does.\n\nIn UMAP, negative sampling is not an estimator of a fixed objective; it changes the objective. Damrich and Hamprecht (2021), whose analysis Draganov et al. build on, showed that UMAP's implementation optimizes an 'effective' loss rather than the one in its paper: the repulsion acting on $y_i$ comes out scaled by the point's input-space degree, the sum of its similarities to its neighbours. The mechanism is arithmetic. UMAP draws a fixed number of negatives per edge of the neighbour graph, so points with many edges are repelled more often. Böhm et al. (2020), also reported by Draganov et al., supply the other half of the picture: the attraction-repulsion ratio is the dial that trades local against global structure, and pushing UMAP to $O(n)$ repulsions per epoch makes it diverge."
+     "text": "Negative sampling draws a small set of comparison targets per positive update. It avoids enumerating the complement of a sparse affinity graph, but the frequency of an update becomes a coefficient in the expected loss. Consider an idealized sampler in which an ordered positive pair $(i,j)$ occurs at rate $\\mu_{ij}$. Each positive occurrence triggers $m$ draws from $r(j\\mid i)$, a distribution over nonself targets for anchor $i$. Let $D_i=\\sum_{j\\ne i}\\mu_{ij}$ be the weighted degree. If each sampled loss is differentiated with respect to both endpoints, the expected objective per unit of sampling time is\n$$L_{\\mathrm{sample}}=-\\sum_{i\\ne j}\\big[\\mu_{ij}\\log u_{ij}+mD_i r(j\\mid i)\\log(1-u_{ij})\\big].$$\nThe negative coefficient comes from marginalizing over the positive partner before drawing the negative target. For a uniform target it is $mD_i/(n-1)$, not $1-\\mu_{ij}$. Since the output memberships are symmetric, one can replace the directional negative coefficients in this scalar objective by their averages over the two directions. The derivation is for the stated sampler and update rule; moving only the anchor, excluding some targets, or clipping forces requires checking the actual expected updates rather than identifying them with this gradient.\n\nIf a membership could be chosen independently for each pair, its optimum would be the positive coefficient divided by the sum of positive and negative coefficients, using the symmetrized coefficients when membership is shared. Euclidean coordinates couple the pair optima, but the coefficient ratio still specifies which memberships the loss prefers. On a roughly regular sparse graph at fixed $m$, the uniform-sampling coefficient of any one nonedge decreases with $n$ while the total negative coefficient per anchor stays proportional to $mD_i$. In the published loss, each nonedge has coefficient one. Joining two points whenever either is on the other's input nearest-neighbor list gives the symmetrized nearest-neighbor graph. Damrich and Hamprecht (2021) derive an effective loss for UMAP and find that its target emphasizes which pairs are linked in this graph over the original membership magnitudes.\n\nIf the scientific task requires the full Bernoulli objective, the sampler can be changed without changing the target loss. For fixed anchor $i$, reweight each of its $m$ negative draws by $(1-\\mu_{ij})/[mD_i r(j\\mid i)]$; multiplying by the expected draw count recovers the desired coefficient. This correction requires $D_i>0$ and positive proposal mass wherever a negative term is nonzero. Isolated anchors need separately scheduled draws, and rare targets with large weights can make the corrected estimator too noisy to be useful. If the goal is deployment of a local map rather than fidelity to that likelihood, it can be preferable to specify a different negative coefficient explicitly and evaluate the resulting geometry."
+    },
+    {
+     "type": "experiment",
+     "title": "Normalization switches in a common implementation, Draganov et al. (2023)",
+     "source": "draganov2023",
+     "question": "Can the layout differences between t-SNE and UMAP be reproduced by switching pair normalization within a common implementation?",
+     "design": "The authors compared normalized and unnormalized settings on MNIST, Fashion-MNIST, and Swiss Roll with Laplacian eigenmap initializations. They also implemented both settings in Gradient Dimensionality Reduction, modifying update and sampling rules to make the normalized setting stable.",
+     "result": "Removing normalization from the t-SNE-style computation increased visual separation between groups on the image benchmarks. The two settings of the common implementation produced layouts resembling their respective defaults and similar local label accuracy and cluster–label agreement in the reported comparisons.",
+     "logic": "The switch shows that different initial orientations or graph constructions were not required to reproduce the layout contrast in these settings. It does not show that normalization alone controls every implementation or dataset: the stable comparison required compatible sampling and optimizer settings, and the reported scores do not measure global metric fidelity."
+    }
+   ]
+  },
+  {
+   "heading": "The spectral limit of attraction and the geometry lost in projection",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "The attraction–repulsion spectrum compares layouts obtained by changing the relative strength of edge attraction and pair repulsion. Its attraction-dominated reference is a constrained problem. Laplacian eigenmaps minimize edge-weighted squared displacement under a degree-weighted centering and scale constraint. For a connected graph with symmetric nonnegative weights $W_{ij}$, let $D$ be the diagonal matrix of weighted degrees, $L=D-W$ the graph Laplacian, and $Y$ the matrix with rows $y_i^\\top$. Using $\\mathbf 1$ for the constant vector and $I_d$ for the identity, the spectral problem is\n$$\\min_Y\\ \\frac12\\sum_{i,j}W_{ij}\\|y_i-y_j\\|^2=\\operatorname{tr}(Y^\\top L Y),\\qquad Y^\\top D Y=I_d,\\quad Y^\\top D\\mathbf 1=0.$$\nThe trace identity follows by expanding the squared displacements and summing the diagonal terms by degree. Under the change of variables $D^{1/2}Y$, the constraints become orthonormality and exclusion of the constant mode, so minimization selects the lowest nonconstant eigenmodes of $D^{-1/2}LD^{-1/2}$. Without the scale constraint, a constant embedding minimizes the attraction energy. For disconnected graphs there are additional zero modes, and the spectral problem cannot derive relative component positions from edges that do not exist.\n\nThe connection to neighbor embeddings is local in output distance. The t-SNE attraction cost per edge is proportional to $\\log(1+s_{ij})$, which is approximately $s_{ij}$ for short edges. The UMAP attraction has the same quadratic leading term in distance when $b=1$ and $a s_{ij}$ is small; for general $b$ the leading term is proportional to $s_{ij}^b$. In unconstrained neighbor embeddings repulsion prevents collapse and helps set the scale at which this approximation is evaluated. Strengthening the attraction can favor smoother graph coordinates, but taking repulsion to zero does not recover the spectral constraint. At the other end of the spectrum stronger repulsion can sharpen gaps, with the outcome depending on which pairs receive repulsion and which edges resist separation. A coefficient sweep has the clearest interpretation when the graph, kernel, initializer, and sampling law are held fixed.\n\nExact metric preservation itself has a rank requirement. Let $\\Delta$ be the matrix of squared input Euclidean distances and $H=I_n-\\mathbf 1\\mathbf 1^\\top/n$ the centering matrix. Double-centering cancels the two squared-norm terms in the distance expansion and recovers the Gram matrix of the centered points:\n$$G=-\\tfrac12 H\\Delta H,\\qquad \\Delta\\text{ admits an exact realization in }\\mathbb R^d\\ \\Longleftrightarrow\\ \\operatorname{rank}(G)\\le d.$$\nNecessity follows from factoring the centered Gram matrix as $YY^\\top$; sufficiency follows by factoring the positive semidefinite $G$ using its nonzero eigenvalues and their eigenvectors. The rank is the affine dimension of the finite Euclidean dataset, not its intrinsic manifold dimension. At insufficient output dimension, a choice is required among errors in local neighbor ranks, local density, and longer-range distances; these are distinct evaluation targets and need not improve together.\n\nDisconnected components make the interpretation problem precise even when no rank calculation is needed. If their internal layouts are fixed and there is no cross-component input affinity, translating them arbitrarily far apart improves the cross-component contribution in the published UMAP loss and reduces $Z$ in t-SNE, without imposing any new attraction cost. With weak rather than zero connecting edges, finite gaps can reflect the balance of that attraction against repulsion instead of a particular input-space distance. Within a group, adaptive input bandwidths and output compression further break any direct reading of area as dispersion or density. A gap therefore warrants checking the input graph and its sensitivity to the metric and neighborhood scale; its width cannot serve as an estimate of separation."
     },
     {
      "type": "check",
      "kind": "concept",
-     "prompt": "A cell atlas has one huge population and several rare types, so kNN degrees are strongly skewed. With UMAP's per-edge negative sampling, what do you expect in the picture?",
+     "prompt": "For a connected affinity graph, what happens at the exact minimum if only quadratic attraction is retained and all output constraints are removed?",
      "choices": [
-      "Rare-type cells receive too little repulsion and collapse into tiny points",
-      "Cells in the big population receive extra repulsion and are pushed outward",
-      "No effect, because each sampled repulsion has the same strength",
-      "The optimization becomes unstable and diverges"
+      "All points coincide because each positively weighted edge can achieve zero length.",
+      "The lowest nonconstant eigenmodes remain because graph connectivity fixes the output scale.",
+      "All points spread because strictly positive edge weights favor uniform output separation."
      ],
-     "answer": 1,
+     "answer": 0,
      "feedbackByChoice": [
-      "Degree changes how often a point is repelled, not the strength of each attraction; rare cells keep their attractions either way.",
-      "Correct: more edges mean more sampled repulsions. Lai et al. (2026) trace this mechanism and show it can cancel the extra attraction dense regions receive, pushing their cells outward and erasing global information about how central they are.",
-      "Each repulsion is indeed equal in strength, but points with many edges draw more of them; the counts differ even when the magnitudes do not.",
-      "Divergence is what Böhm et al. found with O(n) repulsions per epoch, a different regime from ordinary per-edge sampling."
+      "Every term is nonnegative; zero energy requires equality across every edge, which connectivity extends to the whole graph.",
+      "The nonconstant eigenmodes are selected only after imposing centering and a nonzero normalization.",
+      "Positive weights multiply squared distances, so increasing edge lengths raises the objective."
      ],
-     "misconception": "Sampling schemes are neutral estimators that leave the objective unchanged."
-    },
-    {
-     "type": "text",
-     "text": "The skew matters most where degrees differ most, which is exactly the situation in a cell atlas: abundant types contribute many edges, rare types few. Before trusting any positional claim about a dense region, ask what its extra repulsion did to it."
+     "misconception": "An unconstrained attraction-only objective has the same solution as a Laplacian eigenmap."
     }
    ]
   },
   {
-   "heading": "From eigenvectors to contrastive learning, one family",
+   "heading": "Parametric maps and contrastive representations",
    "blocks": [
     {
      "type": "text",
-     "text": "The previous lesson built spectral manifold learning, and UMAP literally starts there: its default initialization is a Laplacian eigenmap projection. Kobak and Linderman (2021), as reported by Draganov et al. (2023), showed that giving t-SNE the same initialization lets it preserve the local kNN structure of a manifold as well as UMAP does, though the macro-level layout still follows the loss, not the initialization.\n\nDraganov et al. (2023b) closed the loop from the other side: the classical methods are attraction and repulsion too. PCA is exactly the minimum of $\\|C(G_X-G_Y)C\\|_F^2$, where $G_X$ and $G_Y$ are the Gram matrices and $C$ centers them; its gradient is a sum of scalars times $(y_i-y_j)$, and the minimizer, unique up to rotation, is the PCA projection, by the Eckart-Young argument. MDS and Isomap fit the same frame. So the split between classical and modern is not algebra versus forces. It is that the modern methods put a nonlinear kernel on the output, which breaks the eigendecomposition shortcut; Draganov et al. speculate the double-kernel problem may be genuinely hard, possibly NP-hard, which would explain why every modern method resorts to stochastic gradient descent.\n\nThe sharpest result in that paper: LLE's second step with a kernel on the input and a kernel on the output, which they call double-kernel LLE, minimized by plain gradient descent with none of UMAP's heuristics, reproduces UMAP embeddings indistinguishably on every dataset they tried, and UMAP itself descends the DK-LLE loss faster than direct descent does. Their conjecture is that UMAP is a constant-factor approximation to the DK-LLE objective. This buys interpretation. DK-LLE is minimized when output neighbourhoods reconstruct input neighbourhoods, so if two points sit together in a UMAP, their input points must have overlapping local neighbourhoods, up to the kernels. And DK-LLE's repulsion counts length-two paths between points plus a uniform term, which is exactly the degree-scaled repulsion the effective-loss analysis found. t-SNE, notably, could not be reproduced in this frame; that is open.\n\nThe same structure reappears in representation learning. Damrich et al. (2022), as described by Draganov et al. (2023), cast t-SNE and UMAP as contrastive learning. The I-Con framework of Alshammari et al. (2025), described in Shone et al. (2025), writes a single loss, an expected KL divergence between a fixed neighbourhood distribution $p(\\cdot|i)$ and a learnable $q(\\cdot|i)$, and recovers more than twenty methods from it by varying the two. Parametric UMAP (Sainburg et al. 2020, reported by Draganov et al. 2023) makes the link concrete: replace the free coordinates with a network's outputs, and the same attractive-repulsive objective trains an encoder that can embed points it never saw. Shone et al. (2025) then open the objective itself. KL divergence grows without bound as $q(j|i)\\to 0$, so it punishes placing dissimilar points far without limit, which they identify with clusters crowding onto each other. In their experiments, substituting bounded divergences, total variation, Jensen-Shannon or Hellinger, into SNE gave cleanly separated clusters and better downstream performance on CIFAR-10. The divergence is a design axis, not a fixed law."
-    }
-   ]
-  },
-  {
-   "heading": "What the picture certifies, and what it invents",
-   "blocks": [
-    {
-     "type": "text",
-     "text": "Under the DK-LLE reading, a neighbour embedding comes with one guarantee: co-location means shared neighbourhoods. Draganov et al. (2023b) also find that preservation decays predictably with rank: across datasets, once you measure how often nearest neighbours survive into the embedding, you can predict how often fifth or fiftieth neighbours do.\n\nEverything else on the poster is suspect. Gaps between clusters are set by the normalization dial. Distances in the plane correspond to nothing in the data, since none of these losses matches distances. And the picture is not even a stable function of the data: the plane with an orthogonal line of points and the plane with heavy-tailed noise gave the same UMAP and different PCA and Isomap, while twenty points added onto a swiss roll's surface moved the UMAP and left PCA and Isomap alone.\n\nNone of this is a bug a better algorithm will fix; it is arithmetic. A point on a manifold of intrinsic dimension $d$ has neighbours in $d$ independent directions, and the plane has two, so as $d$ grows, keeping all neighbours near becomes impossible and something must go. What goes is choosable: the attraction-repulsion balance trades local against global structure (Böhm et al., via Lai et al. 2026), and the divergence choice shifts the trade again (Shone et al. 2025). Dimension reduction is not a measurement; it is a decision about what to throw away."
-    },
-    {
-     "type": "experiment",
-     "title": "Lai et al. (2026): what dimension reduction preserves as intrinsic dimension grows",
-     "source": "lai2026",
-     "question": "Does what a 2D embedding preserves depend on the data's intrinsic dimension, separately from the method and from the manifold's shape?",
-     "design": "Six manifold families from scikit-dimension (flat, Gaussian, sphere, hypercube surface, two nonlinear), each sampled at thirteen intrinsic dimensions from 2 to 128 with 5000 points, repeated at sizes from 2500 to 100,000. Embedded with t-SNE, UMAP and PaCMAP at library defaults (three seeds) and with PCA. Local structure measured by neighbour overlap at k=30 and a rank-based measure; global structure by the Pearson correlation of pairwise distances; random-embedding baselines about 0.006, 0.50 and 0. They also reimplemented UMAP's optimizer, verified it against the library, and drew the same total number of negatives per point instead of per edge.",
-     "result": "Local preservation fell with intrinsic dimension nearly independently of the manifold's shape, and the three neighbour embeddings stayed above PCA in neighbour overlap from dimension 3 on. By intrinsic dimension about 8 the neighbour embeddings were round, and at 128 every manifold gave the same layout for a given method: a disk. On the non-degenerate manifolds where centrality varies, such as the affine subspace, t-SNE and PaCMAP kept exactly one global signal, how central each point is, carried by the disk's radius (a radius-only embedding recovered 0.13 of the full 0.15 distance correlation); the sphere is the exception, since all its points are equally central, so t-SNE's radius carries almost no information there and its distance correlation falls near the random baseline. UMAP kept almost nothing on any manifold (0.04, near the random value of 0), and switching its negatives to per-point sampling lifted this to 0.13, the t-SNE level, and moved central points to the centre. PCA was overtaken by t-SNE and PaCMAP on the global measure at high intrinsic dimension.",
-     "logic": "The design separates three factors that vary together in real data: method, manifold shape, and intrinsic dimension. It shows that at high intrinsic dimension the layout is determined by the method, so two datasets whose embeddings look alike, or featureless, may differ only in intrinsic dimension. It isolates the cause of UMAP's global blindness as the per-edge negative sampling, not the loss, since a sampling change alone restored the information, and it shows the centrality result holds only where centrality varies, with the sphere as the degenerate case. Left open: the data were noiseless, cluster-free and of uniform density, so real atlases are untested."
-    },
-    {
-     "type": "text",
-     "text": "For an atlas figure, this suggests working rules. Treat co-location as evidence of shared neighbourhoods and nothing more. Before making any claim from the layout, measure the embedding against the data: the fraction of $k$-nearest neighbours that survive (its random baseline is $k/(n-1)$), and the correlation of pairwise distances (baseline zero). And answer questions about how distant two cell types are on the kNN graph, where the distances are the ones the method actually used."
+     "text": "A parametric neighbor embedding replaces free coordinates by $y_i=f_\\theta(x_i)$, where $f_\\theta$ is a learned function with parameters $\\theta$. The graph can stay fixed: the pair loss supplies coordinate gradients, and backpropagation propagates them through the shared function. This yields an explicit map for unseen inputs, as in parametric UMAP surveyed by Ghojogh et al. (2021). Sharing parameters couples updates even for points that do not occur in the current batch. It also restricts the attainable layouts; a smooth architecture can suppress irregular pointwise configurations, but it can also blur genuine graph discontinuities. Held-out graph fidelity and shift in the input distribution are therefore separate concerns from fitting the training layout.\n\nSoftmax contrastive learning fits a positive target against a set of alternatives by relative scores. The normalized part of t-SNE has a related categorical interpretation: sample a positive ordered pair from $P$, score every possible pair by $\\log w_{ij}$, and minimize its negative log softmax probability. The distinction is that standard anchor-conditioned contrastive learning normalizes over candidate targets for a fixed anchor, whereas t-SNE normalizes globally over pairs. The sampled UMAP formulation instead admits a binary contrastive interpretation. For the idealized ordered sampler, with an unrestricted membership for each ordered pair and both sampling rates positive, the optimal log odds are\n$$\\log\\frac{u_{ij}^*}{1-u_{ij}^*}=\\log\\frac{\\mu_{ij}/D_i}{r(j\\mid i)}-\\log m.$$\nThe positive distribution conditional on the anchor appears divided by the negative proposal, so changing that proposal changes the score being fitted. Distance-based symmetric kernels and shared encoders restrict this classifier; neither can in general realize the unrestricted odds. For representation learning, the graph specifies which distinctions should be suppressed and the proposal specifies which distinctions receive contrast. For visualization, the output dimension imposes a further constraint: a useful high-dimensional representation does not imply a faithful two-dimensional display."
     }
    ]
   }
  ],
  "models": {
-  "process": "A single-cell atlas reaches a neighbour embedding through a fixed pipeline: highly variable genes, PCA to a few dozen components, a kNN graph in that space, then a UMAP or t-SNE of the graph for display, and increasingly a UMAP of a learned latent, from a variational model or a foundation model, instead of PCA space. The embedding sees only what survived into that graph. The data pathologies that matter are the ones the theory flags: transcriptomic manifolds have high and locally varying intrinsic dimension, and cell-type abundances span orders of magnitude, so kNN degrees are strongly skewed.",
+  "process": "Use a neighbor embedding when local similarity is scientifically meaningful but a full metric display is neither possible nor required. Specify the input metric and neighborhood scale before fitting, and select evaluation targets independently of the display: held-out neighbor ranks for retrieval, neighborhood radii for density, or distances on designated pairs when metric structure matters.",
   "biases": [
    {
-    "name": "Neighbourhoods are the whole model",
-    "why": "Everything downstream is a function of the kNN graph in PCA or latent space. If batch effects or dropout distort neighbourhoods, the embedding displays the distortion; it cannot recover what the graph never contained."
+    "name": "Metric and neighborhood scale",
+    "why": "The graph treats nearby inputs as important pairs. A metric dominated by nuisance variation, or a scale that joins distinct structures, supplies attractions that optimization has no basis for undoing."
    },
    {
-    "name": "Gaps are hyperparameters",
-    "why": "Inter-cluster separation is set by the normalization and the attraction-repulsion balance. Two labs running t-SNE and UMAP on the same atlas will draw different white space between the same cell types."
+    "name": "Adaptation to local scale",
+    "why": "A fixed neighborhood count can correspond to very different input-space radii. Equalizing local affinity scales can make groups with unequal dispersion occupy similar areas."
    },
    {
-    "name": "Per-edge sampling assumes comparable degrees",
-    "why": "Abundant cell types contribute many edges and therefore draw many more negative samples, so the picture systematically over-repels dense populations; Lai et al. (2026) traced this mechanism and showed it erases global information."
+    "name": "Repulsive sampling budget",
+    "why": "A fixed negative count per positive event couples repulsion to positive-pair frequency. Outcomes can change with graph degree and the proposal even when the published pair loss is unchanged."
    },
    {
-    "name": "The published theory is not the running code",
-    "why": "Draganov et al. (2023) found UMAP's pseudo-distance and other theoretically motivated pieces can be swapped out with no change in output, and the sampler optimizes an effective loss, not the stated one. Interpret through the effective objective, not the paper's topological framing."
+    "name": "Nonconvex layout",
+    "why": "The pair objective need not determine a unique configuration, particularly when few edges connect components. Repeated initializations assess layout sensitivity, not whether the input graph is scientifically valid."
    }
   ],
   "tools": [
    {
-    "name": "umap-learn and openTSNE (in Scanpy and Seurat workflows)",
-    "how": "Standard atlas display: build the kNN graph, embed with library defaults; these are the versions Lai et al. (2026) tested.",
-    "breaks": "At high intrinsic dimension the layout is method-determined and UMAP's global structure sits near the random baseline, so distances and layout carry little information about the data's shape."
+    "name": "Barnes–Hut t-SNE",
+    "how": "Aggregates distant output points in spatial tree cells to approximate globally normalized repulsion.",
+    "breaks": "Accelerating the repulsive sum does not make weakly constrained group positions identifiable or restore input density."
    },
    {
-    "name": "Parametric UMAP (Sainburg et al. 2020)",
-    "how": "Replaces embedding coordinates with an encoder network trained on the same attractive-repulsive objective, so new cells can be embedded without refitting.",
-    "breaks": "It inherits the effective objective: the heuristics, especially negative sampling, shape what the encoder learns, so out-of-sample placements carry the same biases as the picture."
+    "name": "UMAP",
+    "how": "Fits an adaptive affinity graph with attractive edge updates and sampled repulsion.",
+    "breaks": "The standard sampled updates should not be read as a direct reconstruction of the published membership matrix."
    },
    {
-    "name": "GDR (Draganov et al. 2023)",
-    "how": "One implementation that toggles the normalization and every other hyperparameter of both methods, reproducing either output at UMAP speed.",
-    "breaks": "It is still a 2D embedding of high-dimensional data, so it changes what you can check, not what is lost."
+    "name": "Parametric UMAP",
+    "how": "Fits a shared neural map in place of independent coordinates so unseen inputs can be embedded by a forward pass.",
+    "breaks": "An unseen input receives a coordinate even when its neighborhood lies outside the distribution on which the encoder was fitted."
    }
   ],
-  "design": "Before an embedding figure carries a claim, attach numbers. Compute neighbour overlap at the k your claim lives at, with its random baseline $k/(n-1)$, and the distance correlation; report both next to the figure. Any claim about separation between clusters: re-run with the normalization toggled; if the separation does not survive the toggle, it was never data. Any claim about relatedness of distant clusters: answer it on the kNN graph. Where degrees are skewed, sample negatives per point instead of per edge, a small change that Lai et al. (2026) showed restores global information to t-SNE's level. Where clusters crowd onto each other, a bounded divergence such as Jensen-Shannon is worth trying, following Shone et al. (2025). And never feed 2D coordinates to a downstream model that needs geometry; give it the graph."
+  "design": "When a map must preserve both neighborhoods and relative local dispersion, change the loss rather than interpreting point-cloud area after fitting. Add a penalty that compares centered log neighborhood radii in the input and output, using the same graph neighbors in both spaces and excluding duplicate points or setting a declared radius floor. Centering removes the arbitrary global unit conversion. Compare against the unmodified map at matched neighbor-rank fidelity and test radius agreement on held-out data. If the density penalty reduces neighborhood fidelity, report the trade-off or raise the output dimension rather than choosing by appearance."
  },
  "ideas": [
   {
-   "title": "Degree-aware negative sampling for skewed atlases",
-   "idea": "Weight UMAP's negative samples per point (or degree-normalized per edge) so that abundant and rare cell populations are not differentially repelled, generalizing Lai et al.'s per-point fix to non-uniform density.",
-   "test": "Extend Lai et al.'s protocol with manifolds of non-uniform density, plus one real atlas: measure neighbour overlap stratified by local density, and check whether known marker-defined differentiation continua align with position in the embedding. Baselines: standard UMAP and the per-point variant.",
-   "risk": "Dense regions may genuinely need more repulsion to stay uncrowded; the correction could cost local neighbour overlap exactly where data is richest."
+   "title": "Degree-controlled repulsion",
+   "idea": "Decouple the schedule for negative anchors from edge sampling while retaining the same graph and total number of negative draws.",
+   "test": "Use Gaussian mixtures with unequal component weights and Fashion-MNIST. Compare anchor-balanced and positive-triggered sampling on neighbor recall stratified by weighted degree, with the kernel, initialization, and draw count matched.",
+   "risk": "Low weighted degree may mark uncertain graph membership, so increasing its relative repulsion can isolate points without improving retrieval."
   },
   {
-   "title": "Bounded divergences at high intrinsic dimension",
-   "idea": "Replace the KL in a neighbour-embedding loss with a bounded f-divergence (Jensen-Shannon, total variation) and test whether it reduces crowding as intrinsic dimension grows, extending Shone et al.'s CIFAR-10 result to the regime Lai et al. show is hardest.",
-   "test": "Embed Lai et al.'s manifolds at intrinsic dimensions 10 to 128 with each divergence; compare neighbour overlap and distance correlation against KL-based t-SNE at the same settings, then on a held-out atlas with a kNN metric.",
-   "risk": "Bounded losses weaken gradients for far pairs, which may cost the little global signal the KL version still keeps."
-  },
-  {
-   "title": "Embedding certificates for published atlases",
-   "idea": "A tool that, given any published embedding and its data, reports the neighbourhood-preservation curve, the distance correlation, and an intrinsic-dimension estimate of the input, so figures carry their own evidence limits.",
-   "test": "Across the tissues of a large public atlas, test whether the estimated intrinsic dimension predicts the measured preservation, which would transfer Lai et al.'s manifold findings to real data and make the certificate predictive rather than descriptive.",
-   "risk": "Real data is noisy, clustered and of varying dimension; Lai et al. themselves flag that their idealized setup was not tested on it, so the relationship may not survive."
+   "title": "Density fidelity at fixed neighborhood quality",
+   "idea": "Fit a family of embeddings with increasing weight on a centered log-radius penalty and estimate the attainable trade-off between density and rank fidelity.",
+   "test": "Use Gaussian mixtures with unequal covariances and an analytically parameterized Swiss Roll. Compare with unmodified UMAP in two and higher output dimensions, measuring held-out radius agreement at matched neighbor recall.",
+   "risk": "At a fixed neighborhood count, radii can conflate sample density with boundary effects, so higher radius agreement may not recover the intended density."
   }
  ],
  "recap": [
-  "t-SNE and UMAP are one family of pairwise-kernel losses whose gradients are, by the chain rule, attractions and repulsions between points; the single choice that switches between their outputs is whether the similarity matrices are normalized.",
-  "Negative sampling is not a neutral estimator: UMAP draws negatives per edge, so points with many neighbours are repelled more, which changes the objective and, at high intrinsic dimension, erases nearly all global information.",
-  "UMAP's output is well described as a fast approximate solution of double-kernel LLE, so co-location in the picture certifies overlapping neighbourhoods in the kNN graph, and not much else.",
-  "Cluster gaps, inter-cluster distances and, at high intrinsic dimension, the entire layout are properties of the method and its hyperparameters rather than measurements of the data.",
-  "Compressing a manifold of intrinsic dimension d into the plane must lose something; the attraction-repulsion balance and the choice of divergence are the dials that choose what."
+  "t-SNE repels through competition for globally normalized probability mass, whereas the published UMAP objective repels through pairwise nonmembership terms.",
+  "Negative sampling sets effective pair coefficients through update frequencies unless the estimator explicitly corrects for its proposal.",
+  "Laplacian eigenmaps are a constrained attraction reference, not the unconstrained zero-repulsion limit.",
+  "A low-dimensional layout trades among neighborhood, density, and metric fidelity; visually prominent gaps do not measure input distances.",
+  "A shared encoder enables out-of-sample embedding but changes the feasible layouts without removing the distortion trade-off."
  ],
  "quiz": [
   {
    "kind": "recall",
-   "prompt": "In the analysis of Draganov et al. (2023), which single algorithmic choice switches between t-SNE-like and UMAP-like embeddings?",
+   "prompt": "What couples the t-SNE loss for one output pair to distances involving neither endpoint?",
    "choices": [
-    "Whether $P$ and $Q$ are normalized",
-    "The heavy-tailed output kernel",
-    "The spectral initialization",
-    "The number of nearest neighbours"
+    "The input bandwidth is recalculated from all current output distances.",
+    "The output partition sum includes weights from all distinct pairs.",
+    "The polynomial tail depends on the average output edge length."
    ],
-   "answer": 0,
+   "answer": 1,
    "feedbackByChoice": [
-    "Correct: toggling whether the similarity matrices sum to one reproduced either method's output, while the other choices changed metrics negligibly.",
-    "The output kernel and its a,b constants were toggled with negligible effect on the embeddings.",
-    "Initialization shifted cluster positions somewhat but not the structure that distinguishes the two methods.",
-    "The neighbour count was among the toggled settings with negligible effect."
+    "Input bandwidths are fixed by input neighborhoods before the layout is fitted.",
+    "A change to any output weight changes the common denominator of every pair probability.",
+    "The tail is a function of the pair distance; dependence on other pairs enters through normalization."
    ],
-   "explanation": "Every other listed difference, including the kernel and the initialization, was toggled with little effect; normalization alone moved the attraction-repulsion ratio enough to switch the output."
+   "explanation": "Globally normalized affinities compete for the same total probability mass."
   },
   {
    "kind": "apply",
-   "prompt": "You replace the KL divergence in an SNE-style embedding loss with Jensen-Shannon divergence, following Shone et al. (2025). What problem does this target, and why?",
+   "prompt": "A sampled repulsion estimator is intended to reproduce the published Bernoulli objective, but its proposal gives some required nonedges zero probability. Which change addresses the problem?",
    "choices": [
-    "Unbounded penalty for placing dissimilar points far, which crowds clusters together",
-    "Asymmetric treatment of neighbours, which distorts within-cluster distances",
-    "Slow convergence from vanishing gradients at small similarities",
-    "Excessive repulsion between nearest neighbours, which tears clusters apart"
+    "Increase the number of draws while preserving the proposal's support.",
+    "Renormalize the weights over the nonedges that already have support.",
+    "Expand the proposal's support and reweight by the new draw probabilities."
    ],
-   "answer": 0,
+   "answer": 2,
    "feedbackByChoice": [
-    "Correct: KL grows without bound as q approaches zero, over-penalizing far placement of dissimilar pairs; bounded divergences eased the crowding in their CIFAR-10 experiments.",
-    "The asymmetry of KL is real, but the mechanism Shone et al. identify for crowding is the unbounded penalty as q vanishes.",
-    "They did observe gradient spikes with KL, but the crowding argument is about the unbounded penalty, not vanishing gradients.",
-    "The repulsion between non-neighbours, not between nearest neighbours, is the term the divergence choice moderates."
+    "More draws reduce variance on the existing support but never sample excluded nonedges.",
+    "Renormalization reallocates weights among sampled pairs without recovering excluded terms.",
+    "Full support permits each required coefficient to be recovered in expectation by importance weighting."
    ],
-   "explanation": "The hypothesis and the experiments both point at the unboundedness of KL: bounded divergences penalize small q less, and the resulting clusters separated more cleanly."
+   "explanation": "A pair that is never drawn cannot contribute a required term to a reweighted sample estimate."
   },
   {
    "kind": "transfer",
-   "prompt": "A lab trains parametric UMAP on one organ atlas and embeds cells from a new atlas; two new cells land close together in the plane. What can be concluded?",
+   "prompt": "A text encoder is trained with uniform negative targets, then retrained with a proposal concentrated on near neighbors. With the same positives and the same number of negatives, what changes in the unrestricted binary contrastive target?",
    "choices": [
-    "Their input neighbourhoods likely overlap, up to the kernels",
-    "Their transcriptomes are at a small distance relative to all other pairs",
-    "They belong to the same cell type by construction",
-    "Nothing at all, because out-of-sample embedding has no objective"
+    "The target odds decrease for pairs whose negative proposal probabilities increase.",
+    "The target odds increase for pairs whose negative proposal probabilities increase.",
+    "The target odds remain fixed because the number of negatives is unchanged."
    ],
    "answer": 0,
    "feedbackByChoice": [
-    "Correct: under the effective DK-LLE-style objective, co-location certifies overlapping local neighbourhoods in the input space, nothing stronger.",
-    "No distance scale is preserved; the losses match neighbourhoods, not pairwise distances.",
-    "Type identity is a label-level claim the embedding cannot certify; co-location is compatible with neighbouring but distinct types.",
-    "Parametric UMAP trains an encoder on the same objective, so out-of-sample points are placed by that objective, not arbitrarily."
+    "A higher negative rate reduces the ratio of positive to negative occurrences for the affected pair.",
+    "The negative proposal enters the denominator of the odds, so the change has the opposite sign.",
+    "The count controls the total negative rate, but the proposal redistributes that rate across pairs."
    ],
-   "explanation": "Parametric UMAP optimizes the same neighbourhood-matching objective through an encoder, so the interpretation inherited from the DK-LLE reading is the honest one: shared neighbourhoods."
-  },
-  {
-   "kind": "apply",
-   "prompt": "A figure caption reads: 'The two islands are far apart in the UMAP, so these cell types are transcriptionally distant.' What is the strongest critique grounded in this lesson?",
-   "choices": [
-    "Gaps are set by the attraction-repulsion balance, so check separation on the kNN graph",
-    "UMAP always collapses distant clusters, so the islands must be adjacent in reality",
-    "The caption is fine because UMAP provably preserves all pairwise distances",
-    "The critique depends on whether perplexity was set above 30"
-   ],
-   "answer": 0,
-   "feedbackByChoice": [
-    "Correct: Draganov et al. showed a normalization toggle moves the gaps, and none of these losses matches distances; graph-based distances are the right check.",
-    "UMAP does not systematically collapse distant clusters; the issue is that gap size is not a measurement of input distance at all.",
-    "No neighbour embedding preserves pairwise distances; that is precisely what the distance-correlation measures test.",
-    "Perplexity was among the toggled hyperparameters with negligible effect compared to normalization."
-   ],
-   "explanation": "The gap is an artifact-sensitive quantity: one code-level constant moves it, so any claim of distance needs evidence from the space where distances were actually defined."
+   "explanation": "The optimal classifier depends on the pair-specific ratio of sampling rates, not just the total count."
   }
  ],
  "reviewItems": [
   {
    "kind": "recall",
    "difficulty": 1,
-   "prompt": "What does Theorem 2 of Draganov et al. (2023) imply about computing t-SNE embeddings?",
-   "choices": [
-    "The force ratio is unchanged by sampling, so t-SNE can run at UMAP speed",
-    "t-SNE embeddings require Barnes-Hut trees to converge properly",
-    "Sampling repulsions biases t-SNE's clusters toward the outside",
-    "With enough epochs, normalization becomes unnecessary for t-SNE"
-   ],
-   "answer": 0,
-   "feedbackByChoice": [
-    "Correct: the ratio is invariant to the number of repulsion samples, which is why their unified implementation uses O(1) samples per point.",
-    "Barnes-Hut is one estimator of the repulsions, not a requirement once the invariance holds.",
-    "The invariance result says the balance is preserved, so no such bias arises in the normalized setting.",
-    "Normalization is the dial that sets the embedding's structure; epochs do not remove it."
-   ],
-   "explanation": "The invariance of the force ratio to the number of repulsion samples is what makes cheap negative sampling safe for the normalized objective.",
+   "prompt": "What does target perplexity fix in the t-SNE input graph, and what does it leave free to vary across anchors?",
+   "answer": "It fixes the entropy of each anchor's conditional neighbor distribution. The bandwidth and the input distances associated with that entropy can vary across anchors.",
+   "explanation": "An entropy constraint is a constraint on relative neighbor weights, not on a common metric radius.",
    "id": "ml-142:r1"
-  },
-  {
-   "kind": "recall",
-   "difficulty": 2,
-   "prompt": "Under the double-kernel LLE interpretation of Draganov et al. (2023b), what does co-location of two points in a UMAP say about the input data?",
-   "answer": "It says their input points have high overlap in their local neighbourhoods, up to the input and output kernels; it does not say they are close in distance or of the same type.",
-   "explanation": "DK-LLE is minimized when output neighbourhoods reconstruct input neighbourhoods, so proximity in the embedding certifies shared neighbourhoods and nothing stronger.",
-   "id": "ml-142:r2"
   },
   {
    "kind": "apply",
    "difficulty": 2,
-   "prompt": "At intrinsic dimension 128 in Lai et al.'s (2026) experiments, on the affine subspace (where centrality varies), what global information did the t-SNE disk still carry?",
-   "choices": [
-    "How central each point is, encoded in radius",
-    "The two largest variance directions of the data",
-    "Approximately nothing beyond the random baseline",
-    "The manifold's curvature"
-   ],
-   "answer": 0,
-   "feedbackByChoice": [
-    "Correct: a radius-only version of the embedding recovered 0.13 of the 0.15 full distance correlation, matching how central each point was in the data.",
-    "Two projection directions are what PCA's blob keeps, not the neighbour-embedding disk.",
-    "Near-random global structure was UMAP's result at high intrinsic dimension, and t-SNE's on the sphere, where all points are equally central; on the affine subspace t-SNE kept centrality.",
-    "Curvature was not recoverable; by that dimension all shapes gave the same layout."
-   ],
-   "explanation": "On manifolds where centrality varies, such as the affine subspace, the disk retains one global signal for t-SNE and PaCMAP: centrality, carried by radius. On the sphere, where every point is equally central, the radius carries almost no information. UMAP lost even this, which the per-point sampling change restored.",
-   "id": "ml-142:r3"
+   "prompt": "How does disconnectedness change the spectral problem after excluding the global constant mode?",
+   "answer": "Componentwise constant vectors still provide zero modes after global centering. Their coefficients can separate components without any edge cost, so the graph supplies no metric ordering or spacing among components.",
+   "explanation": "Only edges contribute to the quadratic energy, and all within-component differences vanish in a componentwise constant vector.",
+   "id": "ml-142:r2"
   },
   {
    "kind": "diagnose",
-   "difficulty": 3,
-   "prompt": "A tissue UMAP shows a rare population as a far-flung island, and a reviewer asks whether the separation from the main mass is real. Describe a procedure to answer this.",
-   "answer": "Re-run the embedding with the normalization toggled and see whether the island's separation survives; compute neighbour overlap and, above all, distances or connectivity between the island and the main mass on the kNN graph, where the method's similarities are actually defined. If the separation appears only under one normalization, it was set by the method, not the data.",
-   "explanation": "Gap size is set by the attraction-repulsion balance, so the robustness check is to change that balance and to move the question into the graph, the only space where the method's notion of distance lives.",
-   "id": "ml-142:r4"
+   "difficulty": 2,
+   "prompt": "Across random initializations, a map preserves neighbor ranks but moves the same groups to different relative positions. Which hypothesis is best supported?",
+   "choices": [
+    "Local structure is constrained more tightly than the relative placement of groups.",
+    "The input metric has changed across runs despite producing identical graph weights.",
+    "Relative group placement is metric-faithful because neighbor ranks are reproducible."
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "Stable local ranks and unstable group positions indicate that the two aspects of the layout are constrained differently.",
+    "Different layouts can arise on the same graph from different initial coordinates.",
+    "Local rank agreement supplies no estimate of accuracy at the scale of group separations."
+   ],
+   "explanation": "The diagnosis separates reproducibility of the local layout from identifiability of its larger-scale arrangement.",
+   "id": "ml-142:r3"
   },
   {
    "kind": "critique",
    "difficulty": 3,
-   "prompt": "A paper claims that because UMAP is derived from topological theory, holes and voids in the embedding correspond to holes in the data manifold. Critique this using the lesson's findings.",
-   "answer": "The derivation does not bind the output: Draganov et al. (2023) found that replacing UMAP's pseudo-distance with Euclidean distance leaves the embeddings unchanged, the sampler optimizes an effective loss different from the stated one, and Draganov et al. (2023b) showed the output can stay fixed while the data's structure changes and vice versa. What the picture supports is neighbourhood overlap, not topological features.",
-   "explanation": "Interpretation must run through the effective objective, not the motivating theory; the experiments show both directions in which the stated theory fails to predict the output.",
-   "id": "ml-142:r5"
-  },
-  {
-   "kind": "transfer",
-   "difficulty": 2,
-   "prompt": "Two datasets embedded with the same method look similar: both are featureless disks. One has estimated intrinsic dimension near 5, the other near 60. Which reading is best supported?",
-   "choices": [
-    "Its layout is method-determined and tells little about shape",
-    "Both datasets probably share the same underlying manifold shape",
-    "The disk shape proves both datasets are spheres or similar closed surfaces",
-    "The low-dimension dataset is probably mostly noise"
-   ],
-   "answer": 0,
-   "feedbackByChoice": [
-    "Correct: Lai et al. (2026) found that at high intrinsic dimension every manifold gives the same method-specific layout, so appearance there reflects dimension and method, not shape.",
-    "Identical appearance at high dimension is expected even for different shapes, so sameness of shape is not supported.",
-    "All shapes, not only spheres, converge to the disk at high intrinsic dimension.",
-    "Nothing suggests noise; the finding concerns intrinsic dimension, not data quality."
-   ],
-   "explanation": "At high intrinsic dimension the layout is set by the method, so a featureless disk is evidence about dimension and method, not about the manifold's shape.",
-   "id": "ml-142:r6"
+   "prompt": "A parametric embedding matches the training graph better than a competing encoder. What evaluation is needed before concluding it is better for unseen inputs?",
+   "answer": "Evaluate the fixed encoders on held-out inputs using neighborhoods computed under the designated input metric, and test separately under any intended distribution shift. Training fit and the existence of an explicit map do not establish out-of-sample neighborhood fidelity.",
+   "explanation": "Parameter sharing permits extrapolation, but the quality of that extrapolation depends on the function class, training coverage, and metric.",
+   "id": "ml-142:r4"
   }
  ],
  "glossary": [
   {
-   "term": "neighbour embedding",
-   "definition": "A dimension-reduction method that builds a k-nearest-neighbour graph of the data and places points in the plane so that graph neighbours stay close; t-SNE, UMAP and PaCMAP are examples."
+   "term": "Affinity graph and symmetrized nearest-neighbor graph",
+   "definition": "An affinity graph uses edge weights to encode proximity under a chosen input metric and neighborhood construction. A symmetrized nearest-neighbor graph joins two points when either appears on the other's input nearest-neighbor list."
   },
   {
-   "term": "normalization",
-   "definition": "Whether the pairwise similarity matrices are divided by their total mass so they sum to one, as in t-SNE, or left as raw weights, as in UMAP. Draganov et al. (2023) show this single choice switches between the two methods' outputs."
+   "term": "Perplexity",
+   "definition": "The exponential of the entropy of a neighbor distribution, interpreted as an effective number of neighbors."
   },
   {
-   "term": "attraction-repulsion gradient",
-   "definition": "The form every pairwise-kernel loss must produce: each point's update is a sum of scalars times the vectors $(y_i-y_j)$, pulling it toward similar points and pushing it from dissimilar ones."
+   "term": "Global pair normalization",
+   "definition": "Division by the total weight across all distinct pairs to form one categorical distribution."
   },
   {
-   "term": "crowding problem",
-   "definition": "A point on a manifold of high intrinsic dimension has neighbours in many independent directions, which cannot all stay near in two dimensions; heavy-tailed output kernels are the classical response."
+   "term": "Bernoulli membership",
+   "definition": "A number in the unit interval interpreted as the success probability of a separate Bernoulli distribution for a pair."
   },
   {
-   "term": "fuzzy-set cross-entropy",
-   "definition": "UMAP's loss: a sum over pairs of Bernoulli cross-entropies between unnormalized similarities, rewarding both pulling edges together and pushing non-edges apart."
+   "term": "Negative sampling",
+   "definition": "Drawing comparison targets from a proposal law instead of enumerating all pairs for repulsion."
   },
   {
-   "term": "negative sampling",
-   "definition": "Estimating the repulsive forces using a small random sample of points rather than all of them. In UMAP the samples are drawn per edge of the neighbour graph, which changes the objective, weighting repulsion by degree."
+   "term": "Weighted degree",
+   "definition": "The sum of the edge weights incident on a vertex."
   },
   {
-   "term": "effective objective",
-   "definition": "The loss an algorithm's implementation actually descends, as opposed to the one its paper states. Damrich and Hamprecht (2021) showed UMAP's effective loss scales repulsions by input degree."
+   "term": "Attraction–repulsion spectrum",
+   "definition": "The range of embedding behaviors obtained by changing the relative strength of edge attraction and pair repulsion."
   },
   {
-   "term": "double-kernel LLE (DK-LLE)",
-   "definition": "Locally linear embedding with nonlinear kernels on both input and output. Draganov et al. (2023b) show plain gradient descent on it reproduces UMAP embeddings."
+   "term": "Laplacian eigenmap",
+   "definition": "A spectral embedding that minimizes weighted squared displacement across graph edges subject to degree-weighted centering and scale constraints."
   },
   {
-   "term": "parametric UMAP",
-   "definition": "A version (Sainburg et al. 2020) that replaces embedding coordinates with a neural encoder trained on the same objective, allowing new points to be embedded."
+   "term": "Graph Laplacian",
+   "definition": "The weighted degree matrix minus the symmetric affinity matrix; its quadratic form is the graph's squared edge-displacement energy."
   },
   {
-   "term": "neighbour overlap (Q_NX)",
-   "definition": "The fraction of each point's k nearest neighbours in the data that remain among its k nearest neighbours in the embedding; its random baseline is about $k/(n-1)$."
+   "term": "Parametric neighbor embedding",
+   "definition": "A neighbor embedding whose coordinates are outputs of a shared learned function rather than independent parameters."
   }
  ],
  "sources": [
@@ -413,46 +291,39 @@
    "id": "draganov2023",
    "title": "Draganov et al. (2023) ActUp: Analyzing and Consolidating tSNE and UMAP. arXiv:2305.07320",
    "url": "https://arxiv.org/abs/2305.07320",
-   "locator": "Unification of t-SNE and UMAP; normalization theorems; hyperparameter toggles; GDR; reports of Damrich and Hamprecht, Böhm et al., Kobak and Linderman, Sainburg et al., Damrich et al. 2022",
-   "role": "landmark"
-  },
-  {
-   "id": "draganov2023b",
-   "title": "Draganov et al. (2023) Relating tSNE and UMAP to Classical Dimensionality Reduction. arXiv:2306.11898",
-   "url": "https://arxiv.org/abs/2306.11898",
-   "locator": "PCA/MDS/Isomap as attractions and repulsions; DK-LLE reproduces UMAP; interpretation guarantees; unintuitive stability examples",
+   "locator": "Pair losses, force comparisons, and normalization ablations",
    "role": "frontier"
   },
   {
-   "id": "lai2026",
-   "title": "Lai et al. (2026) An empirical analysis of what dimensionality reduction preserves as the intrinsic dimension increases. arXiv:2612.32285",
-   "url": "https://arxiv.org/abs/2612.32285",
-   "locator": "Intrinsic-dimension sweep; disk convergence; per-edge vs per-point negative sampling; preservation measures and baselines",
+   "id": "damrich2021",
+   "title": "Damrich et al. (2021) On UMAP's true loss function. arXiv:2103.14608",
+   "url": "https://arxiv.org/abs/2103.14608",
+   "locator": "Effective UMAP objective under sampled updates",
    "role": "frontier"
   },
   {
-   "id": "shone2025",
-   "title": "Shone et al. (2025) Beyond I-Con: Exploring New Dimension of Distance Measures in Representation Learning. arXiv:2509.04734",
-   "url": "https://arxiv.org/abs/2509.04734",
-   "locator": "I-Con description; KL unboundedness and crowding; bounded f-divergences in SNE, clustering and contrastive learning",
-   "role": "frontier"
+   "id": "ghojogh2021d",
+   "title": "Ghojogh et al. (2021) Uniform Manifold Approximation and Projection (UMAP) and its Variants: Tutorial and Survey. arXiv:2109.02508",
+   "url": "https://arxiv.org/abs/2109.02508",
+   "locator": "UMAP variants and parametric embedding",
+   "role": "review"
   }
  ],
  "meta": {
-  "created": "2026-12-30",
+  "created": "2027-01-01",
   "models": {
    "sources": "opencode/glm-5.3-flash",
-   "draft": "opencode/glm-5.3",
+   "draft": "codex/gpt-6.2-sol",
    "review": "opencode/deepseek-v4.1-flash",
-   "revise": "opencode/glm-5.3",
-   "settled": "opencode/qwen4-max"
+   "revise": "codex/gpt-6.2-sol",
+   "settled": "opencode/deepseek-v4.1-flash"
   },
   "usage": {
    "requests": 8,
-   "in": 96030,
-   "out": 60181,
+   "in": 51567,
+   "out": 37936,
    "usd": 0,
-   "allowance": 0.0979
+   "allowance": 0.0263
   },
   "evidence": [
    {
@@ -461,39 +332,30 @@
     "licence": "cc by"
    },
    {
-    "id": "draganov2023b",
-    "use": "full text",
-    "licence": "cc by"
+    "id": "ghojogh2021d",
+    "use": "abstract",
+    "licence": null
    },
    {
-    "id": "shone2025",
-    "use": "full text",
-    "licence": "cc by"
-   },
-   {
-    "id": "lai2026",
-    "use": "full text",
-    "licence": "cc by"
+    "id": "damrich2021",
+    "use": "abstract",
+    "licence": null
    }
   ],
   "review": {
    "model": "opencode/deepseek-v4.1-flash",
    "verdict": "revise",
-   "summary": "One real error: an overgeneralized centrality result and an accompanying multiple-choice question ignore Lai et al.'s sphere exception.",
+   "summary": "The lesson is technically sound overall; the only issue is an unexplained specialized graph term in the Damrich–Hamprecht result.",
    "comments": [
     {
      "where": [
-      "sections[3].blocks[1]",
-      "reviewItems[2]"
+      "sections[1].blocks[1]"
      ],
-     "comment": "The claim that t-SNE and PaCMAP preserve centrality in the disk and that UMAP's per-point sampling restores it to 0.13 is stated across Lai et al.'s manifolds without their explicit sphere exception: on the sphere all points are equally central, so t-SNE's radius carries almost no information and its distance correlation falls near the random baseline. Consequently, reviewItems[2] has a second defensible answer for the sphere (choice 2, near-random global structure), because the question does not specify a manifold with varying centrality.",
-     "fix": "Qualify the centrality result as holding on non-degenerate manifolds where centrality varies (e.g., the affine subspace), note that the sphere is the exception, and specify such a manifold in reviewItems[2] or otherwise remove the ambiguity between choices 0 and 2."
+     "comment": "Unexplained: the result is described in terms of a “shared nearest-neighbor graph,” a specialized graph construction that the lesson never introduces or defines.",
+     "fix": "Briefly define the graph—for example, a graph retaining pairs that are among one another’s nearest neighbors—before using the term."
     }
    ]
   },
-  "warnings": [
-   "the text says \"prove\": is it literally true?",
-   "the text says \"guarantee\": is it literally true?"
-  ]
+  "warnings": []
  }
 }

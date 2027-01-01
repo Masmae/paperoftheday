@@ -24,465 +24,509 @@
    }
   },
   "draft": {
-   "at": "2027-01-01T01:33:55.855Z",
+   "at": "2027-01-01T02:58:15.850Z",
    "model": "codex/gpt-6.2-sol",
-   "tokens": 52932,
+   "tokens": 52500,
    "usage": {
     "requests": 1,
-    "in": 45933,
-    "out": 6999,
+    "in": 45647,
+    "out": 6853,
     "usd": 0,
     "allowance": 0
    },
    "out": {
-    "question": "How can we infer a changing hidden state from noisy measurements, and what changes when the system can switch between different dynamics?",
-    "hook": "A state-space model describes how a system changes and how measurements reveal part of that change. It lets us estimate the system now, revise an earlier estimate when more data arrive, and forecast what comes next. This lesson starts with a system that can be in one of two hidden states, then shows why the same reasoning gives the Kalman filter for a continuous state. You will see which assumptions make those calculations exact, what breaks when several explanations remain plausible, and how to fit a model that can switch between different rules of motion.",
+    "question": "When can a state-space model summarize noisy observations with an exact finite-dimensional posterior, and what changes in inference and learning when that posterior no longer has a tractable form?",
+    "hook": "State-space models separate the dynamics of an unobserved process from the mechanism that measures it. This separation matters because uncertainty about how the process evolves affects forecasts differently from uncertainty about how it is observed. Recursive Bayesian inference exploits the conditional independences of the model to update beliefs without revisiting every past observation. The recursion is exact for finite-state hidden Markov models and linear-Gaussian systems, but in nonlinear or switching systems even a simple transition can produce a posterior whose representation grows or changes shape. The same prediction and correction equations govern these cases; what changes is the distribution that must be carried forward. This lesson derives filtering and smoothing, examines what is lost by approximating that distribution, and connects parameter learning to the accuracy of the resulting inference.",
     "sections": [
      {
-      "heading": "What the present state carries forward",
+      "heading": "Conditional independence and the two inference passes",
       "blocks": [
        {
         "type": "text",
-        "text": "Measurements can change for two different reasons: the system changed, or the measurement was noisy. A state-space model gives those two explanations separate roles. Its initial distribution says where the hidden state might start. Its transition says how that state changes. Its emission, or measurement likelihood, says what readings a given state could produce.\n\nAs in a graphical model, the arrows tell you which dependencies you are choosing to keep. Here the previous state is enough to predict the next state, and the current state is enough to predict the current reading. These are two separate assumptions. A position-only state can fail the first if velocity matters. A sensor with a drifting offset can fail the second if the state contains no offset. In either case, adding the missing variable to the state can make the assumptions more plausible.\n\nCall the state at time $t$ by the name $x_t$, and call its reading $y_t$. Write $y_{1:t}$ for all readings through time $t$. Let $b_t(x)$ be the density of $x_t$ at a candidate value $x$ given those readings. This is the **filtering distribution**. Let $a_t(x)$ be the predicted density before the current reading arrives. Use $u$ for a possible previous state, $p(x\\mid u)$ for the transition density, and $p(y_t\\mid x)$ for the likelihood of the observed reading. Finally, let $z_t$ be the predictive density of that reading given the earlier readings. Prediction averages over the previous state. Correction uses Bayes' rule: multiply the prediction by the likelihood and normalize.\n\n$$a_t(x)=\\int p(x\\mid u)b_{t-1}(u)\\,du,\\qquad b_t(x)=\\frac{p(y_t\\mid x)a_t(x)}{z_t}.$$\n\nThe previous filtering distribution supplies all the past information the prediction needs, because the transition only depends on the previous state. The correction can use the current likelihood on its own, because the reading only depends on the current state. For a finite state set, use probability masses and replace the integral by a sum. This is a **hidden Markov model**, or HMM. Its readings need not be discrete.\n\nSuppose, for example, that a hidden switch starts equally likely to be on or off. It stays in its current state with probability 0.9 at each step. A noisy indicator reports the correct setting with probability 0.8. The first report is on, so the two unnormalized weights are 0.5 × 0.8 for on and 0.5 × 0.2 for off. After normalization, the chance the switch is on is 0.8. Before the second report, predict a chance of 0.8 × 0.9 + 0.2 × 0.1 = 0.74 that it is on. The second report is off. The weights are now 0.74 × 0.2 = 0.148 for on and 0.26 × 0.8 = 0.208 for off. The corrected chance of on at the second time is 0.148 divided by 0.356, about 0.42."
+        "text": "The defining choice is the state: it must contain whatever the model needs from the past to specify the next transition and the current measurement. In a graphical model, missing edges encode conditional independences that determine which factors can be combined locally. Let $x_t$ be the latent state and $y_t$ the observation at time $t$, with $y_{1:t}$ denoting the observations through $t$. The transition kernel $f_t(x_t\\mid x_{t-1})$ specifies the next-state distribution, while the emission likelihood $g_t(y_t\\mid x_t)$ specifies the measurement distribution. With initial distribution $p_0$, the joint law through the final time $T$ is\n\n$$p(x_{0:T},y_{1:T})=p_0(x_0)\\prod_{t=1}^T f_t(x_t\\mid x_{t-1})g_t(y_t\\mid x_t).$$\n\nThe model makes two distinct assumptions: earlier history adds no information about $x_t$ once $x_{t-1}$ is given, and measurements are independent across time conditional on the state trajectory, with each measurement depending only on its own state. The observation sequence itself need not be Markov. Serially correlated measurement errors, for example, violate the emission assumption if the error process is omitted from the state; an explicit error component can restore the factorization when its dynamics are specified.\n\nFiltering computes $b_t(x)=p(x_t=x\\mid y_{1:t})$; prediction computes $a_t(x)=p(x_t=x\\mid y_{1:t-1})$ before seeing the next measurement. Marginalizing over the previous state gives the prediction because the transition depends on the past only through that state. Bayes’ rule then multiplies the prediction by the likelihood and normalizes. With $b_0=p_0$ and $C_t=p(y_t\\mid y_{1:t-1})$ the predictive density or mass of the observation, the update is\n\n$$a_t(x)=\\int f_t(x\\mid u)b_{t-1}(u)\\,du,\\qquad b_t(x)=\\frac{g_t(y_t\\mid x)a_t(x)}{C_t},\\qquad C_t=\\int g_t(y_t\\mid x)a_t(x)\\,dx.$$\n\nA finite-state hidden Markov model (HMM) replaces the integrals by sums: prediction is a transition-matrix multiplication and correction reweights each entry by its emission likelihood. As Helske et al. (2023) emphasize in their treatment of HMMs, the latent chain and the observation alphabet are separate modelling choices. The finite probability vector closes under the recursion regardless of the form of the emission likelihood. A continuous state has no such guarantee."
        },
        {
         "type": "check",
         "kind": "predict",
-        "prompt": "The first report gave an 80% chance that the switch was on at time 1. After the second report says off, what should happen to that earlier estimate?",
+        "prompt": "The measurement at time $t$ is missing and the missingness is uninformative. What can an informative measurement at $t+1$ change?",
         "choices": [
-         "It should fall because the later report is evidence about the earlier state.",
-         "It should stay fixed because each report measures only its own state.",
-         "It should match time 2 because both estimates use the same reports."
+         "It can change the smoothed distribution at $t$, while the filtered distribution at $t$ remains the prediction.",
+         "It can change the filtered distribution at $t$, while the smoothed distribution at $t$ remains the prediction.",
+         "It can change the distributions at $t+1$, while both distributions at $t$ remain the prediction."
         ],
         "answer": 0,
         "feedbackByChoice": [
-         "The switch tends to persist, so a later off report makes an earlier off state more plausible.",
-         "The report measures only its own state, but the two hidden states are linked by the transition.",
-         "The two estimates share observations, but they concern different states and need not agree."
+         "Filtering at $t$ has no measurement to incorporate, but smoothing conditions on later observations linked to $x_t$ by the dynamics.",
+         "The conditioning sets are reversed: the filter at $t$ does not have access to the measurement at $t+1$.",
+         "A missing emission removes a likelihood factor, not the transition that links the two states."
         ],
-        "misconception": "A reading can only inform the state it measures directly."
+        "misconception": "A missing measurement prevents later evidence from informing the state at that time."
        },
        {
         "type": "text",
-        "text": "**Smoothing** estimates an earlier state using later readings as well. The chance of a second off report given an earlier on state is 0.9 × 0.2 + 0.1 × 0.8 = 0.26. Given an earlier off state it is 0.74. Reweight the first filtering probabilities by those two likelihoods. The on weight is 0.8 × 0.26 = 0.208, and the off weight is 0.2 × 0.74 = 0.148. The smoothed chance of on at time 1 is therefore about 0.58. The same two reports favor on at time 1 and off at time 2.\n\nFor a longer record, write $T$ for its last time and $y_{t+1:T}$ for the readings after time $t$. Let $r_t(x)$ be the likelihood of those later readings if the state at time $t$ is $x$. Let $v$ be a possible next state and $p(v\\mid x)$ its transition density. The next state separates the current state from the rest of the record. So to compute the future likelihood, sum or integrate over the next state, weighting each possibility by how well it explains the next reading and the readings after that.\n\n$$r_t(x)=\\int p(v\\mid x)p(y_{t+1}\\mid v)r_{t+1}(v)\\,dv,\\qquad p(x_t=x\\mid y_{1:T})\\propto b_t(x)r_t(x).$$\n\nHere the posterior on the right-hand side of the proportionality is normalized over $x$, and for continuous states the expression on the left denotes a density. Start with $r_T(x)=1$, since no readings follow the last one. In the switch example, one backward step produced the likelihoods 0.26 and 0.74. For a longer sequence, each step folds one more reading into that same kind of likelihood."
+        "text": "Smoothing computes $s_t(x)=p(x_t=x\\mid y_{1:T})$ and starts at $s_T=b_T$. Given $x_{t+1}$, future observations provide no further information about $x_t$ beyond the observations already used at time $t$. Thus the conditional density of $x_t=x$ given $x_{t+1}=u$ and all observations equals the conditional density given $u$ and $y_{1:t}$. Applying Bayes’ rule to that conditional and averaging over the smoothed next state gives\n\n$$s_t(x)=\\int \\frac{b_t(x)f_{t+1}(u\\mid x)}{a_{t+1}(u)}s_{t+1}(u)\\,du.$$\n\nThe ratio $s_{t+1}(u)/a_{t+1}(u)$ is needed only on the support of the prediction. It changes the weight of transitions according to how much the future revises the predicted next-state distribution. If the transition is independent of $x_t$, that reweighting leaves $b_t$ unchanged. If it tightly links adjacent states, a reliable later observation can substantially revise an estimate made across a measurement gap."
        }
       ]
      },
      {
-      "heading": "Why a Gaussian needs only a mean and covariance",
+      "heading": "Gaussian closure and the geometry of correction",
       "blocks": [
        {
         "type": "text",
-        "text": "For a continuous state, the filtering recursion is still valid, but an arbitrary density can be expensive to carry forward. A **linear Gaussian state-space model** avoids that cost. Start with a Gaussian state. Advance it by a linear map and add independent Gaussian process noise. Measure it by another linear map and add independent Gaussian measurement noise. Assume the noises are independent of the initial state and of one another across time. The predicted state and its reading are then jointly Gaussian. Conditioning on the reading leaves another Gaussian, so the **Kalman filter** keeps the whole filtering distribution using only a mean and covariance.\n\nWrite $m$ and $P$ for the previous filtered mean and covariance. Let $F$ map the previous state to the next, and let $Q$ be the process noise covariance. Use $m^-$ and $P^-$ for the predicted mean and covariance. Let $H$ map the state to measurement space and let $R$ be the measurement noise covariance. The difference between the reading $y_t$ and its prediction $Hm^-$ is the **innovation**. Call its covariance $S$, assumed invertible. Let $K$ be the **Kalman gain**, the map from that measurement discrepancy back into state space. Use $m^+$ and $P^+$ for the corrected mean and covariance. Transposes are marked by $\\top$.\n\nThe gain comes from Gaussian conditioning. The cross-covariance between the state and the innovation is $P^-H^\\top$. Subtract the innovation multiplied by $K$ from the centered state and choose $K$ so the resulting error has zero covariance with the innovation. For a joint Gaussian, zero covariance makes those two quantities independent. Once the innovation is known, only the independent error is left uncertain.\n\n$$\\begin{aligned}m^-&=Fm,&P^-&=FPF^\\top+Q,\\\\S&=HP^-H^\\top+R,&K&=P^-H^\\top S^{-1},\\\\m^+&=m^-+K(y_t-Hm^-),&P^+&=P^--KSK^\\top.\\end{aligned}$$\n\nSuppose, for example, that a scalar state was last estimated at 0 with variance 1. It takes a random step with variance 1, so its new prediction still has mean 0 but has variance 2. A direct measurement reads 4 with noise variance 2. The innovation variance is 4 and the gain is 2/4. The corrected mean moves halfway toward the reading, to 2, and the corrected variance falls to 1. Here the prediction and the measurement carry equal weight because they have equal variance. In several dimensions the gain can also correct an unmeasured coordinate if its prediction error is correlated with the measured one.\n\nThe backward pass in this model can also use Gaussian conditioning. Given readings through the current time, the current state and next state are jointly Gaussian. Regress the current state on the next state, then average that conditional distribution under the *smoothed* next-state distribution. This works because, once the next state is given, the later readings add no direct information about the current state. If the two states have zero cross-covariance, even a precise later estimate cannot revise the earlier one."
+        "text": "The Kalman filter is exact because both operations preserve a finite representation of the distribution. Consider a linear dynamical system $x_t=F_tx_{t-1}+w_t$, $y_t=H_tx_t+v_t$, where $F_t$ is the transition matrix and $H_t$ the observation matrix. The zero-mean Gaussian noises $w_t$ and $v_t$, with covariances $Q_t$ and $R_t$, are independent of each other across all times and of the Gaussian initial state. Write $(m_t,P_t)$ for the filtered mean and covariance and $(m_t^-,P_t^-)$ for their predicted counterparts. An affine transform and a sum with independent Gaussian noise give\n\n$$m_t^-=F_tm_{t-1},\\qquad P_t^-=F_tP_{t-1}F_t^\\top+Q_t.$$\n\nThe observation is jointly Gaussian with the predicted state. Its residual $e_t=y_t-H_tm_t^-$, called the innovation, has covariance $S_t=H_tP_t^-H_t^\\top+R_t$ and state cross-covariance $P_t^-H_t^\\top$. For nonsingular $S_t$, subtracting $K_te_t$ from the prediction error makes the remaining error uncorrelated with $e_t$, hence independent of it by joint Gaussianity. This yields the conditional mean and covariance (Im, 2024):\n\n$$K_t=P_t^-H_t^\\top S_t^{-1},\\qquad m_t=m_t^-+K_te_t,\\qquad P_t=P_t^- - K_tS_tK_t^\\top.$$\n\nThe Kalman gain $K_t$ can update coordinates that are not measured directly, provided their prediction errors covary with the innovation. With scalar direct measurement, $K_t=P_t^-/(P_t^-+R_t)$, so high measurement variance suppresses the correction, whereas vanishing measurement variance makes the corrected mean approach the measurement if $P_t^->0$. The magnitude of the current innovation changes the mean but not the covariance. Under the assumed model, an unusually large residual is not evidence that $R_t$ has changed; a procedure that adapts to such residuals is using a different noise model or update rule.\n\nThe same Gaussian conditioning step gives the backward update. Conditional on $y_{1:t}$, the cross-covariance of $x_t$ and $x_{t+1}$ is $P_tF_{t+1}^\\top$. Consequently, the conditional mean of $x_t$ given the next state is $m_t+J_t(x_{t+1}-m_{t+1}^-)$, where $J_t=P_tF_{t+1}^\\top(P_{t+1}^-)^{-1}$ for nonsingular $P_{t+1}^-$. Averaging over $s_{t+1}$ gives the Rauch–Tung–Striebel smoother; writing $(m_t^s,P_t^s)$ for its mean and covariance, the conditional variance identity gives both updates:\n\n$$m_t^s=m_t+J_t(m_{t+1}^s-m_{t+1}^-),\\qquad P_t^s=P_t+J_t(P_{t+1}^s-P_{t+1}^-)J_t^\\top.$$\n\nThe backward gain maps revisions of the next state into revisions of the current state. The correction to covariance is negative semidefinite: conditioning a joint Gaussian on additional observations cannot increase its covariance. The smoothed means alone are insufficient for fitting the dynamics, which also depend on uncertainty shared across adjacent states."
+       }
+      ]
+     },
+     {
+      "heading": "Posterior approximation under nonlinearity and switching",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Nonlinearity and switching break Gaussian closure in different ways. The extended Kalman filter (EKF) replaces nonlinear transition and emission maps by their first-order Taylor expansions about the filtered and predicted means, respectively (Im, 2024). It is appropriate when those maps are nearly affine over the region of appreciable posterior mass. The unscented Kalman filter (UKF) instead propagates weighted points that reproduce the input mean and covariance, then estimates the output moments and state–measurement cross-covariance from the transformed points. This can capture curvature missed by a Jacobian, but the measurement correction still conditions a Gaussian approximation to the joint state and observation. For example, with a symmetric Gaussian prediction and a noisy quadratic measurement $y_t=x_t^2+v_t$, a symmetric point set recovers the zero cross-covariance. The Gaussian correction then ignores the measurement, even though a precise positive observation can concentrate posterior mass near two separated values of $x_t$.\n\nSwitching requires a different change when one transition law cannot represent persistent changes in dynamics. Introduce a regime $z_t\\in\\{1,\\ldots,K\\}$ with transition probabilities $A_{ij}=p(z_t=j\\mid z_{t-1}=i)$ and a state transition $f_j(x\\mid u)$ for each destination regime $j$. For the joint filtered density $b_{t-1}(u,i)=p(x_{t-1}=u,z_{t-1}=i\\mid y_{1:t-1})$, the prediction and correction become\n\n$$a_t(x,j)=\\sum_{i=1}^K A_{ij}\\int f_j(x\\mid u)b_{t-1}(u,i)\\,du,\\qquad b_t(x,j)\\propto g_j(y_t\\mid x)a_t(x,j).$$\n\nThe correction is normalized jointly over state and regime. If the conditional models are linear-Gaussian with Gaussian initial states given the initial regime, each regime history yields one Gaussian, but histories ending in the same regime generally yield different Gaussians. There can therefore be exponentially many components before approximation. Even one prediction from a narrow Gaussian can split into two separated components when the transition has two possible offsets. Increasing $Q_t$ in a single linear model can reproduce the large predictive variance, but cannot reproduce the low density between the components. An approximation should therefore preserve regime alternatives when subsequent likelihoods can distinguish them. Particle filtering represents the posterior by weighted samples; resampling reallocates samples toward high-weight hypotheses, at the cost of potentially losing rare regimes and diversity in earlier histories."
        },
        {
         "type": "check",
         "kind": "concept",
-        "prompt": "A filter tracks position and velocity but measures only position. When can a position innovation directly change the current velocity estimate?",
+        "prompt": "Why does merging all Gaussian components with the same current regime generally make a switching filter approximate?",
         "choices": [
-         "When predicted velocity error is correlated with predicted position error.",
-         "When predicted velocity variance exceeds the position measurement variance.",
-         "When the position measurement is more precise than the predicted position."
+         "The current regime may fix the next transition kernel without fixing the distribution of its continuous input.",
+         "The continuous state may fix the next transition kernel without fixing the distribution of its discrete input.",
+         "The current regime may fix the emission likelihood without allowing Bayes’ rule to combine likelihoods across histories."
         ],
         "answer": 0,
         "feedbackByChoice": [
-         "That cross-covariance gives the velocity row of the gain a nonzero numerator.",
-         "A large velocity variance alone does not tell the filter which way to revise velocity.",
-         "A precise position reading can strongly correct position while leaving velocity unchanged if the cross-covariance is zero."
+         "Histories ending in one regime can induce distinct continuous distributions; their mixture is generally not Gaussian.",
+         "The issue here is the continuous mixture conditional on a fixed regime, not uncertainty about the discrete input to the transition.",
+         "A common emission likelihood can reweight all the components. It does not make their mixture equal to a single Gaussian."
         ],
-        "misconception": "Measurements can update only the coordinates they directly observe."
-       },
-       {
-        "type": "text",
-        "text": "If the maps are nonlinear but uncertainty stays in a small region, the **extended Kalman filter** uses the local slopes of those maps in place of the linear matrices. The **unscented Kalman filter** instead passes a weighted set of points chosen to represent the current mean and covariance through the nonlinear maps, then estimates the moments needed for the update. Both usually return one Gaussian. For a symmetric position prediction around zero, a measurement of squared position has zero local slope at zero. The extended update then ignores the reading. The unscented update can register a nonzero predicted squared position, but symmetry still gives zero position–measurement cross-covariance. A large squared reading may favor two nonzero positions of opposite sign. A better estimate of moments does not by itself preserve those two alternatives."
+        "misconception": "A Markov regime chain makes the continuous filtering distribution Gaussian conditional on the current regime."
        }
       ]
      },
      {
-      "heading": "When one system needs more than one rule of motion",
+      "heading": "Learning from predictive likelihoods and smoothed statistics",
       "blocks": [
        {
         "type": "text",
-        "text": "A continuous state can describe where something is without saying which rule is moving it. If the rule changes abruptly and tends to persist once it changes, add a discrete state for the active rule. In a **switching linear dynamical system**, the discrete state follows a Markov chain and chooses the continuous dynamics at each step. The pair is the new hidden state. Prediction now branches over possible regime transitions. When the continuous model is linear Gaussian within each branch, a Kalman update corrects each branch, and the predictive likelihood of the reading reweights it.\n\nSuppose, for example, that two equally probable motion rules predict scalar positions with means −3 and 3, each with variance 1. A direct reading of 3 has noise variance 1. Under either rule, the predicted reading has variance 2. The positive branch predicts the reading exactly; the negative branch misses by 6. The Gaussian likelihood penalizes the negative branch by a factor of $\\exp(-6^2/4)=\\exp(-9)$ relative to the positive one. Within the positive branch the mean stays at 3, and within the negative branch it moves halfway from −3 to 3, reaching 0. If you merge the branches *before* the reading, their moment-matched Gaussian has mean 0 and variance 10. Its update gives a mean of $3\\times10/11$, about 2.73, and it can no longer say which rule the reading favored. Matching moments before correction need not preserve what the likelihood will distinguish.\n\nKeeping every branch is expensive. Two modes can give four possible histories after two steps and eight after three. Histories ending in the same mode can still predict different positions, so keeping only the current mode does not generally combine them exactly. One approximation merges Gaussians within each current mode. Another, a **particle filter**, carries weighted samples of plausible states or branches. Samples can preserve separated alternatives, but resampling can eliminate a rare branch before a later reading favors it.\n\nWhen the model is unknown, maximum likelihood chooses parameters that give the observed record the highest probability or density. The filter already computes this objective: the chain rule writes the record's log likelihood as the sum of the logs of its one-step predictive densities. You can differentiate that sum through the filter when the recursion is differentiable. For example, in a linear Gaussian model, this lets you fit a transition whose coefficients share a neural network or depend on known inputs.\n\nExpectation–maximization, or **EM**, instead computes expected complete-data statistics under the current parameters and then refits those parameters. In an HMM, smooth the probabilities of *adjacent pairs* and add them up to get expected transition counts. If the expected counts out of one state are 8 stays and 2 exits, the new stay probability is 0.8. The pair probabilities matter because knowing how often each state was occupied does not tell you how often the system switched. For a linear Gaussian model, the analogous inputs are smoothed second moments and adjacent-state cross-moments. The transition fit then minimizes expected squared prediction error over uncertain states, rather than regressing one estimated trajectory on itself. Exact EM can improve the likelihood without finding its global maximum; replacing the smoother with an approximation removes the usual guarantee.\n\nA **deep state-space model** can use neural networks for the dynamics, measurement likelihood, or regime transition. That choice changes what the model can represent, but it does not make inference tractable. If only readings are available and the evidence is intractable, one option is to train an approximate posterior alongside the model using the ELBO, a lower bound on the log evidence. If reference states are available in training, you can instead train for state accuracy directly or combine that loss with a likelihood-based term. Those objectives need not produce equally well calibrated uncertainty."
+        "text": "Maximum likelihood selects parameters that maximize the marginal probability or density of the observed sequence. For model parameters $\\theta$, the filtering normalizers give the exact log likelihood $\\ell(\\theta)=\\sum_{t=1}^T\\log C_t(\\theta)$ when the filter is exact. In the linear-Gaussian model, $C_t$ is the Gaussian observation density with mean $H_tm_t^-$ and covariance $S_t$. Its log density penalizes both the covariance-weighted squared innovation and the log determinant of $S_t$; minimizing raw prediction error alone would discard the information needed to distinguish uncertainty models. Differentiating the exact filtering recursion gives likelihood gradients and accommodates parameter sharing or constraints that make closed-form updates inconvenient.\n\nExpectation–maximization (EM) instead maximizes the complete-data log likelihood averaged under the latent posterior at the current parameters. The joint factorization shows why the E-step needs smoothed single-state and adjacent-state marginals: the emission terms involve one state, and each transition term involves two. For an HMM, the transition update normalizes expected transition counts across destinations, giving the Baum–Welch algorithm (Helske et al., 2023). In a linear-Gaussian model with a shared transition matrix, the update is a regression based on smoothed second moments and lag-one cross-moments. Regressing the smoothed means alone drops the covariance terms in the expected squared transition residual. Exact EM makes the observed likelihood nondecreasing but does not resolve local optima or latent-coordinate ambiguity. An approximate E-step need not increase the true observed likelihood.\n\nDeep probabilistic state-space models parameterize the transition or emission with neural networks and often train with an approximate posterior: the evidence lower bound trades expected log likelihood against the discrepancy from the model posterior, equivalently bounding the log evidence from below. A sequence encoder used for smoothing may use future observations; an online filter may not. S4 and Mamba use a related recurrence for a different purpose: their layer state is computed from the input rather than inferred as a posterior over a noisy latent state. In S4, unrolling the time-invariant linear recurrence from zero initial state yields a convolution because each input’s contribution depends only on its lag. Gu and Dao (2023) make the discretization step, input map and readout input-dependent in Mamba; this removes the fixed convolution kernel but retains associative composition of affine updates, enabling a parallel scan. Input-dependent retention is therefore a design connection to adaptive dynamics, not a measurement-dependent estimate of posterior uncertainty."
        },
        {
         "type": "experiment",
-        "title": "Learning the motion rules and when they switch — Brady et al. (2024)",
+        "title": "Learning unknown switching dynamics in Brady et al. (2024)",
         "source": "brady2024",
-        "question": "Can a differentiable particle filter learn both the individual motion rules and the switching process when training provides reference positions but no regime labels?",
-        "design": "The authors simulated a scalar system with eight regimes and nonlinear measurements. They tested two switching processes: one that depends only on the current regime and one that depends on accumulated regime counts. For each setting they split 2,000 trajectories into 1,000 for training and 500 each for validation and test. They compared filters trained with squared state error alone against versions that also included a likelihood-based term.",
-        "result": "The proposed filter with the combined loss had the lowest test state mean squared error among the non-oracle methods in both settings. For that filter and the comparison filter given the true switching process, the combined loss gave lower state error than the corresponding error-only training.",
-        "logic": "The within-filter comparison helps separate the effect of the training objective from that of the filter architecture. The result concerns state estimation in those two simulated settings with reference states available during training. It does not establish that the learned regime labels match the true ones or that the same gains hold with measurements alone."
-       }
-      ]
-     },
-     {
-      "heading": "A recurrence can carry context without carrying uncertainty",
-      "blocks": [
-       {
-        "type": "text",
-        "text": "S4 borrows the idea of a state that carries information forward, but uses it as a deterministic sequence layer. Its structured linear recurrence uses the same coefficients at each step. With a zero initial state, an input's contribution to a later output depends only on how many steps separate them. Unrolling the recurrence therefore gives a fixed convolution for parallel training, while the recurrence itself can process a stream one input at a time.\n\nMamba lets the current input change how much of the old state survives, what gets written, and what gets read out. Now an input's influence can depend on the intervening inputs, so a single fixed convolution no longer represents the layer. Each step is still an affine map of its previous state once the inputs are given. Affine maps compose associatively, which lets Mamba compute the recurrence with a parallel scan. Gu and Dao trained a two-layer model on a synthetic associative recall task at length 256 and reported that its selective layer solved the task at test lengths above one million. That result concerns a specific recall rule, not arbitrary retrieval from a million inputs.\n\nThe distinction matters when choosing a model. Mamba updates a feature vector using input-dependent coefficients. A Kalman filter updates a probability distribution using a measurement likelihood. The two updates can resemble each other algebraically, but a Mamba state does not supply a posterior covariance or regime probability."
+        "question": "Can a particle filter learn both regime-specific models and an unknown switching process while improving online state estimation?",
+        "design": "Brady et al. tested eight-regime scalar simulations with linear-Gaussian transitions and nonlinear measurement means. One switching law was first-order Markov; the other was a Pólya urn, in which previous regime counts affect future selection. For each setting they used 1,000 training, 500 validation and 500 test trajectories per repeat, with 20 repeats. Training observed continuous states but not regime labels. The combined objective added a particle-based negative log-evidence term for the joint state and measurement sequence to a filtering mean squared error term.",
+        "result": "The combined-objective regime-learning filter had the lowest test mean squared error among the reported non-oracle methods in both settings. For both the learned-switching and known-switching filters, the combined objective outperformed its mean-squared-error-only counterpart on the reported state error.",
+        "logic": "The within-model ablations support a benefit from the combined objective rather than attributing the whole gain to the switching architecture. The comparison tests point estimation with state supervision; it does not establish posterior calibration, unique recovery of the regimes, or comparable performance when only measurements are available for training."
        }
       ]
      }
     ],
     "models": {
-     "process": "Use a probabilistic state-space model when measurements arrive in order and your decisions depend on separating real changes from measurement noise. Start by deciding what must be available in real time and what can be revised offline. Use a filter for the first and a smoother for the second.",
+     "process": "Use a probabilistic state-space model when ordered observations are noisy or intermittent and the task requires online estimates, retrospective reconstruction, or uncertainty under forecasts. Start with the smallest state that makes the transition and emission assumptions credible. Use an HMM for discrete states and a linear-Gaussian model when continuous uncertainty can plausibly remain unimodal. Add nonlinear emissions or switching only when predictive diagnostics distinguish that failure from a poor noise model.",
      "biases": [
       {
        "name": "State sufficiency",
-       "why": "The transition assumes that the state contains what you need from the past. If substantial dependence remains in the one-step prediction errors, check for missing dynamics or a persistent measurement offset before adding regimes."
+       "why": "A state that omits persistent dynamics or correlated errors leaves predictive residuals dependent on past observations. Adding a state component changes the conditional independence structure; inflating measurement noise does not."
       },
       {
-       "name": "Duration in a regime",
-       "why": "A fixed Markov transition gives each regime a constant chance of exit per step while it is active. If exits depend on time spent in the regime, include elapsed duration in the state and let the exit probability depend on it."
+       "name": "Regime duration",
+       "why": "A time-homogeneous first-order regime chain implies geometrically distributed durations because the exit probability is constant. If exit probability depends on elapsed time, include elapsed duration in the state or specify a duration distribution."
       },
       {
-       "name": "Observable distinctions",
-       "why": "Measurements can only identify distinctions that change their distribution over time. If two modes predict the same measurement records, better optimization cannot distinguish them without additional constraints or information."
-      },
-      {
-       "name": "Prior confidence",
-       "why": "A narrow initial distribution asserts that the starting state is already well known. If that assertion is wrong, short records may never provide enough evidence for the filter to recover."
+       "name": "Latent identifiability",
+       "why": "Invertible changes of continuous latent coordinates, with corresponding transformations of the model parameters, or permutations of regime labels can preserve the observation likelihood. Interpreting particular coordinates or regimes requires constraints, supervision, or external validation."
       }
      ],
      "tools": [
       {
        "name": "seqHMM",
-       "how": "Fits finite-state models with categorical readings and can estimate transition and emission probabilities with EM.",
-       "breaks": "Fits can depend on initialization, especially with overlapping emissions. Compare several restarts before interpreting fitted states."
+       "how": "Fits finite-state HMMs and related mixtures; the tutorial by Helske et al. uses repeated EM initializations to assess sensitivity to local optima.",
+       "breaks": "Restarts do not repair an inadequate state structure or make observationally indistinguishable states identifiable."
       },
       {
-       "name": "Extended Kalman filter",
-       "how": "Uses the local slopes of nonlinear dynamics and measurements to propagate and correct a Gaussian estimate.",
-       "breaks": "A small local slope can hide substantial information in a curved measurement function, and one Gaussian cannot retain separated alternatives."
+       "name": "Kalman filter and Rauch–Tung–Striebel smoother",
+       "how": "Propagate exact Gaussian moments forward and backward for linear-Gaussian dynamics.",
+       "breaks": "A single Gaussian cannot represent separated alternatives created by nonlinear measurements or unknown switches."
       },
       {
        "name": "Regime-learning particle filter",
-       "how": "Carries weighted samples of continuous states and regimes and learns a neural representation of switching history.",
-       "breaks": "Rare branches can disappear during resampling. A fixed-size history representation may also lose information needed to predict future switches."
+       "how": "Brady et al. use a neural summary of regime history and particles to maintain alternative latent trajectories.",
+       "breaks": "Resampling can discard rare alternatives, and the reported combined training objective relies on continuous state labels."
       }
      ],
-     "design": "Fit a simple model first and inspect held-out one-step predictive log likelihood, the spread and serial dependence of the innovations, and interval coverage. If isolated large errors drive false switches, test a heavier-tailed measurement likelihood before changing the dynamics. If errors persist after genuine changes, test switching dynamics and measure detection delay at a fixed false-alarm rate. Where reference states are available, report state error separately from predictive calibration."
+     "design": "Fit the simplest exact model first. Use held-out predictive log likelihood and check whether innovations standardized by their predicted covariance have negligible serial correlation and plausible dispersion. Use Cholesky solves rather than explicit innovation-matrix inversion, and a numerically stable covariance update. Distinguish persistent changes from isolated outliers by comparing switching dynamics with a robust emission likelihood on contiguous held-out sequences. With known states in a simulation, report interval coverage and switch-detection delay alongside state error; without state labels, predictive calibration alone cannot validate inferred regime identities."
     },
     "ideas": [
      {
-      "title": "Distinguish jumps from bad readings",
-      "idea": "Compare a switching Gaussian model with a single-regime model that permits occasional large measurement errors.",
-      "test": "Simulate scalar tracks with independently controlled rates of real motion changes and isolated reading errors. Compare predictive log likelihood and switch detection delay at matched false-alarm rates on held-out tracks.",
-      "risk": "An isolated jump followed by an immediate reversal can look like a single bad reading at the available sampling rate."
+      "title": "Mode-preserving switching inference",
+      "idea": "Retain Gaussian components within a regime when their predictive observation distributions are well separated; merge components when that separation is small.",
+      "test": "Enumerate regime histories on short synthetic switching sequences to obtain a reference posterior. At matched computational cost, compare adaptive merging with one Gaussian per regime and fixed-budget component pruning on predictive log likelihood, regime calibration and error around rare switches.",
+      "risk": "Components with similar immediate forecasts may separate several steps later, so a one-step merging rule can discard useful information."
      },
      {
-      "title": "Spend particles where modes overlap",
-      "idea": "Allocate a fixed average particle budget unevenly over time, using more particles when multiple regimes remain plausible after a reading.",
-      "test": "On simulated switched tracks with known rare modes, compare against a fixed-budget filter at matched total propagation cost. Measure rare-mode recall and predictive interval coverage.",
-      "risk": "The filter may appear confident precisely because it already discarded the rare mode, leaving no signal to allocate extra particles."
+      "title": "Duration structure versus learned history",
+      "idea": "Compare an explicit elapsed-duration switching model with a neural summary of regime history when departure from geometric durations is the main model violation.",
+      "test": "Simulate both elapsed-duration and count-dependent switches with the same regime-specific dynamics. Fit a first-order chain, a duration model and a neural-history model; compare held-out observation likelihood and calibration of forecasts over multiple steps.",
+      "risk": "When regime emissions and transitions overlap strongly, the observations may not identify which history mechanism generated the switches."
      }
     ],
     "glossary": [
      {
-      "term": "State-space model",
-      "definition": "A model with a hidden state evolving by a transition rule and readings drawn from a measurement likelihood, also called an emission."
+      "term": "State-space model; transition kernel; emission likelihood",
+      "definition": "A state-space model couples a latent process with observations. The transition kernel gives the next-state distribution given the preceding state; the emission likelihood gives the current observation distribution conditional on the current state."
      },
      {
-      "term": "Filtering and smoothing",
-      "definition": "Filtering estimates a state from readings through that time. Smoothing estimates it using later readings too."
+      "term": "Hidden Markov model and linear dynamical system",
+      "definition": "An HMM uses a finite latent Markov state. A linear dynamical system uses a continuous state with linear dynamics; with linear measurements and independent Gaussian noises it admits exact Gaussian inference."
      },
      {
-      "term": "Hidden Markov model",
-      "definition": "A state-space model with finitely many hidden states. Its transition probabilities advance a distribution over those states."
-     },
-     {
-      "term": "Linear Gaussian state-space model",
-      "definition": "A model with a Gaussian initial state and linear transitions and measurements perturbed by independent Gaussian noises. The Kalman filter computes its exact filtering distributions."
+      "term": "Prediction, filtering and smoothing",
+      "definition": "For state $x_t$, prediction conditions on observations before $t$, filtering includes the observation at $t$, and smoothing also uses observations after $t$."
      },
      {
       "term": "Innovation and Kalman gain",
-      "definition": "The innovation is the reading minus its predicted mean. The gain maps that discrepancy into a correction of the state mean."
+      "definition": "The innovation is the difference between the observed measurement and its predicted mean. The Kalman gain maps that residual into a correction of the predicted state mean."
+     },
+     {
+      "term": "Rauch–Tung–Striebel smoother",
+      "definition": "This backward recursion computes smoothed Gaussian means and covariances from the stored predictions and filtered moments."
      },
      {
       "term": "Extended and unscented Kalman filters",
-      "definition": "Gaussian approximations for nonlinear models. The extended filter uses local slopes; the unscented filter estimates moments by transforming weighted representative points."
+      "definition": "The EKF approximates nonlinear maps by local linearization. The UKF approximates transformed moments by evaluating nonlinear maps at weighted points, then uses a Gaussian correction."
      },
      {
-      "term": "Switching linear dynamical system",
-      "definition": "A model in which a discrete regime chooses the dynamics of a continuous state. Each regime history can imply a different Gaussian distribution."
+      "term": "Switching state-space model",
+      "definition": "A discrete regime selects the transition or emission model over time, potentially alongside a continuous latent state."
      },
      {
-      "term": "Particle filter",
-      "definition": "A sequential approximation that uses weighted samples to represent uncertainty about the current state."
+      "term": "Particle filtering and resampling",
+      "definition": "A particle filter propagates weighted samples to approximate sequential posteriors. Resampling selects sample ancestors according to their weights to reallocate computation toward supported states."
      },
      {
-      "term": "Expectation–maximization",
-      "definition": "A fitting method that alternates computing expected complete-data statistics or objectives and refitting the model using those expectations."
+      "term": "Expectation–maximization and Baum–Welch",
+      "definition": "EM alternates posterior expectation of the complete-data log likelihood with maximization of that expectation over parameters. Baum–Welch is EM for an HMM."
      },
      {
-      "term": "Deep state-space model",
-      "definition": "A probabilistic state-space model that uses neural networks for parts such as the transition or measurement likelihood."
+      "term": "Deep probabilistic and structured sequence state-space models",
+      "definition": "Deep probabilistic models use neural parameterizations of latent transitions or emissions and require latent inference. Structured sequence layers such as S4 and Mamba compute a recurrent state directly from their inputs."
      }
     ],
     "sources": [
      {
       "id": "ref2024c",
-      "locator": "Sections 2–4: Bayes filtering, Kalman updates, and local linearization",
+      "locator": "Recursive Bayes filter, Kalman update and EKF linearization",
       "role": "review"
      },
      {
       "id": "helske2023",
-      "locator": "Sections 2.3 and 2.6: HMM structure and parameter estimation",
-      "role": "resource"
+      "locator": "HMM factorization, Baum–Welch and fitted-model diagnostics",
+      "role": "review"
      },
      {
       "id": "brady2024",
-      "locator": "Sections III–V: differentiable filtering and switching experiments",
+      "locator": "Regime-learning particle filter and switching experiments",
       "role": "frontier"
      },
      {
       "id": "ref2023g",
-      "locator": "Sections 2–4.1: S4 recurrence, selective scan, and associative recall",
+      "locator": "S4 recurrence–convolution equivalence and Mamba selective scan",
       "role": "frontier"
      }
     ],
     "recap": [
-     "Prediction propagates uncertainty through the transition, and correction reweights it by how well each state explains the reading.",
-     "Smoothing revises a filtered estimate by weighting it with the likelihood of the later readings.",
-     "The Kalman filter is exact because linear Gaussian prediction and conditioning both preserve the Gaussian family.",
-     "Switching dynamics can preserve distinct predictions for the same current regime, so exact inference may need a growing mixture.",
-     "EM fits dynamics using uncertainty about adjacent states, while direct gradients can optimize the sum of one-step predictive log densities."
+     "Filtering alternates marginalization through the transition and reweighting by the emission likelihood; smoothing uses the same factorization to propagate future evidence backward.",
+     "Exact Kalman inference follows from Gaussian closure, and cross-covariance determines which state directions a measurement can update.",
+     "Nonlinear observations and latent switching can make a single Gaussian inadequate even when its first two moments are accurate.",
+     "Likelihood gradients use predictive densities, whereas EM uses smoothed sufficient statistics, including adjacent-state dependence."
     ],
     "quiz": [
      {
       "kind": "recall",
-      "prompt": "What does the normalizer in a filtering correction measure before you normalize the updated state distribution?",
+      "prompt": "Which quantity supplies the expected transition counts in Baum–Welch?",
       "choices": [
-       "The predictive likelihood of the current reading.",
-       "The measurement likelihood at the predicted state mean.",
-       "The posterior mass of the most probable state."
+       "The product of consecutive smoothed state marginals.",
+       "The joint smoothed posterior over consecutive states.",
+       "The joint predictive prior over consecutive states."
       ],
-      "answer": 0,
+      "answer": 1,
       "feedbackByChoice": [
-       "The normalizer averages the likelihood of the reading over the entire predicted state distribution.",
-       "Evaluating at the mean ignores uncertainty about the state and can give a different likelihood.",
-       "The posterior mass is obtained only after normalization and describes a state, not the reading."
+       "Multiplying marginals discards posterior dependence between adjacent states.",
+       "Each pairwise posterior probability is the expected indicator of that transition given the full sequence.",
+       "Predictive priors omit measurements needed to calculate posterior transition counts."
       ],
-      "explanation": "The normalizer is the probability mass or density the model assigned to the reading before seeing it."
+      "explanation": "EM averages the transition indicator with respect to the joint posterior conditioned on all observed data."
      },
      {
       "kind": "apply",
-      "prompt": "An HMM smoother estimates 12 transitions from mode A to A and 3 from A to B. Mode A is expected to be occupied 16 times, including the final time. What stay probability does the unconstrained EM update give?",
+      "prompt": "In a correctly specified linear-Gaussian model with fixed parameters, what happens to the covariance update if only the current measurement value changes?",
       "choices": [
-       "12/16, using all expected visits to mode A.",
-       "12/15, using all expected departures from mode A.",
-       "3/15, using only expected transitions to mode B."
+       "The updated covariance stays fixed because the innovation covariance and gain stay fixed.",
+       "The updated covariance increases because a larger residual implies more measurement uncertainty.",
+       "The updated covariance decreases because a larger residual makes the state more identifiable."
       ],
-      "answer": 1,
+      "answer": 0,
       "feedbackByChoice": [
-       "Occupancy at the final time has no outgoing transition in the record.",
-       "The transition row is normalized by all expected transitions whose origin is A, including stays.",
-       "This gives the exit probability from A rather than the stay probability."
+       "The Gaussian conditional covariance depends on the joint covariance, not on the realized innovation.",
+       "Changing the residual cannot change the fixed measurement noise covariance in this model.",
+       "A larger mean correction does not supply additional information about the state covariance."
       ],
-      "explanation": "The M-step normalizes expected pair counts by their origin state, so the final occupancy contributes no trial."
+      "explanation": "At fixed predicted covariance and measurement model, only the posterior mean depends on the realized measurement."
      },
      {
       "kind": "transfer",
-      "prompt": "A document model uses a zero-initialized, time-invariant linear recurrence. You want a boundary token to erase earlier context for every possible previous state. Which change gives the boundary that ability while retaining memory within a document?",
+      "prompt": "A recurrent text model computes its state deterministically from the token prefix and outputs a next-token distribution. What inference does that distribution support?",
       "choices": [
-       "Give the boundary token a larger fixed input projection.",
-       "Set the state transition to zero at the boundary.",
-       "Set the output readout to zero at the boundary."
+       "A posterior over uncertain recurrent states conditioned on the token prefix.",
+       "A posterior over discrete changes in the recurrent transition parameters.",
+       "A predictive distribution over future tokens conditioned on the prefix."
       ],
-      "answer": 1,
+      "answer": 2,
       "feedbackByChoice": [
-       "A fixed added vector cannot cancel a contribution that varies with the incoming state.",
-       "A zero transition removes the entire previous state's contribution at that step.",
-       "A zero readout hides the current output without preventing old state from reaching later outputs."
+       "A deterministic state given the input supplies no nontrivial posterior uncertainty over that state.",
+       "Input-dependent transitions do not imply a latent regime or probabilities over switches.",
+       "The output can describe token uncertainty even though the internal state is deterministic."
       ],
-      "explanation": "An input-dependent transition can remove memory at selected steps rather than merely mask a single output."
+      "explanation": "Probabilistic output does not by itself make a recurrent representation a Bayesian belief over latent states."
      }
     ],
     "reviewItems": [
      {
       "kind": "recall",
       "difficulty": 1,
-      "prompt": "At a known time, a sensor skips a reading for a reason unrelated to the hidden state. What does the filter do at that time?",
-      "answer": "It applies the transition and uses the resulting prediction as the filtered distribution. There is no measurement likelihood to reweight it.",
-      "explanation": "If the missingness is independent of the state, the missing reading supplies no evidence for correction."
+      "prompt": "What does the product of the filtering normalizers represent?",
+      "answer": "It is the marginal probability or density of the full observation sequence.",
+      "explanation": "Each normalizer is one observation’s conditional probability or density given the preceding observations; the chain rule multiplies them."
      },
      {
       "kind": "apply",
       "difficulty": 2,
-      "prompt": "A predicted scalar state has mean 5 and variance 3. A direct reading is 9 with independent noise variance 1. What is the corrected mean?",
-      "answer": "The gain is 3/4, so the corrected mean is 5 + (3/4) × (9 − 5) = 8.",
-      "explanation": "The measurement is more precise than the prediction, so the corrected mean moves more than halfway toward it."
+      "prompt": "A coordinate is absent from the current observation map. Under what condition can its filtered mean still change?",
+      "answer": "Its predicted error must have nonzero cross-covariance with the innovation, and the realized innovation must have a nonzero projection through the corresponding gain row.",
+      "explanation": "Indirect correction depends on predictive dependence, not on whether the coordinate appears explicitly in the measurement equation."
      },
      {
       "kind": "diagnose",
       "difficulty": 2,
-      "prompt": "A model uses a fixed switching matrix, but in held-out records a mode almost never ends in its first few steps and then becomes much more likely to end. Which assumption should you change?",
-      "answer": "Replace the constant exit probability with one that depends on elapsed time in the mode. Carry elapsed duration as part of the state so prediction can still use a one-step transition.",
-      "explanation": "A fixed self-transition probability cannot represent a changing exit chance within a run."
+      "prompt": "Standardized innovations exhibit persistent positive serial correlation. What model assumption should be revisited, and why is increasing measurement variance alone insufficient?",
+      "answer": "Revisit the dynamics or the assumption of conditionally independent measurement errors. A larger independent measurement variance does not explicitly model the missing temporal dependence.",
+      "explanation": "Correct one-step innovations in a linear-Gaussian model are serially uncorrelated; residual dependence indicates that predictable structure remains."
      },
      {
       "kind": "critique",
       "difficulty": 3,
-      "prompt": "Two candidate regimes have identical measurement distributions now, but they imply different motion at the next step. A colleague wants to merge them because the current reading cannot distinguish them. What might be lost?",
-      "answer": "The regimes can imply distinct next readings even when they agree about the current reading. Merging them into one prediction can erase the alternatives that future evidence would distinguish.",
-      "explanation": "The test for merging is whether the distinction matters to future predictions or decisions, not only whether it matters to the current likelihood."
+      "prompt": "A switching estimator has lower state mean squared error than a single-regime estimator. What evidence would distinguish calibrated regime inference from improved point prediction alone?",
+      "answer": "On held-out simulations or labeled sequences, align interchangeable regime labels and evaluate regime probabilities with proper scores and reliability checks, especially around switches. Check state interval coverage separately.",
+      "explanation": "State mean squared error evaluates the conditional mean as a decision rule; it does not identify the regime posterior or test its calibration."
+     },
+     {
+      "kind": "transfer",
+      "difficulty": 3,
+      "prompt": "A linear-Gaussian model uses different known sampling intervals between observations. Does time variation itself invalidate exact Kalman inference?",
+      "answer": "No. Use the transition and process-noise covariance appropriate to each interval; known time variation preserves exactness when each step is linear-Gaussian with the assumed independent noises.",
+      "explanation": "Gaussian closure is a stepwise property. Time invariance is needed for a fixed convolution representation, not for Gaussian conditioning."
      }
     ]
    }
   },
   "review": {
-   "at": "2027-01-01T01:36:14.117Z",
+   "at": "2027-01-01T03:00:50.624Z",
    "model": "opencode/deepseek-v4.1-flash",
-   "tokens": 66712,
+   "tokens": 70718,
    "usage": {
     "requests": 1,
-    "in": 44402,
-    "out": 22310,
+    "in": 44315,
+    "out": 26403,
     "usd": 0,
-    "allowance": 0.0241
+    "allowance": 0.027
    },
    "out": {
     "verdict": "revise",
-    "summary": "The substantive claims, calculations, and keyed answers are correct; the only issues are a few specialized terms used without introduction.",
+    "summary": "No substantive false claims or misattributions were found; the reported errors concern symbols and technical terms used before being explained or introduced.",
     "comments": [
      {
       "where": [
-       "sections[2].blocks[0]",
-       "models.tools[2]"
+       "sections[0].blocks[1]"
       ],
-      "comment": "Unexplained: the lesson invokes resampling as the particle-filter step that can eliminate a rare branch, but never says that resampling redraws particles according to their weights, nor explains the resulting possibility of losing low-weight branches.",
-      "fix": "Briefly define resampling as replacing the weighted sample with a new set drawn in proportion to the weights, which can eliminate low-weight branches before later evidence arrives."
+      "comment": "Unexplained: The check asks about the smoothed distribution at $t$ before the next block defines smoothing; only filtering and prediction have been defined. Move the smoothing definition earlier or rephrase the check so its terms are available.",
+      "fix": "Introduce smoothing before this check, or ask the question entirely in terms already defined."
+     },
+     {
+      "where": [
+       "sections[1].blocks[0]"
+      ],
+      "comment": "Unexplained: $K_t$ is used in “subtracting $K_te_t$” before it is named as the Kalman gain, and $J_t$ is used in the conditional mean before its role is explained in words; the backward gain is named only after the update. Introduce both quantities before their first use.",
+      "fix": "Define and name the update gain before using $K_te_t$, and identify $J_t$ as the conditional-regression or backward gain before displaying the expressions containing it."
+     },
+     {
+      "where": [
+       "sections[2].blocks[0]"
+      ],
+      "comment": "Unexplained: $g_j(y_t\\mid x)$ appears in the switching correction formula, but only $f_j(x\\mid u)$ is introduced above; the regime-indexed emission likelihood $g_j$ has not been defined. Its subscript also changes meaning from time in the earlier notation.",
+      "fix": "Introduce an emission likelihood $g_j(y\\mid x)$ for each regime $j$ before the prediction and correction equations."
      },
      {
       "where": [
        "sections[3].blocks[0]"
       ],
-      "comment": "Unexplained: a parallel scan is named as the method that exploits associativity of affine-map composition, but the lesson does not explain what the scan operation is or how it combines the maps.",
-      "fix": "Explain that a parallel prefix scan combines the per-step affine maps in parallel using their associative composition to obtain all states or outputs."
+      "comment": "Unexplained: “latent-coordinate ambiguity” is named as an EM limitation before the lesson explains latent identifiability or coordinate transformations; that explanation appears only later in models.biases[2].",
+      "fix": "Explain latent-coordinate ambiguity at first use, or remove the term here."
      },
      {
       "where": [
-       "sections[2].blocks[1]"
+       "sections[3].blocks[0]"
       ],
-      "comment": "Unexplained: the experiment result ranks methods as \"non-oracle\" without defining an oracle method; readers cannot tell that this means a method supplied with privileged information such as the true switching process or model.",
-      "fix": "Define oracle methods as those given privileged ground-truth components, such as the true switching law or true model, and identify the oracle comparisons explicitly."
+      "comment": "Unexplained: “parallel scan” is named in passing as what associative affine updates enable, but the lesson never introduces or explains a scan. The reader is asked to accept a named computational method with no stated meaning.",
+      "fix": "Briefly state that a parallel scan is a parallel prefix computation exploiting associative composition, or omit the term."
+     },
+     {
+      "where": [
+       "models.design"
+      ],
+      "comment": "Unexplained: The reader is told to use Cholesky solves without any introduction to Cholesky factorization or triangular solves. This is a named numerical method presented in passing.",
+      "fix": "Describe Cholesky as a triangular factorization used to solve the relevant linear systems stably, or omit the specific method."
+     },
+     {
+      "where": [
+       "reviewItems[3]"
+      ],
+      "comment": "Unexplained: The keyed answer requires “proper scores” for regime probabilities without defining proper scoring rules. A reader is told to use a specialized statistical criterion that the lesson has not introduced.",
+      "fix": "State what proper scoring rules are, give an example such as log or Brier score, or replace this phrase with an introduced criterion."
      }
     ]
    }
   },
   "revise": {
-   "at": "2027-01-01T01:37:16.071Z",
+   "at": "2027-01-01T03:01:50.326Z",
    "model": "codex/gpt-6.2-sol",
-   "tokens": 11603,
+   "tokens": 11784,
    "usage": {
     "requests": 1,
-    "in": 8632,
-    "out": 2971,
+    "in": 8889,
+    "out": 2895,
     "usd": 0,
     "allowance": 0
    },
    "out": {
     "changes": [
      {
-      "where": "sections[0].blocks[0]",
-      "value": "A state-space model separates changes in the system from noise in its readings. The initial distribution says where the hidden state starts, the transition says how it changes, and the emission, or measurement likelihood, says what readings it can produce.\n\nAs in a graphical model, the arrows say which dependencies the model keeps. The previous state is enough to predict the next state, and the current state is enough to predict the current reading. These are separate assumptions: a position-only state may omit velocity needed for the transition or a drifting sensor offset needed for the measurement.\n\nLet $x_t$ be the state, $y_t$ its reading, and $y_{1:t}$ the readings through time $t$. The **filtering distribution** $b_t(x)$ describes the current state after seeing those readings. The prediction $a_t(x)$ describes it before seeing $y_t$. Starting from the initial distribution, average the transition over possible previous states $u$. Then multiply by the current likelihood and divide by $z_t$, the predictive probability mass or density of the current reading.\n\n$$a_t(x)=\\int p(x\\mid u)b_{t-1}(u)\\,du,\\qquad b_t(x)=\\frac{p(y_t\\mid x)a_t(x)}{z_t}.$$\n\nWith finitely many hidden states, replace the integral by a sum of probability masses. This gives a **hidden Markov model**, or HMM. The readings themselves can still be continuous.\n\nSuppose a hidden switch starts equally likely to be on or off, stays in its current setting with probability 0.9, and has an indicator that reports correctly with probability 0.8. An initial on report gives an on probability of 0.8. Predicting forward gives $0.8\\times0.9+0.2\\times0.1=0.74$. If the next report says off, the weights are $0.74\\times0.2=0.148$ for on and $0.26\\times0.8=0.208$ for off. Dividing the on weight by the total gives about 0.42."
-     },
-     {
-      "where": "sections[0].blocks[2]",
-      "value": "**Smoothing** estimates an earlier state using later readings too. In the switch example, the second off report has likelihood $0.9\\times0.2+0.1\\times0.8=0.26$ if the switch started on and 0.74 if it started off. Reweighting the first filtering probabilities gives 0.208 for on and 0.148 for off. After normalization, the smoothed chance of on at time 1 is about 0.58. The same reports favor on at time 1 and off at time 2.\n\nFor a record ending at $T$, let $r_t(x)$ be the likelihood of the readings after $t$ given state $x$ at time $t$. Compute it backward by averaging over possible next states $v$, weighting each by the next reading's likelihood and the likelihood of the readings that follow.\n\n$$r_t(x)=\\int p(v\\mid x)p(y_{t+1}\\mid v)r_{t+1}(v)\\,dv,\\qquad p(x_t=x\\mid y_{1:T})\\propto b_t(x)r_t(x).$$\n\nStart with $r_T(x)=1$ because no readings follow the last one. At each time, normalize the product over $x$ to get the smoothed probability mass or density."
+      "where": "sections[0].blocks[1]",
+      "value": {
+       "type": "check",
+       "kind": "predict",
+       "prompt": "The measurement at time $t$ is missing and the missingness is uninformative. If neighboring states are linked, what can an informative measurement at $t+1$ change?",
+       "choices": [
+        "It can revise our estimate of $x_t$ when we look back, while the filter at $t$ stays at its prediction.",
+        "It can revise the filter at $t$ when it arrives, while an estimate that looks back stays at the prediction.",
+        "It can revise the estimate of $x_{t+1}$, while both estimates of $x_t$ stay at the prediction."
+       ],
+       "answer": 0,
+       "feedbackByChoice": [
+        "The filter at $t$ has no measurement to incorporate, but an estimate made later can use the link between neighboring states.",
+        "The filter at $t$ only uses measurements through $t$. It is the estimate made with later data that can change.",
+        "A missing emission removes a likelihood factor, not the transition that links the two states."
+       ],
+       "misconception": "A missing measurement prevents later evidence from informing the state at that time."
+      }
      },
      {
       "where": "sections[1].blocks[0]",
-      "value": "A continuous state can have a distribution too complicated to carry forward exactly. A **linear Gaussian state-space model** starts with a Gaussian state, advances it by a linear map plus Gaussian process noise, and measures it by another linear map plus Gaussian measurement noise. The noises are independent of the initial state and of one another, including across time. The state and its reading are then jointly Gaussian given past readings. Conditioning leaves another Gaussian, so the **Kalman filter** needs only a mean and covariance.\n\nLet $m$ and $P$ be the previous filtered mean and covariance, $F$ and $H$ the transition and measurement maps, and $Q$ and $R$ their noise covariances. Superscripts $-$ and $+$ mark prediction and correction, and $\\top$ marks a transpose. The **innovation** is the reading minus its predicted mean, $y_t-Hm^-$. Its covariance $S$ is assumed invertible. The **Kalman gain** $K$ maps the innovation into a state correction.\n\nThe state's cross-covariance with the innovation is $P^-H^\\top$. Choose $K$ so that subtracting $K$ times the innovation from the centered state leaves an error uncorrelated with the innovation. Because the two are jointly Gaussian, the error is then independent of the innovation and is the only uncertainty left after the reading.\n\n$$\\begin{aligned}m^-&=Fm,&P^-&=FPF^\\top+Q,\\\\S&=HP^-H^\\top+R,&K&=P^-H^\\top S^{-1},\\\\m^+&=m^-+K(y_t-Hm^-),&P^+&=P^--KSK^\\top.\\end{aligned}$$\n\nA scalar estimate with mean 0 and variance 1 takes a random step with variance 1. Its predicted variance is now 2. A direct reading of 4 with noise variance 2 gives an innovation variance of 4 and a gain of $2/4$. The corrected mean moves halfway to 4, and the variance falls to 1. In several dimensions, the gain can correct an unmeasured coordinate if its prediction error is correlated with the measured one.\n\nSmoothing also uses Gaussian conditioning. Given readings through the current time, condition the current state on the next state, then average over the *smoothed* distribution of that next state. This works because later readings add no direct information about the current state once the next state is given."
+      "value": "The Kalman filter is exact because both operations preserve a finite representation of the distribution. Consider a linear dynamical system $x_t=F_tx_{t-1}+w_t$, $y_t=H_tx_t+v_t$, where $F_t$ is the transition matrix and $H_t$ the observation matrix. The zero-mean Gaussian noises $w_t$ and $v_t$, with covariances $Q_t$ and $R_t$, are independent of each other across all times and of the Gaussian initial state. Write $(m_t,P_t)$ for the filtered mean and covariance and $(m_t^-,P_t^-)$ for their predicted counterparts. An affine transform and a sum with independent Gaussian noise give\n\n$$m_t^-=F_tm_{t-1},\\qquad P_t^-=F_tP_{t-1}F_t^\\top+Q_t.$$\n\nThe observation is jointly Gaussian with the predicted state. Its residual $e_t=y_t-H_tm_t^-$, called the innovation, has covariance $S_t=H_tP_t^-H_t^\\top+R_t$ and state cross-covariance $P_t^-H_t^\\top$. For nonsingular $S_t$, the Kalman gain $K_t=P_t^-H_t^\\top S_t^{-1}$ maps the innovation into a correction of the predicted mean. Subtracting $K_te_t$ from the prediction error leaves an error uncorrelated with $e_t$ and therefore independent of it by joint Gaussianity. This yields the conditional mean and covariance (Im, 2024):\n\n$$m_t=m_t^-+K_te_t,\\qquad P_t=P_t^- - K_tS_tK_t^\\top.$$\n\nThe Kalman gain can update coordinates that are not measured directly, provided their prediction errors covary with the innovation. With scalar direct measurement, $K_t=P_t^-/(P_t^-+R_t)$, so high measurement variance suppresses the correction, whereas vanishing measurement variance makes the corrected mean approach the measurement if $P_t^->0$. The magnitude of the current innovation changes the mean but not the covariance. A large residual does not change the model's fixed $R_t$; a filter that adjusts $R_t$ in response is using a different noise model or update rule.\n\nThe same Gaussian conditioning step gives the backward update. Conditional on $y_{1:t}$, the cross-covariance of $x_t$ and $x_{t+1}$ is $P_tF_{t+1}^\\top$. The backward gain $J_t=P_tF_{t+1}^\\top(P_{t+1}^-)^{-1}$, defined here for nonsingular $P_{t+1}^-$, maps a deviation in the next state into a revision of the current mean. The conditional mean of $x_t$ given the next state is therefore $m_t+J_t(x_{t+1}-m_{t+1}^-)$. Averaging over $s_{t+1}$ and accounting for both conditional uncertainty and uncertainty in the next state gives the Rauch–Tung–Striebel smoother. Writing $(m_t^s,P_t^s)$ for its mean and covariance, the updates are\n\n$$m_t^s=m_t+J_t(m_{t+1}^s-m_{t+1}^-),\\qquad P_t^s=P_t+J_t(P_{t+1}^s-P_{t+1}^-)J_t^\\top.$$\n\nThe covariance correction is negative semidefinite: conditioning a joint Gaussian on additional observations cannot increase variance in any direction. The smoothed means alone are insufficient for fitting the dynamics, which also depend on uncertainty shared across adjacent states."
      },
      {
       "where": "sections[2].blocks[0]",
-      "value": "A continuous state can say where something is without saying which rule is moving it. In a **switching linear dynamical system**, a discrete regime follows a Markov chain and selects the continuous dynamics. Together the regime and the continuous variables form the hidden state. Prediction branches over regime transitions. With linear Gaussian dynamics and measurements within each branch, a Kalman update corrects the branch, and the predictive likelihood of the reading reweights it.\n\nConsider two equally likely regimes that predict scalar positions with means −3 and 3 and variance 1 each. A direct reading of 3 with noise variance 1 favors the positive branch: the negative branch misses by 6 and has just $\\exp(-9)$ times the positive branch's likelihood. If you first merge the predictions into one Gaussian of mean 0 and variance 10, the reading can still move the position estimate, but the merged model can no longer say which regime it favored.\n\nTwo regimes can produce four histories after two steps and eight after three. Histories that end in the same regime can still predict different positions. One approximation merges their Gaussians within each regime. A **particle filter** instead represents alternatives with weighted samples. Resampling replaces the weighted sample with a new set drawn in proportion to the weights. A low-weight branch may get no draws and disappear before a later reading would have favored it.\n\nTo fit by maximum likelihood, add the log predictive probabilities or densities of the readings. Each term scores one reading using only the earlier ones. If the filtering calculation is differentiable, gradients of that sum can tune the transition and measurement parameters.\n\nAs with mixtures, **expectation–maximization**, or EM, uses the current model to average over hidden variables and then refits the parameters using those averages. For an HMM, sum smoothed probabilities of adjacent state pairs to get expected transition counts. With 8 expected stays and 2 exits from a state, its new stay probability is 0.8. Occupancy alone cannot tell you how often the system switched. For linear Gaussian dynamics, smoothed second moments and adjacent-state cross-moments let you fit the transition by averaging squared prediction error over uncertain states rather than fitting a single estimated trajectory. Exact EM does not decrease likelihood, but it need not find the global maximum. An approximate smoother can lose the improvement guarantee.\n\nA **deep state-space model** uses neural networks for parts such as the transition or measurement likelihood. Flexible dynamics need not make inference easier. If only readings are available and their likelihood is intractable, one option is to train an approximate posterior and the model together by maximizing a lower bound on the log likelihood. With reference states during training, you can also train directly for state accuracy. Low state error does not by itself establish that the model's uncertainty is well calibrated."
-     },
-     {
-      "where": "sections[2].blocks[1]",
-      "value": {
-       "type": "experiment",
-       "title": "Learning the motion rules and when they switch — Brady et al. (2024)",
-       "source": "brady2024",
-       "question": "Can a differentiable particle filter learn motion and switching rules from training trajectories with reference positions but no regime labels?",
-       "design": "The authors simulated a scalar system with eight regimes and nonlinear measurements. They tested one switching law based on the current regime and another based on accumulated regime counts. Per setting, they used 1,000 training trajectories, 500 for validation, and 500 for testing. They compared training with squared state error alone to training that added a likelihood-based term. Oracle comparisons used privileged ground truth: the true switching law in one comparison and the full true model in the other.",
-       "result": "The proposed filter with the combined loss had the lowest test state mean squared error among methods without oracle information in both settings. Adding the likelihood term lowered state error both for the proposed filter and for the comparison filter given the true switching law, relative to training each with state error alone.",
-       "logic": "Comparing losses within a filter holds its architecture fixed. The result concerns state accuracy in these simulations with reference states during training. It does not show that the inferred regimes match the true ones or that the same gains hold with readings alone."
-      }
+      "value": "Nonlinearity and switching break Gaussian closure in different ways. The extended Kalman filter (EKF) replaces nonlinear transition and emission maps by their first-order Taylor expansions about the previous filtered mean and the current predicted mean, respectively (Im, 2024). It works best when those maps are nearly affine over the regions where their inputs have appreciable probability. The unscented Kalman filter (UKF) instead propagates weighted points that reproduce the input mean and covariance, then estimates the output moments and state–measurement cross-covariance from the transformed points. This can capture curvature missed by a local linear approximation, but the measurement correction still conditions a Gaussian approximation to the joint state and observation. For example, with a symmetric Gaussian prediction and a noisy quadratic measurement $y_t=x_t^2+v_t$, a symmetric point set recovers the zero cross-covariance. The Gaussian correction then ignores the measurement, even though a precise positive observation can concentrate posterior mass near two separated values of $x_t$.\n\nSwitching gives the model several transition laws to represent persistent changes in dynamics. Introduce a regime $z_t\\in\\{1,\\ldots,K\\}$ with transition probabilities $A_{ij}=p(z_t=j\\mid z_{t-1}=i)$. For each destination regime $j$, let $f_j(x\\mid u)$ be its state transition and $g_j(y\\mid x)$ its emission likelihood. Here the subscript indexes a regime, not a time. For the joint filtered density $b_{t-1}(u,i)=p(x_{t-1}=u,z_{t-1}=i\\mid y_{1:t-1})$, the prediction and correction become\n\n$$a_t(x,j)=\\sum_{i=1}^K A_{ij}\\int f_j(x\\mid u)b_{t-1}(u,i)\\,du,\\qquad b_t(x,j)\\propto g_j(y_t\\mid x)a_t(x,j).$$\n\nThe correction is normalized jointly over state and regime. If the conditional models are linear-Gaussian with Gaussian initial states given the initial regime, each regime history yields one Gaussian, but histories ending in the same regime generally yield different Gaussians. There can therefore be exponentially many components before approximation. Even one prediction from a narrow Gaussian can split into two separated components when the transition has two possible offsets. Increasing $Q_t$ in a single linear model can reproduce the large predictive variance, but cannot reproduce the low density between the components. An approximation should therefore preserve regime alternatives when subsequent likelihoods can distinguish them. Particle filtering represents the posterior by weighted samples; resampling reallocates samples toward high-weight hypotheses, at the cost of potentially losing rare regimes and diversity in earlier histories."
      },
      {
       "where": "sections[3].blocks[0]",
-      "value": "S4 uses a state to carry information forward, but as a deterministic sequence layer. Its structured linear recurrence uses the same coefficients at every step. Starting from zero, an input's contribution to a later output depends only on the number of steps between them. The unrolled recurrence therefore gives a fixed convolution for parallel training, while the recurrence itself can process a stream one input at a time.\n\nMamba lets the input change what the layer retains, writes, and reads out. An input's effect can now depend on intervening inputs, so a fixed convolution no longer suffices. Once the inputs are given, each step is still an affine map: multiply the old state and add an input contribution. Composition is associative, so the maps can be grouped without changing their order or effect. A **parallel prefix scan** composes neighboring groups in parallel to find the combined map from the start to every step. Applying those maps to the initial state gives all the states for readout.\n\nGu and Dao trained a two-layer model on synthetic associative recall at length 256 and reported that its selective layer solved that task at test lengths above one million. That result concerns the task's recall rule, not arbitrary retrieval from a million inputs. Mamba's state carries features forward; unlike a Kalman estimate, it does not give a posterior covariance."
+      "value": "Maximum likelihood selects parameters that maximize the marginal probability or density of the observed sequence. For model parameters $\\theta$, the filtering normalizers give the exact log likelihood $\\ell(\\theta)=\\sum_{t=1}^T\\log C_t(\\theta)$ when the filter is exact. In the linear-Gaussian model, $C_t$ is the Gaussian observation density with mean $H_tm_t^-$ and covariance $S_t$. Its log density penalizes both the covariance-weighted squared innovation and the log determinant of $S_t$; minimizing raw prediction error alone would discard the information needed to distinguish uncertainty models. Differentiating the exact filtering recursion gives likelihood gradients and accommodates parameter sharing or constraints that make closed-form updates inconvenient.\n\nAs in mixture models, expectation–maximization (EM) alternates between taking a posterior expectation of the complete-data log likelihood at the current parameters and maximizing that expectation over new parameters. The joint factorization shows why the E-step needs smoothed single-state and adjacent-state marginals: the emission terms involve one state, and each transition term involves two. For an HMM, the transition update normalizes expected transition counts across destinations, giving the Baum–Welch algorithm (Helske et al., 2023). In a linear-Gaussian model with a shared transition matrix, the update is a regression based on smoothed second moments and lag-one cross-moments. Regressing the smoothed means alone drops the covariance terms in the expected squared transition residual. Exact EM makes the observed likelihood nondecreasing but can get stuck at a local optimum. Even a global optimum need not identify unique latent coordinates: changing the state basis and transforming the dynamics and measurement parameters to match can leave the observation likelihood unchanged. An approximate E-step need not increase the true observed likelihood.\n\nDeep probabilistic state-space models parameterize the transition or emission with neural networks and often train using an approximate posterior. The evidence lower bound is the log evidence minus a nonnegative discrepancy from the approximate posterior to the exact one. A sequence encoder used for smoothing may use future observations; an online filter may not. S4 and Mamba use a related recurrence for a different purpose: their layer state is computed from the input rather than inferred as a posterior over a noisy latent state. In S4, unrolling the time-invariant linear recurrence from zero initial state yields a convolution because each input’s contribution depends only on its lag. Gu and Dao (2023) make the discretization step, input map and readout input-dependent in Mamba. This removes the fixed convolution kernel, but composing affine updates is still associative: neighboring updates can be grouped in parallel without changing their order, then combined to compute the update for each input prefix. Input-dependent retention is therefore a design connection to adaptive dynamics, not a measurement-dependent estimate of posterior uncertainty."
      },
      {
-      "where": "models.tools[2]",
+      "where": "models.design",
+      "value": "Fit the simplest exact model first. Use held-out predictive log likelihood and check whether innovations standardized by their predicted covariance have negligible serial correlation and plausible dispersion. Compute the Kalman gain by solving the linear system with the innovation covariance rather than explicitly forming its inverse. Use a covariance update that preserves symmetry and nonnegative variances up to numerical error. Distinguish persistent changes from isolated outliers by comparing switching dynamics with a robust emission likelihood on contiguous held-out sequences. With known states in a simulation, report interval coverage and switch-detection delay alongside state error; without regime labels, predictive calibration alone cannot validate inferred regime identities."
+     },
+     {
+      "where": "reviewItems[3]",
       "value": {
-       "name": "Regime-learning particle filter",
-       "how": "Carries weighted samples of continuous states and regimes and learns a neural representation of switching history.",
-       "breaks": "Resampling replaces the weighted particles with draws made in proportion to their weights. A low-weight regime can get no draws and disappear before a later reading would favor it."
+       "kind": "critique",
+       "difficulty": 3,
+       "prompt": "A switching estimator has lower state mean squared error than a single-regime estimator. What evidence would distinguish calibrated regime inference from improved point prediction alone?",
+       "answer": "On held-out sequences with known regimes, match interchangeable labels using separate validation data. Group similar predicted probabilities for each regime and check whether the observed frequencies match those probabilities, including near switches when there are enough examples.",
+       "explanation": "State mean squared error assesses point estimates, not regime probabilities. Calibration means that a regime occurs about as often as the model predicts among cases assigned similar probabilities.",
+       "id": "ml-135:r4"
       }
      },
      {
-      "where": "glossary[6]",
+      "where": "glossary[4]",
       "value": {
-       "term": "Switching and deep state-space models",
-       "definition": "In a switching linear dynamical system, a discrete regime selects the dynamics of a continuous state. A deep state-space model uses neural networks for parts such as the transition or measurement likelihood."
-      }
-     },
-     {
-      "where": "glossary[7]",
-      "value": {
-       "term": "Particle filtering and resampling",
-       "definition": "A particle filter represents state uncertainty with weighted samples. Resampling replaces them with draws made in proportion to their weights, so a low-weight branch may get no draws."
+       "term": "Rauch–Tung–Striebel smoother and backward gain",
+       "definition": "This backward recursion computes smoothed Gaussian means and covariances from the stored predictions and filtered moments. The backward gain maps revisions of the next state’s mean into revisions of the current state’s mean."
       }
      },
      {
       "where": "glossary[9]",
       "value": {
-       "term": "Parallel prefix scan",
-       "definition": "A parallel prefix scan combines an ordered list to get the result through every position, grouping operations in parallel without changing their order. For state updates, it composes affine maps, which multiply a state and add an offset."
+       "term": "Deep probabilistic and structured sequence state-space models; evidence lower bound",
+       "definition": "Deep probabilistic models use neural latent transitions or emissions and can train by maximizing the evidence lower bound, the log evidence minus a nonnegative discrepancy between the approximate and exact posteriors. Structured sequence layers such as S4 and Mamba compute a recurrent state directly from their inputs."
       }
      }
     ]
    }
   },
   "settled": {
-   "at": "2027-01-01T01:37:18.402Z",
+   "at": "2027-01-01T03:01:55.142Z",
    "model": "opencode/deepseek-v4.1-flash",
-   "tokens": 3257,
+   "tokens": 4055,
    "usage": {
     "requests": 1,
-    "in": 3033,
-    "out": 224,
+    "in": 3344,
+    "out": 711,
     "usd": 0,
-    "allowance": 0.0007
+    "allowance": 0.0011
    },
    "out": {
     "comments": [
      {
       "n": 0,
       "settled": true,
-      "why": "Revised text defines resampling as weighted redraws and explains low-weight branches may vanish before later evidence."
+      "why": "Check now uses 'look back' and later estimates rather than undefined smoothing terminology."
      },
      {
       "n": 1,
       "settled": true,
-      "why": "Text now explains parallel prefix scan composes affine maps associatively in parallel to obtain all states."
+      "why": "Kalman gain K_t and backward gain J_t are named and defined before use."
      },
      {
       "n": 2,
       "settled": true,
-      "why": "Experiment defines oracle comparisons as privileged ground truth, naming true switching law and true model."
+      "why": "Emission likelihood g_j is defined and subscript meaning clarified before equations."
+     },
+     {
+      "n": 3,
+      "settled": true,
+      "why": "Ambiguous term removed; changing the state basis now explicitly explains it."
+     },
+     {
+      "n": 4,
+      "settled": true,
+      "why": "Parallel scan term removed; associative parallel grouping is explained directly."
+     },
+     {
+      "n": 5,
+      "settled": true,
+      "why": "Cholesky mention removed; text now only discusses solving the linear system."
+     },
+     {
+      "n": 6,
+      "settled": true,
+      "why": "Proper scores requirement removed; calibration is characterized and checked directly."
      }
     ]
    }
   }
  },
  "attempts": {
-  "sources": 1,
   "draft": 1,
   "review": 1,
   "revise": 1,
@@ -490,11 +534,11 @@
  },
  "status": "published",
  "usage": {
-  "requests": 8,
-  "in": 115019,
-  "out": 33775,
+  "requests": 12,
+  "in": 217214,
+  "out": 70637,
   "usd": 0,
-  "allowance": 0.0274
+  "allowance": 0.0555
  },
  "problems": [],
  "published": "2027-01-01"

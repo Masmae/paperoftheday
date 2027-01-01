@@ -2,273 +2,292 @@
  "schema": 2,
  "kind": "chapter",
  "id": "ml-133",
- "version": 2,
+ "version": 3,
  "track": "ml",
  "unit": "ml-u24",
  "title": "Gaussian Processes and Kernel Design",
- "minutes": 14,
- "question": "How do you turn assumptions about a function into a Gaussian process, learn those assumptions from data, and keep inference practical as the dataset grows?",
- "hook": "A Gaussian process is a probability model for an unknown function. It lets you predict at inputs you have not seen and say how uncertain those predictions are. To do that, it needs a rule for which function values should move together. That rule, called a kernel, determines whether a measurement tells you about its immediate neighbors, the same time tomorrow, or both. This lesson shows how to turn that rule into a prediction, how to build and fit a rule of your own, and what you give up when you make the computation cheaper.",
+ "minutes": 13,
+ "question": "How do Gaussian process kernels determine what can be learned from data, and which parts of inference must change when the data are large or the likelihood is non-Gaussian?",
+ "hook": "Function estimation from finite data requires assumptions about how observations constrain predictions at inputs that were not measured. These assumptions determine both the extrapolated mean and the uncertainty assigned to it, so a good fit at observed inputs is insufficient. Gaussian process regression makes the assumptions explicit through a covariance kernel and, with Gaussian observation noise, gives an exact predictive distribution by conditioning. Its usefulness depends on whether the kernel expresses the relevant structure, while the cost of dense conditioning and the restriction to Gaussian observations limit the standard construction. This lesson develops three ideas: conditioning transfers information according to the kernel; kernel composition and marginal likelihood specify and select function structure; and inducing variables and variational inference change the computation while retaining the function-space prior.",
  "sections": [
   {
-   "heading": "A measurement changes the function where the kernel connects it",
+   "heading": "Posterior information transfer through covariance",
    "blocks": [
     {
      "type": "text",
-     "text": "Begin with two inputs. Before seeing any measurements, suppose the unknown function value at each input has mean zero and variance 1. Give the two values a covariance of 0.5. Positive covariance says that if the first value turns out to be high, the second tends to be high as well. Now assume the pair is jointly Gaussian. These means and covariances specify its whole distribution.\n\nA **Gaussian process** makes this assumption for every finite list of inputs. Its prior mean gives the expected function value at each input. Its kernel gives the covariance for each pair. In kernel methods, the matrix of pairwise kernel values is **positive semidefinite**: multiplying it on both sides by the same vector of weights gives a nonnegative number. Here that number is the variance of the corresponding weighted sum of function values. The condition makes each finite covariance matrix valid. The resulting Gaussian distributions agree on shared inputs: keeping only some function values keeps just their means and the corresponding rows and columns of the covariance matrix."
+     "text": "A Gaussian process (GP) is a distribution over functions such that every finite vector of function evaluations is jointly Gaussian. Its mean function specifies the expected value at each input, and its covariance kernel $k(x,x')$ specifies the covariance between evaluations at $x$ and $x'$. As in kernel methods, a positive semidefinite kernel produces a positive semidefinite Gram matrix on every finite input set; the entry in row $i$, column $j$ is $k(x_i,x_j)$. Using the same mean and kernel on every input set makes the finite Gaussian distributions consistent: dropping inputs from a joint distribution gives the distribution specified for the remaining inputs. Recall that a reproducing kernel Hilbert space is a space of functions where evaluating a function at $x$ is the same as taking its inner product with $k(x,\\cdot)$. A GP uses the kernel to specify covariances instead, and its draws need not belong to that space.\n\nLet $X$ be the training inputs and $X_*$ the test inputs. Write $f=f(X)$, $f_*=f(X_*)$, and take the prior mean to be zero for the derivation. Observations satisfy $y=f+\\varepsilon$, where $\\varepsilon$ is independent of the function and is Gaussian with zero mean and covariance $\\sigma^2 I$; $I$ is the identity matrix and $\\sigma^2>0$ is the common noise variance. Write $K_{AB}$ for the kernel matrix between input sets $A$ and $B$, abbreviating $X$ and $X_*$ by $X$ and $*$ in subscripts. Then $C=K_{XX}+\\sigma^2 I$ is the observation covariance, and $K_{*X}$ is the cross-covariance between the test function values and the observations."
     },
     {
      "type": "check",
      "kind": "predict",
-     "prompt": "The two function values have prior variance 1 and covariance 0.5. If the first is measured without error and turns out to be zero, what happens to the second?",
+     "prompt": "With the kernel and noise variance held fixed, what changes in the posterior at $X_*$ when the observed responses change but the input locations do not?",
      "choices": [
-      "Its mean stays at zero and its variance falls.",
-      "Its mean stays at zero and its variance stays fixed.",
-      "Its mean rises above zero and its variance falls."
+      "The mean can change, while the conditional covariance stays fixed.",
+      "The covariance can change, while the conditional mean stays fixed.",
+      "Both the mean and covariance can change with the residuals."
      ],
      "answer": 0,
      "feedbackByChoice": [
-      "Zero agrees with the prior mean, so there is no mean shift. Knowing the first value still removes a source of uncertainty about the second.",
-      "A measurement at the prior mean gives no mean shift, but it still rules out variation tied to the measured value.",
-      "Positive covariance transmits a deviation from the prior mean. The measured value has no such deviation."
+      "The responses enter the conditional mean, whereas the conditional covariance uses only prior covariance blocks and the noise variance.",
+      "A zero prior mean does not fix the conditional mean; the response vector enters through the test–training cross-covariance.",
+      "Residuals can affect covariance through hyperparameter refitting, which the question excludes."
      ],
-     "misconception": "The posterior only changes if the measurement surprises the model."
+     "misconception": "Confusing conditioning at fixed hyperparameters with refitting the covariance model."
     },
     {
      "type": "text",
-     "text": "To see the update, subtract half the first value from the second. The residual has covariance zero with the first: the original covariance is 0.5, and the part subtracted has covariance 0.5 times 1. Joint Gaussianity turns zero covariance into independence. Once you measure the first value, you know the part you subtracted. Only the independent residual is still uncertain.\n\nFor the general update, take the prior mean to be zero; with a nonzero mean, subtract it from the observations and add it back to the prediction. Let $y$ be the vector of measured values and $f_*$ the vector of unknown function values to predict. Assume the measurements add independent zero-mean Gaussian noise of common variance. Let $C$ be the invertible covariance of $y$, which includes that noise on its diagonal. Let $B$ be the cross-covariance of $f_*$ with $y$, and $D$ the prior covariance of $f_*$. Write $\\mathcal N$ for a Gaussian distribution specified by its mean and covariance. Subtracting $BC^{-1}y$ from $f_*$ makes the residual uncorrelated with $y$, just as in the two-value case. Its covariance gives the second part of the update:\n\n$$f_*\\mid y\\sim\\mathcal N\\!\\left(BC^{-1}y,\\;D-BC^{-1}B^{\\mathsf T}\\right).$$\n\nThe mean transfers the observed deviation through the cross-covariance. The covariance subtracts the uncertainty that the observations resolve. In the noiseless example, the posterior mean is zero and the posterior variance is 1 minus 0.25, or 0.75. If the first measurement instead has noise variance 1, its total variance is 2, while the cross-covariance is still 0.5. Now the posterior variance is 0.875. If you want to predict a future noisy measurement rather than the function, add that measurement's noise variance back.\n\nFor binary observations, keep the Gaussian prior on function values but change the **likelihood**, the probability model for the observations given those values. For example, map each function value to the probability of a 1 using the logistic function. A value of $\\log 3$ gives probability 0.75, and its negative gives 0.25. Bayes' rule multiplies the prior density by the likelihood and normalizes. After one observed 1, the posterior density at the positive value is three times the density at the negative value if their prior densities were equal. The update now weights the Gaussian by a logistic factor rather than conditioning a joint Gaussian. You can approximate the resulting distribution by fitting a Gaussian around a posterior mode using its local curvature, an approach called the **Laplace approximation**. If the posterior is strongly skewed, that local fit can give poor probability estimates even when it predicts the right label."
+     "text": "The Gaussian posterior follows by removing from $f_*$ the linear component predictable from $y$. Set $r=f_*-K_{*X}C^{-1}y$. By construction, $\\operatorname{Cov}(r,y)=K_{*X}-K_{*X}C^{-1}C=0$. Because $r$ and $y$ are jointly Gaussian, zero cross-covariance implies independence, so conditioning on $y$ fixes the linear component while leaving the residual distribution unchanged. Taking the residual covariance gives the posterior described in Wang (2020):\n\n$$f_*\\mid y\\sim\\mathcal N\\!\\left(K_{*X}C^{-1}y,\\;K_{**}-K_{*X}C^{-1}K_{X*}\\right).$$\n\nThe product subtracted from $K_{**}$ is positive semidefinite, so conditioning cannot increase the variance of any linear combination of test values at fixed hyperparameters. If a test location has zero cross-covariance with every observation, its marginal prediction remains the prior, even if observed responses are large. With distinct training inputs and nonsingular $K_{XX}$, the prediction at those inputs tends to exact interpolation as $\\sigma^2$ tends to zero. For a future observation rather than a latent value, independent measurement noise adds $\\sigma^2 I$ to the predictive covariance. Correlated Gaussian noise preserves the derivation if its covariance replaces $\\sigma^2 I$; a non-Gaussian likelihood generally removes the joint Gaussianity on which the independence argument depends."
     }
    ]
   },
   {
-   "heading": "Kernel composition decides what repeats and what can drift",
+   "heading": "Function structure from kernel composition",
    "blocks": [
     {
      "type": "text",
-     "text": "A kernel decides where observations can reduce uncertainty. The squared exponential kernel makes covariance fall with the square of the input distance in the exponent. Its **length scale** sets the distance over which that fall happens. Changing the length scale makes variation occur over shorter or longer distances, but the prior still favors very smooth functions. If the true function has sharp corners, shortening the length scale everywhere is a poor substitute for allowing rougher functions or placing a change where it belongs.\n\nA **periodic kernel** measures distance by phase within a cycle. With an exact periodic kernel, points one period apart have the same covariance as a point has with itself. The difference between the two function values then has zero prior variance. With a zero or periodic mean, the prior forces those values to agree. That is useful if the pattern really repeats. When the pattern changes from one cycle to the next, it gives the model too much confidence about future cycles.\n\nA product lets two criteria for similarity act together. Multiply the periodic kernel by a squared exponential kernel on ordinary time. Suppose, for example, the period is 4 time units and both factors have variance 1. At a separation of 4, the periodic factor gives covariance 1 because the phases match. Choose the length scale so the ordinary-time factor gives 0.5 there. The product gives 0.5, so the next cycle still tells you something without having to repeat exactly. At a separation of 8, the phases still match. The squared distance is four times larger, so the ordinary-time factor falls to the fourth power of 0.5, or 0.0625.\n\nTo see why a product is valid, take a zero-mean Gaussian process $\\phi$ with kernel $k$. Since the mean is zero, the covariance is the expected pairwise product: $k(x,x')=\\mathbb{E}[\\phi(x)\\phi(x')]$. Now take independent zero-mean functions $\\phi_1$ and $\\phi_2$ from Gaussian processes with kernels $k_1$ and $k_2$. Their pointwise product $\\phi(x)=\\phi_1(x)\\phi_2(x)$ also has mean zero by independence. Group the factors from each function together. Independence makes the expectation of their product the product of their expectations:\n\n$$\\mathbb{E}[\\phi(x)\\phi(x')]=\\mathbb{E}[\\phi_1(x)\\phi_1(x')]\\,\\mathbb{E}[\\phi_2(x)\\phi_2(x')]=k_1(x,x')k_2(x,x').$$\n\nThe product is therefore a valid covariance kernel even though the product function need not be Gaussian. Sums are valid because independent functions have zero cross-covariance: the covariance of their sum is the sum of their covariances. To model a repeating pattern on top of a drifting baseline, use a sum. To model a repeating pattern whose shape gradually loses similarity across cycles, use the product. Combining both is possible, but a short record may not tell you which component explains the drift.\n\nYou can also compute a kernel on features learned by a neural network. The kernel stays valid because a list of transformed inputs is still a list of inputs to a valid kernel. The network can make far-apart raw inputs look close or separate raw inputs that looked close. That flexibility adds a way to be confidently wrong: if two regions map to nearly the same features, observations in one region can remove uncertainty in the other even when their function values differ. Test the feature map on held-out regions, not only on randomly held-out neighbors."
+     "text": "A kernel constrains function variation before any data are observed. The variance of a prior increment is $k(x,x)+k(x',x')-2k(x,x')$, so the behavior of covariance near the diagonal controls small-scale variation. A stationary kernel depends only on displacement. In the stationary squared-exponential kernel, $a^2>0$ is the prior variance and $\\ell>0$ is the length scale, which controls how far apart inputs can be before their covariance drops appreciably:\n\n$$k(x,x')=a^2\\exp[-\\lVert x-x'\\rVert^2/(2\\ell^2)].$$\n\nExpanding the exponential at zero displacement shows that the leading term of the increment variance is $a^2\\lVert x-x'\\rVert^2/\\ell^2$. A mean-square derivative exists when the expected squared difference between a difference quotient and its limiting derivative goes to zero. The squared-exponential kernel gives a GP with mean-square derivatives of every order when the mean is zero. Shortening $\\ell$ makes covariance decay over shorter distances without changing that degree of differentiability; a Matérn kernel can instead impose a finite degree of mean-square differentiability.\n\nPeriodicity illustrates a different constraint. For a scalar input $t$ and period $P>0$, evaluate a squared-exponential kernel on the circular features $(\\cos(2\\pi t/P),\\sin(2\\pi t/P))$. Inputs one period apart have identical features, hence zero prior increment variance. With a periodic mean, equality of the latent function values at any fixed pair of such inputs holds almost surely, even outside the observed range. A signal can have a dominant rhythm and still change from cycle to cycle; this kernel does not allow that drift. Noack et al. (2021) study kernels that encode domain constraints and report effects on approximation in synthetic and applied settings; those results do not establish that enforcing an uncertain constraint improves prediction.\n\nThree constructions extend these choices without losing positive semidefiniteness. For valid kernels $k_1,k_2$ and a deterministic feature map $h_\\theta$ with parameters $\\theta$, let $k_0$ be a valid kernel on the feature space. The constructions are\n\n$$k_{\\mathrm{sum}}(x,x')=k_1(x,x')+k_2(x,x'),\\qquad k_{\\mathrm{prod}}(x,x')=k_1(x,x')k_2(x,x'),\\qquad k_{\\mathrm{feat}}(x,x')=k_0(h_\\theta(x),h_\\theta(x')).$$\n\nThe sum is the covariance of a sum of independent GPs; if the component kernels act on disjoint input coordinates, the prior is additive across those coordinates and excludes interactions in the random part of the function. The product is valid because the elementwise product of positive semidefinite Gram matrices is positive semidefinite. Multiplying a periodic kernel by a squared-exponential kernel on the original input retains recurrence at short separations but suppresses correlation across distant cycles. The feature construction is valid because any finite input set maps to a finite feature set on which $k_0$ is positive semidefinite. With a deep network for $h_\\theta$, even a stationary $k_0$ can induce a nonstationary input-space kernel; with a squared-exponential base kernel, the model then favors similar latent deviations from the mean at inputs mapped close together, whether or not that relation generalizes outside the training set. Sun et al. (2018) instead learn a network whose units compose valid kernels and report pattern discovery and extrapolation on time series and textures."
+    }
+   ]
+  },
+  {
+   "heading": "Marginal likelihood and sparse covariance approximation",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Marginal likelihood compares covariance models by integrating out the latent function rather than optimizing its training values. Maximum likelihood selects parameters by maximizing the probability density assigned to the observed data; here that density is $\\mathcal N(0,C)$ because the latent vector and observation noise are independent Gaussians. For $n$ observations the log marginal likelihood is\n\n$$\\log p(y\\mid X)=-\\tfrac12 y^\\top C^{-1}y-\\tfrac12\\log\\det C-\\tfrac n2\\log(2\\pi).$$\n\nIn an eigenbasis of $C$, increasing an eigenvalue reduces the quadratic penalty for responses aligned with its eigenvector but increases the normalization penalty. Thus the objective rewards covariance aligned with the observed variation without rewarding variance in every direction. It does not identify distinct decompositions that produce the same $C$ on the training set, even when those decompositions extrapolate differently. In particular, a stationary kernel whose length scale is much shorter than all training separations has an almost diagonal Gram matrix; one observation per input then gives little information to distinguish function variance from independent noise. Maximizing marginal likelihood and plugging in a single fit also omits uncertainty about the fitted kernel parameters.\n\nDense Cholesky factorization computes the solves and log determinant in $O(n^3)$ time and $O(n^2)$ memory. Inducing points replace the dense computation with a variational approximation based on function values $u=f(Z)$ at $m$ locations $Z$. Assume $K_{ZZ}$ is invertible and define the covariance represented by the inducing values, $Q=K_{XZ}K_{ZZ}^{-1}K_{ZX}$. Gaussian conditioning gives $p(f\\mid u)=\\mathcal N(K_{XZ}K_{ZZ}^{-1}u,K_{XX}-Q)$. Thus $Q$ has rank at most $m$, but $K_{XX}-Q$ still represents conditional variation that the inducing values do not determine.\n\nThe evidence lower bound (ELBO) is expected log likelihood minus a KL divergence, which measures discrepancy between distributions. The variational family $q(f,u)=p(f\\mid u)q(u)$ retains the prior conditional and approximates inference by learning the distribution $q(u)$. The retained conditional cancels in the density ratio defining the ELBO. In the Gaussian case, averaging the squared error over that conditional adds $\\operatorname{tr}(K_{XX}-Q)$ to the squared error at the conditional mean. The added term is independent of $u$, so optimizing $q(u)$ reduces to Gaussian inference on the conditional mean, whose prior covariance is $Q$. The optimized bound is\n\n$$\\mathcal L_Z=\\log\\mathcal N(y;0,Q+\\sigma^2 I)-\\frac{\\operatorname{tr}(K_{XX}-Q)}{2\\sigma^2}\\leq\\log p(y\\mid X).$$\n\nThe trace penalty measures how much prior variance the inducing values leave unresolved at the training inputs relative to the observation noise. The bound is exact when $Q=K_{XX}$, for example when $Z=X$ and the Gram matrix is invertible. At small noise variance, a covariance component poorly represented by $Z$ can be penalized more strongly under the bound than under exact evidence. Standard dense inducing-point algebra costs $O(nm^2+m^3)$ rather than $O(n^3)$; when a kernel requires $m$ comparable to $n$ for faithful inference, the computational advantage diminishes."
+    },
+    {
+     "type": "experiment",
+     "title": "Two-sided evidence bounds for kernel search in Kim et al. (2017)",
+     "source": "kim2017",
+     "question": "Can scalable kernel search assess candidate evidence without treating a variational lower bound as the exact score?",
+     "design": "Kim et al. derived a computationally inexpensive upper bound on the Gaussian process log marginal likelihood and paired it with the variational lower bound in Scalable Kernel Composition.",
+     "result": "Kim et al. reported that the upper bound was substantially tighter than the lower bound in their comparison. The source abstract does not specify the magnitude of the gap or the sample sizes for that comparison.",
+     "logic": "For fixed candidate parameters, a lower bound for one kernel that exceeds the upper bound for another certifies the exact evidence ordering. Overlapping intervals do not determine that ordering, and bounds at fitted parameters do not certify the ordering of globally optimized evidence."
     },
     {
      "type": "check",
      "kind": "concept",
-     "prompt": "A signal has a stable daily shape, but its baseline shifts slowly over weeks. Which prior most directly expresses that assumption?",
+     "prompt": "Two fixed kernels reverse rank under exact evidence and an optimized inducing-point lower bound. What follows about their variational gaps?",
      "choices": [
-      "Add a daily periodic kernel and a slow time kernel.",
-      "Multiply a daily periodic kernel by a slow time kernel.",
-      "Use a periodic kernel with a cycle of several weeks."
+      "The exact-evidence winner has the larger gap, exceeding the other gap by more than its evidence advantage.",
+      "The lower-bound winner has the larger gap, exceeding the other gap by more than its bound advantage.",
+      "The gaps can be equal if the two kernels use different optimized inducing locations."
      ],
      "answer": 0,
      "feedbackByChoice": [
-      "The sum represents two independent contributions: the same daily shape and a separate drifting baseline.",
-      "The product weakens the similarity of the daily shape across distant days rather than adding a separate baseline.",
-      "The longer period imposes a different repetition interval without separating the daily shape from the baseline."
+      "Subtracting each gap from its exact evidence can reverse the ordering only if the winner loses more than its original advantage relative to the competitor.",
+      "A larger gap would lower the winner's bound relative to its exact evidence, acting in the opposite direction.",
+      "Equal gaps subtract an identical amount from both exact scores and preserve their ordering regardless of inducing locations."
      ],
-     "misconception": "A sum and a product impose the same kind of variation when they use the same two kernels."
+     "misconception": "Assuming that valid lower bounds preserve the ranking of exact objectives."
     }
    ]
   },
   {
-   "heading": "The evidence scores covariance, and inducing points make it cheaper",
+   "heading": "Likelihood replacement without changing the GP prior",
    "blocks": [
     {
      "type": "text",
-     "text": "Even after choosing a kernel family, you still need to set its length scale and how much variation to assign to the function and to noise. Maximum likelihood chooses settings that give the observed data the largest density. Here the data density is the **marginal likelihood**: average the measurement likelihood over the prior function values at the observed inputs. With Gaussian noise, the measurement vector is a sum of independent Gaussian vectors, so its covariance is just $C$ from the first section.\n\nFor zero mean, the negative twice log marginal likelihood, up to a constant independent of the settings, is the following score. The superscript $\\mathsf T$ denotes transpose and $\\det$ denotes determinant. Lower scores are better.\n\n$$y^{\\mathsf T}C^{-1}y+\\log\\det C.$$\n\nThe first term charges for observed variation in directions the model says should be quiet. The second comes from normalizing the Gaussian density: allocating more variance to a direction lowers the density there for a given standardized deviation. Suppose two candidate models both give each of two readings variance 2. One makes them independent. The other gives them covariance 1, so it gives their normalized difference variance 1 instead of 2. If the readings are +1 and −1, their squared length is 2 and all of it lies in the difference direction. The independent model scores $1+\\log 4$, about 2.39. The correlated model scores $2+\\log 3$, about 3.10. Its smaller determinant does not compensate for assigning too little variance to the observed difference.\n\nOptimizing the evidence compares settings inside the family you chose. On a short record, a short length scale and large measurement noise may both explain why nearby values differ. Point estimates of the settings do not carry that ambiguity into the predictions. Before trusting an extrapolation, compare plausible settings on held-out gaps. If the gap predictions vary widely, retaining uncertainty over settings may matter more than refining the optimizer.\n\nExact fitting usually factors a dense covariance matrix, with storage growing quadratically and factorization time cubically in the number of observations. **Inducing points** are a smaller set of inputs whose latent function values summarize shared variation. Condition on those values. The prior function at the training inputs then has a conditional mean built from the inducing values, plus a residual independent of them. The covariance carried by the conditional mean has rank at most the number of inducing points.\n\nFor example, suppose one training function value and one inducing value have prior variance 1 and covariance 0.5. The inducing value explains 0.25 of the training value's variance, leaving 0.75 in the residual. A low-rank replacement that drops the residual would treat the prior training variance as 0.25. A variational approximation can retain the prior conditional residual and learn a distribution over the inducing values. The ELBO is a lower bound on log evidence that trades expected log likelihood against the cost of moving the approximate posterior from the prior. For Gaussian observations, the expected squared prediction error includes the conditional residual variance. Each residual variance is charged at half its ratio to the noise variance, so inadequate coverage matters especially when the measurements are precise. With many more training inputs than inducing points, dense full-batch variational computations can scale linearly with the number of observations for a fixed inducing count. The count needed for a useful fit need not stay fixed."
-    },
-    {
-     "type": "experiment",
-     "title": "Bounding the score used for kernel search, Kim et al. (2017)",
-     "source": "kim2017",
-     "question": "Can a scalable kernel search tell when a cheap evidence score may be underrating a candidate?",
-     "design": "The authors paired a variational lower bound with a cheaply computed upper bound on the same GP log marginal likelihood. This put the exact score for a candidate between two computable scores.",
-     "result": "The authors reported that their upper bound was substantially tighter than the variational lower bound in their comparisons. The source summary does not give the dataset sizes or numerical gaps.",
-     "logic": "If one candidate's upper bound lies below another candidate's lower bound, the first cannot win that comparison at the evaluated settings. A lower bound alone cannot certify that rejection. Overlapping intervals leave the ordering open, and ranking the evidence does not establish which kernel will extrapolate best."
+     "text": "Binary observations require changing the likelihood rather than forcing the latent function into the unit interval. For a binary observation $y_i\\in\\{0,1\\}$ at $x_i$, let $f_i=f(x_i)$ be its latent value. The logistic link $s(v)=1/(1+e^{-v})$ maps a real latent value to a probability. The Bernoulli likelihood specifies $p(y_i=1\\mid f_i)=s(f_i)$. The latent prior remains jointly Gaussian, but Bayes' rule multiplies the prior density by the likelihood and normalizes it; the resulting log density is no longer quadratic in $f$. The Gaussian conditioning formula therefore still applies to $p(f\\mid u)$ under the prior, but not to $p(f\\mid y)$ under this likelihood.\n\nLet $q(f_i)=\\int p(f_i\\mid u)q(u)\\,du$ be the variational marginal at $x_i$, obtained by averaging the prior conditional over the fitted inducing distribution. Assuming observations are conditionally independent given $f$, the same variational family yields\n\n$$\\mathcal L(q)=\\sum_{i=1}^{n}\\mathbb E_{q(f_i)}[\\log p(y_i\\mid f_i)]-D_{\\mathrm{KL}}(q(u)\\,\\|\\,p(u)).$$\n\nThe sum follows from likelihood factorization and does not require the latent marginals to be independent. With Gaussian $q(u)$, each $q(f_i)$ is Gaussian and each expectation is a one-dimensional integral that can be evaluated by numerical quadrature. Unlike the squared-error case, the conditional variance sits inside a nonlinear expectation and cannot be separated as a fixed trace penalty. Prediction also averages the link over the approximate latent predictive distribution: $\\mathbb E[s(f_*)]$ at a single test input generally differs from applying the link to the posterior mean. A Gaussian variational family makes the marginal integrals easier to compute but can misrepresent posterior asymmetry; held-out log loss tests the resulting probabilities, while comparison with more accurate inference on a small subset tests the approximation itself."
     }
    ]
   }
  ],
  "models": {
-  "process": "Reach for a Gaussian process when the inputs have a useful notion of similarity and the uncertainty at unmeasured inputs matters. Start with an exact Gaussian regression fit if it is affordable. Check predictions on the split that matches the job: hold out contiguous time blocks for forecasting or whole regions for spatial extrapolation. Test uncertainty as well as mean error using held-out predictive log density and interval coverage.",
+  "process": "Use a GP when prediction depends on a defensible relation between inputs and the uncertainty attached to interpolation or extrapolation matters. Specify the observation likelihood and the mean separately from the kernel, fit a dense model where feasible, and validate on splits that reproduce the intended prediction task. Introduce inducing points when dense algebra is the bottleneck and check that the approximation preserves both predictions and kernel comparisons.",
   "biases": [
    {
-    "name": "Uniform smoothness",
-    "why": "A single squared exponential kernel uses the same smoothness and length scale throughout the input space. It can blur abrupt changes and overstate certainty near them."
+    "name": "Stationarity",
+    "why": "A stationary kernel assigns the same covariance to equal displacements everywhere. If local scales differ across the input space, a global scale can smooth away short-scale structure in one region while allowing unnecessary variation in another."
    },
    {
-    "name": "Exact repetition",
-    "why": "A purely periodic covariance identifies corresponding phases across cycles. If the waveform evolves, the model may carry confidence too far into the future."
+    "name": "Exact recurrence",
+    "why": "An exactly periodic kernel treats equal phases as the same latent value. Cycle drift then appears as a systematic error or is absorbed into observation noise."
    },
    {
-    "name": "Constant measurement noise",
-    "why": "A common noise variance assigns equal reliability to all observations. If reliability varies with input, the model can chase noisy regions and underweight clean measurements."
+    "name": "Fixed kernel parameters",
+    "why": "A plug-in prediction conditions on one parameter fit. Competing periods or length scales can produce nearly identical training evidence and very different predictive means or intervals."
    },
    {
-    "name": "Limited inducing coverage",
-    "why": "A small inducing set can represent only a limited number of directions of shared variation. It may miss short-scale structure even when the kernel itself allows it."
+    "name": "Sparse covariance coverage",
+    "why": "The inducing values must represent the variation that matters under the candidate kernel. An insufficient representation can penalize a kernel for its approximation gap and change model selection."
    }
   ],
   "tools": [
    {
     "name": "Exact Gaussian process regression",
-    "how": "Uses a dense covariance factorization to evaluate the marginal likelihood and solve the posterior update without forming the inverse.",
-    "breaks": "Dense storage and factorization become costly as the training set grows. The Gaussian update also does not apply to binary observations."
+    "how": "A dense Cholesky factorization supports posterior solves and evaluation of Gaussian marginal likelihood.",
+    "breaks": "Dense time and memory costs limit the training set size; non-Gaussian observations remove the closed-form posterior."
    },
    {
     "name": "Neural Kernel Network",
-    "how": "Sun et al. (2018) build a differentiable network whose units are valid kernels by composing sums and products. They report pattern discovery and extrapolation on time-series and texture tasks.",
-    "breaks": "A flexible composition can fit competing explanations of a short record. Training by gradients does not resolve that ambiguity, and kernel composition alone does not remove the cost of dense inference."
+    "how": "Differentiable sums with nonnegative weights and products of valid kernels allow gradient-based compositional kernel learning.",
+    "breaks": "A valid learned kernel need not identify the intended structure when several compositions agree over the observed range."
    },
    {
     "name": "Scalable Kernel Composition",
-    "how": "Kim et al. (2017) use evidence bounds to support a cheaper search over compositional kernels.",
-    "breaks": "When the candidate bounds overlap, the bounds cannot decide the ranking at the evaluated settings."
+    "how": "Kernel search uses upper and lower evidence bounds to assess candidate structures without requiring every dense evidence calculation.",
+    "breaks": "Wide or overlapping bounds can leave the evidence ordering unresolved."
    }
   ],
-  "design": "Change the part that fails. If held-out cycles retain their shape but their level drifts, add a slow baseline component and compare it with a product kernel on future blocks. If the readings become noisier at some inputs, change the noise model before shortening the function's length scale. If an inducing fit misses variation that the exact fit captures on a manageable subset, increase the inducing count or improve its placement. Compare predictive log density as well as mean error so that narrower but poorly placed intervals do not count as an improvement."
+  "design": "Separate model error from inference error. For suspected drift, compare an exactly periodic kernel with the product of periodic and decaying kernels on splits that hold out later time blocks; report predictive log density and interval coverage by forecast horizon. If sparse inference is necessary, repeat the comparison at increasing inducing budgets and compare against exact evidence and predictions on a tractable subset. For binary observations, retain the kernel comparison, switch to a Bernoulli likelihood, and report held-out log loss and calibration rather than latent squared error."
  },
  "ideas": [
   {
-   "title": "Separate baseline drift from changing cycles",
-   "idea": "Fit a model that allows both a slow baseline and a slowly changing cycle. Test whether a small number of repeat cycles is enough to identify which kind of variation is present.",
-   "test": "Simulate records with baseline drift only, changing cycle shape only, and both. Compare sum, product, and combined kernels on future blocks using predictive log density and recovery of the simulated components.",
-   "risk": "Several decompositions may predict equally well, so component recovery may remain poor even when forecasts improve."
+   "title": "Adaptive budgets for kernel comparison",
+   "idea": "Allocate additional inducing points to candidate kernels whose evidence intervals overlap instead of using a common inducing budget.",
+   "test": "On synthetic Gaussian regression data generated from additive and product kernels, compare against fixed-budget search under matched runtime. Use exact evidence at fixed candidate parameters on tractable datasets to measure ranking errors.",
+   "risk": "The upper bound may remain too loose to separate nearly tied candidates, so adaptive allocation could use more computation without improving rankings."
   },
   {
-   "title": "Place inducing points where the fit loses variation",
-   "idea": "Try placing new inducing points where the conditional variance left by the current inducing set is large relative to observation noise.",
-   "test": "Use simulated signals with a short length scale confined to a small input region. At the same inducing count, compare with evenly spaced points and with an exact fit on a smaller dataset. Measure coverage and predictive log density inside and outside that region.",
-   "risk": "Large conditional variance can occur where few useful predictions are needed, so this rule may spend the inducing budget in the wrong places."
+   "title": "Feature collapse and predictive calibration",
+   "idea": "Test whether preserving separation between distinct input regions in a learned feature map reduces false cross-region correlation in deep-feature GPs.",
+   "test": "On synthetic regression functions with two regions sharing some local patterns but having independent residual variation, compare unconstrained features, distance-regularized features, and an input-space Matérn kernel. Hold out contiguous subregions and measure predictive log density and interval coverage.",
+   "risk": "Preserving distances can suppress legitimate sharing when the useful function geometry differs from the input geometry."
   }
  ],
  "recap": [
-  "Gaussian conditioning transfers observed deviations through cross-covariance and leaves an independent residual.",
-  "A sum adds independent sources of variation, while a product combines criteria for similarity.",
-  "Marginal likelihood rewards covariance that puts variance where the observations vary without spreading density unnecessarily.",
-  "Inducing points summarize shared variation, and their conditional residual tells you what the summary leaves unresolved.",
-  "Changing the observation likelihood can preserve the GP prior while removing the closed-form Gaussian update."
+  "At fixed hyperparameters, Gaussian conditioning transfers information through test–training covariance and reduces latent variance by an amount determined by the input locations and noise model.",
+  "Kernel sums encode independent latent components, while kernel products combine covariance constraints.",
+  "Marginal likelihood rewards alignment with observed variation but cannot identify covariance structures that agree on the training inputs.",
+  "Inducing points reduce the cost of inference, but their approximation gaps can change kernel rankings.",
+  "A non-Gaussian likelihood changes posterior inference and prediction without requiring a different GP prior."
  ],
  "quiz": [
   {
    "kind": "recall",
-   "prompt": "What does the log determinant account for in the Gaussian evidence score?",
+   "prompt": "What prevents the Gaussian marginal likelihood from favoring arbitrarily large covariance eigenvalues simply to reduce the quadratic fit penalty?",
    "choices": [
-    "The normalization associated with the volume of the predicted covariance.",
-    "The alignment of the observed values with directions of high variance.",
-    "The uncertainty in the estimated settings of the covariance function."
+    "The noise variance fixes every covariance eigenvalue above a common lower threshold.",
+    "The log determinant adds a larger normalization penalty as any eigenvalue increases.",
+    "The quadratic form increases with eigenvalues in directions orthogonal to the response."
    ],
-   "answer": 0,
+   "answer": 1,
    "feedbackByChoice": [
-    "The covariance determines the volume over which the Gaussian spreads its density, and the determinant enters its normalization.",
-    "The quadratic term measures how the observed vector lines up with directions of different variance.",
-    "Uncertainty in the settings would require treating them as uncertain; the determinant is computed at fixed settings."
+    "A lower threshold can control degeneracy near zero but does not discourage eigenvalues from diverging.",
+    "Increasing an eigenvalue reduces inverse-covariance weighting in its direction but increases the log determinant in the normalization term.",
+    "A direction orthogonal to the response has no contribution to the quadratic form."
    ],
-   "explanation": "The quadratic term scores the data in the model's covariance geometry. The determinant accounts for the normalization of that geometry."
+   "explanation": "The Gaussian normalization counteracts the apparent fit benefit of variance inflation."
   },
   {
    "kind": "apply",
-   "prompt": "Two future readings will be taken at the same input with independent measurement errors. Given the training data and fixed settings, what do the future readings share?",
+   "prompt": "Two kernels produce the same training covariance at the same Gaussian noise variance. Which part of their predictions can still differ?",
    "choices": [
-    "They share the residual uncertainty about the latent function value.",
-    "They share the uncertainty from their future measurement errors.",
-    "They share the predicted mean but no remaining random variation."
+    "Only the predictive covariance can differ because the training solve fixes the test mean.",
+    "Only the predictive mean can differ because the determinant fixes the test variance.",
+    "Both can differ because the test-related covariance blocks need not agree."
    ],
-   "answer": 0,
+   "answer": 2,
    "feedbackByChoice": [
-    "Both readings contain the same unknown function value, so its posterior variance contributes to their covariance.",
-    "The errors are independent by assumption; observing one error says nothing about the other.",
-    "The readings are independent conditional on the latent value, but not after integrating out an uncertain shared value."
+    "The training solve determines weights, but the test–training block maps those weights to the predictive mean.",
+    "The training determinant does not specify either the test prior variance or its conditional reduction.",
+    "The mean and covariance both use cross-covariances, and the covariance also uses the test prior covariance."
    ],
-   "explanation": "Adding independent measurement error increases each reading's variance without increasing their cross-covariance."
+   "explanation": "Equal training evidence does not imply equal extrapolation."
   },
   {
    "kind": "transfer",
-   "prompt": "A GP on learned image features fits the training data. Two visually distinct groups map to the same features but have different target values. Which change addresses the lost distinction?",
+   "prompt": "A count model replaces the Bernoulli likelihood with a Poisson likelihood of rate $e^{f_i}$. Which quantity is the posterior predictive expected count at a test input?",
    "choices": [
-    "Add features that preserve the distinction between the groups.",
-    "Shorten the kernel length scale on the existing features.",
-    "Add more inducing points in the existing feature space."
+    "The posterior expectation of the rate, obtained by averaging $e^{f_*}$.",
+    "The rate at the posterior mean, obtained by exponentiating $\\mathbb E[f_*]$.",
+    "The variance of the rate, obtained by computing $\\operatorname{Var}(e^{f_*})$."
    ],
    "answer": 0,
    "feedbackByChoice": [
-    "Keeping a feature that separates the groups gives the kernel a way to assign them different latent values.",
-    "A shorter length scale separates distinct feature vectors, but the two groups have the same vector.",
-    "More inducing points improve a covariance approximation; they cannot restore information removed by the feature map."
+    "The law of total expectation averages the conditional Poisson mean over latent uncertainty.",
+    "Exponentiation and averaging do not commute unless the latent prediction is degenerate.",
+    "Rate variance contributes to predictive count variance, not to its expectation."
    ],
-   "explanation": "A GP evaluated on identical feature vectors assigns a single latent value there. Changing the downstream approximation does not undo that constraint."
+   "explanation": "A nonlinear observation model requires integrating its conditional mean over the latent prediction."
   }
  ],
  "reviewItems": [
   {
    "kind": "recall",
    "difficulty": 1,
-   "prompt": "Why must a GP kernel give a positive semidefinite matrix on every finite list of inputs?",
-   "answer": "The matrix must be a valid covariance. Its quadratic form gives the variance of a weighted sum of the function values, so that form cannot be negative.",
-   "explanation": "The requirement follows from the probabilistic meaning of the matrix, not from the inference algorithm.",
+   "prompt": "Why does zero cross-covariance between the Gaussian conditioning residual and the observations suffice to derive the conditional distribution?",
+   "answer": "The residual and the observations are jointly Gaussian, so zero cross-covariance implies independence. Observing the responses therefore changes only the predictable linear component and leaves the residual distribution intact.",
+   "explanation": "Zero covariance alone would not justify independence for a general joint distribution.",
    "id": "ml-133:r1"
   },
   {
    "kind": "apply",
    "difficulty": 2,
-   "prompt": "Two inputs are one period apart under an exact periodic kernel, but the prior mean differs between them by 2. What does the prior say about their function-value difference?",
-   "answer": "The difference is fixed at 2 when taken in the same order as the mean difference. The periodic kernel gives the difference zero variance, but the mean still sets its value.",
-   "explanation": "A kernel controls variation around the mean. It does not impose the same invariance on an independently chosen mean function.",
+   "prompt": "What changes when a periodic kernel is added to a decaying kernel rather than multiplied by it?",
+   "answer": "The sum adds independent periodic and decaying components, so the periodic component retains exact recurrence even though the full function need not. The product attenuates recurrent covariance with separation, allowing the recurrence itself to lose predictive value.",
+   "explanation": "The distinction is whether the decaying covariance contributes a separate component or modulates the recurrent covariance.",
    "id": "ml-133:r2"
   },
   {
    "kind": "diagnose",
    "difficulty": 2,
-   "prompt": "An inducing fit removes a small bump that an exact GP captures under the same kernel and likelihood. What comparison would test whether the inducing set is responsible?",
-   "answer": "Keep the model settings fixed and add inducing points around the bump, or increase their count and compare against the exact posterior there. Recovery without changing the model points to limited inducing coverage.",
-   "explanation": "Fixing the settings isolates the approximation from a change in the smoothness or noise assumptions.",
+   "prompt": "For a short-length-scale GP, most training inputs are much farther apart than the fitted length scale. Which data collection change most directly separates observation noise from latent variance?",
+   "choices": [
+    "Add well-separated inputs to estimate the total marginal variance more precisely.",
+    "Add independent replicates at existing inputs to estimate within-input variation directly.",
+    "Extend the input range to compare marginal variance across more separated regions."
+   ],
+   "answer": 1,
+   "feedbackByChoice": [
+    "More isolated inputs estimate the sum of latent and noise variances without directly separating them.",
+    "Replicates share the same latent value, so their differences isolate independent observation noise.",
+    "A wider range changes coverage but does not by itself introduce observations that share a latent value."
+   ],
+   "explanation": "At fixed inputs, independent replicates create a covariance signature that latent and observation variance cannot both explain.",
    "id": "ml-133:r3"
   },
   {
    "kind": "critique",
    "difficulty": 3,
-   "prompt": "Kernel A has a higher variational lower bound on log evidence than kernel B. A colleague claims A must have higher exact evidence. What would let you certify the ordering at the evaluated settings?",
-   "answer": "A's lower bound must exceed B's upper bound. Comparing two lower bounds does not establish the ordering because B's bound could be farther below its exact score.",
-   "explanation": "Evidence bounds can certify an ordering when their intervals are separated.",
+   "prompt": "A learned feature map sends two distinct inputs to the same feature vector. A researcher claims that posterior uncertainty in the GP layer can still capture uncertainty about their latent difference. Assess the claim at fixed feature parameters.",
+   "answer": "The mapped inputs have identical kernel sections and zero prior variance for their latent difference, which remains zero after conditioning. A different mean can impose a deterministic difference, but uncertainty about that difference requires a covariance component that distinguishes the inputs or a model that integrates over feature maps.",
+   "explanation": "Conditioning cannot recover variation excluded by the prior covariance.",
    "id": "ml-133:r4"
-  },
-  {
-   "kind": "transfer",
-   "difficulty": 3,
-   "prompt": "A binary prediction task uses a GP prior with a logistic likelihood. Why is applying the Gaussian posterior formula directly to the zero and one labels a change of model?",
-   "answer": "That formula treats the observations as latent values plus Gaussian noise. The logistic model treats them as binary draws whose probabilities depend on the latent values, so its posterior is generally non-Gaussian.",
-   "explanation": "The Gaussian prior alone does not make the latent values and observations jointly Gaussian.",
-   "id": "ml-133:r5"
   }
  ],
  "glossary": [
   {
    "term": "Gaussian process",
-   "definition": "A distribution over functions in which the values at any finite list of inputs have a joint Gaussian distribution. A mean function and a kernel specify those distributions."
+   "definition": "A distribution over functions for which every finite vector of evaluations is jointly Gaussian. A mean function and a covariance kernel specify these distributions."
   },
   {
-   "term": "Kernel and positive semidefiniteness",
-   "definition": "A GP kernel gives the covariance between two function values. Its matrix on any finite input list must give nonnegative variance to every weighted sum of values."
+   "term": "Positive semidefinite kernel and Gram matrix",
+   "definition": "A covariance kernel is positive semidefinite when every finite matrix of pairwise kernel evaluations is positive semidefinite. That matrix is the Gram matrix."
   },
   {
-   "term": "Squared exponential kernel and length scale",
-   "definition": "This kernel makes covariance decay exponentially with squared input distance. The length scale sets the distance over which the covariance decays."
+   "term": "Reproducing kernel Hilbert space",
+   "definition": "A Hilbert space of functions in which evaluation at an input is the inner product with the kernel section at that input. It need not contain typical GP draws."
   },
   {
-   "term": "Periodic kernel",
-   "definition": "A kernel that measures similarity by phase within a cycle. With an exact periodic kernel, function values a whole period apart have zero variance in their difference."
+   "term": "Stationarity and length scale",
+   "definition": "A stationary kernel depends only on input displacement. A length scale controls the distance over which its covariance changes appreciably."
   },
   {
-   "term": "Likelihood and marginal likelihood",
-   "definition": "The likelihood scores observations conditional on latent function values. The marginal likelihood averages that score over the prior and can be used to compare kernel settings."
+   "term": "Mean-square differentiability",
+   "definition": "Differentiability defined by convergence of difference quotients in expected squared error."
   },
   {
-   "term": "Laplace approximation",
-   "definition": "A Gaussian approximation centered at a posterior mode, with spread determined by local curvature."
+   "term": "Feature-space kernel",
+   "definition": "A kernel formed by mapping inputs to features and evaluating a valid covariance kernel on those features."
   },
   {
-   "term": "Inducing points",
-   "definition": "Inputs whose latent function values carry a low-rank summary of shared variation. Conditioning on them can still leave residual uncertainty elsewhere."
+   "term": "Marginal likelihood",
+   "definition": "The density or probability of the observed data after integrating out the latent variables, conditional on the model parameters."
   },
   {
-   "term": "Evidence lower bound (ELBO)",
-   "definition": "A lower bound on log marginal likelihood built using an approximate posterior. Maximizing it balances expected log likelihood against deviation from the prior."
+   "term": "Inducing points and inducing variables",
+   "definition": "Inducing points are selected input locations. The corresponding latent function values are inducing variables that summarize part of the dependence among function evaluations."
+  },
+  {
+   "term": "Evidence lower bound and variational gap",
+   "definition": "The evidence lower bound is expected log likelihood minus the KL divergence from the variational distribution to the prior. The variational gap is the amount by which the bound falls below the exact log marginal likelihood."
+  },
+  {
+   "term": "Logistic link",
+   "definition": "The mapping from an unconstrained real latent value to the Bernoulli probability $1/(1+e^{-v})$, where $v$ is the latent value."
   }
  ],
  "sources": [
@@ -276,28 +295,28 @@
    "id": "wang2020",
    "title": "Wang (2020) An Intuitive Tutorial to Gaussian Process Regression. arXiv:2009.10862",
    "url": "https://arxiv.org/abs/2009.10862",
-   "locator": "Gaussian process regression as joint and conditional Gaussian modeling",
+   "locator": "Joint Gaussian construction and exact regression",
    "role": "review"
   },
   {
    "id": "noack2021",
    "title": "Noack et al. (2021) Advanced Stationary and Non-Stationary Kernel Designs for Domain-Aware Gaussian Processes. arXiv:2102.03432",
    "url": "https://arxiv.org/abs/2102.03432",
-   "locator": "Periodic and input-dependent kernel design",
+   "locator": "Domain constraints and nonstationary kernel design",
    "role": "frontier"
   },
   {
    "id": "sun2018b",
    "title": "Sun et al. (2018) Differentiable Compositional Kernel Learning for Gaussian Processes. arXiv:1806.04326",
    "url": "https://arxiv.org/abs/1806.04326",
-   "locator": "Differentiable kernel composition and extrapolation tasks",
+   "locator": "Differentiable kernel composition and extrapolation",
    "role": "frontier"
   },
   {
    "id": "kim2017",
    "title": "Kim et al. (2017) Scaling up the Automatic Statistician: Scalable Structure Discovery using Gaussian Processes. arXiv:1706.02524",
    "url": "https://arxiv.org/abs/1706.02524",
-   "locator": "Evidence bounds for scalable kernel selection",
+   "locator": "Evidence bounds for scalable kernel search",
    "role": "frontier"
   }
  ],
@@ -311,11 +330,11 @@
    "settled": "opencode/deepseek-v4.1-flash"
   },
   "usage": {
-   "requests": 10,
-   "in": 46102,
-   "out": 61793,
+   "requests": 14,
+   "in": 69124,
+   "out": 93060,
    "usd": 0,
-   "allowance": 0.0294
+   "allowance": 0.0474
   },
   "evidence": [
    {
@@ -342,21 +361,23 @@
   "review": {
    "model": "opencode/deepseek-v4.1-flash",
    "verdict": "revise",
-   "summary": "The mathematical statements, study attributions, and keyed answers checked out; the only issues are two specialized kernel concepts used without introduction.",
+   "summary": "No false mathematical or study claims were found; the remaining issues are specialized terms and formula symbols introduced only after first use.",
    "comments": [
     {
      "where": [
-      "sections[0].blocks[0]"
+      "sections[1].blocks[0]",
+      "sections[3].blocks[0]"
      ],
-     "comment": "Unexplained: 'the representer theorem' is named in passing to identify the positive-semidefinite condition, but the lesson has not introduced that theorem or the condition used there. A reader who does not already know it cannot tell what comparison is being made.",
-     "fix": "Remove the reference or state directly that this is the standard positive-semidefinite kernel-matrix condition used in kernel methods."
+     "comment": "Unexplained: Several formulas use symbols that are only identified afterward: $a^2$ and $\\ell$ in the squared-exponential kernel, and $f_i$ and $s(f_i)$ in the Bernoulli likelihood; the Bernoulli ELBO also uses $q(f_i)$ before defining it after the display.",
+     "fix": "State what $a^2$ and $\\ell$ are before giving the squared-exponential formula, define $f_i$ and $s(\\cdot)$ before writing $p(y_i=1\\mid f_i)=s(f_i)$, and define $q(f_i)$ before it appears in the ELBO expectation."
     },
     {
      "where": [
+      "sections[0].blocks[0]",
       "sections[1].blocks[0]"
      ],
-     "comment": "Unexplained: The proof that products of kernels are valid invokes 'independent random features' and averages their products without first saying that a kernel can be written as the expected pairwise product of a zero-mean random feature function. The reader therefore cannot verify why independence factors the average into the two original kernel values.",
-     "fix": "First introduce the representation k(x,x') = E[phi(x) phi(x')] for a zero-mean random function phi, then form phi = phi_1 phi_2 using independent random functions for the two kernels and factor the expectation."
+     "comment": "Unexplained: Specialized terms are used without an earlier definition: reproducing kernel Hilbert space, mean-square derivatives/differentiability, and spectral concentration near a frequency; the glossary definitions come too late.",
+     "fix": "Briefly define each term at first use (or rephrase the passing spectral comparison in ordinary terms) rather than relying on the later glossary."
     }
    ]
   },

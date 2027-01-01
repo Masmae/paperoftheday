@@ -1,18 +1,476 @@
 {
  "id": "ml-049",
  "spec": "36be885d6384",
- "stages": {},
+ "stages": {
+  "sources": {
+   "at": "2027-01-01T02:19:46.761Z",
+   "model": "opencode/glm-5.3-flash",
+   "tokens": null,
+   "usage": {
+    "requests": 2,
+    "in": 6220,
+    "out": 298,
+    "usd": 0,
+    "allowance": 0.0011
+   },
+   "out": {
+    "ids": [
+     "peyre2018",
+     "carlier2015",
+     "deb2023",
+     "goldfeld2022"
+    ],
+    "gaps": ""
+   }
+  },
+  "draft": {
+   "at": "2027-01-01T02:21:51.657Z",
+   "model": "codex/gpt-6.2-sol",
+   "tokens": 12181,
+   "usage": {
+    "requests": 1,
+    "in": 6026,
+    "out": 6155,
+    "usd": 0,
+    "allowance": 0
+   },
+   "out": {
+    "question": "How does entropic regularization turn discrete optimal transport into a differentiable matrix-scaling problem, and what limits its accuracy and computational scaling?",
+    "hook": "Optimal transport compares probability distributions through the cost of moving mass between their supports. In machine learning, that cost can serve as a loss for fitting distributions, and the transport plan can serve as a soft correspondence between samples. The Kantorovich formulation minimizes linear cost over nonnegative joint mass matrices with prescribed marginals. Its linear program can select sparse plans, but the selected plan can change abruptly as the costs vary, and solving a large dense problem repeatedly inside training can be expensive. Entropic regularization changes the optimization problem so that the plan is unique, strictly positive, and obtainable by alternating marginal rescalings. The resulting method, Sinkhorn iteration, couples three design decisions: how much to smooth the optimal plan, how accurately to solve for it, and how to differentiate the quantity used for training.",
+    "sections": [
+     {
+      "heading": "Entropy and the geometry of the optimal plan",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Let $a\\in\\mathbb R^n$ and $b\\in\\mathbb R^m$ be probability vectors with strictly positive entries, and let $C\\in\\mathbb R^{n\\times m}$ be a finite cost matrix. Zero-weight support points can be removed before solving. Write $U(a,b)$ for the set of nonnegative matrices with row sums $a$ and column sums $b$. For regularization strength $\\varepsilon>0$, the entropic transport value is\n\n$$V_\\varepsilon(a,b;C)=\\min_{P\\in U(a,b)}\\left\\{\\langle C,P\\rangle+\\varepsilon D_{\\mathrm{KL}}(P\\|ab^\\top)\\right\\}.$$\n\nKL divergence measures departure from a reference distribution; here the reference $ab^\\top$ is the independent coupling. On $U(a,b)$, the KL term equals negative joint entropy plus a constant, since the contributions from the reference depend only on the prescribed row and column sums. The reference convention therefore does not affect the plan relative to negative joint entropy, although it does affect the objective value and matters when the marginals vary. The optimization is strictly convex on a compact feasible set, so it has a unique minimizer $P_\\varepsilon$. The minimizer has no zero entries: moving toward $ab^\\top$ from a plan with a zero entry gives a negative infinite one-sided derivative from the KL term, while the linear cost has finite derivative."
+       },
+       {
+        "type": "check",
+        "kind": "predict",
+        "prompt": "If the unregularized problem has multiple optimal plans, which limit should be expected as the regularization strength tends to zero?",
+        "choices": [
+         "The optimal plan with the largest joint entropy.",
+         "The optimal plan with the smallest joint entropy.",
+         "The independent plan even if its transport cost is higher."
+        ],
+        "answer": 0,
+        "feedbackByChoice": [
+         "The cost selects the optimal set, within which the KL term selects the largest entropy.",
+         "Minimizing the KL term at fixed marginals maximizes joint entropy rather than minimizing it.",
+         "The independent plan minimizes KL, but its cost disadvantage persists as the KL weight vanishes."
+        ],
+        "misconception": "Vanishing regularization makes plan selection arbitrary or continues to prioritize independence."
+       },
+       {
+        "type": "text",
+        "text": "The zero-regularization limit separates approximation of the value from selection of a plan. Let $P^*$ be the minimum-KL plan among the unregularized optima and let $V_0$ be the unregularized value. Comparing $P_\\varepsilon$ with $P^*$ bounds the transport cost gap $\\langle C,P_\\varepsilon\\rangle-V_0$ between zero and $\\varepsilon D_{\\mathrm{KL}}(P^*\\|ab^\\top)$. The same comparison, using the nonnegativity of the gap, bounds the KL of $P_\\varepsilon$ above by that of $P^*$. Every limit point is therefore cost-optimal and has KL no larger than that of $P^*$; uniqueness of the minimum-KL optimum gives convergence to $P^*$. This argument uses a fixed finite support. Carlier et al. (2015) prove convergence of entropic schemes for squared Euclidean cost beyond this finite-dimensional comparison.\n\nIn the opposite limit, dividing the objective by $\\varepsilon$ and taking $\\varepsilon$ to infinity gives the independent plan. A two-point calculation locates the transition between the limits. For $a=b=(1/2,1/2)$, zero diagonal costs and off-diagonal cost $d>0$, feasibility gives diagonal entries $(1-q)/2$ and off-diagonal entries $q/2$, where $q$ is total off-diagonal mass. The derivative of the reduced objective in $q$ is $d+\\varepsilon\\log(q/(1-q))$, which gives\n\n$$q=\\frac{1}{1+\\exp(d/\\varepsilon)}.$$\n\nMass between the two points is exponentially small when $d$ exceeds $\\varepsilon$, but approaches its independent value of $1/2$ when the cost difference is small relative to $\\varepsilon$. Thus the relevant scale for choosing regularization is the contrast between feasible transport costs. Large entries that arise solely from adding row or column offsets to $C$ cannot change the optimal plan because the marginals fix their contribution."
+       }
+      ]
+     },
+     {
+      "heading": "Matrix scaling and computational bottlenecks",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "Entropy makes constrained optimization reducible to a pair of matrix-vector products. Introduce row and column Lagrange multipliers $f_i$ and $g_j$, called dual potentials. At the positive optimizer, stationarity sets $C_{ij}+\\varepsilon[\\log(P_{ij}/(a_i b_j))+1]$ equal to the sum of the two multipliers. Absorbing the constant into one multiplier gives the factorization\n\n$$P_\\varepsilon=\\operatorname{diag}(u)K\\operatorname{diag}(v),\\qquad K_{ij}=\\exp(-C_{ij}/\\varepsilon),\\quad u_i=a_i\\exp(f_i/\\varepsilon),\\quad v_j=b_j\\exp(g_j/\\varepsilon).$$\n\nHere $K$ is the Gibbs kernel, the entrywise exponential of the negative scaled cost, and $\\operatorname{diag}$ forms a diagonal matrix from a vector. The row sums of the factored plan are the elementwise product of $u$ and $Kv$, and the column sums are the product of $v$ and $K^\\top u$. Sinkhorn iteration enforces each constraint in turn, starting from positive scalings and using elementwise division:\n\n$$u\\leftarrow a/(Kv),\\qquad v\\leftarrow b/(K^\\top u).$$\n\nEach update exactly maximizes the dual objective over one potential with the other fixed. Updating the second potential generally disturbs the constraint just enforced by the first, so feasibility must be checked for both marginals. With positive marginals and a strictly positive kernel, the iterations converge to the unique scaled plan. The potentials are invariant as a pair of representations under adding a constant to one and subtracting it from the other; this freedom is called a gauge.\n\nAn unstructured dense kernel costs $O(nm)$ arithmetic per sweep. Storing it explicitly also costs $O(nm)$ memory; evaluating entries in tiles reduces storage without reducing the number of pairwise interactions. Structure can change the arithmetic: on a regular grid and with a translation-invariant cost, multiplication by $K$ has convolution form. The gains from parallel operations and grid structure are part of the computational case for entropic transport described by Peyré et al. (2018) and Carlier et al. (2015). Neither gain implies that a fixed number of sweeps suffices. In the low-regularization regime, Deb et al. (2023) establish a continuous-time limit under technical assumptions when the iteration index scales as $1/\\varepsilon$; their limit is not a universal iteration bound for discrete problems.\n\nSmall $\\varepsilon$ can make direct evaluation of $K$ underflow, effectively prohibiting interactions that are feasible in the mathematical problem. The log-domain update instead takes the logarithm of the row equation: $\\log u_i=\\log a_i-\\operatorname{LSE}_j(-C_{ij}/\\varepsilon+\\log v_j)$, where $\\operatorname{LSE}$ is log-sum-exp. Subtracting the largest argument before exponentiation stabilizes the sum; the column update follows from the transposed equation. This adaptation preserves the exact update in real arithmetic, but it does not accelerate intrinsically slow convergence. Continuation in $\\varepsilon$, which initializes a smaller-regularization solve with potentials from a larger-regularization solve, can be assessed separately by measuring total work at a fixed final marginal tolerance."
+       },
+       {
+        "type": "check",
+        "kind": "concept",
+        "prompt": "A dense solver evaluates the exact kernel in tiles rather than storing it. What improvement follows from tiling alone?",
+        "choices": [
+         "Lower kernel storage with the same pairwise interaction count.",
+         "Lower pairwise interaction count with the same kernel storage.",
+         "Fewer marginal sweeps with the same pairwise interaction count."
+        ],
+        "answer": 0,
+        "feedbackByChoice": [
+         "Tiles can be discarded after accumulation, but every kernel entry still contributes to each product.",
+         "Tiling reorganizes the products without skipping interactions or exploiting a structured kernel.",
+         "The mathematical scaling update is unchanged, so tiling does not improve its convergence rate."
+        ],
+        "misconception": "A memory-efficient implementation necessarily improves arithmetic or iteration complexity."
+       }
+      ]
+     },
+     {
+      "heading": "Value gradients and plan sensitivities",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "The derivative required by a learning system depends on what the loss consumes. For a perturbation $\\Delta C$ at fixed marginals, the derivative of the optimized objective is\n\n$$\\mathrm d_C V_\\varepsilon[\\Delta C]=\\langle P_\\varepsilon,\\Delta C\\rangle.$$\n\nThe envelope argument bounds the value change above by evaluating the perturbed objective at the old minimizer and below by evaluating the old objective at the new minimizer. The resulting slopes agree in the limit because the unique minimizing plan varies continuously with $C$. This derivative requires the converged plan, not the derivative of the solver. In contrast, if the loss uses only $\\langle C,P_\\varepsilon\\rangle$, the perturbation of $P_\\varepsilon$ contributes because that cost alone is not the objective minimized by the plan.\n\nFor a loss that consumes the plan, implicit differentiation obtains its sensitivity from the converged optimality equations. Differentiating the exponential factorization at fixed $a,b$ gives $\\Delta P_{ij}=P_{ij}(\\Delta f_i+\\Delta g_j-\\Delta C_{ij})/\\varepsilon$, with $P=P_\\varepsilon$ and deltas denoting first-order changes. The row and column sums of $\\Delta P$ must vanish. Taking those sums and using the prescribed marginals gives\n\n$$\\begin{pmatrix}\\operatorname{diag}(a)&P\\\\P^\\top&\\operatorname{diag}(b)\\end{pmatrix}\\binom{\\Delta f}{\\Delta g}=\\binom{(P\\odot\\Delta C)\\mathbf 1}{(P\\odot\\Delta C)^\\top\\mathbf 1},$$\n\nwhere $\\odot$ denotes entrywise multiplication and $\\mathbf 1$ is an all-ones vector of the appropriate size. The quadratic form of the matrix, evaluated at the pair of vectors $(x,y)$, is $\\sum_{ij}P_{ij}(x_i+y_j)^2$. Positivity implies that its only null direction is the gauge, so imposing a normalization makes the system invertible. If $P$ nearly separates into blocks, relative shifts between blocks become nearly null: in the two-point calculation only the exponentially small cross mass penalizes such a shift. Stable forward arithmetic then does not guarantee a well-conditioned backward solve. Differentiating a finite sequence of Sinkhorn updates instead gives the derivative of the truncated procedure; convergence of that derivative to the fixed-point derivative should be checked separately from forward feasibility."
+       }
+      ]
+     },
+     {
+      "heading": "Self-comparison bias and statistical differentiation",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "When the target is a discrepancy between distributions rather than a correspondence, the regularized value has a self-comparison bias: even a distribution compared with itself may have positive value. For example, with squared Euclidean cost and a distribution supported on two distinct points, the zero-cost diagonal plan has positive KL, whereas the independent plan has positive cost. Let $\\alpha,\\beta$ denote distributions and write $V_\\varepsilon(\\alpha,\\beta)$ for the same regularized value with costs induced by a common symmetric ground cost on their supports. The Sinkhorn divergence subtracts self-comparison terms:\n\n$$S_\\varepsilon(\\alpha,\\beta)=V_\\varepsilon(\\alpha,\\beta)-\\tfrac12V_\\varepsilon(\\alpha,\\alpha)-\\tfrac12V_\\varepsilon(\\beta,\\beta).$$\n\nThe correction makes the discrepancy zero at equality by construction; it does not sharpen the cross-distribution plan. It also changes the derivative: when support locations move, the corresponding self term must be differentiated through both arguments. At equality, symmetry makes the two partial derivatives of the cross value agree. If only the first distribution is perturbed, the derivative of its self term is the sum of those two partial derivatives, so the factor of one half gives exact first-order cancellation. This cancellation changes which order of the sampling fluctuation determines the null distribution."
+       },
+       {
+        "type": "experiment",
+        "title": "Second-order null asymptotics in Goldfeld et al. (2022)",
+        "source": "goldfeld2022",
+        "question": "Which order of variation determines the sampling law of the empirical Sinkhorn divergence under equality of the population distributions?",
+        "design": "Goldfeld et al. studied the dependence of the entropic dual potentials on the marginals using first- and second-order Hadamard differentiability, a notion of differentiability stable under convergent perturbation directions. They applied the second-order functional delta method to empirical perturbations under the null.",
+        "result": "The analysis gives a limiting null distribution for the empirical Sinkhorn divergence. The leading term is governed by second-order variation rather than by a nonzero first-order derivative.",
+        "logic": "Self-comparison subtraction cancels the linear term at equality. The differentiability analysis justifies expanding one order further under the paper's assumptions, which rules out calibration based on a nondegenerate first-order fluctuation there. The result does not give a joint limit for vanishing regularization and growing sample size."
+       }
+      ]
+     }
+    ],
+    "models": {
+     "process": "Use entropic OT when probability mass should be matched under an explicit pairwise cost and the resulting value or correspondence must be evaluated repeatedly. Decide first whether the model needs the regularized value, a discrepancy that vanishes at equality, or a plan for downstream computation. Compare regularization strengths against the cost contrasts relevant to that output, at matched marginal accuracy.",
+     "biases": [
+      {
+       "name": "Balanced mass",
+       "why": "The constraints allocate every unit of mass on both sides. If some points should remain unmatched, changing the entropy weight cannot correct the forced assignments; that requires a different marginal model."
+      },
+      {
+       "name": "Preference for diffuse couplings",
+       "why": "The regularizer favors independence among plans with similar transport costs. If near-deterministic assignments matter, an acceptable value error can coexist with excessive off-assignment mass."
+      },
+      {
+       "name": "Ground-cost specification",
+       "why": "The optimizer treats relative pairwise costs as given. A poorly scaled or misspecified representation can make incorrect matches cheaper, and a tighter solver tolerance will preserve that error."
+      }
+     ],
+     "tools": [
+      {
+       "name": "Python Optimal Transport (POT)",
+       "how": "Its Sinkhorn solvers take discrete weights and pairwise costs; a log-domain variant handles exponential underflow in direct scaling.",
+       "breaks": "Passing an explicitly materialized dense cost matrix requires quadratic storage for equal-sized supports, even when the scaling updates are stabilized."
+      },
+      {
+       "name": "GeomLoss",
+       "how": "Its Sinkhorn loss supports an online backend that evaluates pairwise reductions without materializing the full pairwise matrix.",
+       "breaks": "Avoiding matrix storage does not by itself remove dense pairwise arithmetic or guarantee that a small regularization strength converges quickly."
+      }
+     ],
+     "design": "Start with a float64 log-domain solve on a problem small enough to check against an unregularized linear program. Sweep the regularization strength and record transport cost error, both marginal residuals, and any model-relevant off-assignment mass. For an outer loss that consumes the plan, compare directional derivatives from implicit differentiation with centered finite differences of tightly converged forward solves. If memory is limiting, test tiled reductions before changing the kernel; if arithmetic is limiting, exploit exact cost structure where available and measure approximation error separately for any kernel shortcut."
+    },
+    "ideas": [
+     {
+      "title": "Observable-specific stopping criteria",
+      "idea": "Test whether backward residuals and estimates of linear-system conditioning can guide termination more effectively than a single marginal tolerance when the outer loss uses the plan.",
+      "test": "Use translated Gaussian mixtures with adjustable component separation. Compare directional gradient error and total runtime against fixed marginal stopping rules, using finite differences from tightly converged solves as a reference.",
+      "risk": "Estimating the poorly conditioned directions may cost as much as tightening the forward and backward tolerances directly."
+     },
+     {
+      "title": "Regularization schedules at matched plan accuracy",
+      "idea": "Choose continuation stages adaptively from the marginal residual after transferring potentials, rather than using a fixed geometric schedule.",
+      "test": "Compare adaptive continuation, fixed continuation and a direct log-domain solve on discrete Gaussian mixtures and regular image grids at the same final regularization. Report pairwise reductions, wall time and plan error on instances with a tightly converged reference.",
+      "risk": "Residuals immediately after a stage change may not predict how slowly the remaining modes converge."
+     }
+    ],
+    "glossary": [
+     {
+      "term": "Coupling",
+      "definition": "A joint probability distribution with prescribed marginals. In discrete transport it is represented by a nonnegative matrix, also called a transport plan."
+     },
+     {
+      "term": "Ground cost",
+      "definition": "The cost assigned to transporting one unit of mass between a source support point and a target support point."
+     },
+     {
+      "term": "Entropic regularization",
+      "definition": "Adding a weighted negative entropy to the transport objective. With fixed marginals this differs only by a constant from adding KL divergence to the independent coupling."
+     },
+     {
+      "term": "Gibbs kernel",
+      "definition": "The matrix obtained by exponentiating each negative cost divided by the regularization strength."
+     },
+     {
+      "term": "Dual potentials and gauge",
+      "definition": "Dual potentials are the Lagrange multipliers for the marginal constraints. The gauge is the freedom to shift one potential by a constant and the other by its negative without changing the plan."
+     },
+     {
+      "term": "Sinkhorn iteration",
+      "definition": "Alternating row and column rescaling of a nonnegative kernel to meet prescribed marginals."
+     },
+     {
+      "term": "Log-sum-exp",
+      "definition": "The logarithm of a sum of exponentials, evaluated stably by subtracting the largest argument inside the exponential and adding it back outside."
+     },
+     {
+      "term": "Continuation",
+      "definition": "Solving a sequence of problems at different regularization strengths, initializing each solve from the previous solution."
+     },
+     {
+      "term": "Sinkhorn divergence",
+      "definition": "The cross-distribution entropic transport value minus half the sum of the two entropic self-comparison values."
+     },
+     {
+      "term": "Hadamard differentiability",
+      "definition": "Differentiability whose directional difference quotients retain the stated limit when the perturbation directions themselves converge. It provides a basis for applying the functional delta method to random perturbations."
+     }
+    ],
+    "sources": [
+     {
+      "id": "peyre2018",
+      "locator": "Computational OT and scalable numerical methods",
+      "role": "textbook"
+     },
+     {
+      "id": "carlier2015",
+      "locator": "Vanishing-entropy convergence and grid structure",
+      "role": "landmark"
+     },
+     {
+      "id": "deb2023",
+      "locator": "Small-regularization iteration-time limit",
+      "role": "frontier"
+     },
+     {
+      "id": "goldfeld2022",
+      "locator": "Differentiability and second-order null asymptotics",
+      "role": "frontier"
+     }
+    ],
+    "recap": [
+     "At fixed positive marginals and finite costs, entropic regularization gives a unique positive plan and selects the maximum-entropy optimum as regularization vanishes.",
+     "Sinkhorn iteration alternates exact rescalings, but dense arithmetic, numerical range and convergence speed are separate computational constraints.",
+     "The derivative of the optimized value with respect to cost is the plan, whereas a loss that consumes the plan generally requires differentiating its optimality equations.",
+     "Self-comparison subtraction changes the discrepancy and its derivatives without changing the cross-distribution plan."
+    ],
+    "quiz": [
+     {
+      "kind": "recall",
+      "prompt": "Why does a finite-cost entropic transport optimum have no zero entries when every marginal weight is positive?",
+      "choices": [
+       "Mixing toward independence gives a negative infinite KL derivative at a zero entry.",
+       "Strict convexity of the objective excludes boundary minimizers on the feasible set.",
+       "Positive row and column sums require positive mass at each feasible entry."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "The feasible mixture creates positive mass at each zero entry, and the KL decrease dominates the finite cost derivative.",
+       "Strict convexity implies uniqueness; it does not locate the optimum in the interior.",
+       "Positive marginal sums permit sparse couplings, including diagonal couplings for equal marginals."
+      ],
+      "explanation": "Interiority follows from the boundary derivative of entropy along a feasible direction and the finiteness of the cost."
+     },
+     {
+      "kind": "apply",
+      "prompt": "A model adds an arbitrary learned scalar to every cost in each row while keeping both marginals fixed. What is the effect of the row offsets?",
+      "choices": [
+       "They leave the plan unchanged and shift the value by their source-weighted mean.",
+       "They change the plan by favoring lower-offset rows but preserve the optimized value.",
+       "They leave the plan unchanged and shift the value by their unweighted mean."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Every feasible plan contributes the same offset because its row sums are the source weights.",
+       "The source constraint fixes how much mass each row contributes, regardless of its offset.",
+       "The unweighted mean applies only to a uniform source marginal; otherwise each row is weighted by its mass."
+      ],
+      "explanation": "Row offsets add a constant on the feasible set, so they change value but not plan selection."
+     },
+     {
+      "kind": "transfer",
+      "prompt": "An image alignment model uses the conditional mean of target coordinates under each row of the converged transport plan. Which backward computation accounts for the dependence of those means on a learned cost matrix?",
+      "choices": [
+       "Differentiate the marginal-constrained plan, then propagate through the conditional mean.",
+       "Use the optimized-value gradient as the derivative of each conditional mean.",
+       "Differentiate the Gibbs kernel while keeping its converged scaling factors fixed."
+      ],
+      "answer": 0,
+      "feedbackByChoice": [
+       "Each conditional mean depends on the entries of the converged plan, whose sensitivities obey the marginal constraints.",
+       "The optimized-value gradient gives the plan itself, not the sensitivity of its entries or conditional means.",
+       "The scalings generally change with the cost; freezing them fails to preserve the marginal constraints to first order."
+      ],
+      "explanation": "A statistic computed from the plan is an outer loss, so the envelope argument for the optimized value does not remove its dependence on the plan derivative."
+     }
+    ],
+    "reviewItems": [
+     {
+      "kind": "recall",
+      "difficulty": 1,
+      "prompt": "Why can KL to the independent coupling and negative joint entropy give identical plans but different values?",
+      "answer": "Their difference is the sum of the marginal entropies, which is constant over the feasible set for fixed marginals. That constant can vary across problems with different marginals.",
+      "explanation": "Equivalent minimizers do not imply equivalent objectives for learning a marginal."
+     },
+     {
+      "kind": "diagnose",
+      "difficulty": 2,
+      "prompt": "A solver reports an accurate column marginal immediately after each complete sweep, but the result depends strongly on the iteration budget. Which diagnostic is missing?",
+      "answer": "The row residual must also be evaluated after the column update. The final update enforces columns by construction and can disturb the previously enforced rows.",
+      "explanation": "Accuracy of the most recently scaled marginal is not evidence of joint feasibility."
+     },
+     {
+      "kind": "critique",
+      "difficulty": 3,
+      "prompt": "A report uses a first-order delta-method standard error for the empirical Sinkhorn divergence when the population distributions coincide. What is the flaw?",
+      "answer": "At equality, the derivative of the cross term cancels the derivative of the self term in each argument. A nondegenerate first-order standard error therefore misses the leading variation, which requires a second-order analysis under appropriate assumptions.",
+      "explanation": "The derivative of the corrected discrepancy differs from the derivative of the cross-distribution value."
+     },
+     {
+      "kind": "transfer",
+      "difficulty": 3,
+      "prompt": "An implicit backward solve becomes unstable as regularization decreases, although no forward exponentials underflow and both marginals meet tolerance. What mechanism can explain the instability?",
+      "answer": "Nearly disconnected groups in the plan make relative shifts between groups nearly null in the linearized system. Removing the exact global gauge still leaves these poorly conditioned directions.",
+      "explanation": "Forward feasibility addresses the solved constraints; it does not control the conditioning of their linearization."
+     }
+    ]
+   }
+  },
+  "review": {
+   "at": "2027-01-01T02:23:59.799Z",
+   "model": "opencode/deepseek-v4.1-flash",
+   "tokens": 28179,
+   "usage": {
+    "requests": 1,
+    "in": 6754,
+    "out": 21425,
+    "usd": 0,
+    "allowance": 0.0166
+   },
+   "out": {
+    "verdict": "revise",
+    "summary": "The substantive claims and keyed answers are sound; the errors are limited to notation and a specialized statistical method being explained only after or not at all.",
+    "comments": [
+     {
+      "where": [
+       "sections[0].blocks[0]"
+      ],
+      "comment": "Unexplained: The first displayed objective uses the function D_KL before the text says in words that it denotes KL divergence; the explanation appears only after the formula.",
+      "fix": "Introduce D_KL(P||Q) as KL divergence, with its meaning, before displaying the objective."
+     },
+     {
+      "where": [
+       "sections[1].blocks[0]"
+      ],
+      "comment": "Unexplained: The log-domain update uses LSE_j before the text identifies it as log-sum-exp; the identification comes only after the formula.",
+      "fix": "Define LSE as log-sum-exp and explain its subscripted arguments before giving the update."
+     },
+     {
+      "where": [
+       "sections[2].blocks[1]"
+      ],
+      "comment": "Unexplained: The linearized marginal equation uses the symbol ⊙ before the text says that it means entrywise multiplication; the explanation follows the display.",
+      "fix": "State before the equation that ⊙ denotes entrywise multiplication."
+     },
+     {
+      "where": [
+       "sections[3].blocks[1]",
+       "glossary[9]"
+      ],
+      "comment": "Unexplained: The Goldfeld experiment invokes the second-order functional delta method without introducing it; mentioning it again in the glossary definition of Hadamard differentiability still does not explain the method.",
+      "fix": "Briefly identify the functional delta method as the chain-rule/delta-method form for differentiable statistical functionals, or avoid naming it."
+     }
+    ]
+   }
+  },
+  "revise": {
+   "at": "2027-01-01T02:24:47.927Z",
+   "model": "codex/gpt-6.2-sol",
+   "tokens": 10039,
+   "usage": {
+    "requests": 1,
+    "in": 7744,
+    "out": 2295,
+    "usd": 0,
+    "allowance": 0
+   },
+   "out": {
+    "changes": [
+     {
+      "where": "sections[0].blocks[0]",
+      "value": "Let $a\\in\\mathbb R^n$ and $b\\in\\mathbb R^m$ be probability vectors with strictly positive entries, and let $C\\in\\mathbb R^{n\\times m}$ be a finite cost matrix. Zero-weight support points can be removed before solving. Write $U(a,b)$ for the set of nonnegative matrices with row sums $a$ and column sums $b$. The KL divergence $D_{\\mathrm{KL}}(P\\|Q)$ measures how much a probability distribution $P$ departs from a reference distribution $Q$ by averaging the log ratio of their probabilities under $P$. Here the reference is the independent coupling $ab^\\top$. For regularization strength $\\varepsilon>0$, the entropic transport value is\n\n$$V_\\varepsilon(a,b;C)=\\min_{P\\in U(a,b)}\\left\\{\\langle C,P\\rangle+\\varepsilon D_{\\mathrm{KL}}(P\\|ab^\\top)\\right\\}.$$\n\nOn $U(a,b)$, the KL term equals negative joint entropy plus a constant, since the contributions from the reference depend only on the prescribed row and column sums. The reference convention therefore does not affect the plan relative to negative joint entropy, although it does affect the objective value and matters when the marginals vary. The optimization is strictly convex on a compact feasible set, so it has a unique minimizer $P_\\varepsilon$. The minimizer has no zero entries: moving toward $ab^\\top$ from a plan with a zero entry gives a negative infinite one-sided derivative from the KL term, while the linear cost has finite derivative."
+     },
+     {
+      "where": "sections[1].blocks[0]",
+      "value": "Entropy makes constrained optimization reducible to a pair of matrix-vector products. Introduce row and column Lagrange multipliers $f_i$ and $g_j$, called dual potentials. At the positive optimizer, stationarity sets $C_{ij}+\\varepsilon[\\log(P_{ij}/(a_i b_j))+1]$ equal to the sum of the two multipliers. Absorbing the constant into one multiplier gives the factorization\n\n$$P_\\varepsilon=\\operatorname{diag}(u)K\\operatorname{diag}(v),\\qquad K_{ij}=\\exp(-C_{ij}/\\varepsilon),\\quad u_i=a_i\\exp(f_i/\\varepsilon),\\quad v_j=b_j\\exp(g_j/\\varepsilon).$$\n\nHere $K$ is the Gibbs kernel, the entrywise exponential of the negative scaled cost, and $\\operatorname{diag}$ forms a diagonal matrix from a vector. The row sums of the factored plan are the elementwise product of $u$ and $Kv$, and the column sums are the product of $v$ and $K^\\top u$. Sinkhorn iteration enforces each constraint in turn, starting from positive scalings and using elementwise division:\n\n$$u\\leftarrow a/(Kv),\\qquad v\\leftarrow b/(K^\\top u).$$\n\nEach update exactly maximizes the dual objective over one potential with the other fixed. Updating the second potential generally disturbs the constraint just enforced by the first, so feasibility must be checked for both marginals. With positive marginals and a strictly positive kernel, the iterations converge to the unique scaled plan. Adding a constant to one potential and subtracting it from the other leaves the plan unchanged; this freedom is called a gauge.\n\nAn unstructured dense kernel costs $O(nm)$ arithmetic per sweep. Storing it explicitly also costs $O(nm)$ memory; evaluating entries in tiles reduces storage without reducing the number of pairwise interactions. Structure can change the arithmetic: on a regular grid and with a translation-invariant cost, multiplication by $K$ has convolution form. The gains from parallel operations and grid structure are part of the computational case for entropic transport described by Peyré et al. (2018) and Carlier et al. (2015). Neither gain implies that a fixed number of sweeps suffices. In the low-regularization regime, Deb et al. (2023) establish a continuous-time limit under technical assumptions when the iteration index scales as $1/\\varepsilon$; their limit is not a universal iteration bound for discrete problems.\n\nSmall $\\varepsilon$ can make direct evaluation of $K$ underflow, effectively prohibiting interactions that are feasible in the mathematical problem. The log-domain update instead takes the logarithm of the row equation. Write $\\operatorname{LSE}_j(z_j)=\\log\\sum_j\\exp(z_j)$ for log-sum-exp: the subscript $j$ means that the sum runs over the columns while the row $i$ is fixed. The row update is\n\n$$\\log u_i\\leftarrow\\log a_i-\\operatorname{LSE}_j(-C_{ij}/\\varepsilon+\\log v_j).$$\n\nSubtracting the largest argument before exponentiation and adding it back after taking the logarithm stabilizes the calculation. The column update follows from the transposed equation. This adaptation preserves the exact update in real arithmetic, but it does not accelerate intrinsically slow convergence. Continuation in $\\varepsilon$, which initializes a smaller-regularization solve with potentials from a larger-regularization solve, can be assessed separately by measuring total work at a fixed final marginal tolerance."
+     },
+     {
+      "where": "sections[2].blocks[0]",
+      "value": "The derivative required by a learning system depends on what the loss consumes. For a perturbation $\\Delta C$ at fixed marginals, the derivative of the optimized objective is\n\n$$\\mathrm d_C V_\\varepsilon[\\Delta C]=\\langle P_\\varepsilon,\\Delta C\\rangle.$$\n\nThe envelope argument bounds the value change above by evaluating the perturbed objective at the old minimizer and below by evaluating the old objective at the new minimizer. The resulting slopes agree in the limit because the unique minimizing plan varies continuously with $C$. This derivative requires the converged plan, not the derivative of the solver. In contrast, if the loss uses only $\\langle C,P_\\varepsilon\\rangle$, the perturbation of $P_\\varepsilon$ contributes because that cost alone is not the objective minimized by the plan.\n\nFor a loss that consumes the plan, implicit differentiation obtains its sensitivity from the converged optimality equations. Differentiating the exponential factorization at fixed $a,b$ gives $\\Delta P_{ij}=P_{ij}(\\Delta f_i+\\Delta g_j-\\Delta C_{ij})/\\varepsilon$, with $P=P_\\varepsilon$ and deltas denoting first-order changes. The row and column sums of $\\Delta P$ must vanish. Write $\\odot$ for entrywise multiplication and $\\mathbf 1$ for an all-ones vector of the appropriate size. Taking the sums and using the prescribed marginals gives\n\n$$\\begin{pmatrix}\\operatorname{diag}(a)&P\\\\P^\\top&\\operatorname{diag}(b)\\end{pmatrix}\\binom{\\Delta f}{\\Delta g}=\\binom{(P\\odot\\Delta C)\\mathbf 1}{(P\\odot\\Delta C)^\\top\\mathbf 1}.$$\n\nThe quadratic form of the matrix, evaluated at the pair of vectors $(x,y)$, is $\\sum_{ij}P_{ij}(x_i+y_j)^2$. Positivity implies that its only null direction is the gauge, so imposing a normalization makes the system invertible. If $P$ nearly separates into blocks, relative shifts between blocks become nearly null: in the two-point calculation only the exponentially small cross mass penalizes such a shift. Stable forward arithmetic then does not guarantee a well-conditioned backward solve. Differentiating a finite sequence of Sinkhorn updates instead gives the derivative of the truncated procedure; convergence of that derivative to the fixed-point derivative should be checked separately from forward feasibility."
+     },
+     {
+      "where": "sections[3].blocks[1]",
+      "value": {
+       "type": "experiment",
+       "title": "Second-order null asymptotics in Goldfeld et al. (2022)",
+       "source": "goldfeld2022",
+       "question": "Which order of variation determines the sampling law of the empirical Sinkhorn divergence under equality of the population distributions?",
+       "design": "Goldfeld et al. studied how the entropic dual potentials change with the marginals using first- and second-order Hadamard differentiability, a notion of differentiability stable under convergent perturbation directions. Under equality, they used the second-order expansion to translate sampling fluctuations in the empirical marginals into fluctuations of the divergence.",
+       "result": "The analysis gives a limiting null distribution for the empirical Sinkhorn divergence. The leading term is governed by second-order variation rather than by a nonzero first-order derivative.",
+       "logic": "Self-comparison subtraction cancels the linear term at equality. The differentiability analysis justifies expanding one order further under the paper's assumptions, which rules out calibration based on a nondegenerate first-order fluctuation there. The result does not give a joint limit for vanishing regularization and growing sample size."
+      }
+     },
+     {
+      "where": "glossary[2]",
+      "value": {
+       "term": "Entropic regularization and KL divergence",
+       "definition": "Entropic regularization adds weighted negative joint entropy to the objective or, equivalently for plan selection at fixed marginals, adds weighted KL divergence to the independent coupling. KL divergence measures departure from a reference distribution by averaging the log ratio of probabilities under the distribution being compared to that reference."
+      }
+     },
+     {
+      "where": "glossary[9]",
+      "value": {
+       "term": "Hadamard differentiability",
+       "definition": "A form of differentiability that preserves the first-order approximation even when the perturbation direction varies and converges as the perturbation shrinks. This stability helps justify using derivatives to study how sampling fluctuations in the marginals affect a transport statistic."
+      }
+     }
+    ]
+   }
+  },
+  "settled": {
+   "at": "2027-01-01T02:24:51.074Z",
+   "model": "opencode/deepseek-v4.1-flash",
+   "tokens": 2771,
+   "usage": {
+    "requests": 1,
+    "in": 2364,
+    "out": 407,
+    "usd": 0,
+    "allowance": 0.0007
+   },
+   "out": {
+    "comments": [
+     {
+      "n": 0,
+      "settled": true,
+      "why": "KL divergence is defined in words before the objective formula."
+     },
+     {
+      "n": 1,
+      "settled": true,
+      "why": "LSE is identified and its subscripted argument explained before the update."
+     },
+     {
+      "n": 2,
+      "settled": true,
+      "why": "Entrywise multiplication by ⊙ is stated before the displayed equation."
+     },
+     {
+      "n": 3,
+      "settled": true,
+      "why": "The revised text no longer names the unexplained functional delta method."
+     }
+    ]
+   }
+  }
+ },
  "attempts": {
-  "sources": 1
+  "sources": 1,
+  "draft": 1,
+  "review": 1,
+  "revise": 1,
+  "settled": 1
  },
  "status": "published",
  "usage": {
-  "requests": 9,
-  "in": 108739,
-  "out": 68424,
+  "requests": 15,
+  "in": 137847,
+  "out": 99004,
   "usd": 0,
-  "allowance": 0.123
+  "allowance": 0.1414
  },
  "problems": [],
- "published": "2026-12-30"
+ "published": "2027-01-01"
 }
