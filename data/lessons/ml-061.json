@@ -2,360 +2,370 @@
  "schema": 2,
  "kind": "chapter",
  "id": "ml-061",
- "version": 1,
+ "version": 2,
  "track": "ml",
  "unit": "ml-u13",
  "title": "Feature Attribution Methods",
- "minutes": 14,
- "question": "What does a feature attribution actually explain, and how can you tell whether it reflects the model rather than the way you drew the map?",
- "hook": "A model gives a score of 2 to an input with two features. You nudge either feature a little and the score stays at 2. Yet if you set both features to zero, the score falls to 0. Were the features doing nothing, or were they responsible for the entire score? Both answers can be right. One describes what happens near the input. The other describes what changes between the input and a reference. A feature attribution assigns a number to each feature, but those numbers only make sense once you know which change the method is trying to explain.",
+ "minutes": 13,
+ "question": "What quantity does each feature attribution method estimate, and what evidence establishes that the estimate is useful for auditing a trained model?",
+ "hook": "Feature attribution assigns a score to each input feature for a particular model prediction. Its value for model auditing depends on whether those scores reveal the dependence under investigation: sensitivity to a small perturbation, contribution relative to a reference, or predictive information carried by a subset of features. Established methods return vectors with the same shape even when they answer different questions. A map can therefore be mathematically correct for its stated target and still miss the dependence that matters in an audit. The distinction can be made precise by comparing gradient saliency, Integrated Gradients, DeepLIFT and SHAP. Their assumptions determine what can be inferred from an attribution map and which tests can establish whether it tracks the trained model.",
  "sections": [
   {
-   "heading": "A flat slope can hide a large change",
+   "heading": "Local sensitivity and finite output contrasts",
    "blocks": [
     {
      "type": "text",
-     "text": "Suppose a model adds two input features, then caps their sum at 2. Call the model’s scalar score $f$, and call the input we want to explain $x$. Take $x=(2,1)$. The features add up to 3, so the score is already at the cap. A small increase or decrease in either feature leaves the score at 2.\n\n**Gradient saliency** gives each feature the slope of the chosen score with respect to that feature at the input. Backpropagation computes these derivatives by applying the chain rule from the score back to the input. Here the saliency is $(0,0)$. That is a correct answer to “What would a small nudge do?” It tells us nothing about how the score rose from 0 to 2. When you use saliency to compare features, remember that a slope is measured per unit of input. Changing the units can change which slope looks largest.\n\nTo explain the rise in score, pick a reference input, called a **baseline**. Call it $b$, and suppose we choose $b=(0,0)$. Instead of taking the slope at the end, walk along the straight line from $b$ to $x$. Each small step changes the score by the sum of the changes contributed by its two coordinates. Keep a running total for each coordinate. This is **Integrated Gradients**, or IG."
+     "text": "An attribution starts with a scalar model output $f:\\mathbb{R}^d\\to\\mathbb{R}$, where $d$ is the number of input coordinates and $x$ is the input being explained. For a classifier, $f$ could be a class logit or a class probability. The two choices give different derivatives: the probability also depends on competing logits and can saturate even when the target logit remains sensitive. Gradient saliency computes the derivative of a class score with respect to the input, as in Simonyan et al. (2013). At a differentiable input, for a displacement $h$ with Euclidean norm $\\|h\\|$, the first-order relation is\n\n$$f(x+h)-f(x)=\\sum_{i=1}^d \\partial_i f(x)h_i+o(\\|h\\|).$$\n\nHere $\\partial_i$ denotes differentiation in coordinate $i$, and the remainder divided by $\\|h\\|$ vanishes as $h$ tends to zero. Taking the magnitude of the derivative ranks local sensitivities per unit coordinate change, discarding their sign. A change of input units can therefore change the ranking. The approximation also gives no guarantee about a finite displacement that crosses into a region with different derivatives."
     },
     {
      "type": "check",
      "kind": "predict",
-     "prompt": "On the straight walk from (0,0) to (2,1), how will IG divide the 2-point rise in the capped score?",
+     "prompt": "For the clipped score $f(x)=\\min(x,1)$ at $x=2$, the baseline is $b=0$. How should endpoint gradient saliency compare with an attribution that exactly accounts for the score difference from the baseline?",
      "choices": [
-      "The first feature gets twice the credit of the second.",
-      "The two features get equal credit for the rise.",
-      "The first feature gets all the credit for the rise."
+      "Both are positive because the score is higher at the input than at the baseline.",
+      "Only the endpoint gradient is positive because the score is flat near the baseline.",
+      "Only the contrast attribution is positive because the score is flat near the input."
      ],
-     "answer": 0,
+     "answer": 2,
      "feedbackByChoice": [
-      "Both features have the same slope before the cap, but the first moves twice as far.",
-      "Equal slopes do not give equal credit when one coordinate moves farther.",
-      "Both coordinates move before the cap, so both contribute to the rise."
+      "A positive finite contrast does not imply a positive derivative at the endpoint.",
+      "The score rises near the baseline and is flat at the input, so the endpoint derivative vanishes.",
+      "The endpoint derivative vanishes, while the only coordinate must account for the positive finite contrast."
      ],
-     "misconception": "Attribution along a path is the slope times the distance traveled, not the slope alone."
+     "misconception": "A zero derivative at the explained input entails a zero contribution to the score relative to a baseline."
     },
     {
      "type": "text",
-     "text": "Let $t$ be the fraction of the walk completed, from 0 to 1. Let $i$ be the feature index, so $x_i-b_i$ is how far that coordinate moves. Write $\\partial_i f$ for the slope of the score in coordinate $i$ at the point inside the parentheses. The attribution $\\mathrm{IG}_i$ multiplies the average slope along the walk by the coordinate’s displacement:\n\n$$\\mathrm{IG}_i=(x_i-b_i)\\int_0^1 \\partial_i f\\bigl(b+t(x-b)\\bigr)\\,dt.$$\n\nIn our example the sum grows from 0 to 3, so it reaches the cap two-thirds of the way through. Each slope is 1 before that point and 0 after it. Multiply the average slope of two-thirds by the distances 2 and 1. The attributions are $4/3$ and $2/3$.\n\nThose attributions add to the score change. The chain rule says that the sum of the coordinate contributions at each point is the slope of the score along the walk. Integrating that slope recovers the difference between the endpoint scores. This property is called **completeness**. The argument requires the score along the line to be absolutely continuous and the coordinate slopes to give its derivative by the chain rule almost everywhere on the line. One isolated kink, like the cap here, causes no problem. When you approximate the integral with a finite grid, the sum can miss the true difference. Check the gap and increase the number of steps if needed. A small gap still cannot tell you whether the individual terms are accurate, since their errors can cancel.\n\nTwo other properties tell you what to expect. **Sensitivity**, in its one-feature form, says that if only one coordinate differs from the baseline and the score changes, that feature should get nonzero credit. Completeness gives IG this property because the other coordinates never move. **Implementation invariance** says that two networks computing the same function should give the same attributions for the same input and baseline. IG uses slopes of the function itself, so this holds when those slopes are defined almost everywhere along the path. If a line runs along a kink, check how your software handles derivatives there.\n\n**DeepLIFT** also explains a difference from a baseline. Its Rescale rule sends credit backward by replacing the local slope at a one-input nonlinearity with the ratio of its output change to its input change. For our cap that ratio is $2/3$, so the two input changes of 2 and 1 receive the same credits as IG in this example. The rule uses changes measured in the network’s intermediate units. With several nonlinearities it need not match IG, and a different computation of the same function can change its credits.\n\nChange the baseline to $(0,1)$ and IG gives $(1,0)$. The score starts at 1, and only the first coordinate moves. Zero credit for the second feature means it did not change in this comparison. It does not mean the model ignores it. If no single reference is suitable, average the attributions from several references. By completeness, the new sum is the input score minus the average reference score. Even if every reference is a real observation, the straight lines from those references can still cross regions the model never saw during training."
+     "text": "Integrated Gradients replaces the derivative at the endpoint with derivatives along the segment from a baseline $b$, the input chosen as the reference, to $x$. Let $z(t)=b+t(x-b)$ for $t\\in[0,1]$. The contribution assigned to coordinate $i$ is\n\n$$A_i^{\\mathrm{IG}}(x;b)=(x_i-b_i)\\int_0^1\\partial_i f(z(t))\\,dt.$$\n\nThe displacement converts sensitivity per unit into units of the score. The derivative in the clipped-score example is one along the first half of the segment and zero along the second. Its average is one half, so multiplication by the displacement of two recovers the score increase of one. The same mechanism applies in higher dimensions: a feature can receive attribution for changes along the path even when its derivative at the endpoint vanishes.\n\nAssume that the score restricted to the segment is absolutely continuous and that the coordinate derivatives exist and give the chain rule for almost every $t$ along that segment. Summing first and integrating the resulting derivative of the score gives\n\n$$\\sum_{i=1}^d A_i^{\\mathrm{IG}}=\\int_0^1 \\frac{d}{dt} f(z(t))\\,dt=f(x)-f(b).$$\n\nThis identity is **completeness**. When only one coordinate changes and the score differs, completeness and the zero displacement for every other coordinate imply **Sensitivity** in the one-coordinate sense of Sundararajan et al. (2017). **Implementation invariance** requires identical attributions for networks that represent the same function on its domain. Exact Integrated Gradients has this property under the derivative assumptions above, because the derivatives used in its definition belong to the function. If a segment lies along a set of nondifferentiability, however, automatic differentiation can return graph-dependent choices in place of the missing derivatives.\n\nCompleteness constrains the sum, not the allocation. Other paths with the same endpoints can preserve the sum while changing the individual integrals, since the derivative in one coordinate can depend on the others. Even with the straight path fixed, a different baseline changes the contrast, and a realistic baseline does not ensure that intermediate inputs are plausible under the data distribution. In practice, numerical quadrature introduces a separate issue: a small error in the sum can coexist with offsetting errors across coordinates. Stability of the individual contributions under finer quadrature is a stronger numerical check.\n\nDeepLIFT also decomposes a baseline contrast, but it operates on activation differences inside the computation graph (Shrikumar et al. 2017). In its Rescale rule, a scalar nonlinearity $g$ with preactivation $u$ and reference preactivation $u_0$ propagates contributions using the secant multiplier $[g(u)-g(u_0)]/(u-u_0)$ when $u\\ne u_0$. Multiplication by the input difference recovers the output difference exactly at that node; affine layers distribute differences by their weights. Where the local rules conserve differences, composing them by distributing each node's contribution among its inputs gives a complete input attribution in one backward pass. The secant equals the path-averaged derivative for an isolated scalar nonlinearity. In a multilayer network, products of local secants need not equal the integral of products of derivatives along a common input path, and the allocation can depend on the graph used to compute the function."
     }
    ]
   },
   {
-   "heading": "Sharing credit requires a rule for missing features",
+   "heading": "Coalition values and the meaning of a missing feature",
    "blocks": [
     {
      "type": "text",
-     "text": "Return to the same input and the zero baseline. This time, replace features with their observed values one at a time. If the first feature goes first, it takes the score from 0 to 2. The second then adds nothing. In the reverse order, the second adds 1 and the first adds 1. Which order should count? Give both orders equal weight. Now the first feature gets 1.5 and the second gets 0.5. Both this split and IG’s split add to 2. They differ because one moves coordinates separately and the other moves them together.\n\nThe order average gives **Shapley values**. To compute one, you need a score for each subset of observed features. Call such a subset $S$, and call its score $v(S)$. Write $P_i$ for the subset appearing before feature $i$ in a uniformly random ordering of all features. The credit $\\phi_i$ is the expected score gain when you add feature $i$ to that subset:\n\n$$\\phi_i=\\mathbb{E}\\bigl[v(P_i\\cup\\{i\\})-v(P_i)\\bigr].$$\n\nFor every ordering, the gains add up to the full score minus the empty-subset score because each intermediate score appears once with each sign. Averaging preserves that sum. The same averaging gives equal credit to features that are interchangeable in the subset scores. A feature that never changes a subset score gets zero credit. These guarantees apply to the subset scores you chose. They do not choose those scores for you.\n\n**SHAP** methods use Shapley-style credit for predictions. To score a subset, one option is to fill the missing features from a reference collection, called a **background dataset**, and average the model scores. That replacement can create combinations that never occur. Suppose our data contain only $(0,0)$ and $(2,1)$, equally often. With no features revealed the average score is 1. With only the first revealed, both completions reach the cap, so the score is 2. With only the second revealed, the completions score 1 and 2, so the average is 1.5. The first feature now adds 1 if it goes first and 0.5 if it goes second. Its average credit is 0.75, leaving 0.25 for the second.\n\nIf those mixed inputs are unsuitable, change the subset score. Average only over completions consistent with the observed features, using their conditional distribution. The empty-subset score stays at 1, but either feature now identifies the point $(2,1)$, which scores 2. Whoever goes first adds 1; whoever goes second adds nothing. The credits become $(0.5,0.5)$. The order average and its sum have not changed. The question has. Conditional completion gives credit for what a feature *reveals*, including information about other features. If you want to know what the model does when you vary one coordinate independently, that is a different question. If the data never vary those coordinates independently, you cannot answer it using only observed combinations."
-    }
-   ]
-  },
-  {
-   "heading": "A map can keep its shape after the model changes",
-   "blocks": [
-    {
-     "type": "text",
-     "text": "A **randomization sanity check** asks whether attributions change when you replace trained weights with random ones. Hold the input and the score being explained fixed. If the maps stay similar, the method might be giving you a picture of the input rather than of what the model learned. But similarity alone does not tell you which part of the explanation survived.\n\nSuppose two models give average slopes of $(1,2)$ and $(1,-2)$ along the same IG path. Take an input whose displacement from its baseline is $(10,0)$. Multiplying by displacement gives $(10,0)$ for both maps. The models disagree about the slope in the second direction, but the path never moves in that direction, so neither map assigns that feature credit. On an image, the same multiplication can preserve bright regions or outlines across many coordinates, even when the underlying slopes change."
+     "text": "SHAP assigns contributions by averaging the score change associated with making a feature available in different feature contexts. The target is defined by a **coalition value** $v(S)$ for each subset $S$ of the feature index set $N=\\{1,\\ldots,d\\}$. Let $P_i$ be the set of features preceding feature $i$ in a uniformly random ordering of $N$. Its Shapley value is\n\n$$\\phi_i(v)=\\mathbb{E}\\big[v(P_i\\cup\\{i\\})-v(P_i)\\big].$$\n\nFor each ordering, the increments telescope from $v(\\varnothing)$ to $v(N)$. Averaging gives **efficiency**, the coalition analogue of completeness. If adding a feature never changes the coalition value, its attribution is zero; if two features have identical increments when added to any subset containing neither, exchanging them leaves the allocation unchanged. Linearity in $v$ follows from linearity of expectation. These axioms characterize an allocation for a fixed game. They do not specify how to construct the game from a prediction function.\n\nLet $X$ have the chosen background input distribution, and write $x_S$ for the observed coordinates in $S$. One game fills the missing coordinates with a draw from their background marginal, using $v_{\\mathrm{marg}}(S)=\\mathbb{E}[f(x_S,X_{N\\setminus S})]$. A second game conditions the background on the observed coordinates, using $v_{\\mathrm{cond}}(S)=\\mathbb{E}[f(X)\\mid X_S=x_S]$. They have the same endpoint contrast $f(x)-\\mathbb{E}f(X)$ when the expectations exist and the full coalition is evaluated at $x$. Their intermediate values differ. Marginal replacement can combine coordinates that rarely occur together; conditional replacement preserves the modeled dependence but allows a feature to receive credit for information it conveys about other features.\n\nA linear-Gaussian model makes the distinction explicit. Let $(X_1,X_2)$ be jointly Gaussian with zero means, unit variances and correlation $\\rho$, with $|\\rho|<1$. Take $f(x)=x_1$. In the marginal game, the empty coalition and feature 2 alone both have value zero, and any coalition containing feature 1 has value $x_1$. To adapt the explanation to an information question, change the coalition values while retaining the same Shapley rule. The Gaussian conditional mean gives $v_{\\mathrm{cond}}(\\{2\\})=\\rho x_2$ and leaves the other three values unchanged. The resulting allocations are\n\n$$\\phi(v_{\\mathrm{marg}})=(x_1,0),\\qquad \\phi(v_{\\mathrm{cond}})=(x_1-\\rho x_2/2,\\;\\rho x_2/2).$$\n\nFeature 2 contributes $\\rho x_2$ when it arrives first and zero when feature 1 is already available. If the task is to identify direct dependence of the fitted score on its coordinates, marginal replacement returns the appropriate zero here. If the task is to allocate the information available in the observed features, that zero misses the predictive information in the proxy. The two allocations coincide at $\\rho=0$. For nonlinear scores, fitting the conditional background introduces an estimation problem, and neither game alone identifies the causal effect of changing a feature in the data-generating process."
     },
     {
      "type": "check",
      "kind": "concept",
-     "prompt": "The full IG maps stay similar after weight randomization. The average slopes along the path become dissimilar. What does that comparison show?",
+     "prompt": "A fitted score is independent of one input coordinate as a function, yet conditional SHAP assigns that coordinate nonzero credit. Which diagnosis is warranted?",
      "choices": [
-      "The model slopes changed, but displacement can preserve map structure.",
-      "The model slopes stayed stable on the features being explained.",
-      "The full attributions fail to account for the score difference."
+      "The coordinate can change conditional coalition values by carrying information about inputs used by the score.",
+      "The coordinate must affect the score on joint inputs that were absent from the training distribution.",
+      "The attribution must violate efficiency because the coordinate makes no direct contribution to the score."
      ],
      "answer": 0,
      "feedbackByChoice": [
-      "The average slopes show model dependence that the common displacement can suppress in the final map.",
-      "The slope comparison directly shows change; the full maps show what survives after multiplication.",
-      "Completeness concerns the sum for each model, which map similarity does not test."
+      "Conditioning on the coordinate can change the distribution of missing inputs used by the score.",
+      "Functional independence rules out direct dependence even on inputs outside the training distribution.",
+      "Efficiency constrains the sum; zero credit requires zero increments in the chosen game."
      ],
-     "misconception": "Similarity of rendered maps does not establish invariance of the quantities used to make them."
+     "misconception": "A feature unused by the score is necessarily irrelevant in every coalition game derived from that score."
+    }
+   ]
+  },
+  {
+   "heading": "Sanity checks and controlled evidence of feature use",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "An attribution audit needs tests that separate sensitivity to the learned function from the visual plausibility of the map. Adebayo et al. (2018), as discussed by Zhou et al. (2021), proposed comparing saliency maps after randomizing model weights or retraining on randomized labels. Weight randomization disrupts the learned parameters while preserving the architecture. Label randomization tests whether the map depends on the learned relation between inputs and original labels. If the scores change materially while the maps remain similar, the map comparison provides little evidence that the explanation tracks the disrupted dependence. Conversely, a map that changes under randomization can still miss a particular feature that supports high accuracy. The tests address different null explanations.\n\nA controlled feature-use test reduces the predictive value of the original inputs before introducing a localized signal. For binary labels reassigned by independent fair flips, the reassigned label is independent of the original input. On fresh samples, a classifier that is insensitive to which localized manipulation was applied therefore has expected accuracy at most one half. This argument requires that no label information leak through preprocessing or evaluation, and an observed accuracy must exceed the ceiling by more than test-set noise. The relevant region is the union of coordinates changed by any possible manipulation for the same original input. A model can use the absence of a change, which an evaluation limited to the coordinates actually modified would fail to count."
     },
     {
      "type": "experiment",
-     "title": "Kokhlikyan et al. (2021) separate the slopes from the input multiplier",
-     "source": "kokhlikyan2021",
-     "question": "Does the displacement multiplier help explain why IG maps can stay similar after weight randomization?",
-     "design": "The authors successively reinitialized layers from the output back toward the input, comparing full IG with the average slopes alone. They used an Inception image classifier and a BERT model fine-tuned for SST-2 sentiment classification, with 10 randomization trials per layer in each setting. For text, they summed attribution components across embedding dimensions to score each token.",
-     "result": "In the image experiment, maps without the multiplier lost more of their similarity to the trained model’s maps than full IG maps did. In the text experiment, both variants became dissimilar to their originals by cosine similarity, which compares the directions of the score vectors.",
-     "logic": "Holding the path fixed and removing the multiplier isolates one source of similarity in the image experiment. The text result shows that this behavior did not carry over to the tested model and token aggregation. Neither comparison identifies the correct attribution for an individual prediction."
+     "title": "Localization of required image signals in Zhou et al. (2021)",
+     "source": "zhou2021b",
+     "question": "Do attribution maps localize an introduced signal when high held-out accuracy requires using it?",
+     "design": "Zhou et al. trained 100 randomly initialized image classifiers on binary tasks, with 200 test images per class pair. Labels were independently reassigned with a fair flip, and one of five types of image manipulation was applied to the reassigned positive class only. The authors compared gradient saliency and SHAP with SmoothGrad (gradient maps averaged over noisy copies of the input), GradCAM (a spatial map made by weighting convolutional feature maps with class-score gradients), and LIME (feature scores from a simple model fitted to predictions on perturbed inputs near the image being explained). For each method, they measured the fraction of total absolute attribution inside the union of coordinates that the possible manipulations could change.",
+     "result": "Seventy percent of runs exceeded 95% test accuracy, and the attribution analysis focused on those runs. No evaluated method consistently assigned nearly all attribution to the relevant region. SHAP had the highest average attribution share in that region, 69% for a region occupying 40% of the image on average, with performance dependent on manipulation type.",
+     "logic": "Fair label reassignment rules out the original image content alone as a population-level explanation for substantially above-chance accuracy. It establishes the importance of manipulation use for performance, not a unique decomposition of each prediction score. The attribution fractions therefore diagnose localization under the study's criterion; they do not show that all score variation outside the region is irrelevant or that exact Shapley values would fail for every coalition game."
     },
     {
      "type": "text",
-     "text": "The task can also make the test hard to read. Yona and Greenfeld (2021) revisited the checks of Adebayo and colleagues, who had found that maps from guided backpropagation could stay similar after randomization. Guided backpropagation blocks negative signals sent backward through rectified linear units. On an ordinary digit image, the digit is also the main visible object, so a map can highlight it without distinguishing the task. Yona and Greenfeld trained two models on images containing digits and added shapes. One predicted the digit; the other detected the modification. Both reached 99% test accuracy. In their examples, both ordinary and guided backpropagation highlighted the region relevant to the trained task, unlike the maps for the random network. A test designed to separate the two tasks could reveal differences that the ordinary images did not.\n\nPassing a randomization check means the map responds to the tested change in the model. A map could pass by changing in irrelevant places. To test whether it tracks what the model uses, build a task where the relevant region changes while the visible input stays the same. Keep the visualization fixed, and compare signed scores before taking absolute values or rescaling. A picture that looks plausible under one display setting is weak evidence about which prediction it explains."
+     "text": "The evaluation target must match the claim made for the map. The fraction of absolute attribution in a known region measures localization and does not test the sign of the score change. A paired evaluation of the same original input with different manipulations directly measures a specified finite score contrast. The two measurements are complementary: one can reveal whether a map directs attention to the region that supports performance, while the other measures what a controlled change actually does to the fitted score. Neither validates a map merely because it highlights a recognizable structure."
     }
    ]
   }
  ],
  "models": {
-  "process": "Choose the scalar output and write down what you want to compare before picking an explainer. Use gradient saliency for small changes around a continuous input. Use IG or DeepLIFT to explain a score difference from a reference. Use SHAP when revealing groups of features is a meaningful operation and you can specify how to complete what is hidden. For classification, choose the class score explicitly: explaining a probability can include effects from competing classes that would not appear when explaining that class’s raw score.",
+  "process": "Use gradient saliency for local perturbation sensitivity, Integrated Gradients or DeepLIFT for decomposing a specified reference contrast, and SHAP for averaging contributions over feature subsets. Fix the scalar score, the feature grouping and the target contrast before selecting the method. If the audit asks about a known input modification, measure the paired score change directly before using attribution to localize less well specified dependencies.",
   "biases": [
    {
-    "name": "Small changes",
-    "why": "Gradient saliency describes local behavior. When the score saturates, zero slope can hide a large change from a nearby reference outside the saturated region."
+    "name": "Local scale",
+    "why": "Gradient magnitude assumes a unit of perturbation for each coordinate. If coordinate units differ or feasible changes are large, a derivative ranking can disagree with the ranking of score changes under admissible perturbations."
    },
    {
     "name": "Reference and path",
-    "why": "IG assigns credit for movement from a baseline along a straight path. An irrelevant reference answers the wrong comparison, and a poorly supported path can put weight on slopes learned from little or no nearby data."
+    "why": "A single baseline specifies which contrast is decomposed, and the Integrated Gradients path specifies where sensitivities are measured. An unsuitable reference changes the scientific question, while unsupported intermediate inputs can make the allocation depend on model behavior that was poorly constrained during training."
    },
    {
-    "name": "Meaning of missing",
-    "why": "Background replacement can break feature dependencies. Conditional completion respects the modeled dependencies but can give credit to a feature the predictor never reads, because that feature reveals another one."
+    "name": "Graph dependence",
+    "why": "DeepLIFT uses layerwise propagation rules. If explanations must be comparable across function-preserving graph rewrites, conservation of the output difference does not establish comparability of the feature allocations."
    },
    {
-    "name": "Map similarity",
-    "why": "A score for map similarity is only as informative as the change it can detect. Shared displacement, aggregation, and removal of signs can hide model-dependent changes."
+    "name": "Feature availability",
+    "why": "SHAP assumes a way to evaluate a coalition with missing features. Marginal replacement can produce unlikely combinations, whereas conditional replacement can credit proxies and inherits errors in the fitted conditional distribution."
    }
   ],
   "tools": [
    {
     "name": "Captum IntegratedGradients",
-    "how": "It approximates the path integral on a differentiable model and can report the gap between the attribution sum and the endpoint score difference.",
-    "breaks": "A coarse integration grid can miss sharp changes; a small sum gap does not validate the reference or the individual attributions."
+    "how": "Approximates the straight-path gradient integral numerically and can report the discrepancy between the sum of attributions and the baseline score contrast.",
+    "breaks": "The discrepancy cannot detect cancelling quadrature errors or an unsuitable baseline; per-feature convergence and reference sensitivity need separate checks."
    },
    {
     "name": "Captum DeepLift",
-    "how": "It uses the Rescale rule at supported nonlinear operations to propagate changes relative to a baseline.",
-    "breaks": "Check operation support before relying on the result, and do not assume a functionally equivalent rewrite will preserve the attribution."
+    "how": "Uses the Rescale rule to propagate baseline-relative contributions through supported model operations.",
+    "breaks": "The propagation must have appropriate rules for the operations used; even with supported operations, equivalent graphs need not yield the same feature allocation."
    },
    {
-    "name": "SHAP DeepExplainer",
-    "how": "It uses a background sample and rules related to DeepLIFT to approximate Shapley-style attributions for supported deep models.",
-    "breaks": "A small background can make estimates unstable. Increasing its size costs more and cannot repair a background drawn from the wrong population."
+    "name": "KernelSHAP",
+    "how": "Uses a weighted regression on evaluated feature coalitions to estimate the Shapley allocation for the specified game.",
+    "breaks": "Sampling too few coalitions can make individual estimates unstable. Sampling more cannot correct a coalition value that answers the wrong question."
    }
   ],
-  "design": "Separate three things you can change: the reference population, the rule for making a comparison, and the accuracy of the computation. For IG, Bardhan et al. (2024) averaged attributions over about 200 simulated background events for 5,000 signal inputs in a particle-physics study. Models retrained on a small set of top-ranked features did better with those rankings than with rankings from a zero baseline. That tests the usefulness of a feature subset for retraining, not whether each attribution faithfully explains the original predictor. For SHAP, resample the same target background to measure sampling variability before comparing different populations. In Yuan et al. (2022), 100 background draws per size for one model on MIMIC-III showed more stable values and rankings as size rose from 100 to 1,000, with exact order still fluctuating. Report how much ranks move rather than treating one run as a final ordering."
+  "design": "For dependent inputs, compare marginal and conditional games with the same score, background population and feature grouping; otherwise differences have multiple explanations. First check the estimates against exact coalitions on a small correlated Gaussian model with a known functionally unused proxy. Then validate the conditional sampler on held-out data and compare map localization with paired finite score changes in a controlled feature-use test. Report numerical uncertainty and changes across defensible reference choices separately."
  },
  "ideas": [
   {
-   "title": "Match the reference without changing the question",
-   "idea": "Compare references sampled from a whole control population with references matched on a known nuisance variable.",
-   "test": "Train on synthetic images with a signal patch and a separately controlled lighting gradient. Compare zero, population, and matched references against score changes from swapping the patch while holding lighting fixed.",
-   "risk": "Matching can remove variation that the scientific question meant to include. Use the known data generator to specify which comparison each reference represents."
+   "title": "Localization under reference variation",
+   "idea": "Extend the controlled image protocol of Zhou et al. (2021) by testing whether an ensemble of matched unmodified references improves localization of both presence and absence of a required image signal with Integrated Gradients.",
+   "test": "Train classifiers on the same reassigned labels and localized manipulations. Compare a fixed zero reference, an unmodified reference ensemble and paired contrasts from the same underlying image. Measure localization separately by class and compare attribution signs with the score changes under matched manipulation swaps.",
+   "risk": "Reference averaging may improve mean localization while cancelling contributions on individual inputs, and segments between plausible endpoints may still traverse unsupported regions."
   },
   {
-   "title": "Find out which shortcuts a sanity check misses",
-   "idea": "Build a small benchmark in which label rules can switch between two visible regions without changing the test images.",
-   "test": "Verify which region each trained model uses by replacing one region at a time with another valid sample. Compare how well randomization tests and matched-task comparisons detect the verified switch, with and without displacement and sign removal.",
-   "risk": "A classifier may use both regions if the training labels accidentally correlate with the distractor. Measure the score response to both replacements before scoring any explanation."
+   "title": "Proxy credit under conditional estimation",
+   "idea": "Measure how much error in a conditional background model changes the distinction between direct score dependence and proxy information in SHAP.",
+   "test": "Start with correlated Gaussian inputs and analytic conditional values, then use a Gaussian mixture with known conditional sampling. Hold the score fixed and compare marginal, exact conditional and estimated conditional allocations as available background data and correlation vary.",
+   "risk": "Accurate average fit of the background model may coexist with poor conditional estimates for rare explained inputs, so aggregate fit can conceal the failure."
   }
  ],
  "recap": [
-  "Gradient saliency measures local slope, while IG allocates a score change from a chosen baseline.",
-  "Completeness checks the total credit, not whether the reference makes sense or the individual credits are accurate.",
-  "Shapley values specify how to average across feature orders; the subset score determines what a missing feature means.",
-  "A randomization check tests dependence on a particular model change, not the correctness of an explanation."
+  "A score gradient measures local sensitivity in specified input units, not a finite change from a reference.",
+  "Integrated Gradients conserves the baseline contrast by integrating the chain rule; DeepLIFT conserves it through local activation-difference rules.",
+  "Shapley axioms fix the allocation once coalition values are defined, but cannot choose the meaning of feature availability.",
+  "Randomization tests whether maps respond to disrupted learning, whereas controlled signal tests whether maps localize a known source of performance."
  ],
  "quiz": [
   {
    "kind": "recall",
-   "prompt": "Why can DeepLIFT Rescale give credit through a unit whose derivative is zero at the explained input?",
+   "prompt": "What establishes that exact Integrated Gradients sums to the baseline score contrast under its derivative assumptions?",
    "choices": [
-    "It uses the unit’s output change relative to its input change.",
-    "It uses the unit’s input derivative at the baseline only.",
-    "It uses the largest derivative found between the two endpoints."
+    "The coordinate integrands sum to the derivative of the score along the path.",
+    "The baseline derivatives vanish, leaving only the score derivatives at the input.",
+    "The partial derivatives are constant along the path and can be integrated separately."
    ],
    "answer": 0,
    "feedbackByChoice": [
-    "A unit can have changed since the reference even if its endpoint derivative is zero.",
-    "The baseline derivative alone does not determine how much the unit output changed.",
-    "Rescale uses differences at the endpoints rather than searching for the steepest point."
+    "The chain rule converts the sum into one path derivative, whose integral gives the endpoint contrast.",
+    "Baseline derivatives need not vanish, and the identity uses derivatives along the full path.",
+    "The partial derivatives may vary freely along the path as long as the chain rule and integration assumptions hold."
    ],
-   "explanation": "For a unit with a nonzero input change, Rescale uses a ratio of differences, so saturation at the endpoint does not erase a change that already occurred."
+   "explanation": "Completeness follows from the chain rule and the fundamental theorem of calculus on the path."
   },
   {
    "kind": "apply",
-   "prompt": "A model scores an input at 8. Its two equally weighted reference inputs score 2 and 4. What must the sum of exact IG credits averaged over those references be?",
+   "prompt": "Two quadrature resolutions for Integrated Gradients both give a negligible completeness discrepancy, but several large feature attributions change sign. What follows?",
    "choices": [
-    "The credits sum to 4.",
-    "The credits sum to 5.",
-    "The credits sum to 6."
-   ],
-   "answer": 1,
-   "feedbackByChoice": [
-    "Four is the difference from the higher-scoring reference alone.",
-    "The two differences are 6 and 4, which average to 5.",
-    "Six is the difference from the lower-scoring reference alone."
-   ],
-   "explanation": "Each set of IG credits sums to its own score difference. Averaging those sums subtracts the average reference score."
-  },
-  {
-   "kind": "transfer",
-   "prompt": "A delivery model reads distance but never reads postal code. Postal code strongly predicts distance in the data. Why might conditional SHAP still credit postal code?",
-   "choices": [
-    "Postal code changes which distances enter the conditional average.",
-    "Postal code changes the predictor’s response at a fixed distance.",
-    "Postal code changes the order in which features are sampled."
+    "The discrepancy constrains the sum, so the coordinate estimates still require convergence checks.",
+    "The discrepancy constrains each coordinate, so the sign changes identify baseline misspecification.",
+    "The discrepancy constrains the score path, so the sign changes identify implementation dependence."
    ],
    "answer": 0,
    "feedbackByChoice": [
-    "Revealing postal code changes the predicted distribution of missing distance, even if the model never reads the code.",
-    "At a fixed distance the unused code cannot affect this predictor’s score.",
-    "The order distribution stays uniform; the subset scores change when the code is revealed."
+    "Opposing coordinate errors can cancel in the sum even when individual estimates are unstable.",
+    "The same baseline was used at both resolutions, and completeness gives no per-coordinate error guarantee.",
+    "Changing numerical resolution does not change the path or compare equivalent implementations."
    ],
-   "explanation": "Conditional credit can measure information about a feature the model uses, even when the credited feature is not itself used."
+   "explanation": "Numerical conservation of the score contrast does not imply numerical convergence of its allocation."
+  },
+  {
+   "kind": "transfer",
+   "prompt": "A text classifier changes its predictions after weight randomization, but token attribution rankings stay nearly unchanged. Which conclusion is supported?",
+   "choices": [
+    "The rankings are insensitive to this parameter intervention despite changes in model predictions.",
+    "The top-ranked tokens support held-out accuracy both before and after the parameter intervention.",
+    "The unchanged rankings isolate the reference token as the source of the attribution pattern."
+   ],
+   "answer": 0,
+   "feedbackByChoice": [
+    "The predictions and ranking comparison show weak response of the rankings to this particular intervention.",
+    "Ranking stability does not establish predictive performance or dependence on the ranked tokens.",
+    "The intervention changes weights, not the reference, so it cannot isolate the source of the pattern."
+   ],
+   "explanation": "A failed randomization check limits the evidence that the rankings track learned prediction behavior; it does not identify what produced the rankings."
   }
  ],
  "reviewItems": [
   {
    "kind": "recall",
    "difficulty": 1,
-   "prompt": "Why do the marginal gains in a single Shapley ordering sum to the full-subset score minus the empty-subset score?",
-   "answer": "Each intermediate subset score is added in one step and subtracted in the next. Only the full and empty subset scores survive.",
-   "explanation": "The cancellation occurs before averaging over orders, so the average preserves the total.",
+   "prompt": "What does gradient saliency measure, and what information is discarded when the gradient is displayed in absolute value?",
+   "answer": "It measures first-order score sensitivity per unit change in each coordinate. Taking the absolute value discards whether increasing that coordinate locally increases or decreases the score.",
+   "explanation": "A magnitude ranking cannot distinguish positive and negative local effects.",
    "id": "ml-061:r1"
   },
   {
    "kind": "apply",
    "difficulty": 2,
-   "prompt": "A two-input model always outputs three times its first input minus its second. What are the IG credits for input (4,3) relative to baseline (1,1)?",
-   "answer": "The first credit is 9 and the second is −2. The slopes are constant at 3 and −1, and the displacements are 3 and 2.",
-   "explanation": "IG multiplies each constant slope by the corresponding displacement; the credits sum to the 7-point score increase.",
+   "prompt": "For an affine score, how does moving the Integrated Gradients baseline in just one coordinate affect the attribution vector?",
+   "answer": "It changes only the attribution to the moved coordinate, by minus its score coefficient times the baseline displacement. The change in the sum equals the change in the baseline-relative score contrast.",
+   "explanation": "Affine scores have constant derivatives, so factors in other coordinates are unaffected.",
    "id": "ml-061:r2"
   },
   {
-   "kind": "diagnose",
+   "kind": "transfer",
    "difficulty": 2,
-   "prompt": "A teammate gets a near-zero completeness gap but sees two feature credits shift in opposite directions when doubling the integration steps. How could both observations be true?",
-   "answer": "Errors in different coordinates can cancel when summed. Compare the individual credits across finer grids instead of treating the sum check as a convergence test for each feature.",
-   "explanation": "Completeness constrains one number, so it cannot independently verify all the credits.",
+   "prompt": "Why can separate marginal replacement of one coordinate in a one-hot categorical input be unsuitable for explaining a classifier?",
+   "answer": "The replacement can violate the constraint that exactly one indicator is active, making the estimate depend on scores at invalid encodings. Treating the full categorical variable as one feature avoids invalid partial replacements within that group.",
+   "explanation": "The feature grouping constrains which coalitions have meaningful inputs.",
    "id": "ml-061:r3"
   },
   {
    "kind": "critique",
    "difficulty": 3,
-   "prompt": "A SHAP ranking is stable over repeated background draws. A teammate claims this shows it will hold for a new population. What comparison is missing?",
-   "answer": "Estimate rankings with backgrounds from both populations while holding the model, explained inputs, and completion rule fixed. Repeated draws within one population measure sampling variability, not sensitivity to a change in the reference population.",
-   "explanation": "More samples can make the estimate of one comparison stable without making a different comparison agree.",
+   "prompt": "A study adds a label-correlated patch to an existing dataset, observes high accuracy, and declares that any faithful attribution must highlight the patch. What is missing from the argument?",
+   "answer": "High accuracy does not establish patch use when original features can also predict the label. A paired patch intervention can test score dependence directly, or label reassignment can bound the accuracy available without using the patch.",
+   "explanation": "A feature's predictive availability is weaker evidence than actual use by the model.",
    "id": "ml-061:r4"
   },
   {
-   "kind": "transfer",
+   "kind": "diagnose",
    "difficulty": 3,
-   "prompt": "A model accepts two nonnegative fractions that always sum to one. Why is ordinary coordinate saliency awkward here, and how could you probe a valid local change?",
-   "answer": "Varying one coordinate alone breaks the sum constraint. Increase one fraction and decrease the other by the same small amount, and measure the directional derivative along that feasible change.",
-   "explanation": "A coordinate slope can reflect model behavior off the data support, while the paired movement measures a change the input representation allows.",
+   "prompt": "Two networks compute the same score on the full input domain. Their DeepLIFT allocations differ, but both sums match the same baseline contrast. Are these observations compatible?",
+   "answer": "Yes. Completeness fixes the sum, while DeepLIFT's local propagation rules depend on the internal computation graph and can distribute the same contrast differently.",
+   "explanation": "Conservation and implementation invariance are logically distinct requirements.",
    "id": "ml-061:r5"
   }
  ],
  "glossary": [
   {
    "term": "Feature attribution",
-   "definition": "A score assigned to each input feature to describe a specified aspect of a model output."
+   "definition": "An assignment of scores to input features for a specified model output, according to a stated notion of contribution."
   },
   {
-   "term": "Gradient saliency",
-   "definition": "The derivative of a selected model score with respect to each input coordinate at the input being explained."
+   "term": "Saliency methods: gradient saliency, SmoothGrad, GradCAM and LIME",
+   "definition": "Gradient saliency uses input derivatives, and SmoothGrad averages gradient maps from noisy versions of the input. GradCAM weights convolutional feature maps using class-score gradients, while LIME estimates feature contributions by fitting a simple model to predictions on nearby perturbed inputs."
   },
   {
    "term": "Baseline",
-   "definition": "The reference input used to define the score difference being explained."
+   "definition": "A reference input that determines the output contrast a reference-based attribution decomposes."
   },
   {
    "term": "Integrated Gradients",
-   "definition": "A method that multiplies each feature’s average slope along a straight path by the distance that feature moves from the baseline."
+   "definition": "A method that multiplies each feature's displacement from a baseline by its average partial derivative along the straight path to the input."
   },
   {
-   "term": "Completeness",
-   "definition": "The requirement that attributions add up to the score difference they were defined to explain."
+   "term": "Completeness and efficiency",
+   "definition": "Completeness requires reference-based attributions to sum to the output difference. Efficiency requires coalition-based attributions to sum to the difference between the full and empty coalition values."
   },
   {
    "term": "Sensitivity",
-   "definition": "In its one-feature form, the requirement that a feature get nonzero credit if it is the only one that changes from baseline and the score changes."
+   "definition": "In the one-coordinate axiom, if input and baseline differ in just one coordinate and their scores differ, that coordinate must receive nonzero attribution."
   },
   {
    "term": "Implementation invariance",
-   "definition": "The requirement that functionally identical models give identical attributions for the same comparison."
+   "definition": "The requirement that different implementations of the same function return identical attributions."
   },
   {
-   "term": "DeepLIFT",
-   "definition": "A method that propagates changes from reference activations backward through a network. Its Rescale rule uses the ratio of output change to input change at supported nonlinearities."
+   "term": "DeepLIFT and the Rescale rule",
+   "definition": "DeepLIFT propagates activation differences from a reference through a computation graph. Its Rescale rule uses a secant multiplier for a scalar nonlinearity."
   },
   {
-   "term": "Shapley values and SHAP",
-   "definition": "Shapley values average each feature’s gain in subset score across all orders of revealing the features. SHAP methods use this idea to explain predictions, often estimating subset scores with a background dataset of reference observations."
+   "term": "Coalition value",
+   "definition": "The scalar assigned to a subset of features under a specified availability rule. Marginal and conditional replacement use different distributions for features outside the subset."
   },
   {
-   "term": "Randomization sanity check",
-   "definition": "A test that compares explanations before and after randomizing model parameters to see whether the explanations respond."
+   "term": "Shapley value and SHAP",
+   "definition": "A Shapley value averages a feature's incremental coalition value over feature orderings. SHAP methods use this allocation or an approximation to explain model outputs."
   }
  ],
  "sources": [
   {
-   "id": "yona2021",
-   "title": "Yona et al. (2021) Revisiting Sanity Checks for Saliency Maps. arXiv:2110.14297",
-   "url": "https://arxiv.org/abs/2110.14297",
-   "locator": "Sections 1 and 4: original checks and engineered visual tasks",
-   "role": "frontier"
+   "id": "simonyan2013",
+   "title": "Simonyan et al. (2013) Deep Inside Convolutional Networks: Visualising Image Classification Models and Saliency Maps. arXiv:1312.6034",
+   "url": "https://arxiv.org/abs/1312.6034",
+   "locator": "Abstract: class-score gradient maps",
+   "role": "landmark"
   },
   {
-   "id": "kokhlikyan2021",
-   "title": "Kokhlikyan et al. (2021) Investigating sanity checks for saliency maps with image and text classification. arXiv:2106.07475",
-   "url": "https://arxiv.org/abs/2106.07475",
-   "locator": "Sections 2–3: IG multiplier and image–text comparison",
-   "role": "frontier"
+   "id": "sundararajan2017",
+   "title": "Sundararajan et al. (2017) Axiomatic Attribution for Deep Networks. arXiv:1703.01365",
+   "url": "https://arxiv.org/abs/1703.01365",
+   "locator": "Abstract: attribution axioms and Integrated Gradients",
+   "role": "landmark"
   },
   {
-   "id": "yuan2022",
-   "title": "Yuan et al. (2022) An empirical study of the effect of background data size on the stability of SHapley Additive exPlanations (SHAP) for deep learning models. arXiv:2204.11351",
-   "url": "https://arxiv.org/abs/2204.11351",
-   "locator": "Sections 2–4: DeepExplainer background size and ranking stability",
-   "role": "frontier"
+   "id": "shrikumar2017",
+   "title": "Shrikumar et al. (2017) Learning Important Features Through Propagating Activation Differences. arXiv:1704.02685",
+   "url": "https://arxiv.org/abs/1704.02685",
+   "locator": "Abstract: reference activation differences and backward propagation",
+   "role": "landmark"
   },
   {
-   "id": "bardhan2024",
-   "title": "Bardhan et al. (2024) Constructing sensible baselines for Integrated Gradients. arXiv:2412.13864",
-   "url": "https://arxiv.org/abs/2412.13864",
-   "locator": "Background references and top-feature retraining",
+   "id": "zhou2021b",
+   "title": "Zhou et al. (2021) Do Feature Attribution Methods Correctly Attribute Features?. arXiv:2104.14403",
+   "url": "https://arxiv.org/abs/2104.14403",
+   "locator": "Sections 2.2, 4 and 5.1: sanity checks, label reassignment and image localization",
    "role": "frontier"
   }
  ],
  "meta": {
-  "created": "2026-12-31",
+  "created": "2027-01-01",
   "models": {
    "sources": "opencode/glm-5.3-flash",
    "draft": "codex/gpt-6.2-sol",
-   "review": "opencode/deepseek-v4.1-flash"
+   "review": "opencode/deepseek-v4.1-flash",
+   "revise": "codex/gpt-6.2-sol",
+   "settled": "opencode/deepseek-v4.1-flash"
   },
   "usage": {
-   "requests": 6,
-   "in": 57687,
-   "out": 25524,
+   "requests": 14,
+   "in": 109811,
+   "out": 54408,
    "usd": 0,
-   "allowance": 0.0111
+   "allowance": 0.0316
   },
   "evidence": [
    {
-    "id": "yona2021",
+    "id": "zhou2021b",
     "use": "full text",
     "licence": "cc by"
    },
    {
-    "id": "kokhlikyan2021",
-    "use": "full text",
-    "licence": "cc by"
+    "id": "sundararajan2017",
+    "use": "abstract",
+    "licence": null
    },
    {
-    "id": "yuan2022",
-    "use": "full text",
-    "licence": "cc by"
+    "id": "simonyan2013",
+    "use": "abstract",
+    "licence": null
    },
    {
-    "id": "bardhan2024",
-    "use": "full text",
-    "licence": "cc by"
+    "id": "shrikumar2017",
+    "use": "abstract",
+    "licence": null
    }
   ],
   "review": {
    "model": "opencode/deepseek-v4.1-flash",
-   "verdict": "publish",
-   "summary": "The lesson is substantively accurate, its examples and calculations are correct, and its descriptions of the cited studies match the sources.",
-   "comments": []
+   "verdict": "revise",
+   "summary": "The lesson's substantive claims and keyed questions are sound; only the peripheral methods and model in the reported experiment are left unexplained.",
+   "comments": [
+    {
+     "where": [
+      "sections[2].blocks[1]"
+     ],
+     "comment": "Unexplained: SmoothGrad, GradCAM, LIME, and ResNet-34 are named in the Zhou et al. experiment without being introduced anywhere in the lesson; readers cannot tell what those evaluated methods or the classifier architecture are.",
+     "fix": "Briefly identify SmoothGrad, GradCAM, and LIME as the other saliency/attribution methods evaluated, and identify ResNet-34 as a residual convolutional image-classification architecture (or omit the architecture detail)."
+    }
+   ]
   },
   "warnings": [
-   "the text says \"guarantees\": is it literally true?"
+   "the text says \"guarantee\": is it literally true?"
   ]
  }
 }
