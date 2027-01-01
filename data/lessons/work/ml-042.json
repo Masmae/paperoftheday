@@ -24,345 +24,614 @@
    }
   },
   "draft": {
-   "at": "2027-01-01T02:08:00.325Z",
+   "at": "2027-01-01T09:37:59.615Z",
    "model": "codex/gpt-6.2-sol",
-   "tokens": 12258,
+   "tokens": 12148,
    "usage": {
     "requests": 1,
-    "in": 6092,
-    "out": 6166,
+    "in": 6306,
+    "out": 5842,
     "usd": 0,
     "allowance": 0
    },
    "out": {
-    "question": "How does conditional flow matching turn endpoint samples into a generative ODE, and when does the choice of coupling make that ODE easier to solve?",
-    "hook": "A generative transport model must turn samples from a tractable source distribution into samples from a target distribution while keeping both training and sampling computationally feasible. A continuous normalizing flow uses a neural ODE, an ordinary differential equation with a learned velocity field, to perform this transport. Maximum likelihood fits the model by maximizing the log density assigned to observations, but conventional likelihood training of these flows requires solving the dynamics and tracking the associated density change during training. Score-based diffusion instead supplies regression targets from a prescribed noising process; its score is the gradient of the log density at each time. Flow matching retains the regression objective while allowing a wider choice of probability paths. The central issues are why conditional regression recovers a transport field, how the endpoint coupling shapes that field, and when straighter trajectories permit coarser numerical integration.",
+    "question": "How does conditional flow matching learn a marginal transport from sampled paths, and when do optimal transport and rectification make that transport easier to integrate?",
+    "hook": "Flow matching trains continuous generative models by regressing velocities rather than integrating a learned differential equation during training. It separates the choice of how probability should move from the problem of fitting the velocity field that moves it. At the population optimum, conditional flow matching recovers a field that transports the prescribed marginal distributions, provided the associated dynamics are well posed. Diffusion paths and straight endpoint interpolations both fit this construction. The difficulty is that straight sampled interpolations need not produce straight trajectories of the learned field: the assignment of source points to target points determines which velocities the regression must average. The lesson sets up this distinction, derives the regression objective, explains how optimal transport and rectification change the resulting dynamics, examines image generation evidence, and develops an adaptation for a coupling that creates unnecessary motion.",
     "sections": [
      {
-      "heading": "Conditional regression as a transport objective",
+      "heading": "Background and notation",
       "blocks": [
        {
         "type": "text",
-        "text": "Conditional flow matching trains a velocity field without integrating the learned dynamics. Choose a differentiable random curve $X_t$ in $\\mathbb R^d$, with time $t\\in[0,1]$, such that its endpoint laws are the source $p_0$ and target $p_1$. A probability path is the family of one-time laws $p_t$ of $X_t$. The construction must allow direct sampling of the pair $(X_t,V_t)$ at a sampled time, where $V_t=\\dot X_t$ is the velocity of the sampled curve. For example, conditioning on the random variables that specify a line segment makes both its position and velocity available in closed form. The learned field, however, receives only the current position and time; it cannot use the latent variables that selected the segment."
-       },
-       {
-        "type": "check",
-        "kind": "predict",
-        "prompt": "Several conditional curves can pass through the same position at the same time with different velocities. Which velocity should a single deterministic field assign there to reproduce the local probability flux, the net directed movement of probability?",
-        "choices": [
-         "The velocity averaged under the conditional distribution given that position and time.",
-         "The velocity averaged under the unconditional distribution of all sampled curves at that time.",
-         "The velocity of the most probable conditional curve through that position and time."
-        ],
-        "answer": 0,
-        "feedbackByChoice": [
-         "Each component contributes to local flux in proportion to its conditional mass at that position.",
-         "The unconditional average weights curves that need not contribute any mass at the position.",
-         "The most probable component discards the contributions of the other components to local flux."
-        ],
-        "misconception": "A deterministic transport field must select a conditional trajectory rather than combine the local fluxes."
-       },
-       {
-        "type": "text",
-        "text": "The marginal velocity is $u_t(x)=\\mathbb E[V_t\\mid X_t=x]$. To establish its role, let $f$ be a smooth, compactly supported test function of position. Assuming the curve velocities are integrable over time and samples, the chain rule along each curve and integration over samples give the following identity for almost every $t$:\n\n$$\\frac{d}{dt}\\mathbb E[f(X_t)]=\\mathbb E[\\nabla f(X_t)\\cdot V_t]=\\int \\nabla f(x)\\cdot u_t(x)\\,p_t(dx).$$\n\nThe second equality conditions on $X_t$, since the gradient depends only on position. The identity is the weak form of the continuity equation, which expresses conservation of probability with flux determined by $p_t$ and $u_t$. Thus the marginal velocity reproduces the evolution of the one-time laws, even when a realization of the interpolant does not follow the marginal velocity. If the transport equation for $u_t$ has a unique solution from $p_0$, integrating $\\dot Y_t=u_t(Y_t)$ with $Y_0\\sim p_0$ realizes the prescribed laws. Spatial Lipschitz control and suitable growth bounds are sufficient in the regular case; the weak identity alone does not guarantee a well-posed ODE for singular paths.\n\nLet $v_\\theta(t,x)$ be a neural field with parameters $\\theta$, and sample $t$ uniformly on $[0,1]$. For square-integrable velocities and predictions, the regression objective satisfies\n\n$$\\mathbb E\\|v_\\theta(t,X_t)-V_t\\|^2=\\mathbb E\\|v_\\theta(t,X_t)-u_t(X_t)\\|^2+\\mathbb E\\|V_t-u_t(X_t)\\|^2.$$\n\nThe cross term vanishes because the velocity residual has zero conditional mean given $(t,X_t)$. The last term is independent of $\\theta$, so a sampled conditional velocity can replace the unavailable marginal velocity in training. Large conditional velocity variance can still make individual regression updates noisy. Even with low population regression error, the rollout can enter regions poorly covered by $p_t$, and this identity alone gives no guarantee on endpoint likelihood. Lipman et al. (2022) use this construction with Gaussian conditional paths, which can include paths induced by diffusion noising; Albergo et al. (2023) describe how prescribed marginal paths can also be realized by stochastic dynamics."
+        "text": "**Continuous normalizing flow.** A continuous normalizing flow transports a source distribution $p_0$ into a target distribution $p_1$ by integrating a learned ordinary differential equation (see *Neural ODEs and Learned Dynamical Systems*). Write $t\\in[0,1]$ for time, $Y_t\\in\\mathbb R^d$ for the state in $d$ dimensions, and $v_\\theta(t,y)$ for the velocity at state $y$, parameterized by $\\theta$. Generation starts at $Y_0\\sim p_0$ and solves $\\dot Y_t=v_\\theta(t,Y_t)$. Simulation-based maximum likelihood evaluates the model density by solving dynamics during training, whereas flow matching fits the field from samples at individual times. Generation still requires an ODE solve or an approximation to it.\n\n**Coupling and interpolation.** A coupling $\\pi$ is a joint distribution of endpoints $(X_0,X_1)$ with marginals $p_0$ and $p_1$. A straight interpolation uses a random endpoint pair to define a state $X_t$ and velocity $U$ at any training time:\n$$X_t=(1-t)X_0+tX_1,\\qquad U=X_1-X_0.$$\nThe conditional probability path is the time-indexed law of $X_t$ given the sampled endpoints, and averaging over the pair gives the marginal path $p_t$, the law of $X_t$. For straight interpolation, the conditional law is a point mass, but the marginal can have a density. Independent endpoints are the easiest coupling to sample; changing the coupling preserves the endpoint distributions but changes the intermediate distributions and the velocities observed there."
        }
       ]
      },
      {
-      "heading": "Endpoint coupling and the geometry of straight paths",
+      "heading": "Formulation",
+      "blocks": [
+       {
+        "type": "check",
+        "kind": "predict",
+        "prompt": "When straight interpolation produces a distribution of velocities at the same time and state, which velocity does squared-error regression select?",
+        "choices": [
+         "The mean displacement over all endpoint pairs.",
+         "The mean displacement conditional on time and state.",
+         "The most probable displacement conditional on time and state."
+        ],
+        "answer": 1,
+        "feedbackByChoice": [
+         "A global mean ignores the state, even though the predictor can use it.",
+         "The conditional mean minimizes squared error among predictions measurable from time and state.",
+         "A conditional mode describes local concentration, but squared error is minimized by the conditional mean."
+        ],
+        "misconception": "A deterministic velocity field selects a representative endpoint pair rather than averaging conditional velocities."
+       },
+       {
+        "type": "text",
+        "text": "**Marginal velocity.** The conditional mean velocity transports the marginal path because change in the expectation of a test function is linear in velocity. Assume the endpoints have finite second moments, let $\\varphi$ be smooth with compact support, and define $v(t,x)=\\mathbb E[U\\mid X_t=x]$. Differentiation under the expectation is justified by the bounded gradient of $\\varphi$ and integrability of $U$; conditioning then gives\n$$\\frac{d}{dt}\\mathbb E[\\varphi(X_t)]=\\mathbb E[\\nabla\\varphi(X_t)\\cdot U]=\\mathbb E[\\nabla\\varphi(X_t)\\cdot v(t,X_t)].$$\nThis is the weak continuity equation, which describes how probability mass moves under $v$ without requiring a density at every time. If $v$ has a representative with, for example, integrable spatial Lipschitz and linear growth bounds, the ODE started at $p_0$ has marginals $p_t$ by uniqueness of the continuity equation. The calculation establishes equality of one-time laws, not equality between individual ODE trajectories and the sampled interpolations.\n\n**Conditional regression.** Conditional flow matching estimates $v$ without requiring either its values or the marginal density $p_t$. For $t$ uniform on $[0,1]$ and independent of the endpoints, conditional orthogonality gives\n$$\\mathbb E\\|v_\\theta(t,X_t)-U\\|^2=\\mathbb E\\|v_\\theta(t,X_t)-v(t,X_t)\\|^2+\\mathbb E\\|U-v(t,X_t)\\|^2.$$\nThe mixed term vanishes because $U-v(t,X_t)$ has conditional mean zero, whereas the prediction error against $v$ depends only on time and state. The last term is irreducible target variation: it vanishes when the sampled velocity is determined by time and state, and otherwise adds noise to individual regression targets. Thus the conditional and marginal regression objectives differ only by a constant in $\\theta$, even when individual targets disagree. Computing the conditional objective requires sampling a pair and a time and evaluating the interpolant, but does not require solving the current ODE."
+       }
+      ]
+     },
+     {
+      "heading": "Theoretical analysis",
       "blocks": [
        {
         "type": "text",
-        "text": "A coupling $\\pi$ is a joint law of endpoints $(X_0,X_1)$ with marginals $p_0$ and $p_1$. The simplest implementation draws a pair independently and interpolates linearly. More generally, any coupling with directly sampleable pairs gives the same training procedure:\n\n$$X_t=(1-t)X_0+tX_1,\\qquad V_t=W:=X_1-X_0.$$\n\nEach conditional segment has constant velocity, but the ODE follows the mean of all compatible displacements at its current state. Straightness of the conditional segments therefore does not imply straightness of ODE trajectories. The coupling determines which displacements can overlap and how the distribution over those displacements changes with time and position.\n\nConsider the analytically tractable case $p_0=p_1=\\mathcal N(0,1)$ with independent pairing. The joint law of $W$ and $X_t$ is Gaussian, so the conditional mean is the covariance divided by the variance times position. Write $s_t^2=(1-t)^2+t^2$ for the variance of $X_t$. Then\n\n$$u_t(x)=\\frac{2t-1}{s_t^2}x,\\qquad Y_t=s_tY_0.$$\n\nThe ODE solution follows because $\\dot s_t/s_t=(2t-1)/s_t^2$ and $s_0=1$. The flow contracts toward the origin and then expands, even though the endpoint distributions admit the stationary transport. A single Euler step, which holds the initial velocity fixed over the full interval, yields $Y_0+u_0(Y_0)=0$ for every initial draw; exact integration returns $Y_1=Y_0$. The integration error in this example is caused entirely by the path choice, with no error in the fitted field.\n\nQuadratic optimal transport chooses a coupling that minimizes $\\mathbb E_{\\pi}\\|W\\|^2$ among all couplings with the prescribed marginals. For distributions with finite second moments, the straight interpolation of an optimal coupling is the quadratic transport interpolation, also called displacement interpolation. Its displacement consistency at interior times follows from a two-pair exchange. Optimality implies that support pairs $(a,b)$ and $(a',b')$ satisfy $(a-a')\\cdot(b-b')\\geq0$: a strict violation would save squared cost by swapping destinations on equal amounts of mass near the pairs. If distinct pairs met at an interior time, their source and destination differences would instead be opposite multiples, violating the inequality. Thus an exact optimal coupling has a single displacement at each occupied interior position, up to null sets. Straight segments then agree with the marginal field along the path; claiming that an ODE initialized at the boundary recovers those segments still requires well-posedness there.\n\nFor the equal-Gaussian example, replacing independent pairs by $X_1=X_0$ changes only the coupling. The target velocity becomes zero and the marginal field is stationary, so the single-step error disappears. In applications, Tong et al. (2023) use minibatch optimal transport: match samples within each pair of finite batches rather than solve for a population coupling. With equal batch sizes and uniform weighting of the matched pairs, all source and target samples are used, so the marginals are preserved in expectation when batches are sampled from them. The joint law still depends on batch size and the cost geometry, and averaged minibatch assignments need not inherit the population plan's displacement consistency. The conditional Gaussian optimal-transport paths of Lipman et al. (2022) concern transport within each conditional path; that designation alone does not imply a globally optimal coupling of source and target."
+        "text": "**Optimal transport coupling.** Quadratic optimal transport chooses a coupling that minimizes the expected squared endpoint distance. For any such candidate coupling, conditional Jensen's inequality gives\n$$\\int_0^1\\mathbb E\\|v(t,X_t)\\|^2\\,dt\\leq\\mathbb E\\|X_1-X_0\\|^2.$$\nThe left side is the kinetic action, the time integral of the mean squared marginal velocity, whereas the right side is the action of the sampled straight paths. For any trajectory of the ODE, the integrated squared speed is at least its squared endpoint displacement by Cauchy–Schwarz, with equality only at constant velocity. If the candidate coupling is optimal and the ODE realizes $p_t$, its own endpoint cost cannot be lower than the candidate cost, so both inequalities must be equalities. The ODE therefore moves at constant velocity along straight trajectories almost surely in this ideal case.\n\n**Conditional and marginal transport.** Optimal transport between conditional distributions is not the same as optimal transport between the source and target marginals. Lipman et al. (2022) specify conditional Gaussian paths by fixing a target example and interpolating between source noise and a narrow Gaussian centered on that example. For isotropic Gaussian endpoints, an affine rescaling and shift defines quadratic optimal transport within each such conditional problem. The assignment of source noise to target examples, however, is determined separately, so conditional optimality does not imply the action equality for the marginal ODE. Tong et al. (2023) instead approximate a marginal coupling by solving transport problems between source and target minibatches; optimality within a minibatch does not make the induced population coupling optimal.\n\n**Rectification and reflow.** Rectification replaces an endpoint coupling with the one generated by its fitted marginal ODE, and reflow repeats the fit using the new pairs. For the exact field, let $C$ be a convex cost of displacement with finite expectations in the following comparison. Jensen's inequality first along ODE trajectories and then over the conditional distribution of $U$ yields\n$$\\mathbb E C(Y_1-Y_0)\\leq\\int_0^1\\mathbb E C(v(t,Y_t))\\,dt=\\int_0^1\\mathbb E C(v(t,X_t))\\,dt\\leq\\mathbb E C(U).$$\nThe equality requires matching the time marginals, not the sample paths. For squared cost, the gap in the first inequality is the integrated squared deviation of the ODE velocity from its own trajectory's endpoint displacement. Since the second inequality also has a nonnegative gap, a smaller decrease in squared cost leaves less room for either gap; this controls average straightness without establishing optimal endpoint assignment."
        },
        {
         "type": "check",
         "kind": "concept",
-        "prompt": "A batchwise matcher lowers mean squared endpoint displacement relative to independent pairing. What does that measurement establish on its own?",
+        "prompt": "Which conclusion follows from equality between the kinetic action and the squared endpoint cost of a well-posed flow?",
         "choices": [
-         "The sampled pairing has lower quadratic cost, without directly measuring rollout integration error.",
-         "The induced ODE has lower coarse-step error, without directly measuring endpoint distribution quality.",
-         "The sampled pairing has reached population optimality, without directly measuring conditional velocity variance."
+         "Its trajectories have constant velocity almost surely.",
+         "Its endpoint coupling is globally optimal for squared distance.",
+         "Its learned velocity is spatially constant at each time."
         ],
         "answer": 0,
         "feedbackByChoice": [
-         "The measured displacement is the cost of the sampled pairs, whereas rollout error depends on the learned field along integrated trajectories.",
-         "Lower pairing cost does not establish how much the marginal velocity varies along a trajectory.",
-         "Improvement over independent pairing provides no certificate of global optimality."
+         "Equality in the pathwise squared-speed inequality requires constant velocity along almost every trajectory.",
+         "The equality compares a flow with its own coupling, not with competing couplings.",
+         "Velocity can differ across trajectories even if it is constant along each trajectory."
         ],
-        "misconception": "A lower coupling cost is a substitute for measuring either numerical accuracy or population optimality."
+        "misconception": "Straightness of a realized flow establishes global optimality or spatially uniform velocity."
        }
       ]
      },
      {
-      "heading": "Rectification and the accuracy of coarse integration",
+      "heading": "Empirical evidence",
       "blocks": [
        {
         "type": "text",
-        "text": "Rectification replaces the input coupling by the endpoint coupling induced by the fitted ODE. In the ideal setting, the field is exact, integration is exact, and the ODE realizes the prescribed probability path. If the ODE is uniquely solvable, the new target endpoint is a deterministic function of the source endpoint. Liu et al. (2022) show that this recoupling does not increase convex displacement costs. For a convex function $c$ with finite relevant expectations, two applications of Jensen's inequality give\n\n$$\\mathbb E[c(Y_1-Y_0)]\\leq\\int_0^1\\mathbb E[c(u_t(Y_t))]\\,dt\\leq\\mathbb E[c(W)].$$\n\nThe first inequality averages velocities over a trajectory; the second replaces $Y_t$ in law by $X_t$ and applies Jensen to the conditional mean of $W$. For squared cost, the first gap is the integrated variance over time of velocity along trajectories, and the second is the integrated conditional variance of the training displacements. The two gaps distinguish motion that is hard to integrate coarsely from ambiguity in the regression target. Iterating the recoupling and refitting procedure is called reflow. Non-increasing cost limits the total squared-cost decreases under ideal iteration; it does not certify that a particular iterate is the quadratic optimal transport map or that its one-step error is small.\n\nA single Euler step is exact for a trajectory whose velocity is constant, including at the source endpoint where the solver evaluates the field. For an absolutely continuous velocity along the trajectory, the difference between the exact displacement and the initial velocity is the time integral of acceleration weighted by $1-t$. This follows by expressing the change in velocity since time zero as an integral and reversing the order of integration. Small acceleration along the path therefore controls one-step error, whereas a small average training loss gives no corresponding pointwise guarantee at time zero. Reflow also requires generating training pairs by solving an earlier ODE; the extra cost is justified only when the improvement at the intended sampling budget repays it. With a finite network and a numerical teacher, the new endpoint law may differ from the target, so the exact recoupling guarantee does not apply."
+        "text": "**Training and sample quality.** The reported image results support flow matching as a joint choice of training objective and sampling dynamics. On ImageNet, Lipman et al. (2022) reported better likelihood and sample quality than the diffusion methods they compared against, together with fast sampling using standard ODE solvers. They also reported more stable training with flow matching on diffusion paths and advantages from replacing those paths with conditional optimal transport paths. The available abstract specifies ImageNet but does not give the likelihood or sample quality differences, model sizes, or solver budgets. The results establish the reported direction of comparison, not the size of the gain to expect under a new compute budget.\n\n**Inference at coarse resolution.** One-step sampling tests whether the field at the initial state approximates the displacement required over the entire trajectory. A single Euler step updates the initial state by the initial velocity multiplied by the full time interval, so it is exact for a constant-velocity trajectory. For a general flow, the endpoint instead depends on the integral of velocity along the evolving state, and an average straightness measure need not control the initial velocity error. Liu et al. (2022) reported successful one-step sampling on image generation and translation with nearly straight flows. The result shows that the approximation can work in a learned model, but the abstract does not quantify the residual effect of using one step instead of a finer solve."
        },
        {
         "type": "experiment",
-        "title": "Single-step image synthesis and translation in Liu et al. (2022)",
+        "title": "Single-step image generation and translation in Liu et al. (2022)",
         "source": "liu2022",
-        "question": "Can a learned rectified flow preserve useful output quality when inference is reduced to a single Euler step?",
-        "design": "Liu et al. evaluated rectified flow on image generation and image-to-image translation. The reported single-step setting evaluates the learned velocity at the source and uses it as the entire displacement, with no intermediate field evaluations.",
-        "result": "The authors report nearly straight learned flows and high-quality outputs in the single-step setting for both tasks. The source abstract does not give quantitative effect sizes or a breakdown by benchmark.",
-        "logic": "The result shows that single-step inference can work for learned image transports in the reported settings, rather than only for analytically straight flows. It leaves open how much improvement is attributable to recoupling alone and whether single-step performance transfers to other data or architectures."
-       },
+        "question": "Can a learned rectified flow produce useful images when the numerical solver evaluates the velocity only at the initial state?",
+        "design": "Liu et al. learned rectified flows for image generation and image-to-image translation and sampled them using a single Euler step.",
+        "result": "They reported nearly straight flows and high-quality outputs with one step on both tasks. The abstract does not specify dataset sizes or quantitative quality differences.",
+        "logic": "The one-step budget rules out reliance on a fine inference grid for the reported outputs. The result does not isolate the effect of reflow from other training choices or establish parity with a converged solver."
+       }
+      ]
+     },
+     {
+      "heading": "Limitations and extensions",
+      "blocks": [
        {
         "type": "text",
-        "text": "The separation of training and sampling explains the appeal of flow matching as a default recipe. Training needs samples from the source and target and an interpolant with directly evaluable targets; it does not require evaluating the source density or repeatedly solving the learned ODE. Sampling uses that ODE, with accuracy traded against the number of field evaluations. Lipman et al. (2022) reported better likelihood and sample quality than the diffusion-based alternatives they evaluated on ImageNet. These comparisons support the recipe at image-generation scale, but do not identify a universally preferable coupling or solver budget."
+        "text": "**Gaussian coupling adaptation.** Independent pairing can create unnecessary motion even when the source and target distributions coincide. Let both distributions be $\\mathcal N(0,I_d)$, with $I_d$ the identity matrix, and let $s_t^2$ denote the variance of each coordinate of $X_t$. For independent endpoints, Gaussian conditioning gives the velocity by multiplying the cross-covariance of $U$ and $X_t$ by the inverse covariance of $X_t$:\n$$s_t^2=(1-t)^2+t^2,\\qquad v(t,x)=\\frac{2t-1}{s_t^2}x.$$\nThe ODE therefore contracts the Gaussian before expanding it back to its original scale; its exact endpoint map is the identity, but its initial velocity is $-x$, so one Euler step sends every initial state to zero. Replacing independent pairing by the quadratic optimal coupling $X_1=X_0$ preserves the endpoints and makes $U=0$, so the same conditional regression now yields a stationary field. The change is to the coupling alone, and it removes both conditional target variation and the numerical error in this case.\n\n**Field and solver error.** Exact transport is a statement about the population field and does not follow from a small empirical regression loss alone. Training evaluates the field at prescribed interpolation states, whereas integration evaluates the fitted field at the states it reaches. A field with large spatial derivatives can amplify deviations, and a low loss averaged over time does not establish accuracy at the initial time used by one Euler step. Agreement between a fine solve and a coarse solve measures sensitivity to discretization for a fixed fitted field; comparison of the fine solve with held-out target samples addresses a different error. If the fine solve is already poor, decreasing the solver step size does not repair the fitted transport.\n\n**Path and dynamics choices.** The simulation-free regression objective does not require a straight path or deterministic sampling as the only possible design. For a differentiable random interpolant, the same weak equation and regression argument use its instantaneous derivative in place of $U$, provided differentiation and conditioning are justified. In the score-based SDE view, the score $\\nabla_x\\log p_t(x)$ is the spatial gradient of the log density and determines the drift correction needed to preserve marginals when noise is added (see *Score Matching and the SDE View*). Albergo et al. (2023) use this relation to construct stochastic dynamics with tunable noise for the same prescribed marginals. The regression framework is broadly usable because the path, coupling, and sampling dynamics are separate choices, not because any particular choice guarantees inexpensive sampling."
        }
       ]
      }
     ],
     "models": {
-     "process": "Use flow matching when samples from both endpoints are available, deterministic transport is appropriate, and training-time ODE integration is undesirable. For unconditional generation, independent linear pairing is a baseline that requires no matching algorithm. For transport between two observed distributions, decide whether the task identifies a pairing or merely constrains the endpoint marginals; good marginal fit does not identify a correspondence.",
+     "process": "Use flow matching when both endpoint distributions can be sampled and a continuous generative transport is useful. Start with independent pairing when there is no informative pairing or distance. Consider transport-based pairing when the chosen distance reflects meaningful differences and inference cost is sensitive to trajectory curvature.",
      "biases": [
       {
-       "name": "Displacement metric",
-       "why": "Squared Euclidean cost favors short movements in the chosen coordinates. If coordinate scales or perceptual discrepancies are misrepresented, a cheaper coupling can organize the transport around irrelevant dimensions."
+       "name": "Endpoint geometry",
+       "why": "Quadratic optimal transport treats Euclidean displacement in the chosen representation as the cost. If that geometry does not reflect task structure, a lower transport cost need not improve generation."
       },
       {
-       "name": "Deterministic dynamics",
-       "why": "A well-posed deterministic ODE assigns one endpoint to each initial state. If a fixed source observation must induce several distinct outputs, include a sampled latent variable in the transported state or use a stochastic realization."
+       "name": "Regression support",
+       "why": "The loss constrains the field in proportion to the probability of a training state and time. Numerical trajectories can reach states where the regression provides little constraint."
       },
       {
-       "name": "Endpoint regularity",
-       "why": "A regular invertible ODE cannot map an absolutely continuous law exactly onto a lower-dimensional support. A smoothed target changes the endpoint being modeled; taking the smoothing to zero can make the dynamics hard to integrate near the endpoint."
+       "name": "Transport regularity",
+       "why": "The weak continuity equation alone does not ensure a unique deterministic flow. If regularity deteriorates near an endpoint, exact marginal transport on the closed time interval requires separate justification."
       }
      ],
      "tools": [
       {
-       "name": "Lipman et al. Gaussian-path Flow Matching",
-       "how": "Prescribes Gaussian conditional laws with time-dependent locations and scales, allowing velocity targets to be evaluated without ODE solves.",
-       "breaks": "Small terminal variance gives a sharper endpoint approximation but can make the last portion difficult to resolve when the target is concentrated."
+       "name": "Lipman et al. conditional Gaussian flow matching",
+       "how": "Constructs a conditional Gaussian path for each target example and regresses the resulting velocity targets.",
+       "breaks": "Conditional displacement interpolation does not ensure a straight marginal flow when velocity targets from different conditions overlap."
       },
       {
        "name": "Tong et al. minibatch OT-CFM",
-       "how": "Uses endpoint assignments within minibatches to construct conditional transport targets.",
-       "breaks": "Small batches may omit compatible endpoints, and computed assignments reflect the chosen metric rather than task-specific correspondence."
+       "how": "Pairs source and target samples by solving optimal transport within minibatches before constructing the regression targets.",
+       "breaks": "Small batches restrict the pairings available to the solver, and an unsuitable distance can favor assignments that do not help the task."
       },
       {
-       "name": "Liu et al. Rectified Flow with reflow",
-       "how": "Uses an earlier model's integrated endpoints as training pairs for a subsequent straight interpolation.",
-       "breaks": "Numerical or model error in the earlier flow changes the induced target marginal and can be inherited by the subsequent model."
+       "name": "Liu et al. reflow",
+       "how": "Uses the current ODE to generate endpoint pairs and fits a new field to straight interpolations between them.",
+       "breaks": "An inaccurate teacher supplies a biased terminal distribution, and reflow on those pairs does not independently recover the intended target."
       }
      ],
-     "design": "Hold the architecture and optimizer fixed when comparing coupling choices. First use a well-resolved numerical solution to estimate the learned field's endpoint error, then compare coarse rollouts against that solution from the same initial states. Report target distribution quality at both resolutions, field evaluations per sample, and any matching or teacher-rollout overhead. If coarse error dominates, vary the coupling or apply reflow before enlarging the network. If the well-resolved endpoint is already poor, improving the solver alone will not address the field or endpoint-path error."
+     "design": "Hold architecture, training budget, and solver fixed when comparing independent pairing with transport-based pairing. Measure endpoint quality against held-out data, average deviation from constant velocity along fine-solver trajectories, and sample quality as a function of field evaluations. Include the time spent computing assignments or generating reflow pairs. If straightness improves but one-step quality does not, compare initial velocities with fine-solver endpoint displacements before changing the coupling again."
     },
     "ideas": [
      {
-      "title": "Path acceleration as a coupling diagnostic",
-      "idea": "Test whether changes in field velocity along well-resolved trajectories predict few-step error better than mean squared endpoint displacement does.",
-      "test": "Train identical fields on Gaussian mixtures and an image benchmark using independent and minibatch-matched pairs. Evaluate both diagnostics on held-out trajectories and compare their ability to rank actual coarse-step errors at fixed evaluation budgets.",
-      "risk": "An acceleration statistic averaged over trajectories can miss errors on low-probability paths that matter to endpoint coverage."
+      "title": "Representation for minibatch transport",
+      "idea": "Compute minibatch assignments using distances in a fixed image representation, but keep interpolation and velocity regression in the original model space.",
+      "test": "On ImageNet at fixed resolution and with matched training compute, compare independent pairing, model-space transport, and representation-based transport at both coarse and fine solver budgets.",
+      "risk": "The representation can group perceptually similar samples without reducing velocity disagreement in the space where the field is fitted."
      },
      {
-      "title": "Metric choice for finite-batch matching",
-      "idea": "Compare minibatch assignments under squared distance in raw coordinates and under squared distance after a fixed covariance rescaling.",
-      "test": "Use Gaussian mixtures with controlled anisotropy and mode separation. Compare both matchers with independent pairing at equal training compute and measure regression residuals, coarse-step error, and endpoint mode coverage.",
-      "risk": "Rescaling may suppress directions that appear low variance globally but are essential for distinguishing nearby modes."
+      "title": "Initial-time weighting for reflow",
+      "idea": "Fit reflow on fixed teacher pairs while allocating more regression samples to early times, and test whether the change specifically improves one-step sampling.",
+      "test": "Compare against uniform time sampling at equal update counts on Gaussian mixtures and an image benchmark. Measure initial velocity error against teacher displacement, one-step quality, and quality under a fine solve.",
+      "risk": "An early-time improvement may trade off against inaccurate dynamics later in the interval, especially with limited model capacity."
      }
     ],
     "glossary": [
      {
-      "term": "Neural ODE and continuous normalizing flow",
-      "definition": "A neural ODE uses a parameterized velocity field in an ordinary differential equation. A continuous normalizing flow uses such a flow to transform a probability law while tracking density change when the required regularity holds."
-     },
-     {
-      "term": "Score",
-      "definition": "The spatial gradient of a log probability density at a specified time."
-     },
-     {
-      "term": "Interpolant and probability path",
-      "definition": "An interpolant is a random time-indexed curve linking endpoint laws. Its probability path is the family of its one-time laws."
-     },
-     {
-      "term": "Conditional flow matching",
-      "definition": "Training a marginal velocity field by regressing directly sampleable conditional velocity targets against time and position."
-     },
-     {
-      "term": "Marginal velocity",
-      "definition": "The conditional mean interpolant velocity given its position and time."
-     },
-     {
-      "term": "Probability flux and continuity equation",
-      "definition": "The probability flux is the local directed transport of probability, given by density times velocity when a density exists. The continuity equation balances changes in probability against the divergence of that flux."
+      "term": "Continuous normalizing flow",
+      "definition": "A generative model that transports a source distribution by integrating a parameterized ordinary differential equation."
      },
      {
       "term": "Coupling",
-      "definition": "A joint law whose two marginals are the prescribed source and target laws."
+      "definition": "A joint distribution with prescribed marginal distributions."
      },
      {
-      "term": "Quadratic optimal transport and displacement interpolation",
-      "definition": "Quadratic optimal transport minimizes expected squared displacement over couplings. Displacement interpolation follows straight segments under a quadratic optimal coupling."
+      "term": "Conditional and marginal probability paths",
+      "definition": "A conditional probability path gives the law of the interpolant at each time given the conditioning variables. Averaging over those variables gives the marginal probability path."
+     },
+     {
+      "term": "Marginal velocity",
+      "definition": "The conditional expectation of the interpolant velocity given its current time and state."
+     },
+     {
+      "term": "Weak continuity equation",
+      "definition": "A mass conservation equation expressed through the time derivatives of expectations of smooth test functions."
+     },
+     {
+      "term": "Conditional flow matching",
+      "definition": "Velocity regression on sampled conditional targets whose population conditional mean is the marginal velocity field."
+     },
+     {
+      "term": "Quadratic optimal transport",
+      "definition": "The problem of choosing an endpoint coupling that minimizes mean squared displacement."
+     },
+     {
+      "term": "Kinetic action",
+      "definition": "The time integral of mean squared velocity under a flow's time marginals."
      },
      {
       "term": "Rectification and reflow",
-      "definition": "Rectification replaces an input coupling with the endpoint coupling of the ODE fit to its straight interpolants. Reflow refits to ODE-generated endpoint pairs and can repeat that operation."
+      "definition": "Rectification uses the fitted ODE to produce a new coupling from a given one. Reflow repeats training on endpoint pairs produced by the fitted ODE."
      },
      {
-      "term": "Euler step",
-      "definition": "An explicit ODE update that adds the step size times the velocity evaluated at the start of the step."
+      "term": "Score",
+      "definition": "The spatial gradient of the log density at a given state and time."
      }
     ],
     "sources": [
      {
       "id": "lipman2022",
-      "locator": "Abstract: Gaussian conditional paths, simulation-free regression, and ImageNet results",
+      "locator": "Conditional velocity regression, Gaussian paths, and ImageNet results",
       "role": "landmark"
      },
      {
       "id": "liu2022",
-      "locator": "Abstract: straight interpolation, convex cost reduction, and single-step image results",
+      "locator": "Rectification, convex displacement costs, and one-step image sampling",
       "role": "landmark"
      },
      {
       "id": "tong2023",
-      "locator": "Abstract: generalized conditional matching and minibatch transport",
+      "locator": "Generalized conditional flow matching and minibatch optimal transport",
       "role": "frontier"
      },
      {
       "id": "albergo2023",
-      "locator": "Abstract: common marginal paths for deterministic and stochastic dynamics",
+      "locator": "Stochastic interpolants and tunable sampling dynamics",
       "role": "frontier"
      }
     ],
     "recap": [
-     "Regression against conditional velocity targets has the same population minimizer as regression against the marginal transport field.",
-     "The continuity equation identifies the evolving marginal laws, while well-posedness is needed to realize those laws with a deterministic ODE.",
-     "A coupling determines which displacements must be averaged, so straight training segments do not by themselves imply straight ODE trajectories.",
-     "Ideal rectification cannot increase convex displacement costs, but coarse-step accuracy still depends on velocity variation and field accuracy along rollouts."
+     "Conditional regression recovers the marginal velocity because each conditional target has the correct mean given the time and state.",
+     "Straight sampled interpolations give straight ODE trajectories only under additional conditions on the coupling and field.",
+     "Conditional optimal transport does not imply marginal optimal transport.",
+     "Rectification lowers convex displacement costs under exact dynamics, but empirical one-step accuracy still depends on the initial velocity."
     ],
     "quiz": [
      {
       "kind": "recall",
-      "prompt": "What mathematical property makes the conditional and marginal squared regression objectives differ only by a parameter-independent term?",
+      "prompt": "What property makes the conditional regression objective differ from marginal velocity regression by a parameter-independent constant?",
       "choices": [
-       "The velocity residual has zero conditional mean given the field's inputs.",
-       "The velocity residual is statistically independent of the field's inputs.",
-       "The velocity residual has constant conditional variance across the field's inputs."
+       "The residual target has zero mean given time and state.",
+       "The residual target has zero mean given the endpoint pair.",
+       "The fitted field has zero mean given the sampled time."
       ],
       "answer": 0,
       "feedbackByChoice": [
-       "Zero conditional mean makes the residual orthogonal to any square-integrable function of the inputs and removes the cross term.",
-       "Independence is stronger than needed; the residual distribution can change with position and time.",
-       "The conditional variance can vary; its average still does not depend on the field parameters."
+       "Conditioning on time and state makes the mixed term vanish for every fitted field.",
+       "The endpoint pair determines the straight interpolation target and does not provide the required orthogonality.",
+       "A field can have a nonzero mean at any time; the identity concerns the residual target."
       ],
-      "explanation": "Conditioning on time and position makes the prediction fixed and leaves a zero-mean residual in the cross term."
+      "explanation": "The conditional expectation is the squared-error projection onto functions of the predictor inputs."
      },
      {
       "kind": "apply",
-      "prompt": "A field fits its regression targets well, and a tightly resolved rollout matches the target distribution, but a one-step rollout does not. What comparison most directly diagnoses the discrepancy?",
+      "prompt": "When two training procedures use the same endpoints and marginals but assign different endpoint pairs, which quantity can differ even at the population optimum?",
       "choices": [
-       "Compare initial velocities with integrated displacements on trajectories from the same initial states.",
-       "Compare initial velocities with endpoint velocities on trajectories from the same initial states.",
-       "Compare training displacements with endpoint velocities for pairs drawn from the same coupling."
+       "The source distribution used to initialize sampling.",
+       "The terminal distribution of the exact well-posed flow.",
+       "The marginal velocity field at intermediate times."
       ],
-      "answer": 0,
+      "answer": 2,
       "feedbackByChoice": [
-       "Over the unit interval, those quantities are exactly the displacement estimates from the two integration budgets.",
-       "Matching velocities at the two endpoints does not exclude velocity variation or a different average in the interior.",
-       "Paired training displacements are conditional targets and need not equal the displacements realized by the fitted ODE."
+       "Changing the coupling leaves its source marginal fixed.",
+       "Exact transport preserves the prescribed target marginal under the stated regularity conditions.",
+       "The assignment changes which displacements are averaged at each intermediate state."
       ],
-      "explanation": "The one-step solver holds the initial velocity fixed, so its error is the difference between that velocity and the trajectory-averaged velocity."
+      "explanation": "Endpoint marginals do not determine the intermediate path or velocity field."
      },
      {
       "kind": "transfer",
-      "prompt": "A model must generate multiple distinct target trajectories for a fixed observed source state, using a deterministic ODE for sampling. Which modification permits variation conditional on that observation?",
+      "prompt": "For transport between two implicit simulator distributions with samples but no evaluable densities, which training requirement does straight-path conditional flow matching impose?",
       "choices": [
-       "Augment the initial state with sampled latent coordinates and transport the augmented state.",
-       "Keep the initial state fixed and use stochastic endpoint pairing during field training.",
-       "Keep the initial state fixed and increase the field's time-dependent model capacity."
+       "It requires endpoint samples and evaluable paired displacements.",
+       "It requires endpoint samples and marginal density ratios.",
+       "It requires endpoint samples and conditional score estimates."
       ],
       "answer": 0,
       "feedbackByChoice": [
-       "The initial augmented state varies across draws even though the observed coordinates are fixed.",
-       "Random training pairs affect the fitted velocity field, but a unique deterministic rollout from a fixed state remains unique.",
-       "Additional capacity can change the mapping without making a fixed input produce multiple outputs."
+       "A paired draw determines both the interpolated state and the regression target.",
+       "The loss does not evaluate density ratios at sampled states.",
+       "The deterministic straight-path objective uses displacements, not scores."
       ],
-      "explanation": "A deterministic sampler can represent conditional variation if its initial state contains randomness beyond the conditioning observation."
+      "explanation": "The training targets are computed from the sampled endpoints, so neither endpoint density is needed."
      }
     ],
     "reviewItems": [
      {
       "kind": "recall",
       "difficulty": 1,
-      "prompt": "At what stage does flow matching avoid solving the learned ODE, and at what stage is the solver usually still required?",
-      "answer": "Regression training avoids the solve because the chosen interpolant supplies positions and velocities directly. Sampling ordinarily integrates the learned field.",
-      "explanation": "Simulation-free training describes how targets are obtained, not the numerical cost of generating samples."
+      "prompt": "What is preserved when rectification replaces the original endpoint pairing with pairs from the exact ODE?",
+      "answer": "The source and target marginal distributions are preserved. The dependence between the endpoints can change.",
+      "explanation": "The rectified field realizes the prescribed marginal path under well-posed dynamics, but it need not send points to their original paired targets."
      },
      {
       "kind": "apply",
       "difficulty": 2,
-      "prompt": "For a source and target related by a fixed translation $b$, consider the deterministic coupling $X_1=X_0+b$. What can be inferred about the exact field and unit-step Euler sampling?",
-      "answer": "Every conditional displacement is $b$, so the exact marginal velocity is $b$ wherever sampled. A unit Euler step from the source then implements the target translation if the field takes that value at the initial time.",
-      "explanation": "There is no displacement ambiguity or variation of velocity along these trajectories, although a time-integrated training objective alone does not fix the value at a boundary time."
+      "prompt": "Why can reflow on pairs from an inaccurate numerical solver preserve a terminal distribution different from the intended target?",
+      "answer": "The new regression problem treats the solver outputs as its terminal samples. An exact fit to that problem transports to their distribution, not to the originally intended target.",
+      "explanation": "Reflow changes the interpolation of the supplied pairs; it does not correct the terminal marginal of those pairs."
      },
      {
-      "kind": "transfer",
+      "kind": "diagnose",
       "difficulty": 2,
-      "prompt": "A target consists of exact samples from a lower-dimensional linear subspace. Which modeling choice makes the endpoint compatible with transport by a regular invertible ODE from a full-dimensional Gaussian?",
-      "choices": [
-       "Smooth the target by adding nondegenerate noise and model the resulting full-dimensional law.",
-       "Match endpoint pairs by squared Euclidean distance and retain the exact subspace target.",
-       "Tighten the numerical solver tolerance and retain the exact subspace target law."
-      ],
-      "answer": 0,
-      "feedbackByChoice": [
-       "Nondegenerate smoothing removes the singular endpoint, at the cost of changing the target law.",
-       "A different coupling does not change the dimensionality of the prescribed target support.",
-       "More accurate integration cannot make a regular invertible flow collapse dimension."
-      ],
-      "explanation": "The obstruction is structural rather than numerical: a regular invertible flow from an absolutely continuous source preserves absolute continuity."
+      "prompt": "What does good target agreement under a fine solve but poor agreement under one Euler step indicate about the dominant error in one-step sampling?",
+      "answer": "The gap indicates sensitivity to the coarse discretization of the fitted field. Compare its initial velocity with the endpoint displacement estimated by the fine solve.",
+      "explanation": "The field is held fixed across solves, so the comparison isolates the impact of the numerical approximation rather than a change in training."
      },
      {
       "kind": "critique",
       "difficulty": 3,
-      "prompt": "A reflow study reports monotonically decreasing squared displacement costs across rounds. Why does this not establish convergence to the quadratic optimal transport plan?",
-      "answer": "The comparison is between successive induced couplings, not between their costs and the minimum over all couplings. A sequence of decreasing costs can converge above that minimum.",
-      "explanation": "The Jensen argument supplies descent without a guarantee that the procedure explores all admissible couplings or attains global optimality."
+      "prompt": "Why does a drop in mean squared endpoint displacement after one rectification not certify that the new coupling solves quadratic optimal transport?",
+      "answer": "The rectification inequality compares the new coupling with its predecessor, not with every feasible coupling. The new cost can be lower and remain above the global minimum.",
+      "explanation": "Monotone improvement is not an optimality certificate."
      },
      {
-      "kind": "diagnose",
+      "kind": "transfer",
       "difficulty": 3,
-      "prompt": "The endpoint marginal drifts from the data across reflow rounds, even though each new model fits its regression targets accurately. Which assumption of exact rectification warrants checking first?",
-      "answer": "Check whether the teacher rollout actually terminates with the target law, separating integration error from teacher field error with a solver refinement test. Fitting the next model to those pairs does not restore missing target mass.",
-      "explanation": "Reflow uses the teacher's realized endpoint samples; marginal preservation applies only when the teacher realizes the prescribed path."
+      "prompt": "What changes in the conditional flow matching derivation when a smooth nonlinear interpolant replaces the straight segment between endpoints?",
+      "answer": "The training target becomes the interpolant's instantaneous time derivative instead of the endpoint displacement. With appropriate integrability, the chain rule and conditional projection give the same weak transport and regression identities.",
+      "explanation": "The derivation uses the velocity of the sampled path, not the geometric assumption that the path is straight."
+     }
+    ]
+   }
+  },
+  "edit": {
+   "at": "2027-01-01T09:50:20.315Z",
+   "model": "codex/gpt-6.2-sol",
+   "tokens": 11470,
+   "usage": {
+    "requests": 1,
+    "in": 6881,
+    "out": 4589,
+    "usd": 0,
+    "allowance": 0
+   },
+   "out": {
+    "changes": [
+     {
+      "where": "hook",
+      "value": "**Velocity regression.** Flow matching trains continuous generative models by regressing velocities without integrating the learned ordinary differential equation during training. The training objective separates the choice of a probability path from the estimation of its velocity field. At the population optimum, conditional flow matching recovers a field that transports the prescribed marginal distributions, provided the dynamics are well posed. Both diffusion paths and straight interpolations between sampled endpoints admit this construction. For straight interpolations, however, the choice of endpoint pairing determines which velocities the regression averages at each state. The resulting trajectories need not be straight, a distinction that matters when generating samples with few solver steps."
+     },
+     {
+      "where": "sections[0].blocks[0]",
+      "value": "**Continuous normalizing flow.** A continuous normalizing flow transports a source distribution $p_0$ to a target distribution $p_1$ by integrating a learned ordinary differential equation (see *Neural ODEs and Learned Dynamical Systems*). To specify the dynamics, let $t\\in[0,1]$ denote time, $Y_t\\in\\mathbb R^d$ the state in $d$ dimensions, and $v_\\theta(t,y)$ the velocity at state $y$ with parameters $\\theta$. Generation starts at $Y_0\\sim p_0$ and solves $\\dot Y_t=v_\\theta(t,Y_t)$. Simulation-based maximum likelihood solves the dynamics during training to evaluate the model density. Flow matching instead fits the velocity field from samples at individual times, although generation still requires solving or approximating the differential equation.\n\n**Endpoint coupling.** A coupling $\\pi$ is a joint distribution of endpoints $(X_0,X_1)$ with marginals $p_0$ and $p_1$. To obtain a training state and velocity at time $t$, straight interpolation defines\n$$X_t=(1-t)X_0+tX_1,\\qquad U=X_1-X_0.$$\nThe conditional probability path is the law of $X_t$ given the endpoint pair at each time, so it is a point mass for straight interpolation. Averaging those conditional laws over the pairs gives the marginal path $p_t$, the law of $X_t$, which can have a density. Independent pairing is the easiest coupling to sample. Different couplings preserve the endpoint marginals but can change the intermediate distributions and the velocities observed at their states."
+     },
+     {
+      "where": "sections[1].blocks[0]",
+      "value": {
+       "type": "check",
+       "kind": "predict",
+       "prompt": "When endpoint pairs yield different velocities at the same time and state, which velocity minimizes the expected squared prediction error there?",
+       "choices": [
+        "The mean displacement over all endpoint pairs.",
+        "The mean displacement conditional on time and state.",
+        "The most probable displacement conditional on time and state."
+       ],
+       "answer": 1,
+       "feedbackByChoice": [
+        "The overall mean does not use the time and state available to the predictor.",
+        "The conditional mean minimizes squared error among predictions that depend only on time and state.",
+        "The conditional mode describes where displacements are most concentrated, whereas the conditional mean minimizes squared error."
+       ],
+       "misconception": "A deterministic velocity field selects a representative endpoint pair rather than averaging the velocities conditional on time and state."
+      }
+     },
+     {
+      "where": "sections[1].blocks[1]",
+      "value": "**Marginal velocity.** The conditional mean $v(t,x)=\\mathbb E[U\\mid X_t=x]$ transports the marginal path when its ordinary differential equation is well posed. To derive the governing equation, assume the endpoints have finite second moments and let $\\varphi$ be a smooth test function with compact support. Its gradient is bounded, and $U$ is integrable, so differentiation under the expectation is valid. Conditioning the resulting derivative on $X_t$ gives\n$$\\frac{d}{dt}\\mathbb E[\\varphi(X_t)]=\\mathbb E[\\nabla\\varphi(X_t)\\cdot U]=\\mathbb E[\\nabla\\varphi(X_t)\\cdot v(t,X_t)].$$\nThe identity is the weak continuity equation, which expresses conservation of probability without requiring a density at every time. If $v$ admits a representative with spatial Lipschitz and linear growth bounds integrable in time, uniqueness of the continuity equation gives the ODE marginals $p_t$ from $p_0$. The identity does not equate individual ODE trajectories with sampled interpolations.\n\n**Conditional regression.** Conditional flow matching estimates the marginal velocity without evaluating it or the marginal density. To compare the two regression objectives, sample $t$ uniformly on $[0,1]$ independently of the endpoints and expand the squared error about $v(t,X_t)$. The mixed term vanishes because the target residual has mean zero conditional on time and state, and the error against $v$ depends only on those inputs. The expansion therefore gives\n$$\\mathbb E\\|v_\\theta(t,X_t)-U\\|^2=\\mathbb E\\|v_\\theta(t,X_t)-v(t,X_t)\\|^2+\\mathbb E\\|U-v(t,X_t)\\|^2.$$\nThe last term does not depend on $\\theta$ and vanishes only when time and state determine the target velocity almost surely. Thus the objectives have the same minimizers, but only the conditional objective can be evaluated from sampled pairs and times without knowing $v$ or solving the ODE."
+     },
+     {
+      "where": "sections[2].blocks[0]",
+      "value": "**Optimal transport coupling.** Quadratic optimal transport minimizes the expected squared endpoint displacement over couplings, and an optimal coupling yields straight trajectories when the marginal ODE realizes $p_t$. To compare the ODE with the sampled paths from any candidate coupling, apply conditional Jensen’s inequality to $v(t,X_t)$:\n$$\\int_0^1\\mathbb E\\|v(t,X_t)\\|^2\\,dt\\leq\\mathbb E\\|X_1-X_0\\|^2.$$\nThe left side is the kinetic action, the time integral of mean squared marginal velocity, and the right side is the action of the sampled straight paths. Along each ODE trajectory, the Cauchy–Schwarz inequality bounds squared endpoint displacement by integrated squared speed, with equality only at constant velocity. If the candidate coupling is optimal, the ODE endpoint cost cannot be lower than the candidate cost, so both inequalities are equalities. The ODE trajectories therefore have constant velocity almost surely.\n\n**Conditional and marginal transport.** Optimal transport between conditional distributions does not imply optimal transport between the source and target marginals. Lipman et al. (2022) specified conditional Gaussian paths by fixing a target example and interpolating between source noise and a narrow Gaussian centered on that example. For isotropic Gaussian endpoints, an affine rescaling and shift gives quadratic optimal transport within each conditional problem. The assignment of source noise to target examples is separate, so conditional optimality does not imply equality between the marginal action and the squared endpoint cost. Tong et al. (2023) instead approximated marginal optimal transport by solving transport problems between source and target minibatches. Optimality within each minibatch does not establish optimality of the induced population coupling.\n\n**Rectification and reflow.** Rectification replaces an endpoint coupling with the one generated by its fitted marginal ODE, and reflow repeats the fit on the new pairs. To compare the couplings under exact marginal dynamics, let $C$ be a convex cost of displacement with finite expectations below. Jensen’s inequality along ODE trajectories and then conditional on time and state gives\n$$\\mathbb E C(Y_1-Y_0)\\leq\\int_0^1\\mathbb E C(v(t,Y_t))\\,dt=\\int_0^1\\mathbb E C(v(t,X_t))\\,dt\\leq\\mathbb E C(U).$$\nThe middle equality uses matching time marginals rather than matching trajectories. For squared cost, the first gap is the mean integrated squared deviation of the ODE velocity from each trajectory’s own endpoint displacement. Both gaps are nonnegative, so a small decrease in squared cost bounds that deviation without certifying optimality of the new coupling."
+     },
+     {
+      "where": "sections[3].blocks[0]",
+      "value": "**Likelihood and sample quality.** The ImageNet comparisons reported by Lipman et al. (2022) favored flow matching on likelihood and sample quality. The study reported better results on both measures than the diffusion methods it compared against, as well as fast sampling with standard ODE solvers. It also reported more stable training with flow matching on diffusion paths and advantages from replacing those paths with conditional optimal transport paths. The comparisons summarized here do not specify effect sizes, model sizes, or solver budgets. They establish the reported direction of the differences but do not quantify the gains to expect under a different compute budget.\n\n**Single-step sampling.** Single-step sampling tests whether the initial velocity approximates the displacement over the full trajectory. A single Euler step adds the initial velocity multiplied by the time interval, which gives the exact endpoint for a constant-velocity trajectory. For a general flow, endpoint displacement is the integral of velocity along the trajectory, so average straightness need not control the error at the initial time. Liu et al. (2022) reported successful single-step image generation and translation with nearly straight flows. The reported results show that the approximation can work in a learned model but do not quantify the quality difference relative to a finer solve."
+     },
+     {
+      "where": "sections[3].blocks[1]",
+      "value": {
+       "type": "experiment",
+       "title": "Single-step image generation and translation in Liu et al. (2022)",
+       "source": "liu2022",
+       "question": "Did rectified flows produce high-quality images when the solver evaluated velocity only at the initial state?",
+       "design": "Liu et al. trained rectified flows for image generation and image-to-image translation and sampled from them with a single Euler step.",
+       "result": "The authors reported nearly straight flows and high-quality outputs from one step on both tasks. The results summarized here do not specify dataset sizes or quantitative differences in image quality.",
+       "logic": "The reported outputs did not require a fine inference grid. The comparison does not isolate the effect of reflow from other training choices or establish that one step matches a converged solve."
+      }
+     },
+     {
+      "where": "sections[4].blocks[0]",
+      "value": "**Independent Gaussian coupling.** Independent pairing can produce nonstationary trajectories even when the source and target distributions coincide. Let both endpoint distributions be $\\mathcal N(0,I_d)$, where $I_d$ is the identity matrix, and let $s_t^2$ be the variance of each coordinate of $X_t$. To compute the conditional mean velocity, Gaussian conditioning uses the cross-covariance of $U$ with $X_t$ multiplied by the inverse covariance of $X_t$. Independence gives\n$$s_t^2=(1-t)^2+t^2,\\qquad v(t,x)=\\frac{2t-1}{s_t^2}x.$$\nThe ODE first contracts the Gaussian and then restores its original scale, so the exact endpoint map is the identity. Its initial velocity is $-x$, however, so a single Euler step sends every initial state to zero. The quadratic optimal coupling $X_1=X_0$ instead gives $U=0$ and a stationary field, eliminating both conditional target variation and discretization error in this case.\n\n**Field and discretization error.** A small empirical regression loss does not establish that the fitted field transports the source to the target. Training evaluates the field at sampled interpolation states, whereas the solver evaluates it at states reached during integration. Large spatial derivatives can amplify deviations, and a loss averaged over time does not establish accuracy at the initial time used by a single Euler step. Comparing fine and coarse solves for a fixed field measures sensitivity to discretization, whereas comparing the fine solve with held-out target samples assesses the fitted transport. If the fine solve already gives poor agreement with the target, decreasing the step size does not repair the fitted field.\n\n**Interpolants and stochastic dynamics.** Conditional velocity regression extends beyond straight interpolation and does not require deterministic sampling. For a differentiable random interpolant, its instantaneous derivative replaces $U$ in the weak equation and regression identity, provided differentiation and conditioning are justified. To preserve the same marginals when adding noise, the drift correction uses the score $\\nabla_x\\log p_t(x)$, the spatial gradient of the log density (see *Score Matching and the SDE View*). Albergo et al. (2023) used this relation to construct stochastic dynamics with adjustable noise for the prescribed marginals. The probability path, endpoint coupling, and sampling dynamics are separate choices, none of which alone guarantees low sampling cost."
+     },
+     {
+      "where": "models.process",
+      "value": "Flow matching applies when both endpoint distributions can be sampled and the task calls for continuous generative transport. Independent pairing is a starting point when no informative pairing or distance is available. Transport-based pairing is an option when the distance reflects differences relevant to the task and inference cost depends on trajectory curvature."
+     },
+     {
+      "where": "models.design",
+      "value": "A comparison of independent and transport-based pairing holds the architecture, training budget, and solver fixed. It measures agreement with held-out target samples, mean deviation from constant velocity along trajectories from a fine solve, and sample quality as a function of field evaluations. The comparison includes the time required to compute assignments or generate reflow pairs. If trajectories become straighter without improving single-step quality, comparing initial velocities with endpoint displacements from the fine solve tests the single-step approximation before another change to the coupling."
+     },
+     {
+      "where": "models.biases[0]",
+      "value": {
+       "name": "Transport cost",
+       "why": "Quadratic optimal transport uses squared Euclidean distance in the chosen representation. If that distance does not reflect differences relevant to the task, a lower transport cost need not improve sample quality."
+      }
+     },
+     {
+      "where": "models.biases[1]",
+      "value": {
+       "name": "Training distribution",
+       "why": "The regression loss weights errors by the joint distribution of training times and states. Numerical trajectories can reach states that have low probability under that distribution, where the loss provides little constraint."
+      }
+     },
+     {
+      "where": "models.tools[0]",
+      "value": {
+       "name": "Lipman et al. conditional Gaussian flow matching",
+       "how": "Defines a conditional Gaussian path for each target example and fits the field to velocity targets from those paths.",
+       "breaks": "Conditional displacement interpolation does not ensure a straight marginal flow when distinct target examples yield different velocities at the same time and state."
+      }
+     },
+     {
+      "where": "models.tools[1]",
+      "value": {
+       "name": "Tong et al. minibatch OT-CFM",
+       "how": "Pairs source and target samples by solving optimal transport problems within minibatches, then computes velocity targets from the resulting pairs.",
+       "breaks": "Small minibatches restrict the possible pairings. A distance that does not reflect differences relevant to the task can minimize transport cost without improving generation."
+      }
+     },
+     {
+      "where": "models.tools[2]",
+      "value": {
+       "name": "Liu et al. reflow",
+       "how": "Uses the current ODE to generate endpoint pairs and fits a new field to velocities along straight interpolations between those endpoints.",
+       "breaks": "If the current ODE produces a terminal distribution different from the intended target, training on its endpoint pairs does not correct that difference."
+      }
+     },
+     {
+      "where": "ideas[0]",
+      "value": {
+       "title": "Image representations for minibatch transport",
+       "idea": "Minibatch transport uses distances in a fixed image representation, while interpolation and velocity regression remain in the original model space.",
+       "test": "With fixed ImageNet resolution and matched training compute, the comparison evaluates independent pairing, transport in model space, and transport in the fixed image representation at coarse and fine solver budgets.",
+       "risk": "Samples that are perceptually similar in the representation can still produce different velocity targets at the same time and state in model space."
+      }
+     },
+     {
+      "where": "ideas[1]",
+      "value": {
+       "title": "Initial-time weighting for reflow",
+       "idea": "Reflow uses fixed pairs from the original field and samples early times more often to test whether the change improves single-step sampling.",
+       "test": "At equal update counts, the comparison with uniform time sampling uses Gaussian mixtures and an image benchmark. It measures initial velocity error relative to the original field’s endpoint displacement and evaluates sample quality with one step and with a fine solve.",
+       "risk": "Greater accuracy near the initial time can reduce accuracy later in the interval, especially when model capacity is limited."
+      }
+     },
+     {
+      "where": "recap[0]",
+      "value": "At the population optimum, conditional regression recovers the marginal velocity, which is the mean of the sampled velocity targets given time and state."
+     },
+     {
+      "where": "recap[1]",
+      "value": "Straight sampled paths do not guarantee straight ODE trajectories; quadratic optimal coupling gives straight trajectories when the marginal ODE realizes the prescribed path."
+     },
+     {
+      "where": "recap[3]",
+      "value": "Under exact marginal dynamics, rectification does not increase expected convex displacement costs, but single-step accuracy still depends on how closely the initial velocity approximates endpoint displacement."
+     },
+     {
+      "where": "glossary[5]",
+      "value": {
+       "term": "Conditional flow matching",
+       "definition": "A training method that regresses sampled conditional velocities on time and state. Their conditional mean is the marginal velocity field."
+      }
+     },
+     {
+      "where": "quiz[1]",
+      "value": {
+       "kind": "apply",
+       "prompt": "When two training procedures pair samples differently but preserve the same source and target distributions, which quantity can differ even at the population optimum?",
+       "choices": [
+        "The source distribution used to initialize sampling.",
+        "The terminal distribution of the exact well-posed flow.",
+        "The marginal velocity field at intermediate times."
+       ],
+       "answer": 2,
+       "feedbackByChoice": [
+        "Changing the coupling leaves its source marginal fixed.",
+        "Exact transport preserves the prescribed target marginal under the stated regularity conditions.",
+        "The coupling determines which displacements are averaged at each intermediate state."
+       ],
+       "explanation": "Endpoint marginals do not determine the intermediate path or its velocity field."
+      }
+     },
+     {
+      "where": "reviewItems[1]",
+      "value": {
+       "kind": "apply",
+       "difficulty": 2,
+       "prompt": "Why can reflow retain an incorrect terminal distribution when its endpoint pairs come from an inaccurate numerical solve?",
+       "answer": "The new regression problem uses the solver outputs as terminal samples. An exact fit transports to their distribution rather than to the intended target.",
+       "explanation": "Reflow changes the interpolation of the supplied pairs but does not correct their terminal marginal.",
+       "id": "ml-042:r2"
+      }
+     },
+     {
+      "where": "reviewItems[2]",
+      "value": {
+       "kind": "diagnose",
+       "difficulty": 2,
+       "prompt": "What does good agreement with the target under a fine solve, but poor agreement after one Euler step, indicate about the dominant error?",
+       "answer": "The dominant error comes from coarse discretization of the fitted field. Comparing the initial velocity with the endpoint displacement from the fine solve tests the single-step approximation directly.",
+       "explanation": "Both solves use the same fitted field, so the comparison isolates the effect of the numerical approximation rather than a difference in training.",
+       "id": "ml-042:r3"
+      }
+     },
+     {
+      "where": "reviewItems[4]",
+      "value": {
+       "kind": "transfer",
+       "difficulty": 3,
+       "prompt": "What changes in the conditional flow matching derivation when a smooth nonlinear interpolant replaces straight interpolation between endpoints?",
+       "answer": "The regression target is the interpolant’s instantaneous time derivative rather than the endpoint displacement. With appropriate integrability, the chain rule and conditioning give the same weak transport and regression identities.",
+       "explanation": "The derivation uses the instantaneous velocity of the sampled path and does not require that path to be straight.",
+       "id": "ml-042:r5"
+      }
      }
     ]
    }
   },
   "review": {
-   "at": "2027-01-01T02:10:05.990Z",
-   "model": "opencode/deepseek-v4.1-flash",
-   "tokens": 28422,
+   "at": "2027-01-01T09:50:37.794Z",
+   "model": "claude/claude-opus-5-6",
+   "tokens": 13705,
    "usage": {
     "requests": 1,
-    "in": 6998,
-    "out": 21424,
+    "in": 11612,
+    "out": 2093,
     "usd": 0,
-    "allowance": 0.0167
+    "allowance": 0
    },
    "out": {
-    "verdict": "publish",
-    "summary": "The lesson is mathematically consistent, matches the cited sources, and its questions and examples are correctly keyed.",
-    "comments": []
+    "verdict": "revise",
+    "summary": "The derivations, study attributions and keyed answers are correct; the only problem found is that diffusion paths are used without being explained.",
+    "comments": [
+     {
+      "where": [
+       "hook",
+       "sections[3].blocks[0] (Likelihood and sample quality)"
+      ],
+      "comment": "Unexplained: \"diffusion paths\" are named in the hook and then used to report Lipman et al.'s findings (\"flow matching on diffusion paths\", \"replacing those paths\"), but the lesson never says what a diffusion path is. The reader cannot tell what is being compared with the conditional optimal transport paths.",
+      "fix": "At first use, say that a diffusion path is the Gaussian probability path given by a diffusion model's noising process, where a data example is progressively scaled and mixed with Gaussian noise on a fixed schedule, read here from noise to data. Then contrast it with the conditional optimal transport path, whose mean and standard deviation change linearly in time."
+     }
+    ]
+   }
+  },
+  "revise": {
+   "at": "2027-01-01T09:50:51.238Z",
+   "model": "codex/gpt-6.2-sol",
+   "tokens": 7853,
+   "usage": {
+    "requests": 1,
+    "in": 7261,
+    "out": 592,
+    "usd": 0,
+    "allowance": 0
+   },
+   "out": {
+    "changes": [
+     {
+      "where": "hook",
+      "value": "Flow matching turns the training of a continuous generative model into velocity regression. Instead of solving the learned ordinary differential equation during training, it samples states and target velocities from a chosen probability path. A diffusion path is the Gaussian probability path obtained by progressively scaling a data example and mixing it with Gaussian noise on a fixed schedule, read here in reverse, from noise to data. On a conditional optimal transport path, the Gaussian mean and standard deviation instead change linearly in time. The same regression method works for both choices: at the population optimum, it recovers a field that transports the prescribed time marginals when the dynamics are well posed. But even straight sampled paths can produce curved trajectories after their velocities are averaged. That distinction matters when generation has a budget of just a few solver steps."
+     },
+     {
+      "where": "sections[3].blocks[0]",
+      "value": "**Likelihood and sample quality.** On ImageNet, Lipman et al. (2022) reported better likelihood and sample quality than the diffusion methods they compared against, as well as fast sampling with standard ODE solvers. They also reported more stable training when using flow matching with diffusion paths, which kept the scheduled Gaussian noising path while changing the training objective. Replacing that path with a conditional optimal transport path changed how the Gaussian evolved: its mean and standard deviation both varied linearly in time. The authors reported gains from this change as well. These comparisons distinguish the choice of training objective from the choice of probability path, but they do not say how large the gains would be under a different compute budget.\n\n**Single-step sampling.** Single-step sampling tests whether the initial velocity approximates the displacement over the full trajectory. A single Euler step adds the initial velocity multiplied by the time interval, which gives the exact endpoint for a constant-velocity trajectory. For a general flow, endpoint displacement is the integral of velocity along the trajectory, so average straightness need not control the error at the initial time. Liu et al. (2022) reported successful single-step image generation and translation with nearly straight flows. The reported results show that the approximation can work in a learned model but do not quantify the quality difference relative to a finer solve."
+     },
+     {
+      "where": "glossary[2]",
+      "value": {
+       "term": "Probability paths: conditional, marginal, diffusion, and conditional optimal transport",
+       "definition": "A conditional probability path gives the distribution at each time for fixed conditioning variables; averaging over those variables gives the marginal path. A diffusion path uses the Gaussian distributions of a fixed noising schedule, read from noise to data here, while the conditional optimal transport path in this lesson changes the conditional Gaussian mean and standard deviation linearly in time."
+      }
+     }
+    ]
+   }
+  },
+  "settled": {
+   "at": "2027-01-01T09:50:52.726Z",
+   "model": "claude/claude-opus-5-6",
+   "tokens": 2007,
+   "usage": {
+    "requests": 1,
+    "in": 1936,
+    "out": 71,
+    "usd": 0,
+    "allowance": 0
+   },
+   "out": {
+    "comments": [
+     {
+      "n": 0,
+      "settled": true,
+      "why": "The hook defines a diffusion path at first use and contrasts it with the conditional optimal transport path's linear mean and standard deviation."
+     }
+    ]
    }
   }
  },
  "attempts": {
-  "sources": 1,
-  "draft": 1,
-  "review": 1
+  "edit": 1,
+  "review": 1,
+  "revise": 1,
+  "settled": 1
  },
  "status": "published",
  "usage": {
-  "requests": 14,
-  "in": 140925,
-  "out": 79951,
+  "requests": 30,
+  "in": 263258,
+  "out": 125883,
   "usd": 0,
   "allowance": 0.1294
  },

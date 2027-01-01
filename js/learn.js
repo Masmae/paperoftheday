@@ -298,7 +298,10 @@ async function showLesson(ctx, data, spec, C, intro = null) {
   drawNext();
   const extras = optional(data, id);
   const lesson = h("article", { class: "lesson-body chapter" },
-    h("p", { class: "lede hook", "data-hl": "" }, inline(C.hook)),
+    // Lessons in the standard structure (scripts/lib/style.mjs) open with an introduction like any section; older ones with a lede.
+    /^Background/.test(C.sections[0].heading)
+      ? h("section", { class: "chap-sec", "aria-labelledby": "intro-h" }, h("h3", { class: "sec-h", id: "intro-h" }, "Introduction"), h("p", { "data-hl": "" }, inline(C.hook)))
+      : h("p", { class: "lede hook", "data-hl": "" }, inline(C.hook)),
     body.sections, body.models, body.ideas, body.recap, body.quiz);
   view.append(...kids(intro, h("p", { class: "tldr question" }, m(C.question)),
     lesson,

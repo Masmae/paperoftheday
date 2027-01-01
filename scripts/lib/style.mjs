@@ -1,52 +1,133 @@
-// How the lessons must read: the writer's guide, in our own words: a review article for scientists.
-// Ideas from K-Dense "scientific-writing", lyndonkl "scientific-manuscript-review" and aperivue
-// "review-paper" (all MIT), William Strunk Jr., The Elements of Style (1918, public domain) and
-// blader/humanizer (MIT). The example pairs were written for this project.
+// How the lessons must read: a tutorial review article with one fixed structure, its paragraphs and
+// sentences built by the usual rules of scientific writing. GUIDE goes to the writer, editPrompt to
+// the language editor that goes over the draft, and styleProblems finds by program what can be found so.
+// Ideas from K-Dense "scientific-writing", master-cai "research-paper-writing" (MIT), yuan1z0825
+// "nature-polishing" (Apache-2.0), and Strunk, The Elements of Style (public domain); wording and
+// examples are this project's own.
+import { pieces, show } from "./review.mjs";
 
-export const GUIDE = `HOW IT MUST READ
-Write a scientific text: a tutorial review of the kind found in Annual Reviews, Nature Reviews or Foundations and Trends, written by an expert for a scientist from a neighbouring field. The reader is a working researcher. They don't know this topic yet, but they read papers every day and need no entertainment, encouragement or simplification. Precise, dense with content, easy to follow because the argument is well ordered, not because the content was thinned.
+/** The sections of every lesson, in order: [headings allowed, what the section does]. */
+export const STRUCTURE = {
+  ml: [
+    [["Background and notation"], "the setting, the quantities involved and their notation, and the prior result or standard method the topic starts from. Every symbol used later is defined here or where it first appears."],
+    [["Formulation"], "the method or central result: its formal statement with its assumptions, and the derivation."],
+    [["Theoretical analysis"], "what follows from the formulation: interpretation of its terms, limiting cases, conditions for validity, relation to neighbouring methods."],
+    [["Empirical evidence"], "what has been measured: the studies, their setting and scale, the effect sizes, and what they do and don't establish. The experiment block goes here."],
+    [["Limitations and extensions"], "where the assumptions fail, the consequences, and the modifications that address each failure."],
+  ],
+  bio: [
+    [["Background"], "the biological problem, the molecules or structures involved, each introduced by its function, and what was known before."],
+    [["Molecular mechanism", "Structure and organization"], "the steps in causal order: which molecule acts on what, with what result. (Use \"Structure and organization\" when the topic is a structure, not a process.)"],
+    [["Regulation and quantitative behavior"], "what controls the process, its rates, affinities, copy numbers and timescales, and a simple quantitative model where one explains the behavior."],
+    [["Experimental evidence"], "the decisive experiments: design, result, inference, and what remained open. The experiment block goes here."],
+    [["Biological significance and exceptions"], "consequences for the cell or organism and for disease, variation between contexts and species, and exceptions to the general mechanism."],
+  ],
+};
+export const structureText = (track) => STRUCTURE[track].map(([names, job], i) => `${i + 1}. ${names.map((n) => `"${n}"`).join(" or ")}: ${job}`).join("\n");
 
-Register
-- Impersonal, exact, declarative. The subject of a sentence is the thing studied: "The KL term bounds the mutual information from above." Use "we" for steps of a derivation. Don't address the reader as "you", don't ask the reader questions in the prose, don't narrate the lesson ("now let's", "begin with", "return to our example").
-- Use the field's standard terms and notation from the start and keep them. Never replace a technical term by a homely paraphrase ("spends bits on", "what a bit should buy", "pays a surcharge").
-- No stories, scenarios, characters, household objects or toy devices; no analogies to everyday life. A precise correspondence with another formal field (error-correcting codes, statistical mechanics, control theory) is welcome when it carries over quantitatively; say where it ends.
-
-Opening
-- The first paragraph is the introduction of a review article, in order: the scientific problem and why it matters; what the established approach does and where it falls short; what this lesson covers. No hook, no riddle, no example, no statistic chosen to impress.
-
-Argument
-- Each section develops one claim. State it, give the formal statement or the mechanism, derive or explain it, then its assumptions, consequences and evidence.
-- Define every symbol, and every term a scientist outside the field wouldn't know, before or in the sentence that first uses it. Definitions are exact and brief, one clause where possible; then use the term freely. Don't define what any quantitative researcher knows.
-- Don't name a method in passing unless a clause says what it is and why it is relevant here.
-- Show derivations with every non-obvious step and its justification; skip routine algebra. State assumptions where they enter.
-- After an equation, interpret it: which term does what, limiting cases, scaling, when it is tight. Interpret, don't translate the symbols back into words.
-- Cite as an article does: author and year in the sentence or in parentheses for each specific empirical claim, with the system, scale and effect size when the source gives them.
-- Separate what is established, what is supported in particular settings and what is contested. Hedge once, where the uncertainty lies.
-
-Examples
-- Most ideas need none: a definition, a derivation and its limiting cases explain them. Use an example only when it does analytical work: a canonical model that can be solved in closed form (linear-Gaussian model, binary symmetric channel, two-component mixture, two-state promoter), a counterexample that shows an assumption is needed, or a real experiment or benchmark from the sources.
-- Never illustrate something obvious, never do arithmetic for its own sake, never invent a situation. If the example could be deleted and the argument still stood, delete it.
-- Say that a parameter value is a choice ("for a flip probability of, e.g., 0.1"), not part of the method.
+const PARAGRAPH = `Paragraphs
+- One paragraph, one message. Its first sentence states that message as a complete claim or definition (the topic sentence). The next sentences support it: definition, derivation, mechanism, evidence or condition, each following from the one before. The last sentence gives the consequence or the limit of the claim; it never repeats the first and never delivers a moral.
+- Before a definition, equation or result, say what it is needed for; after it, say what follows. The reader should never wonder why a statement is there.
+- Refer only to what the text has already set up: no "the Gaussian model" or "the paired-view objective" before the paragraph that defines it. A question never introduces a setting that the text then relies on.
+- Test: the first sentences of a section's paragraphs, read alone in order, give a correct summary of the section.
+- 4 to 7 sentences, 70 to 150 words. When a second message appears, start a new paragraph.
+- A paragraph that opens a new topic within a section begins with a bold run-in heading, a noun phrase of 2 to 6 words naming it with the field's own term: "**Evidence lower bound.** ...", "**Mismatch recognition.** ...". Two to four per section.
 
 Sentences
-- Concrete subject, strong verb, one idea per sentence; join steps with the logic that connects them (because, hence, whereas, provided that). Passive voice where the agent is irrelevant.
-- Medium-length sentences in connected paragraphs of 4 to 8 sentences. No strings of short declaratives, no fragments, rare dashes.
-- Begin with what is known, end with what is new. Every "this" has a noun.
-- One name per concept.
-- Cut words that carry no information.
+- Connected prose, not a list of statements. Vary the length: a short sentence for a definition or a conclusion, a longer one (up to 30 words) that joins a claim with its reason, condition or contrast. Two short neighbours that state a cause and its effect belong in one sentence. Never three sentences in a row of the same form.
+- One proposition per sentence, with its reason or condition. Subject and verb stay close together, near the beginning. The subject is the thing studied.
+- Begin with what the reader already has, end with what is new. Every "this" or "these" has a noun.
+- Join sentences by their logical relation (because, therefore, whereas, provided that, in contrast), not by "moreover" or "additionally".
+- Present tense for established facts and for mathematics, past tense for what a study did and found.
 
-Leave out
-- run-ups and signposting ("Here is the key point", "Note that", "It turns out that", "To see why");
-- morals, verdicts and aphorisms at the end of a paragraph;
-- "not X but Y" when nobody claimed X; decorative groups of three;
-- praise and drama: remarkable, elegant, crucial, powerful, striking, surprising.
+Words
+- American spelling (behavior, normalize, tumor).
+- Use the standard term of the field, as its textbooks and the sources use it, and the same term every time. Never coin a name or a compound of your own ("two-exit approximation", "observation geometry", "identity audit"), never replace a term by a paraphrase or a metaphor ("spends bits", "surcharge", "route", "recipe", "the move").
+- Plain verbs: is, has, shows, binds, increases, maximizes. No figurative verbs for molecules or models (wants, decides, cares, pays, buys, knows, speaks).
+- No evaluation or drama: remarkable, elegant, crucial, powerful, striking, surprising, key, simply, of course.
+- No "you", no questions in the text, no contractions, no dashes as punctuation, no announcements ("Note that", "It turns out that", "We now turn to").`;
 
-Headings are descriptive noun phrases, as in a review ("Rate-distortion interpretation of the β-VAE"). Questions in checks, quiz and review items have the same register: they test reasoning a researcher needs (which assumption fails, what an estimator measures, what a result does and doesn't show), never toy arithmetic or an invented scenario.
+const EXAMPLES = `Examples
+- None by default. A definition, a mechanism or a derivation with its limiting cases explains the idea without one.
+- Permitted only when it does analytical work: a standard model of the field solved in closed form (linear-Gaussian model, two-component mixture, two-state promoter), a known counterexample that shows an assumption is necessary, or a real experiment, organism, gene or benchmark from the sources. Never an invented situation, never everyday objects, never arithmetic with chosen numbers.`;
 
-Three examples (wrong, then right)
-Wrong: "Suppose a camera can send only one bit about a road sign: the arrow or the background. Which should it keep?"
-Right: "Rate-distortion theory characterises the minimum rate at which a source can be encoded subject to a bound on expected distortion. Because the distortion measure determines which features of the input are retained, a representation that is optimal for reconstruction need not be optimal for prediction."
-Wrong: "The KL cost charges you for two things. First you pay for what the latent tells you about the input. Then there is a surcharge for a badly chosen prior."
-Right: "Averaged over the data, the KL term decomposes as $\\mathbb{E}_{p(x)} D_{\\mathrm{KL}}(q(z\\mid x)\\,\\|\\,p(z)) = I(X;Z) + D_{\\mathrm{KL}}(q(z)\\,\\|\\,p(z))$, where $q(z)$ is the aggregate posterior, the average of $q(z\\mid x)$ over the data. It therefore bounds the mutual information from above, with equality only when the aggregate posterior matches the prior."
-Wrong: "When a cell splices an RNA, it leaves a little marker near each seam, and the first ribosome knocks the markers off as it passes."
-Right: "Nonsense-mediated decay (NMD) degrades transcripts whose translation terminates prematurely. Splicing deposits an exon junction complex (EJC), a protein assembly bound 20 to 24 nucleotides upstream of each exon junction, and the first translating ribosome displaces the EJCs it encounters. When termination occurs more than about 50 nucleotides upstream of the last junction, at least one EJC remains on the transcript and promotes activation of the decay factor UPF1."`;
+export const GUIDE = `HOW IT MUST READ
+A tutorial review article, as in Annual Reviews, Nature Reviews or Foundations and Trends, written by a specialist for a scientist of a neighbouring field. The reader is a working researcher who is new to this topic. Two qualities matter equally: scientific exactness, and clarity. Clarity comes from order, definitions and explicit logical steps, not from simplification, examples or informal language.
+
+Introduction (the "hook" field)
+- In this order: the topic and why it matters (1–2 sentences); what is established (1–2); the specific problem or limitation (1–2); what the lesson covers, in the order of its sections (1). No hook, no riddle, no example, no bold run-in heading. Formal throughout.
+
+Content
+- At most three main ideas in the whole lesson, each developed fully and carried through the sections: formulated, analysed, tested, limited. When the focus lists more, choose the three a researcher needs most and leave the rest out; never compress a result into a clause to fit it in.
+- Mention an earlier lesson only as a reference in parentheses: (see *How DNA Is Copied*).
+- Define every symbol, and every term a scientist outside the field would not know, in or before the sentence that first uses it: one exact clause. Do not define what any quantitative researcher knows.
+- Derivations: state the assumptions, then each non-obvious step with its justification. After a central equation, say what each term represents and what happens in the limiting cases.
+- Each specific empirical claim names its study by author and year, with the system and the size of the effect when the source gives them. Group studies by what they show, not one after another.
+- The sources you are given may be abstracts or excerpts. Never mention that, or what "the abstract" does or doesn't say: report what the study found, and choose for the experiment block the study whose design and result you know best from the sources.
+- Separate what is established, what holds in particular settings and what is disputed. Hedge once, where the uncertainty is.
+
+${PARAGRAPH}
+
+${EXAMPLES}
+
+Questions in checks, quiz and review items are direct questions ending in a question mark ("Which coordinate receives rate first, and why?"), never commands ("Identify which…"), and have the same register: which assumption fails, what an estimator measures, what a result does and does not show. No invented scenario, no arithmetic.
+
+Two model paragraphs
+Machine learning: "**Evidence lower bound.** The evidence lower bound (ELBO) replaces an intractable marginal likelihood by a tractable objective. For observations $x$, latent variables $z$ and any distribution $q(z)$, Jensen's inequality gives $\\log p(x) \\ge \\mathbb{E}_{q}[\\log p(x,z) - \\log q(z)]$. The difference between the two sides equals $D_{\\mathrm{KL}}(q(z)\\,\\|\\,p(z\\mid x))$. Maximizing the bound over $q$ is therefore equivalent to minimizing the divergence from the exact posterior. When the variational family does not contain that posterior, the bound remains strict, and maximizing it over the model parameters can yield estimates that differ from maximum likelihood."
+Biology: "**Recognition of premature termination codons.** Nonsense-mediated decay (NMD) degrades messenger RNAs on which translation terminates prematurely. Splicing deposits an exon junction complex (EJC) 20 to 24 nucleotides upstream of each exon junction, and the first translating ribosome removes the EJCs it encounters. An EJC therefore remains on the transcript only when translation terminates upstream of it. The remaining EJC promotes phosphorylation of the helicase UPF1, which recruits the decay enzymes. Because the last exon has no downstream junction, a premature codon there usually escapes this pathway."`;
+
+// ---------------------------------------------------------------- what a program can check
+
+const WORDS = /\b(?:remarkabl[ey]|strikingly|striking|elegant(?:ly)?|surprising(?:ly)?|crucial(?:ly)?|powerful|quietly|simply|of course|notably|importantly|interestingly|in essence|at its heart|it turns out|note that|moreover|additionally|furthermore|recipe|surcharge|pays? (?:for|a)|buys?|the abstract|excerpts?)\b/gi;
+const ADDRESS = /\b(?:you|your|yours|let's|don't|doesn't|isn't|can't|won't|it's|aren't)\b/gi;
+const plain = (t) => t.replace(/\$\$[\s\S]*?\$\$/g, " ").replace(/\$[^$]*\$/g, "X").replace(/`[^`]*`/g, "X");
+const count = (t) => t.split(/\s+/).filter(Boolean).length;
+const sentences = (t) => t.replace(/\b(?:et al|e\.g|i\.e|vs|cf|approx|Fig|Eq)\./g, (x) => x.replace(/\./g, "")).replace(/^\*\*[^*]+\*\*\s*/, "").split(/(?<=[.!?])\s+(?=[A-Z"*])/).filter((s) => count(s) > 1);
+
+/**
+ * Where a lesson departs from the structure and the style: { errors, warnings } as sentences for the
+ * editor. Errors: other sections than STRUCTURE's, or words the guide rules out. Warnings: lengths.
+ */
+export function styleProblems(C) {
+  const errors = [], warnings = [], want = STRUCTURE[C.track], have = C.sections ?? [];
+  if (have.length !== want.length || want.some(([names], i) => !names.includes(have[i]?.heading)))
+    errors.push(`sections: must be exactly these, in order: ${want.map(([n]) => n.join(" or ")).join(" | ")} (now: ${have.map((s) => s.heading).join(" | ")})`);
+  if (/^\s*\*\*/.test(C.hook ?? "")) errors.push("hook: the introduction has a bold run-in heading");
+  const prose = [["hook", C.hook ?? ""], ...have.flatMap((s, i) => (s.blocks ?? []).flatMap((b, j) => (b.type === "text" ? [[`sections[${i}].blocks[${j}]`, b.text ?? ""]]
+    : b.type === "experiment" ? [[`sections[${i}].blocks[${j}]`, [b.design, b.result, b.logic].join("\n\n")]] : [])))];
+  for (const [where, text] of prose) {
+    const t = plain(text);
+    const words = [...new Set([...(t.match(WORDS) ?? []), ...(t.match(ADDRESS) ?? [])].map((x) => x.toLowerCase()))];
+    if (words.length) errors.push(`${where}: uses ${words.map((x) => `"${x}"`).join(", ")}`);
+    if (t.includes("?")) errors.push(`${where}: asks a question in the text`);
+    if (/—|\s–\s/.test(t)) errors.push(`${where}: uses a dash as punctuation`);
+    for (const s of sentences(t)) if (count(s) > 36) warnings.push(`${where}: a sentence of ${count(s)} words: "${s.slice(0, 70)}…"`);
+    for (const p of t.split(/\n{2,}/)) if (count(p) > 180) warnings.push(`${where}: a paragraph of ${count(p)} words: "${p.slice(0, 60)}…"`);
+  }
+  for (const [i, s] of have.entries()) if (!(s.blocks ?? []).some((b) => b.type === "text" && /^\*\*[^*]+\*\*/m.test(b.text ?? ""))) warnings.push(`sections[${i}]: no bold run-in heading`);
+  return { errors, warnings };
+}
+
+/** The language editor's request: the draft as labelled pieces, and the problems a program found. */
+export const editPrompt = (C, { errors, warnings }) => `You are the scientific editor of a review journal. Edit the lesson "${C.title}" so that it reads as a published tutorial review: clear, exact, well ordered. The author's facts, equations, numbers, citations and argument stay as they are; you change how they are said and in what order. Add no facts.
+
+Go through the introduction and every text paragraph and apply these rules. Rewrite a paragraph completely when its message is not stated in its first sentence, when it carries more than one message, or when a sentence needs a second reading.
+
+${PARAGRAPH}
+
+${EXAMPLES}
+
+SECTIONS (fixed; headings exactly as given):
+${structureText(C.track)}
+
+Ask of each paragraph: What is its one message, and is that the first sentence? Does each sentence follow from the one before? Is each term the field's standard term, defined before use? Could a specialist object to a word as unusual, invented or figurative? Would a scientist from another field understand it at first reading? Delete any example that does no analytical work.
+Read each section aloud: join choppy neighbouring sentences by their logical relation, and give each paragraph its reason for being there. Word every check, quiz and review prompt as a direct question ending in a question mark.
+Apply the same rules to the other parts (experiment, models, ideas, recap, glossary, questions) where their wording is informal, invented or unclear. Keep the keyed answers and the meaning of every choice.
+${errors.length + warnings.length ? `\nA PROGRAM FOUND (fix all):\n${[...errors, ...warnings].map((x) => `- ${x}`).join("\n")}\n` : ""}
+LESSON (each piece under its label):
+
+${show(pieces(C))}
+
+Reply with JSON only, giving ONLY the pieces you change, each complete, under its label:
+{"changes": [{"where": "<label>", "value": <its complete new content: a string for a text block, heading, introduction, recap line, process or design; the whole object for anything else>}, …]}
+Keep paragraphs separated by blank lines and math as $…$ and $$…$$. In JSON, escape every backslash (\\\\frac).`;

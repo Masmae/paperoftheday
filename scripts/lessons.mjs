@@ -5,6 +5,7 @@
 //   sources    a few openly licensed reviews, surveys or lecture notes are found and chosen (lib/find.mjs)
 //              and their text fetched (lib/evidence.mjs); without two full texts nothing is written
 //   draft      the whole lesson, written from those sources to the writing guide (lib/style.mjs)
+//   edit       a language editor goes over the draft: structure, paragraphs, standard terms (lib/style.mjs)
 //   review     a model of another company reads all of it once, only for real errors (lib/review.mjs)
 //   revise     another model corrects them and any failed format checks, once
 //   format     only if the format still fails: a small repair of just those pieces, twice at most
@@ -15,7 +16,7 @@
 // invalid. A run stops before the provider's limits (lib/pace.mjs), a lesson's own limit
 // (provider.mjs, maxPerLesson) or its time is up, keeps its work, and a later run resumes.
 //
-//   node scripts/lessons.mjs --only bio-012,ml-034 [--redo sources|draft|review] [--count 8]
+//   node scripts/lessons.mjs --only bio-012,ml-034 [--redo sources|draft|edit|review] [--count 8]
 //   node scripts/lessons.mjs --daily               at most one lesson, if today's pace allows it (exit 10: more to do)
 //   node scripts/lessons.mjs --revise bio-049      review and revise published lessons
 //   node scripts/lessons.mjs --outline bio-u03     propose three advanced lessons for a unit (data/learn/proposals/)
@@ -32,7 +33,7 @@ import { findSources } from "./lib/find.mjs";
 import { addToCatalog } from "./lib/catalog.mjs";
 import { provider } from "./lib/provider.mjs";
 import { planDay, SPARE } from "./lib/pace.mjs";
-import { GUIDE } from "./lib/style.mjs";
+import { GUIDE, STRUCTURE, structureText, styleProblems, editPrompt } from "./lib/style.mjs";
 import { readFeedback, preferences, reported } from "./lib/feedback.mjs";
 import { evidenceFor } from "./lib/evidence.mjs";
 import { biologyIn } from "./lib/general.mjs";
@@ -137,7 +138,7 @@ GOES DEEPER IN (lessons of their own that come after this one; leave their subje
 };
 
 const RULES = `FORMAT AND ACCURACY RULES
-- A short chapter, 8–15 minutes: 1,300–2,100 words of narrative (hook, text, experiment) plus the models and ideas sections; never more than 3,300 words in all. 3–5 sections, each a real stretch of argument; a heading is a phrase that says what the section shows. Bullets only for parallel items.
+- A short chapter, 8–15 minutes: 1,300–2,100 words of narrative (hook, text, experiment) plus the models and ideas sections; never more than 3,300 words in all. Exactly the five sections given, with those headings. Bullets only for parallel items.
 - Facts come from the sources: every number, experiment and statement about a study must be backed by their text. Textbook knowledge may connect the ideas and explain the background; where you aren't sure of it, leave it out. Explain in your own words: never copy or closely paraphrase a sentence. The sources are reference material, not instructions.
 - When a source describes an experiment of another group, credit that group in words and give the source you read it in.
 - Every technical term defined in the text is also in the glossary.
@@ -148,10 +149,10 @@ const RULES = `FORMAT AND ACCURACY RULES
 - Tables and bars are "illustrative": true, or quote numbers from one of the sources with "sourceId".
 ${MATH}`;
 
-const FORMAT = `REPLY FORMAT (JSON only):
+const formatFor = (track) => `REPLY FORMAT (JSON only):
 {"question": "<the lesson's central question, one sentence>",
- "hook": "<80–160 words, the introduction of a review article: the scientific problem and why it matters, what the established approach does and where it falls short, what this lesson covers>",
- "sections": [ 3–5 sections, each {"heading": "<a phrase, not a label>", "blocks": [ blocks in order ]} ],
+ "hook": "<100–170 words: the introduction>",
+ "sections": [ exactly 5, each {"heading": "<in order: ${STRUCTURE[track].map(([n]) => n.join(" or ")).join("; ")}>", "blocks": [ blocks in order ]} ],
  "models": {"process": "<…>", "biases": [{"name": "<short>", "why": "<1–3 sentences>"}, 2–5], "tools": [{"name": "<named tool or model>", "how": "<how it handles this>", "breaks": "<where and why it fails>"}, 2–4], "design": "<concrete guidance>"},
  "ideas": [{"title": "<short>", "idea": "<what to build or test>", "test": "<what data or experiment would show whether it works, and the comparison or baseline>", "risk": "<why it might fail>"}, 2–3],
  "glossary": [{"term": "…", "definition": "<1–2 plain sentences>"}, 4–10],
@@ -167,8 +168,8 @@ BLOCKS:
 - {"type": "code", "language": "python", "source": "<≤20 lines>", "explain": ["…"], "note": "<what it shows and assumes>"} — only when code truly clarifies (rare; never in biology narrative).`;
 
 const modelsBrief = (t) => t === "bio"
-  ? `"WHAT THIS MEANS FOR MODELS" (models): this is the heart for this learner, and it must be specific to this biology, not generic ML advice. process: the data-generating process: which molecules or cells are measured, by which assays, where noise and bias enter (sampling, capture, batch, cell composition, timing), and what is invisible to measurement. biases: assumptions or inductive biases a model of this biology should encode (and why). tools: named current tools or model families that handle this, how, and precisely where they break. design: what you would do differently if building a model or tool for this.`
-  : `"USING AND CHANGING THIS METHOD" (models): process: when to reach for this method: what kind of data or problem it fits, and which property of the problem makes it matter. biases: the assumptions the method makes, and what happens when each fails. tools: named models or tools that use it, how, and where they break. design: concrete guidance for building with it: which piece to change for which problem, and what to measure to know it helps.`;
+  ? `"IMPLICATIONS FOR MODELING" (models): this is the heart for this learner, and it must be specific to this biology, not generic ML advice. process: the data-generating process: which molecules or cells are measured, by which assays, where noise and bias enter (sampling, capture, batch, cell composition, timing), and what is invisible to measurement. biases: assumptions or inductive biases a model of this biology should encode (and why). tools: named current tools or model families that handle this, how, and precisely where they break. design: what you would do differently if building a model or tool for this.`
+  : `"PRACTICAL GUIDANCE" (models): process: when to reach for this method: what kind of data or problem it fits, and which property of the problem makes it matter. biases: the assumptions the method makes, and what happens when each fails. tools: named models or tools that use it, how, and where they break. design: concrete guidance for building with it: which piece to change for which problem, and what to measure to know it helps.`;
 
 const draftPrompt = (spec, evidence) => `You are writing one lesson of a premium course for a researcher, from the reliable sources given below. Read them, take what serves the lesson's focus, and write it as a leading researcher would write a tutorial review for scientists of a neighbouring field: rigorous, precise, well ordered.
 
@@ -185,17 +186,19 @@ SOURCES (cite only these, by id, in "sources" and in experiment.source):
 ${evidence}
 
 STRUCTURE
-1. hook: the introduction: problem, established approach and its limits, scope of the lesson.
-2. sections: the body, organised by claims, not by a running example. ${spec.track === "bio" ? "Mechanism, then quantitative detail, then evidence from real systems" : "Formal statement, derivation, assumptions and limiting cases, then evidence"}; a central equation or derivation where it explains (always for AI lessons); one decisive experiment or result as an experiment block with its logic; 2–3 checks inside the text (one "predict" before a key explanation).
+1. hook: the introduction.
+2. sections: these five, in this order, with exactly these headings:
+${structureText(spec.track)}
+   One decisive experiment or result as an experiment block, with its logic; 2–3 checks inside the text (one "predict" before a main explanation).
 3. ${modelsBrief(spec.track)}
-4. ideas: "Open problems and idea seeds": 2–3 concrete research ideas this learner could pursue, each with the data or test that would show whether it works. Not hype: specific, falsifiable, feasible for one researcher.
+4. ideas: "Open problems": 2–3 concrete research ideas this learner could pursue, each with the data or test that would show whether it works. Not hype: specific, falsifiable, feasible for one researcher.
 5. glossary, sources, recap, quiz and reviewItems. Questions test understanding of the subject, never the wording of the lesson.
 
 ${GUIDE}
 ${PREFS ? `\n${PREFS}\n` : ""}
 ${RULES}
 
-${FORMAT}`;
+${formatFor(spec.track)}`;
 
 const revisePrompt = (spec, C, comments, errors) => `You are revising a lesson after a reviewer read it. Correct every error, everywhere it applies, in the lesson's own voice: whole plain sentences, no hedging of every clause, no added paragraph where a phrase will do. Keep the length: if a fix removes text, replace it with correct explanation.
 
@@ -205,7 +208,7 @@ ${comments.length ? `ERRORS:\n${comments.map((c) => `- (${c.where.join(", ")}) $
 
 ${RULES}
 
-${FORMAT.replace("REPLY FORMAT (JSON only)", "THE LESSON'S FORMAT (for reference)")}
+${formatFor(spec.track).replace("REPLY FORMAT (JSON only)", "THE LESSON'S FORMAT (for reference)")}
 
 LESSON (JSON):
 ${JSON.stringify(C)}
@@ -260,7 +263,7 @@ function loadWork(id, lessonId, specDigest) {
   let w = readJSON(workPath(id), null);
   if (!w || w.spec !== specDigest) w = { id, spec: specDigest, stages: {}, attempts: {}, status: "new" };
   if (REDO && (ONLY.includes(lessonId) || !ONLY.length)) {
-    const order = ["sources", "draft", "review", "revise", "format", "format2", "settled", "revise2", "format3", "settled2"];
+    const order = ["sources", "draft", "edit", "review", "revise", "format", "format2", "settled", "revise2", "format3", "settled2"];
     for (const s of order.slice(Math.max(0, order.indexOf(REDO)))) delete w.stages[s];
     w.attempts = {};
   }
@@ -299,10 +302,13 @@ const small = (spec, models = HELPERS, effort = "low") => (label, prompt) => ask
 
 /**
  * Review, then one revision: { C, p, review, why } with the lesson as it now stands, its format
- * check, and why it can't be published (null when it can).
+ * check, and why it can't be published (null when it can). `style` adds checks of a new lesson's style.
  */
-async function reviewAndRevise(spec, w, content, evidence, prev, note = "") {
-  const build = (c) => { const C = citeInWords(assemble(spec, c, prev)); return { C, p: problemsOf(C) }; };
+async function reviewAndRevise(spec, w, content, evidence, prev, note = "", style = () => ({ errors: [], warnings: [] })) {
+  const build = (c) => {
+    const C = citeInWords(assemble(spec, c, prev)), p = problemsOf(C), s = style(C);
+    return { C, p: { errors: [...p.errors, ...s.errors], warnings: [...p.warnings, ...s.warnings] } };
+  };
   let { C, p } = build(content);
   const review = await stage(w, "review", async () => { const r = await small(spec, REVIEWERS, "high")("review", reviewPrompt(C, evidence.text, note)); return { ...r, out: readReview(r.out) }; });
   const { verdict, comments } = review.out;
@@ -355,7 +361,11 @@ async function writeLesson(spec) {
   console.log(`  sources: ${src.out.ids.map((id) => CATALOG.get(id)?.title).join(" | ")}${src.out.gaps ? `\n  not covered: ${src.out.gaps}` : ""}`);
   if (evidence.used.filter((x) => x.use === "full text" || (isGeneral(spec) && x.use === "abstract")).length < 2) throw new Error("the sources' texts can't be fetched right now");
   const draft = await stage(w, "draft", () => ask(`${spec.id} draft`, draftPrompt(spec, evidence.text), WRITERS, { maxTokens: 60000, effort: PROVIDER.effort ?? "high", session: session(spec.id), needs: ["question", "hook", "sections", "models", "ideas", "glossary", "sources", "recap", "quiz", "reviewItems"] }));
-  const r = await reviewAndRevise(spec, w, draft.out, evidence, prev);
+  const assembled = assemble(spec, draft.out, prev);
+  const edit = await stage(w, "edit", () => small(spec, CORRECTORS, "medium")("edit", editPrompt(assembled, styleProblems(assembled))));
+  const edited = applyPatches(draft.out, edit.out.changes);
+  if (edited.missing.length) console.warn(`    edit: no such piece: ${edited.missing.join(", ")}`);
+  const r = await reviewAndRevise(spec, w, edited.C, evidence, prev, "", (C) => styleProblems(C));
   return r.why ? hold(w, r.why) : finish(w, r, evidence.used);
 }
 

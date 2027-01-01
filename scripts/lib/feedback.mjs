@@ -14,7 +14,7 @@ export function readFeedback(file) {
 }
 
 const WANTS = {
-  dense: "Slow down: fewer ideas per paragraph, more steps between them, more worked examples.",
+  dense: "Slow down: fewer ideas per paragraph, more explicit steps between them.",
   thin: "Go further: more mechanism, more evidence and more detail behind each claim.",
   basic: "Assume more and go deeper sooner.",
   hard: "Assume less: explain more of the background before building on it.",

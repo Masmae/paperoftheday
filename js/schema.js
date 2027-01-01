@@ -311,7 +311,7 @@ function checkChapterDiagram(b, where, e, sourceIds) {
  *     · experiment { title, source, question, design, result, logic } (at least 1: the landmark experiment or paper)
  *     · code { language: "python", source, explain?, note } (optional)
  *   models { process, biases [{ name, why }] 2–5, tools [{ name, how, breaks }] 2–4, design }: what this means for models
- *   ideas [{ title, idea, test, risk? }] 2–3: open problems and idea seeds, each with the data or test that would show it works
+ *   ideas [{ title, idea, test, risk? }] 2–3: open problems, each with the data or test that would show it works
  *   recap [3–5] · quiz [3–5 choice questions with kind recall|apply|transfer] · reviewItems [4–6, ids "<id>:r<n>"]
  *   glossary [{ term, definition }] 3–12 · sources [{ id, title, url, locator, role }] (verified catalogue ids)
  * `curriculum` (learn/curriculum.json plus extras) and `sources` (learn/sources.json as a Map) make it stricter.
@@ -372,7 +372,7 @@ export function validateChapter(C, { curriculum = null, sources = null } = {}) {
   if (checks < 2 || checks > 3) e.push(`sections: ${checks} checks in the text (2–3)`);
   if (!experiments) e.push("sections: at least 1 experiment block (the landmark experiment or paper, with its logic)");
 
-  // What this means for models.
+  // Implications for modeling.
   const m = C.models;
   if (!m || typeof m !== "object") e.push("models: missing");
   else {
@@ -382,7 +382,7 @@ export function validateChapter(C, { curriculum = null, sources = null } = {}) {
     for (const [k, list] of [["biases", m.biases], ["tools", m.tools]]) (Array.isArray(list) ? list : []).forEach((x, i) => Object.entries(x ?? {}).forEach(([f, v]) => str(v) && textIssues(v, `models.${k}[${i}].${f}`, e)));
   }
 
-  // Open problems and idea seeds.
+  // Open problems.
   if (!Array.isArray(C.ideas) || C.ideas.length < 2 || C.ideas.length > 3) e.push("ideas: 2–3");
   else C.ideas.forEach((x, i) => {
     for (const k of ["title", "idea", "test"]) { if (!str(x?.[k])) e.push(`ideas[${i}].${k}: missing`); else textIssues(x[k], `ideas[${i}].${k}`, e); }
@@ -431,7 +431,7 @@ export function validateChapter(C, { curriculum = null, sources = null } = {}) {
 
   const n = chapterWords(C);
   if (n.narrative < 900 || n.narrative > 2400) e.push(`words: ${n.narrative} words of narrative (hook, text, experiments; 900–2400)`);
-  if (n.models < 220) e.push(`words: ${n.models} words in "What this means for models" (at least 220)`);
+  if (n.models < 220) e.push(`words: ${n.models} words in "Implications for modeling" (at least 220)`);
   if (n.total > 3400) e.push(`words: ${n.total} in all (at most 3400; 8–15 minutes)`);
   if (Number.isInteger(C.minutes) && Math.abs(C.minutes - chapterMinutes(C)) > 2) w.push(`minutes: ${C.minutes}, but the text reads in about ${chapterMinutes(C)}`);
   return { errors: e, warnings: w };

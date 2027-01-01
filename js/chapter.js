@@ -1,6 +1,6 @@
 // A lesson of the syllabus, drawn as a short chapter (Stain world, see DESIGN.md): the hook, the
 // narrative in sections (text with math, diagrams, the landmark experiment, questions inside the text),
-// what it means for models, open problems and idea seeds (each one tap from the Notebook), the recap
+// the implications for modelling, open problems (each one tap from the Notebook), the summary
 // and quiz, and where to go deeper. Nothing here stores anything: answers and captures go through
 // the callbacks.
 import { h, icon, announce } from "./dom.js";
@@ -14,12 +14,12 @@ const ROLE_ORDER = ["landmark", "review", "frontier", "textbook", "resource"];
 function experiment(b, sources) {
   const s = sources.find((x) => x.id === b.source);
   return h("figure", { class: "experiment" },
-    h("figcaption", {}, h("span", { class: "exp-k" }, "The experiment"), h("b", { class: "exp-t" }, inline(b.title))),
+    h("figcaption", {}, h("span", { class: "exp-k" }, "Key study"), h("b", { class: "exp-t" }, inline(b.title))),
     h("dl", { "data-hl": "" },
       h("dt", {}, "Question"), h("dd", {}, inline(b.question)),
-      h("dt", {}, "What they did"), h("dd", {}, inline(b.design)),
-      h("dt", {}, "What they saw"), h("dd", {}, inline(b.result)),
-      h("dt", {}, "Why it matters"), h("dd", {}, inline(b.logic))),
+      h("dt", {}, "Design"), h("dd", {}, inline(b.design)),
+      h("dt", {}, "Result"), h("dd", {}, inline(b.result)),
+      h("dt", {}, "Interpretation"), h("dd", {}, inline(b.logic))),
     s ? h("a", { class: "exp-src", href: s.url, target: "_blank", rel: "noopener noreferrer" }, s.title, icon("out")) : null);
 }
 
@@ -64,25 +64,25 @@ export function chapterBody(C, o) {
 
   const md = C.models;
   const models = h("section", { class: "chap-models", "aria-labelledby": "models-h" },
-    h("h3", { class: "sec-h", id: "models-h" }, C.track === "ml" ? "Using and changing this method" : "What this means for models"),
-    h("p", { class: "models-k" }, C.track === "ml" ? "When to use it" : "How the data come to be"), ...rich(md.process),
-    h("p", { class: "models-k" }, "What a model should assume"),
+    h("h3", { class: "sec-h", id: "models-h" }, C.track === "ml" ? "Practical guidance" : "Implications for modeling"),
+    h("p", { class: "models-k" }, C.track === "ml" ? "Scope of application" : "Data-generating process"), ...rich(md.process),
+    h("p", { class: "models-k" }, C.track === "ml" ? "Assumptions" : "Inductive biases"),
     h("ul", { class: "biases", "data-hl": "" }, md.biases.map((x) => h("li", {}, h("b", {}, inline(x.name)), " ", inline(x.why)))),
-    h("p", { class: "models-k" }, "How current tools handle it"),
+    h("p", { class: "models-k" }, C.track === "ml" ? "Existing implementations" : "Current methods"),
     h("div", { class: "tools" }, md.tools.map((t) => h("div", { class: "tool" }, h("p", { class: "tool-n" }, inline(t.name)),
-      h("p", { "data-hl": "" }, inline(t.how)), h("p", { class: "breaks", "data-hl": "" }, h("b", {}, "Where it breaks. "), inline(t.breaks))))),
-    h("p", { class: "models-k" }, C.track === "ml" ? "Designing with it" : "If you build one"), ...rich(md.design));
+      h("p", { "data-hl": "" }, inline(t.how)), h("p", { class: "breaks", "data-hl": "" }, h("b", {}, "Limitations. "), inline(t.breaks))))),
+    h("p", { class: "models-k" }, C.track === "ml" ? "Design choices" : "Recommendations for model design"), ...rich(md.design));
 
   const ideas = h("section", { class: "chap-ideas", "aria-labelledby": "ideas-h" },
-    h("h3", { class: "sec-h", id: "ideas-h" }, "Open problems and idea seeds"),
+    h("h3", { class: "sec-h", id: "ideas-h" }, "Open problems"),
     C.ideas.map((x) => h("article", { class: "idea" },
       h("h4", {}, inline(x.title)), h("p", { "data-hl": "" }, inline(x.idea)),
-      h("p", { class: "idea-test", "data-hl": "" }, h("b", {}, "What would show it works. "), inline(x.test)),
-      x.risk ? h("p", { class: "note" }, h("b", {}, "Why it might not. "), inline(x.risk)) : null,
+      h("p", { class: "idea-test", "data-hl": "" }, h("b", {}, "Evaluation. "), inline(x.test)),
+      x.risk ? h("p", { class: "note" }, h("b", {}, "Risk. "), inline(x.risk)) : null,
       captureButton(`${x.title}: ${x.idea}`, { saved: o.isCaptured(`${x.title}: ${x.idea}`), onCapture: (t) => o.onCapture(t, x) }))));
 
   const recap = h("section", { class: "chap-recap", "aria-labelledby": "recap-h" },
-    h("h3", { class: "sec-h", id: "recap-h" }, "Recap"),
+    h("h3", { class: "sec-h", id: "recap-h" }, "Summary"),
     h("ul", { class: "recap", "data-hl": "" }, C.recap.map((r) => h("li", {}, inline(r)))));
 
   const quiz = h("section", { class: "chap-quiz", "aria-labelledby": "quiz-h" },
